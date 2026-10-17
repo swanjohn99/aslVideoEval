@@ -35,6 +35,17 @@ test('only a video directly inside the selected folder is included', () => {
   assert.equal(videoInSelectedFolder({source_path: folder + '\\Student.mp4'}, ''), false);
   assert.equal(videoInSelectedFolder({}, folder), false);
 });
+test('a selected folder hides demo videos stored outside it', () => {
+  const folder = 'C:\\Classes\\Week 1';
+  const inside = {source_path: folder + '\\Student.mp4'};
+  const demo = {demo: true};
+  assert.equal(visibleInSelectedFolder(demo, {}, folder, true), false);
+  assert.equal(visibleInSelectedFolder({}, inside, folder, true), true);
+  assert.equal(visibleInSelectedFolder({}, {source_path: 'C:\\Classes\\Week 10\\Other.mp4'}, folder, true), false);
+  assert.equal(visibleInSelectedFolder(demo, {}, '', true), true);
+  assert.equal(visibleInSelectedFolder({}, inside, '', true), true);
+  assert.equal(visibleInSelectedFolder({}, inside, '', false), false);
+});
 test('header path keeps only the hierarchy under the video folder', () => {
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu'), 'learn.vccs.edu');
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu\\ASL\\unit\\clip.mp4'), 'learn.vccs.edu / ASL / unit');
