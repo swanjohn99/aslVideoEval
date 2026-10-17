@@ -61,4 +61,4 @@ export function pathUnderVideo(fullPath) {
   return relative.join(' / ');
 }
 export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, markIn: 4, markOut: 5, rewind: 6, forward: 7, menu: 9};
-export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', menu: 'v', browseVideos: 'b'};
+export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', browseVideos: 'b'};

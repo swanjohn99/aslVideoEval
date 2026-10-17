@@ -97,12 +97,10 @@ function shortcutLetter(name) {
 }
 function applyShortcutLabels() {
   const letter = shortcutLetter('browseVideos');
-  for (const id of ['video-folders', 'menu-video-folders']) {
-    const node = $(id);
-    node.replaceChildren(document.createTextNode('Browse for video '), element('kbd', '', letter));
-    node.title = `Browse for video (${letter})`;
-    node.setAttribute('aria-keyshortcuts', letter);
-  }
+  const node = $('video-folders');
+  node.replaceChildren(document.createTextNode('Browse for video '), element('kbd', '', letter));
+  node.title = `Browse for video (${letter})`;
+  node.setAttribute('aria-keyshortcuts', letter);
 }
 function updateHint() {
   const modal = currentDialog();
