@@ -757,13 +757,7 @@ $('assignment-form').addEventListener('submit', event => {
   closeDialog($('assignment-dialog')); dirty(); render();
 });
 for (const id of ['import', 'empty-import']) bindClick(id, () => $('video-import').click());
-bindClick('video-folders', openVideoFolders);
-bindClick('browse-source-folder', () => browseSourceFolder($('source-folder-path').value.trim()));
-bindClick('folder-up', () => {if (browsedFolder?.parent !== null && browsedFolder?.parent !== undefined) browseSourceFolder(browsedFolder.parent);});
-bindClick('folder-root', () => {if (browsedFolder?.root) browseSourceFolder(browsedFolder.root);});
-$('source-folder-path').addEventListener('input', () => {renderFolderSettings(); $('folder-candidate-output').textContent = ''; folderStatus('Save this path to select it, or browse to check its folders.');});
-$('source-folder-form').addEventListener('submit', saveSourceFolder);
-bindClick('load-source-folder', importSourceFolder);
+bindClick('video-folders', browseForVideo);
 $('video-import').addEventListener('change', event => {if (event.target.files.length) importSubmissions(event.target.files); event.target.value = '';});
 bindClick('feedback-toggle', () => {$('feedback-panel').hidden ? showFeedback() : hideFeedback();}); bindClick('close-feedback', hideFeedback);
 for (const [id, key] of [['purpose', 'purpose'], ['category', 'category'], ['feedback-label', 'label'], ['feedback-note', 'note'], ['private-note', 'private_note']]) {
