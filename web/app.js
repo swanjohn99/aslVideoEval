@@ -400,8 +400,9 @@ async function browseForVideo() {
     if (!currentAssignment()) {
       remember(); const id = uid();
       state.assignments.push({id, title: 'My ASL class', instructions: '', target: ''});
-      state.session.assignment_id = id; dirty(); await saveNow();
+      state.session.assignment_id = id; dirty();
     }
+    await saveNow();
     const data = await post('/api/pick-source-folder', {
       assignment_id: state.session.assignment_id, revision,
       initial: folderPaths.source || state.session.source_folder || '',
