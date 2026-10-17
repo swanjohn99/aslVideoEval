@@ -202,9 +202,6 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/import-source":
                 data = self.body()
                 self.json_response(self.server.store.import_source_folder(data["assignment_id"], data["revision"]))
-            elif route == "/api/seed-demos":
-                self.server.store.seed_demos()
-                self.json_response(self.server.store.read())
             else:
                 print(f"Unknown endpoint: POST {route}", flush=True)
                 self.json_response({"error": "Unknown endpoint"}, 404)

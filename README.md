@@ -58,7 +58,7 @@ FFmpeg and FFprobe should be on PATH for media checks, browser-compatible conver
 
 ## Everyday review
 
-1. Create an assignment and import student videos, or switch to **Desk view** and use the queue's **Load demo collection** button.
+1. Create an assignment and import student videos.
 2. Watch at your preferred speed. Use **I** and **O** to mark a range, or **M** to add feedback at a point. Overlapping feedback sections are allowed.
 3. Use **Record a correction**. Allow camera access, check your face/hands/signing space, start the countdown, and put the controller down. Stop, preview the take, optionally trim its start/end, and choose **Use this clip**.
 4. Alternatively, open **Find a saved clip**. Search titles, tags, descriptions, categories, or aliases. Choose **Add to this section** on a saved clip, or **Preview** to inspect it first. When importing a new clip, fill in its details and choose **Save and add to this section**. Browse Recent, Favorites, and Categories without typing when using a controller.
