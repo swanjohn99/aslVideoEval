@@ -48,6 +48,10 @@ export function videoInSelectedFolder(asset, folder) {
   if (file.length) return file.length === selected.length + 1 && samePath(file.slice(0, -1), selected);
   return samePath(tagged, selected);
 }
+export function visibleInSelectedFolder(submission, asset, folder, assignmentDemo = false) {
+  if (String(folder || '')) return videoInSelectedFolder(asset, folder);
+  return !!(submission?.demo || assignmentDemo) || videoInSelectedFolder(asset, '');
+}
 export function pathUnderVideo(fullPath) {
   const parts = String(fullPath || '').split(/[\\/]/).filter(Boolean);
   const index = parts.findIndex(part => part.toLowerCase() === 'video');
