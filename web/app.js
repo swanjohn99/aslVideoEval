@@ -134,7 +134,7 @@ function renderQueue() {
     const detail = element('span'); detail.append(element('span', 'submission-name', item.name), element('span', 'submission-meta', `${clock(asset?.duration)} · ${item.status}`));
     card.append(thumbnail, detail); list.append(card);
   }
-  if (!submissions().length) list.append(element('p', 'muted', 'Your imported videos will appear here.'));
+  if (!submissions().length) list.append(element('p', 'muted', state.session.source_folder && !currentAssignment()?.demo ? 'No videos from the selected folder are loaded for this assignment.' : 'Your imported videos will appear here.'));
   const complete = submissions().filter(item => ['Ready', 'Exported'].includes(item.status)).length;
   $('review-progress').textContent = submissions().length ? `${complete} of ${submissions().length} reviews ready · your pace` : 'Manual review · your pace';
 }
