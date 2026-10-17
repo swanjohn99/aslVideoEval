@@ -20,6 +20,21 @@ test('favorites, inbox and archive remain distinct', () => {
   assert.deepEqual(searchClips(entries, '', 'archived').map(entry => entry.id), ['d']);
   assert.equal(searchClips(entries, '', 'all', 'Orientation')[0].id, 'c');
 });
+test('only a video directly inside the selected folder is included', () => {
+  const folder = 'C:\\Classes\\Week 1';
+  const other = 'C:\\Classes\\Week 10';
+  assert.equal(videoInSelectedFolder({source_path: folder + '\\Student.mp4'}, folder), true);
+  assert.equal(videoInSelectedFolder({source_path: 'c:\\classes\\week 1\\Student.mp4'}, folder), true);
+  assert.equal(videoInSelectedFolder({source_path: folder + '\\nested\\Other.mp4'}, folder), false);
+  assert.equal(videoInSelectedFolder({source_path: other + '\\Student.mp4'}, folder), false);
+  assert.equal(videoInSelectedFolder({source_folder: folder}, folder), true);
+  assert.equal(videoInSelectedFolder({source_folder: other}, folder), false);
+  assert.equal(videoInSelectedFolder({source_path: '/classes/week 1/Student.mp4'}, '/classes/week 1'), true);
+  assert.equal(videoInSelectedFolder({source_path: '/classes/week 1 extra/Student.mp4'}, '/classes/week 1'), false);
+  assert.equal(videoInSelectedFolder({}, ''), true);
+  assert.equal(videoInSelectedFolder({source_path: folder + '\\Student.mp4'}, ''), false);
+  assert.equal(videoInSelectedFolder({}, folder), false);
+});
 test('signed feedback can complete a review without typing, empty feedback cannot', () => {
   const item = makeFeedback(2, 4); const submission = {feedback: [item]};
   assert.equal(isFinished(submission), false);
