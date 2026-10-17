@@ -209,7 +209,10 @@ class Store:
         if workspace["revision"] != revision:
             raise Conflict("This workspace changed in another window. Reload before importing videos.")
         initial_path = (initial or workspace.get("source_folder") or "").strip()
-        path = pick_folder(initial_path or None)
+        try:
+            path = pick_folder(initial_path or None)
+        except RuntimeError as error:
+            raise ReviewError(str(error)) from error
         if not path:
             return {"cancelled": True}
         configured = self.configure_source_folder(path, revision)

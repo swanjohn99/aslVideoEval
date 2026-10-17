@@ -20,9 +20,10 @@ def pick_folder(initial_dir: str | None = None) -> str | None:
         command.append(initial)
     try:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=3600, cwd=ROOT)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError("The folder picker could not open.") from error
     if completed.returncode != 0:
-        return None
+        detail = (completed.stderr or "").strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "The folder picker could not open.")
     path = completed.stdout.strip()
     return path or None
