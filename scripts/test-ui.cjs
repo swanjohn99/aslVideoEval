@@ -67,12 +67,10 @@ async function waitForServer() {
   await page.locator('#assignment-title').fill('Browser test · ASL sentence practice');
   await page.locator('#instructions').fill('Review this public demonstration as a manual interface test.');
   await page.locator('#assignment-form button[type=submit]').click();
-  await page.locator('#menu').click();
-  await page.locator('#menu-video-folders').click();
+  await page.locator('#video-folders').click();
   await page.waitForFunction(() => document.getElementById('busy').hidden && document.querySelectorAll('#submission-list .submission-card').length === 1, null, {timeout: 90000});
   assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Browse for video loads folder videos into the assignment');
-  await page.locator('#menu').click();
-  await page.locator('#menu-video-folders').click();
+  await page.locator('#video-folders').click();
   await page.waitForFunction(() => document.getElementById('busy').hidden && document.querySelectorAll('#submission-list .submission-card').length === 1, null, {timeout: 90000});
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
   assert.equal(await page.locator('#student-title').textContent(), path.basename(media, path.extname(media)), 'The first folder submission is selected for review immediately');
