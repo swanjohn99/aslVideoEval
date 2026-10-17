@@ -129,14 +129,17 @@ class Store:
                 pass
         directory = self.source_directory(path, must_exist=True, allow_root=True)
         try:
-            folders = []
+            folders, videos = [], []
             for child in directory.iterdir():
                 try:
                     if child.is_dir():
                         folders.append(child)
+                    elif child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES:
+                        videos.append(child)
                 except OSError:
                     continue
             folders.sort(key=lambda child: child.name.casefold())
+            videos.sort(key=lambda child: child.name.casefold())
         except OSError as error:
             raise ReviewError("This folder cannot be opened. Check its permissions or choose another folder.") from error
         drives = []
