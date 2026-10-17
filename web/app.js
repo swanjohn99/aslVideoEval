@@ -784,7 +784,6 @@ $('source-folder-path').addEventListener('input', () => {renderFolderSettings();
 $('source-folder-form').addEventListener('submit', saveSourceFolder);
 bindClick('load-source-folder', importSourceFolder);
 $('video-import').addEventListener('change', event => {if (event.target.files.length) importSubmissions(event.target.files); event.target.value = '';});
-bindClick('refresh-demos', () => work('Opening the public demo collection…', async () => {await saveNow(); const data = await post('/api/seed-demos', {}); state = data.state; revision = data.revision; updateFolderPaths(data); assets = new Map(data.assets.map(asset => [asset.id, asset])); const assignment = state.assignments.find(item => item.demo); if (assignment) {state.session.assignment_id = assignment.id; const item = submissions()[0]; if (item) selectSubmission(item.id);} render(); notify(assignment ? 'Public demo collection loaded. No feedback has been prefilled.' : 'Demo files are not installed yet. See student-assignments/README.md.', !assignment);}));
 bindClick('feedback-toggle', () => {$('feedback-panel').hidden ? showFeedback() : hideFeedback();}); bindClick('close-feedback', hideFeedback);
 for (const [id, key] of [['purpose', 'purpose'], ['category', 'category'], ['feedback-label', 'label'], ['feedback-note', 'note'], ['private-note', 'private_note']]) {
   $(id).addEventListener('focus', () => {if (state) remember();});
