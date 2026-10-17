@@ -154,10 +154,11 @@ function renderQueue() {
 }
 function renderPlayer() {
   const item = submission(), asset = assets.get(item?.asset_id);
-  $('student-title').textContent = item?.name || 'Your review studio';
+  const name = item?.name || 'Your review studio';
+  $('student-title').textContent = name;
+  $('student-title').title = name;
   $('student-status').textContent = item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
-  $('review-kicker').textContent = currentAssignment()?.title || 'SETTLE IN. TAKE YOUR TIME.';
   const fullPath = asset?.source_path || asset?.source_folder || folderPaths.source || '';
   const pathLabel = pathUnderVideo(fullPath);
   $('video-path').textContent = pathLabel;
