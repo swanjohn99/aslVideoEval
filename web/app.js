@@ -293,7 +293,19 @@ function renderEditor() {
   }
   if (!item.clips.length) $('attached-clips').append(element('p', 'muted', 'Add a signed demonstration, a saved clip, or a written note.'));
 }
-function render() {applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
+function alignSubmissionToFolder() {
+  if (!state) return;
+  if (submissions().some(item => item.id === state.session.submission_id)) return;
+  const next = submissions()[0]?.id || null;
+  if (state.session.submission_id === next) return;
+  const previous = state.submissions.find(item => item.id === state.session.submission_id);
+  if (previous && selectedAsset === previous.asset_id && video.readyState >= 1) previous.position = Math.max(0, video.currentTime || 0);
+  state.session.submission_id = next;
+  state.session.feedback_id = submissions()[0]?.feedback?.[0]?.id || null;
+  selectedAsset = null; markedIn = markedOut = null; looping = false;
+  dirty();
+}
+function render() {alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
 function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
 function position() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
