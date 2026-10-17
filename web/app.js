@@ -772,10 +772,10 @@ dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node 
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 $('seek').addEventListener('input', event => seek(Number(event.target.value))); $('speed').addEventListener('change', event => {video.playbackRate = Number(event.target.value);});
 video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport();});
-video.addEventListener('play', updateTransport); video.addEventListener('pause', () => {updateTransport(); if (submission() && video.readyState >= 2) {submission().position = position(); dirty();}});
+video.addEventListener('play', updateTransport); video.addEventListener('pause', () => {updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
 video.addEventListener('timeupdate', () => {
   const item = feedback(); if (looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
-  updateTransport(); if (submission() && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {submission().position = position(); lastPositionSave = Date.now(); dirty();}
+  updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {submission().position = position(); lastPositionSave = Date.now(); dirty();}
 });
 video.addEventListener('error', () => {if (selectedAsset) notify('This video could not play. Its original is preserved. Check the codec or import it again with FFmpeg available.', true);});
 bindClick('loop', () => {if (!feedback() || feedback().end <= feedback().start) return notify('Select a marked range before looping.'); looping = !looping; if (looping) seek(feedback().start); updateTransport();});
