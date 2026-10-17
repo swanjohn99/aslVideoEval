@@ -37,8 +37,9 @@ test('only a video directly inside the selected folder is included', () => {
 });
 test('header path keeps only the hierarchy under the video folder', () => {
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu'), 'learn.vccs.edu');
-  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu\\ASL\\unit\\clip.mp4'), 'learn.vccs.edu\\ASL\\unit\\clip.mp4');
-  assert.equal(pathUnderVideo('/home/me/LMS/video/learn.vccs.edu/a.mp4'), 'learn.vccs.edu/a.mp4');
+  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu\\ASL\\unit\\clip.mp4'), 'learn.vccs.edu / ASL / unit');
+  assert.equal(pathUnderVideo('/home/me/LMS/video/learn.vccs.edu/a.mp4'), 'learn.vccs.edu');
+  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\clip.mp4'), 'clip.mp4');
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\Video\\learn.vccs.edu'), 'learn.vccs.edu');
   assert.equal(pathUnderVideo('C:\\no\\match\\file.mp4'), '');
   assert.equal(pathUnderVideo(''), '');
