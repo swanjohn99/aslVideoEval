@@ -92,11 +92,25 @@ function closeDialog(dialog = currentDialog()) {
   dialog.close(); updateHint();
   if (!currentDialog()) requestAnimationFrame(() => {$('play').focus(); padFocused = false;});
 }
+function shortcutLetter(name) {
+  return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
+}
+function applyShortcutLabels() {
+  const letter = shortcutLetter('browseVideos');
+  for (const id of ['video-folders', 'menu-video-folders']) {
+    const node = $(id);
+    node.replaceChildren(document.createTextNode('Browse for video '), element('kbd', '', letter));
+    node.title = `Browse for video (${letter})`;
+    node.setAttribute('aria-keyshortcuts', letter);
+  }
+}
 function updateHint() {
   const modal = currentDialog();
   const labels = state?.session.pad_labels || 'positions';
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
-  $('context-hint').textContent = modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : 'Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · V Menu';
+  const browse = shortcutLetter('browseVideos');
+  $('context-hint').textContent = modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · V Menu`;
+  applyShortcutLabels();
 }
 function setOptions(node, values, includeAll = false) {
   node.replaceChildren(); if (includeAll) {const option = element('option', '', 'All categories'); option.value = ''; node.append(option);}
