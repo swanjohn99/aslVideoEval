@@ -119,7 +119,7 @@ Place the camera facing the sofa, not merely beside a distant TV. Use the live p
 
 `student-assignments/manifest.json` records the selected public sources, creator attribution, excerpt timestamps, and licensing notes. These are demonstration/practice assets, not submissions by your enrolled students and not pregraded examples. They are downloaded for local testing, not published or redistributed by this app.
 
-On startup, available demo files are copied into managed storage and seeded once into a clearly labeled demo assignment. These demos act as student submissions and do not populate the teacher response library. Teacher responses are imported or recorded separately. Previously seeded copies of student demos are removed from the library while existing feedback attachments remain playable. The **Load demo collection** button can pick up files downloaded after the server started. Downloads are reproducible using the helper documented in `student-assignments/README.md`.
+On startup, available demo files are copied into managed storage and seeded once into a clearly labeled demo assignment. These demos act as student submissions and do not populate the teacher response library. Teacher responses are imported or recorded separately. Previously seeded copies of student demos are removed from the library while existing feedback attachments remain playable. Downloads are reproducible using the helper documented in `student-assignments/README.md`.
 
 ## Storage and backups
 
