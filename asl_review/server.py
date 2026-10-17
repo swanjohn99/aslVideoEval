@@ -208,6 +208,12 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/import-source":
                 data = self.body()
                 self.json_response(self.server.store.import_source_folder(data["assignment_id"], data["revision"]))
+            elif route == "/api/pick-source-folder":
+                if not self.client_is_localhost():
+                    raise ReviewError("Browse for video opens on the computer running Still. Use http://127.0.0.1/ on that machine.")
+                data = self.body()
+                self.json_response(self.server.store.pick_and_import_source_folder(
+                    data["assignment_id"], data["revision"], data.get("initial", "")))
             else:
                 print(f"Unknown endpoint: POST {route}", flush=True)
                 self.json_response({"error": "Unknown endpoint"}, 404)
