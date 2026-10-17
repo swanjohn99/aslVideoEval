@@ -35,6 +35,14 @@ test('only a video directly inside the selected folder is included', () => {
   assert.equal(videoInSelectedFolder({source_path: folder + '\\Student.mp4'}, ''), false);
   assert.equal(videoInSelectedFolder({}, folder), false);
 });
+test('header path keeps only the hierarchy under the video folder', () => {
+  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu'), 'learn.vccs.edu');
+  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu\\ASL\\unit\\clip.mp4'), 'learn.vccs.edu\\ASL\\unit\\clip.mp4');
+  assert.equal(pathUnderVideo('/home/me/LMS/video/learn.vccs.edu/a.mp4'), 'learn.vccs.edu/a.mp4');
+  assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\Video\\learn.vccs.edu'), 'learn.vccs.edu');
+  assert.equal(pathUnderVideo('C:\\no\\match\\file.mp4'), '');
+  assert.equal(pathUnderVideo(''), '');
+});
 test('signed feedback can complete a review without typing, empty feedback cannot', () => {
   const item = makeFeedback(2, 4); const submission = {feedback: [item]};
   assert.equal(isFinished(submission), false);
