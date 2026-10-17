@@ -77,7 +77,7 @@ Open **Menu → Browse for video** (`B`, also in the Desk view queue). Still ope
 
 Reviewed videos are saved beside the source folder in `output_<source folder name>`. For example, `C:\Classes\Week 1` produces `C:\Classes\output_Week 1`; on macOS, `/Users/teacher/Classes/Week 1` produces `/Users/teacher/Classes/output_Week 1`. The output folder is created when exporting. Each new submission remembers the selected source folder, so changing the setting does not redirect its later exports. The setting also applies to new submissions imported with the ordinary file picker. Earlier submissions without a saved source folder use the currently selected folder, or `data/exports/` if none is selected. The export message shows the actual save location.
 
-The folder setting survives restarting the app. In LAN mode these paths belong to the host computer. To restore the default for future imports, leave the source path blank and choose **Save folder**; previously imported folder videos keep their own output locations.
+The folder setting survives restarting the app. In LAN mode these paths belong to the host computer. Previously imported folder videos keep their own output locations.
 
 ### Reusable recordings
 
