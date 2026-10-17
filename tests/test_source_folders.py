@@ -109,6 +109,22 @@ class SourceFolderTests(unittest.TestCase):
             self.store.import_source_folder(self.assignment, stale_revision)
         self.assertEqual(self.store.read(), before)
 
+    def test_pick_and_import_uses_native_picker_override(self):
+        source = self.folder()
+        (source / "Student.mp4").write_bytes(b"source")
+        with patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": str(source)}):
+            result = self.store.pick_and_import_source_folder(self.assignment, self.store.read()["revision"])
+        self.assertFalse(result["cancelled"])
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual(Path(result["source_folder"]), source)
+
+    def test_pick_cancelled_leaves_workspace_unchanged(self):
+        before = self.store.read()
+        with patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": ""}):
+            result = self.store.pick_and_import_source_folder(self.assignment, before["revision"])
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(self.store.read(), before)
+
     def test_browser_lists_folders_and_previews_sibling_output(self):
         source = self.folder()
         child = source / "Next class"
