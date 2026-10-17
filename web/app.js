@@ -424,9 +424,16 @@ async function browseSourceFolder(path) {
         entry.setAttribute('aria-label', `Open folder ${item.name}`);
         $('folder-list').append(entry);
       }
-      if (!$('folder-list').children.length) $('folder-list').append(element('p', 'muted', 'No subfolders. You can select this folder.'));
+      const videos = data.videos || [];
+      const videoCount = data.video_count ?? videos.length;
+      if (videoCount) {
+        $('folder-list').append(element('p', 'muted', `${videoCount} video${videoCount === 1 ? '' : 's'} in this folder`));
+        for (const item of videos) $('folder-list').append(element('p', 'folder-file', item.name));
+        if (videoCount > videos.length) $('folder-list').append(element('p', 'muted', `Showing ${videos.length} of ${videoCount}.`));
+      } else if (!data.folders.length) $('folder-list').append(element('p', 'muted', 'No subfolders or videos in this folder.'));
       $('folder-candidate-output').textContent = data.output_folder ? `Output for this folder: ${data.output_folder}` : '';
-      folderStatus(data.path === folderPaths.source ? 'This is your saved source folder.' : data.output_folder ? 'Save this folder to select it.' : 'Choose a source folder inside this root folder.');
+      const videoNote = videoCount ? `${videoCount} video${videoCount === 1 ? '' : 's'} here. ` : '';
+      folderStatus(data.path === folderPaths.source ? videoNote + 'This is your saved source folder.' : data.output_folder ? videoNote + 'Save this folder to select it.' : 'Choose a source folder inside this root folder.');
       renderFolderSettings();
     } catch (error) {folderStatus(error.message, true); throw error;}
   });
