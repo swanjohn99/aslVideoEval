@@ -1,0 +1,156 @@
+# Still — ASL review studio
+
+A local, fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). No remote service, account, or dedicated GPU is required.
+
+## Start
+
+Requires Python 3.10 or newer. Review itself needs no Python packages. Finger and mouth tracking needs `pip install -r requirements.txt`.
+
+**Local use (default):** double-click `start.cmd` on Windows, or run `./start.command` on macOS. Local mode listens only on this computer; open **http://127.0.0.1:8765/**. No administrator permission is needed.
+
+On macOS, make the Finder launcher executable once from Terminal in this folder:
+
+```sh
+chmod +x start.command
+```
+
+You can then double-click `start.command` in Finder. You can also use `sh start.sh` without changing permissions.
+
+**Optional LAN access:** start from a terminal with `--lan`:
+
+```powershell
+# Windows
+.\start.cmd --lan
+```
+
+```sh
+# macOS
+./start.command --lan
+# Or, on macOS/Linux without executable permissions:
+sh start.sh --lan
+```
+
+Windows asks for administrator permission to manage its temporary firewall rule. macOS does not require elevation or change firewall settings; if prompted by the host firewall, allow incoming connections for Python. Both launchers default to port **8000** in LAN mode. The console shows candidate addresses such as `http://192.168.1.20:8000/`, username **teacher**, and a newly generated access code. On the other computer, open the address for your shared network and enter those credentials. Both computers must be on the same trusted network; the host's Windows network profile must be **Private**. Guest Wi-Fi, client isolation, VPNs, or school network policies may prevent access. The host must remain awake.
+
+The Windows LAN launcher opens only inbound TCP 8000 for this Python executable, Private profiles, and local-subnet clients. Ctrl+C shuts down the app and removes only its named `Still-ASLReview-LAN-8000` rule. Forced termination, closing the console, or power loss can prevent cleanup; the next launch removes the stale rule before starting. No router changes or internet publishing are performed. To remove a stale rule manually, use administrator PowerShell:
+
+```powershell
+Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object { $_.Name -eq 'Still-ASLReview-LAN-8000' } | Remove-NetFirewallRule -ErrorAction Stop
+```
+
+LAN HTTP is **not encrypted**; the access code is an access gate, not protection against network eavesdropping. Use only a trusted private network, never public Wi-Fi or router port forwarding. Every authorized client has teacher access, including private notes. Use one active editor at a time; revision checks reject conflicting saves.
+
+Remote HTTP does not provide a secure browser context: webcam recording and some controller APIs may be unavailable. Record on the host at `http://127.0.0.1:8000/`, or import prerecorded corrections remotely. Remote camera/controller support requires trusted HTTPS, which this launcher does not configure.
+
+**Windows laptop-only mode** (no elevation or firewall changes):
+
+```powershell
+.\start.cmd
+```
+
+**macOS:** run `./start.command` (or double-click it after the one-time permission step). **Linux:** run `sh start.sh`.
+
+In laptop-only mode, open **http://127.0.0.1:8765/** in Chrome, Edge, or a modern browser. Keep the server terminal open. Connect the laptop to the television through HDMI; screen mirroring is the simplest setup. The interface starts in sofa mode; **Desk view** reveals the queue and detailed editing layout.
+
+If the local port is busy, use `.\start.cmd --port 8766` on Windows or `sh start.sh --port 8766` on macOS/Linux. macOS/Linux LAN mode also accepts `--port`, for example `sh start.sh --lan --port 8766`. Open the matching URL. Stop the server with Ctrl+C. Direct launch defaults to loopback; only explicit LAN mode listens on the network. The Windows LAN launcher always uses port 8000 and refuses to start if it is occupied.
+
+FFmpeg and FFprobe should be on PATH for media checks, browser-compatible conversion, thumbnails, correction trimming, and combined video export. Your current machine has these installed. With them, MOV/WebM recordings are saved as H.264 MP4 playback copies; managed source files are retained. Without FFmpeg, compatible source media can still be imported, but trimming, conversion, and combined MP4 export are unavailable.
+
+## Everyday review
+
+1. Create an assignment and import student videos, or switch to **Desk view** and use the queue's **Load demo collection** button.
+2. Watch at your preferred speed. Use **I** and **O** to mark a range, or **M** to add feedback at a point. Overlapping feedback sections are allowed.
+3. Use **Record a correction**. Allow camera access, check your face/hands/signing space, start the countdown, and put the controller down. Stop, preview the take, optionally trim its start/end, and choose **Use this clip**.
+4. Alternatively, open **Find a saved clip**. Search titles, tags, descriptions, categories, or aliases. Choose **Add to this section** on a saved clip, or **Preview** to inspect it first. When importing a new clip, fill in its details and choose **Save and add to this section**. Browse Recent, Favorites, and Categories without typing when using a controller.
+5. Add an optional written note or additional ordered clips. Private instructor notes are excluded from student feedback.
+6. **Mark review ready**, inspect **Student preview**, and **Export feedback**. Export renders a new H.264 MP4 with FFmpeg, saves it in the source folder's sibling `output_<source folder name>` (or `data/exports/` when no source folder is selected), and downloads a copy. Share the MP4 through your existing course system; the student can play it in a normal video player.
+
+The student player superimposes teacher response videos over the submission starting at each marked section. Responses follow the main video's playback, pause, seeking, and speed. Drag the response video itself to move it away from the student’s hands. All response controls sit below the player: use minus/plus to resize down to 10% width, or the direction buttons to move it. A focused response video also accepts arrow keys. The correction window contains only video. **Full screen** keeps both layers together. Teacher audio starts muted and can be enabled per response.
+
+Mark a start and an end on the original video before recording or selecting a library response. Responses play at their original speed relative to the submission: a shorter response holds its last frame until the marked end, and a longer response continues until it finishes. A newer response takes priority at its marked start, interrupting the earlier response. The interrupted response does not resume automatically. Multiple clips in one section play in their saved order. Full response clips remain available individually below the player. Use **Export feedback** inside **Student preview** after positioning the response. Positions and sizes are saved per attached response, restored when reopening the preview, and used when FFmpeg composites the correction videos into the exported MP4. The small video has no border, shadow, or controls in the render. Export includes sections with a written note or correction clip. Empty draft sections are omitted from the export and retained in the workspace; reviews with remaining drafts stay In progress. A review without drafts becomes Exported automatically. The MP4 preserves the original student audio, while correction audio stays muted to match the preview. Its duration matches the original submission. Written feedback remains in the workspace and student preview; it is not burned into the video. The interactive HTML ZIP is still supported by `/api/export` with `format: "zip"`, but the Export buttons now render MP4.
+
+An empty feedback item must be completed or removed before the review is ready. A complete review with no section comments can also be marked ready.
+
+### Source and output folders
+
+Open **Menu → Video folders** (also available in the Desk view queue). Browse to an existing folder of student videos, or enter its full path on the computer running Still, then choose **Save folder**. Select an assignment and choose **Load videos from folder**. Still loads supported videos directly inside that folder; subfolders are not scanned. Loading it again skips videos already imported into that assignment. Source files remain unchanged, with managed playback copies kept in the workspace.
+
+Reviewed videos are saved beside the source folder in `output_<source folder name>`. For example, `C:\Classes\Week 1` produces `C:\Classes\output_Week 1`; on macOS, `/Users/teacher/Classes/Week 1` produces `/Users/teacher/Classes/output_Week 1`. The output folder is created when exporting. Each new submission remembers the selected source folder, so changing the setting does not redirect its later exports. The setting also applies to new submissions imported with the ordinary file picker. Earlier submissions without a saved source folder use the currently selected folder, or `data/exports/` if none is selected. The export message shows the actual save location.
+
+The folder setting survives restarting the app. In LAN mode these paths belong to the host computer. To restore the default for future imports, leave the source path blank and choose **Save folder**; previously imported folder videos keep their own output locations.
+
+### Reusable recordings
+
+While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** automatically saves tagged recordings to the searchable clip shelf and attaches them to the current feedback section. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time; **Edit title and tags** lets you update the saved details.
+
+For recordings without tags, **Save to library** asks for a title and optional tags, aliases, and description after accepting the recording. **Organize for reuse later** puts it in the Inbox without interrupting review for typing. Inbox clips do not appear in normal search until titled.
+
+Import prerecorded reference clips from the shelf. Favorites and recent use provide fast recall. Editing metadata does not change student notes. Replacing a library video creates a new version; existing feedback retains its original attachment. Archiving hides a clip from normal search and preserves earlier feedback.
+
+### Controls
+
+| Action | Keyboard |
+| --- | --- |
+| Play / pause | Space |
+| Fine seek (0.1 seconds; not exact frame stepping) | Left / Right |
+| Seek one second | Shift+Left / Shift+Right |
+| Mark start / end | I / O |
+| Add feedback | M |
+| Recorder / library | R / F |
+| Previous / next feedback | P / N |
+| Previous / next submission video | [ / ] |
+| Review menu | V |
+| Undo non-text edit | Ctrl+Z / Cmd+Z |
+| Menus | Arrows, Enter, Tab, Escape |
+
+Left/Right pauses and steps the video by 0.1 seconds; Shift+Left/Right steps by one second. These keys also work in Student preview and while the main timeline is focused. When a correction video itself is focused, its arrow keys move that window instead. A manual step outside a loop exits the loop. Customize letter shortcuts under **Controller & shortcuts**. Normal text entry retains its native editing keys.
+
+### Controller and sofa setup
+
+Connect a gamepad and press a button with the app focused. A neutral controller is required before commands are accepted. The default mapping uses the standard physical arrangement: lower face button for play/select, right for back, left for feedback actions, upper for the shelf, shoulders for start/end marking, triggers for seeking, direction pad/stick for navigation, and Menu for review controls.
+
+**Controller setup** shows the detected device and lets you remap buttons or select Xbox/PlayStation/physical-position hints. The app ignores resting stick movement and does not turn a held button into a second action when a dialog changes. Controller commands are suspended while the page is unfocused; camera recording is preserved if the controller disconnects. Keyboard and visible controls remain available.
+
+The software mapping can be tested with simulated input; your actual controller/OS/browser combination still requires a physical test. Pairing and camera permission are ordinary OS/browser actions. No controller hardware is assumed to have been connected during development.
+
+Place the camera facing the sofa, not merely beside a distant TV. Use the live preview to confirm the whole signing space. **Mirror preview only** changes the preview, not the saved recording orientation. Microphone audio is optional and off by default.
+
+## Demo media
+
+`student-assignments/manifest.json` records the selected public sources, creator attribution, excerpt timestamps, and licensing notes. These are demonstration/practice assets, not submissions by your enrolled students and not pregraded examples. They are downloaded for local testing, not published or redistributed by this app.
+
+On startup, available demo files are copied into managed storage and seeded once into a clearly labeled demo assignment. These demos act as student submissions and do not populate the teacher response library. Teacher responses are imported or recorded separately. Previously seeded copies of student demos are removed from the library while existing feedback attachments remain playable. The **Load demo collection** button can pick up files downloaded after the server started. Downloads are reproducible using the helper documented in `student-assignments/README.md`.
+
+## Storage and backups
+
+Workspace data is under `data/` by default:
+
+- `review.sqlite3`: assignments, reviews, library metadata, and session preferences.
+- `media/`: managed original files, playback copies, accepted recordings, trimmed derivatives, and thumbnails.
+- `exports/`: rendered combined MP4 files and interactive ZIP snapshots when no source folder is selected. Folder-based submissions save exports to their source folder's sibling `output_<source folder name>` instead.
+
+Stop the server before backing up the entire `data/` directory. Also back up your source and `output_...` folders when using the folder setting. Copying only the database is insufficient. Use `--data <directory>` for a different local workspace. Imports do not overwrite their original files. Removing a feedback attachment does not delete its media or library source. The initial version favors retention; it does not permanently purge media.
+
+Only one active editing window is supported. Revision checks reject a stale window's save instead of silently overwriting newer work; reload that window after preserving any unsaved notes. Camera recordings are saved when **Use this clip** succeeds, not merely when Stop is pressed. Do not close the app while accepting a recording or while its save is pending.
+
+## Verification
+
+```powershell
+python -m unittest discover -s tests -v
+node --test tests/core.test.js
+node scripts/test-ui.cjs
+```
+
+Python tests cover persistent state, invalid/missing media, ready-state validation, stale-write protection, student-specific exports, private-note exclusion, script escaping, clip-version retention, and HTTP range serving. Node tests cover metadata search and signed-feedback completion. Browser tests use an isolated headless Chrome profile and a fake test camera, not the user's real webcam; they exercise actual recording, saving, trimming, reuse, student preview, export, reload, and controller event behavior.
+
+For browser tests, set `ASL_TEST_NODE_MODULES` to a Node module directory containing Playwright when it is not installed in the project. Chrome's executable can be selected with `ASL_TEST_BROWSER`. Browser test media and screenshots belong to `test-results/`, separate from normal `data/`.
+
+## Implementation status and limits
+
+- Delivered as a local Python server plus a browser application, not an installer or cloud service.
+- Setup/import and metadata editing suit the laptop; ordinary review actions suit the sofa.
+- Playback fine-seek is explicitly time-based; exact frame stepping is not claimed.
+- Full-screen student playback uses browser full screen; the sofa layout retains feedback controls below the video.
+- Controller support uses the browser Gamepad API and user remapping. Physical hardware compatibility must be confirmed during the pilot.
+- HDMI/camera positioning, actual webcam quality, OS permissions, and student viewing devices require hands-on validation.
+- LMS integration, direct sending, multi-instructor editing, institutional library sharing, and formal rubric grading remain deferred as in the PRD.

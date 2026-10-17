@@ -1,0 +1,553 @@
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+import html
+import json
+import math
+import mimetypes
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+import unicodedata
+import uuid
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from .tracking import TrackingJobs, tracking_installed
+
+ROOT = Path(__file__).resolve().parents[1]
+CATEGORIES = ["General feedback", "Handshape", "Orientation", "Location", "Movement", "Facial marker", "Grammar", "Use of space", "Sentence meaning", "Fluency"]
+PURPOSES = ["Correction", "Practice suggestion", "Question", "Strength"]
+VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi"}
+
+
+class ReviewError(ValueError):
+    pass
+
+
+class Conflict(ReviewError):
+    pass
+
+
+def identifier():
+    return uuid.uuid4().hex
+
+
+def stamp():
+    return time.time()
+
+
+def finite(value, low=0, high=86400):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
+
+
+def text(value, limit=10000):
+    if not isinstance(value, str) or len(value) > limit:
+        raise ReviewError("A text field is invalid or too long.")
+    return value
+
+
+class Store:
+    def __init__(self, directory, seed=True):
+        self.directory = Path(directory).resolve()
+        self.media = self.directory / "media"
+        self.exports = self.directory / "exports"
+        self.media.mkdir(parents=True, exist_ok=True)
+        self.exports.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.tracking_jobs = TrackingJobs()
+        self.ffmpeg = shutil.which("ffmpeg")
+        self.ffprobe = shutil.which("ffprobe")
+        if self.ffmpeg and not self.ffprobe:
+            candidate = Path(self.ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+            self.ffprobe = str(candidate) if candidate.is_file() else None
+        with self.connection() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, metadata TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS export_files (filename TEXT PRIMARY KEY, path TEXT NOT NULL)")
+            initial = {"assignments": [], "submissions": [], "library": [], "session": {"sofa": True, "scale": 1, "countdown": 3, "submission_id": None, "assignment_id": None, "feedback_id": None, "gamepad": {}, "shortcuts": {}}}
+            db.execute("INSERT OR IGNORE INTO workspace VALUES (1, 0, ?)", (json.dumps(initial),))
+        if seed:
+            self.seed_demos()
+
+    @contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.directory / "review.sqlite3", timeout=20)
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def read(self):
+        with self.lock, self.connection() as db:
+            revision, document = db.execute("SELECT revision, state FROM workspace WHERE id=1").fetchone()
+            state = json.loads(document)
+            assets = [json.loads(row[0]) for row in db.execute("SELECT metadata FROM assets")]
+        source_folder = state["session"].get("source_folder", "")
+        output_folder = self.output_directory(source_folder)
+        return {"revision": revision, "state": state, "assets": assets, "capabilities": {"ffmpeg": bool(self.ffmpeg), "ffprobe": bool(self.ffprobe), "tracking": tracking_installed()}, "categories": CATEGORIES, "purposes": PURPOSES, "source_folder": source_folder, "output_folder": str(output_folder)}
+
+    def source_directory(self, value, must_exist=False, allow_root=False):
+        value = text(value, 32768).strip()
+        try:
+            directory = Path(value).expanduser()
+            if not value or not directory.is_absolute():
+                raise ReviewError("Enter the full path to a source folder on the computer running Still.")
+            directory = directory.resolve() if must_exist else Path(os.path.abspath(directory))
+            if not allow_root and directory == directory.parent:
+                raise ReviewError("Choose a named source folder, rather than a drive or filesystem root.")
+            if must_exist and not directory.is_dir():
+                raise ReviewError("The source folder is unavailable. Choose an existing folder on the computer running Still.")
+        except (OSError, ValueError) as error:
+            if isinstance(error, ReviewError):
+                raise
+            raise ReviewError("The folder path is invalid or unavailable.") from error
+        return directory
+
+    def output_directory(self, source_folder):
+        if not source_folder:
+            return self.exports
+        source = self.source_directory(source_folder)
+        return source.with_name("output_" + source.name)
+
+    def browse_folders(self, path=""):
+        if not path:
+            configured = self.read()["source_folder"]
+            path = str(ROOT)
+            try:
+                if configured and Path(configured).is_dir():
+                    path = configured
+            except OSError:
+                pass
+        directory = self.source_directory(path, must_exist=True, allow_root=True)
+        try:
+            folders = []
+            for child in directory.iterdir():
+                try:
+                    if child.is_dir():
+                        folders.append(child)
+                except OSError:
+                    continue
+            folders.sort(key=lambda child: child.name.casefold())
+        except OSError as error:
+            raise ReviewError("This folder cannot be opened. Check its permissions or choose another folder.") from error
+        drives = []
+        if os.name == "nt":
+            for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                try:
+                    if Path(f"{letter}:\\").is_dir():
+                        drives.append({"name": f"{letter}:", "path": f"{letter}:\\"})
+                except OSError:
+                    continue
+        return {"path": str(directory), "parent": str(directory.parent) if directory.parent != directory else None,
+                "root": directory.anchor, "folders": [{"name": child.name, "path": str(child)} for child in folders], "drives": drives,
+                "output_folder": str(self.output_directory(str(directory))) if directory.parent != directory else None}
+
+    def configure_source_folder(self, path, revision):
+        path = text(path, 32768).strip()
+        source = str(self.source_directory(path, must_exist=True)) if path else ""
+        with self.lock:
+            workspace = self.read()
+            workspace["state"]["session"]["source_folder"] = source
+            self.save(workspace["state"], revision)
+            return self.read()
+
+    def import_source_folder(self, assignment_id, revision):
+        with self.lock:
+            workspace = self.read()
+            if workspace["revision"] != revision:
+                raise Conflict("This workspace changed in another window. Reload before importing videos.")
+            state = workspace["state"]
+            if not any(item["id"] == assignment_id for item in state["assignments"]):
+                raise ReviewError("Create or select an assignment before loading source videos.")
+            source = self.source_directory(workspace["source_folder"], must_exist=True)
+            try:
+                videos = sorted((child for child in source.iterdir() if child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES), key=lambda child: child.name.casefold())
+            except OSError as error:
+                raise ReviewError("The source folder cannot be read. Check its permissions.") from error
+            if not videos:
+                raise ReviewError("No supported videos were found directly inside this source folder.")
+            asset_paths = {asset["id"]: asset.get("source_path") for asset in workspace["assets"]}
+            known = {asset_paths.get(item["asset_id"]) for item in state["submissions"] if item["assignment_id"] == assignment_id}
+            imported, skipped, errors = 0, 0, []
+            for video in videos:
+                source_path = str(video.resolve())
+                if source_path in known:
+                    skipped += 1
+                    continue
+                try:
+                    with video.open("rb") as stream:
+                        asset = self.upload(stream, video.stat().st_size, video.name, "submission", source_path=source_path)
+                except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
+                    errors.append(f"{video.name}: {error}")
+                    continue
+                state["submissions"].append({"id": identifier(), "assignment_id": assignment_id, "asset_id": asset["id"],
+                                             "name": video.stem[:200], "status": "Unreviewed", "position": 0, "feedback": []})
+                known.add(source_path)
+                imported += 1
+            if imported:
+                self.save(state, revision)
+            return {**self.read(), "imported": imported, "skipped": skipped, "errors": errors}
+
+    def export_path(self, filename):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:zip|mp4)", filename):
+            raise ReviewError("The exported file could not be found.")
+        with self.connection() as db:
+            row = db.execute("SELECT path FROM export_files WHERE filename=?", (filename,)).fetchone()
+        path = Path(row[0]) if row else self.exports / filename
+        try:
+            available = path.is_file()
+        except OSError:
+            available = False
+        if not available:
+            raise ReviewError("The exported file is unavailable. Check that its output folder is still connected.")
+        return path
+
+    def asset(self, asset_id):
+        with self.connection() as db:
+            row = db.execute("SELECT metadata FROM assets WHERE id=?", (asset_id,)).fetchone()
+        if not row:
+            raise ReviewError("The video asset could not be found.")
+        return json.loads(row[0])
+
+    def media_path(self, asset_id, thumbnail=False, tracking=False):
+        if tracking:
+            if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
+                raise ReviewError("The tracking video is not ready.")
+            self.asset(asset_id)
+            name = f"{asset_id}-tracking-points.mp4" if tracking == "points" else f"{asset_id}-tracking.mp4"
+            path = (self.media / name).resolve()
+            if path.parent != self.media.resolve() or not path.is_file():
+                raise ReviewError("The points video is not ready." if tracking == "points" else "The tracking video is not ready.")
+            return path
+        asset = self.asset(asset_id)
+        name = asset.get("thumbnail") if thumbnail else asset["filename"]
+        if not name:
+            raise ReviewError("A thumbnail is unavailable.")
+        path = (self.media / name).resolve()
+        if path.parent != self.media.resolve() or not path.is_file():
+            raise ReviewError("The saved video is unavailable.")
+        return path
+
+    def validate(self, state):
+        if not isinstance(state, dict) or set(state) != {"assignments", "submissions", "library", "session"}:
+            raise ReviewError("Workspace structure is invalid.")
+        for collection in ("assignments", "submissions", "library"):
+            if not isinstance(state[collection], list) or len(state[collection]) > 10000:
+                raise ReviewError("Workspace collection is invalid.")
+            ids = [item.get("id") for item in state[collection] if isinstance(item, dict)]
+            if len(ids) != len(state[collection]) or len(set(ids)) != len(ids) or any(not isinstance(key, str) or not key or len(key) > 100 for key in ids):
+                raise ReviewError("Workspace identifiers must be unique.")
+        assets = {asset["id"]: asset for asset in self.read()["assets"]}
+        assignment_ids = {item["id"] for item in state["assignments"]}
+        for assignment in state["assignments"]:
+            if not text(assignment.get("title", ""), 200).strip():
+                raise ReviewError("An assignment needs a title.")
+            text(assignment.get("instructions", ""))
+            text(assignment.get("target", ""))
+        for entry in state["library"]:
+            if entry.get("asset_id") not in assets:
+                raise ReviewError("A library clip references unavailable media.")
+            if not entry.get("inbox") and not text(entry.get("title", ""), 200).strip():
+                raise ReviewError("A searchable library clip needs a title.")
+            for key in ("title", "description", "category"):
+                text(entry.get(key, ""))
+            for key in ("tags", "aliases"):
+                if not isinstance(entry.get(key, []), list) or len(entry.get(key, [])) > 100:
+                    raise ReviewError("Clip tags are invalid.")
+                for tag in entry.get(key, []):
+                    text(tag, 200)
+        for submission in state["submissions"]:
+            if submission.get("assignment_id") not in assignment_ids or submission.get("asset_id") not in assets:
+                raise ReviewError("A submission references an unavailable assignment or video.")
+            text(submission.get("name", ""), 200)
+            if submission.get("status") not in ("Unreviewed", "In progress", "Ready", "Exported"):
+                raise ReviewError("Review status is invalid.")
+            duration = assets[submission["asset_id"]]["duration"]
+            if not finite(submission.get("position", 0), high=max(duration, 86400)):
+                raise ReviewError("Playback position is invalid.")
+            feedback = submission.get("feedback", [])
+            if not isinstance(feedback, list) or len(feedback) > 1000:
+                raise ReviewError("Feedback collection is invalid.")
+            ids = set()
+            for item in feedback:
+                if not isinstance(item.get("id"), str) or item["id"] in ids:
+                    raise ReviewError("Feedback identifiers are invalid.")
+                ids.add(item["id"])
+                if not finite(item.get("start")) or not finite(item.get("end")) or item["end"] < item["start"] or (duration and item["end"] > duration + .2):
+                    raise ReviewError("Feedback range is outside the student video.")
+                if item.get("purpose") not in PURPOSES or item.get("category") not in CATEGORIES:
+                    raise ReviewError("Feedback category or purpose is invalid.")
+                for key in ("note", "label", "private_note"):
+                    text(item.get(key, ""))
+                clips = item.get("clips", [])
+                if not isinstance(clips, list) or len(clips) > 100:
+                    raise ReviewError("Feedback attachments are invalid.")
+                for clip in clips:
+                    if clip.get("asset_id") not in assets:
+                        raise ReviewError("A correction recording is unavailable.")
+                    text(clip.get("title", ""), 200)
+                    if "overlay" in clip:
+                        overlay = clip["overlay"]
+                        if (not isinstance(overlay, dict) or set(overlay) != {"x", "y", "size"}
+                                or not finite(overlay["x"], 0, 1) or not finite(overlay["y"], 0, 1)
+                                or not finite(overlay["size"], .1, .8)):
+                            raise ReviewError("Teacher video position or size is invalid.")
+                if submission["status"] in ("Ready", "Exported"):
+                    if not item.get("note", "").strip() and not clips:
+                        raise ReviewError("Finish or remove empty feedback before marking this review ready.")
+                    for clip in clips:
+                        self.media_path(clip["asset_id"])
+            if submission["status"] in ("Ready", "Exported"):
+                self.media_path(submission["asset_id"])
+        if not isinstance(state["session"], dict):
+            raise ReviewError("Session preferences are invalid.")
+        if not finite(state["session"].get("scale", 1), .8, 2):
+            raise ReviewError("Display scale is invalid.")
+        if not finite(state["session"].get("countdown", 3), 0, 10):
+            raise ReviewError("Recording countdown is invalid.")
+        source_folder = state["session"].get("source_folder", "")
+        if not isinstance(source_folder, str):
+            raise ReviewError("The source folder preference is invalid.")
+        if source_folder:
+            self.source_directory(source_folder)
+
+    def save(self, state, revision):
+        with self.lock:
+            self.validate(state)
+            with self.connection() as db:
+                current = db.execute("SELECT revision FROM workspace WHERE id=1").fetchone()[0]
+                if current != revision:
+                    raise Conflict("This workspace changed in another window. Reload before editing so saved work is not overwritten.")
+                db.execute("UPDATE workspace SET state=?, revision=? WHERE id=1", (json.dumps(state, ensure_ascii=False), current + 1))
+        return current + 1
+
+    def command(self, arguments, timeout=180):
+        return subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+
+    def probe(self, path):
+        if not self.ffprobe:
+            return {"duration": 0, "codec": "", "width": 0, "height": 0}
+        result = self.command([self.ffprobe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(path)], 30)
+        if result.returncode:
+            raise ReviewError("This file is not a readable video. Its source has been preserved.")
+        info = json.loads(result.stdout)
+        streams = [stream for stream in info.get("streams", []) if stream.get("codec_type") == "video"]
+        if not streams:
+            raise ReviewError("This file has no video track.")
+        stream = streams[0]
+        duration = float(info.get("format", {}).get("duration", 0) or 0)
+        return {"duration": duration, "codec": stream.get("codec_name", ""), "width": stream.get("width", 0), "height": stream.get("height", 0)}
+
+    def encode(self, source, destination, start=None, end=None):
+        if not self.ffmpeg:
+            raise ReviewError("FFmpeg is needed for trimming or converting this video. Install it and restart the app.")
+        args = [self.ffmpeg, "-nostdin", "-v", "error", "-y"]
+        if start is not None:
+            args += ["-ss", str(start)]
+        args += ["-i", str(source)]
+        if end is not None:
+            args += ["-t", str(end - (start or 0))]
+        args += ["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-movflags", "+faststart", "-threads", "2", str(destination)]
+        result = self.command(args, 600)
+        if result.returncode:
+            raise ReviewError("Video conversion failed. The original recording is retained; try another compatible video.")
+
+    def register(self, path, name, kind="submission", attribution=None, parent=None, source_folder=None, source_path=None):
+        info = self.probe(path)
+        asset_id = path.stem
+        original = path.name
+        warning = None
+        if self.ffmpeg and (path.suffix.lower() != ".mp4" or info["codec"] != "h264"):
+            converted = self.media / f"{asset_id}-play.mp4"
+            self.encode(path, converted)
+            path = converted
+            info = self.probe(path)
+        elif not self.ffmpeg and path.suffix.lower() == ".mov":
+            warning = "MOV playback depends on its codec. Install FFmpeg to convert unsupported videos."
+        thumbnail = None
+        if self.ffmpeg:
+            image = self.media / f"{asset_id}.jpg"
+            result = self.command([self.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(min(1, info["duration"] / 3)), "-i", str(path), "-frames:v", "1", "-vf", "scale=360:-1", str(image)], 30)
+            if result.returncode == 0 and image.is_file():
+                thumbnail = image.name
+        metadata = {"id": asset_id, "filename": path.name, "original": original, "name": name, "kind": kind, **info, "thumbnail": thumbnail, "created_at": stamp(), "parent_id": parent, "attribution": attribution or {}, "warning": warning}
+        if source_folder:
+            metadata["source_folder"] = source_folder
+        if source_path:
+            metadata["source_path"] = source_path
+        with self.connection() as db:
+            db.execute("INSERT INTO assets VALUES (?, ?)", (asset_id, json.dumps(metadata)))
+        return metadata
+
+    def upload(self, stream, length, filename, kind, source_path=None):
+        suffix = Path(filename).suffix.lower()
+        if suffix not in VIDEO_SUFFIXES:
+            raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
+        if not 0 < length <= 1024 * 1024 * 1024:
+            raise ReviewError("Choose a video smaller than 1 GB.")
+        path = self.media / f"{identifier()}{suffix}"
+        with path.open("xb") as output:
+            remaining = length
+            while remaining:
+                block = stream.read(min(1024 * 1024, remaining))
+                if not block:
+                    raise ReviewError("Video upload was interrupted. Retry with the original file.")
+                output.write(block)
+                remaining -= len(block)
+        source_folder = self.read()["source_folder"] if kind == "submission" else None
+        return self.register(path, Path(filename).name[:200], kind, source_folder=source_folder, source_path=source_path)
+
+    def start_tracking(self, asset_id):
+        if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
+            raise ReviewError("Choose a student video before tracking.")
+        if not tracking_installed():
+            raise ReviewError("Finger and mouth tracking needs MediaPipe and OpenCV. From the project folder run: pip install -r requirements.txt")
+        asset = self.asset(asset_id)
+        if (asset.get("duration") or 0) > 15 * 60:
+            raise ReviewError("Tracking covers videos up to 15 minutes.")
+        return self.tracking_jobs.start(self, asset_id)
+
+    def tracking_status(self, asset_id):
+        if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
+            raise ReviewError("The tracking video is not ready.")
+        return self.tracking_jobs.status(self, asset_id)
+
+    def trim(self, asset_id, start, end):
+        asset = self.asset(asset_id)
+        if not finite(start) or not finite(end) or end <= start or end > asset["duration"] + .1:
+            raise ReviewError("Choose a valid start and end within the recording.")
+        destination = self.media / f"{identifier()}.mp4"
+        self.encode(self.media_path(asset_id), destination, start, end)
+        return self.register(destination, asset["name"], "correction", asset["attribution"], asset_id)
+
+    def seed_demos(self):
+        manifest = ROOT / "student-assignments" / "manifest.json"
+        if not manifest.is_file():
+            return
+        entries = json.loads(manifest.read_text(encoding="utf-8"))
+        if isinstance(entries, dict):
+            entries = entries.get("videos", [])
+        workspace = self.read()
+        state = workspace["state"]
+        assignment = next((item for item in state["assignments"] if item.get("demo")), None)
+        known = {asset.get("attribution", {}).get("demo_filename"): asset for asset in workspace["assets"]}
+        changed = False
+        instructions = "Practice reviewing these demo videos as student assignments. Watch each submission and add your own teacher feedback."
+        if assignment and assignment.get("instructions") == "Public practice and instructional examples for trying the manual review workflow. These are not your students' submissions.":
+            assignment["instructions"] = instructions
+            changed = True
+        for entry in entries:
+            name = entry.get("filename", "")
+            source = (ROOT / "student-assignments" / name).resolve()
+            if source.parent != (ROOT / "student-assignments").resolve():
+                continue
+            asset = known.get(name)
+            if not asset:
+                if not source.is_file():
+                    continue
+                destination = self.media / f"{identifier()}{source.suffix}"
+                shutil.copyfile(source, destination)
+                attribution = {**entry, "demo_filename": name}
+                asset = self.register(destination, entry.get("title", name), "reference" if entry.get("role") == "reference" else "submission", attribution)
+                known[name] = asset
+            if entry.get("role") == "reference":
+                if not any(item["asset_id"] == asset["id"] for item in state["library"]):
+                    state["library"].append({"id": identifier(), "asset_id": asset["id"], "title": entry.get("title", source.stem)[:200], "description": entry.get("description", "Public instructional example"), "tags": entry.get("tags", []), "aliases": [], "category": "General feedback", "favorite": False, "archived": False, "inbox": False, "version": 1, "used_at": 0, "demo": True})
+                    changed = True
+            else:
+                # Older demo loaders also put student practice videos on the teacher shelf.
+                # Remove only those seeded entries; retained media keeps feedback playable.
+                library = [item for item in state["library"] if not (item.get("demo") and item["asset_id"] == asset["id"])]
+                if len(library) != len(state["library"]):
+                    state["library"] = library
+                    changed = True
+                if not any(item["asset_id"] == asset["id"] for item in state["submissions"]):
+                    if not assignment:
+                        assignment = {"id": identifier(), "title": "ASL practice · demo collection", "instructions": instructions, "target": "", "demo": True}
+                        state["assignments"].append(assignment)
+                    state["submissions"].append({"id": identifier(), "assignment_id": assignment["id"], "asset_id": asset["id"], "name": "Demo · " + entry.get("title", source.stem)[:180], "status": "Unreviewed", "position": 0, "feedback": [], "demo": True})
+                    changed = True
+        if changed:
+            self.save(state, workspace["revision"])
+
+    def export(self, submission_id, format="video"):
+        if format not in ("video", "zip"):
+            raise ReviewError("Unknown export format.")
+        with self.lock:
+            workspace = self.read()
+            state = workspace["state"]
+            submission = next((item for item in state["submissions"] if item["id"] == submission_id), None)
+            if not submission:
+                raise ReviewError("Submission not found.")
+            completed = [item for item in submission["feedback"] if item.get("note", "").strip() or item.get("clips")]
+            if submission["feedback"] and not completed:
+                raise ReviewError("Add a correction clip or written note before exporting feedback.")
+            self.validate(state)
+            assignment = next(item for item in state["assignments"] if item["id"] == submission["assignment_id"])
+            snapshot = {"student": submission["name"], "assignment": assignment["title"], "original": "media/" + self.media_path(submission["asset_id"]).name, "feedback": []}
+            selected_assets = {submission["asset_id"]}
+            for item in sorted(completed, key=lambda item: item["start"]):
+                public = {key: item.get(key, "") for key in ("start", "end", "purpose", "category", "label", "note")}
+                public["clips"] = []
+                for clip in item["clips"]:
+                    selected_assets.add(clip["asset_id"])
+                    public["clips"].append({"title": clip.get("title", "Signed feedback"), "url": "media/" + self.media_path(clip["asset_id"]).name, "duration": next(asset["duration"] for asset in workspace["assets"] if asset["id"] == clip["asset_id"])})
+                    if "overlay" in clip:
+                        public["clips"][-1]["overlay"] = copy.deepcopy(clip["overlay"])
+                snapshot["feedback"].append(public)
+            template = (ROOT / "web" / "student.html").read_text(encoding="utf-8")
+            document = template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))
+            export_id = identifier()
+            extension = "mp4" if format == "video" else "zip"
+            slug = re.sub(r"[^A-Za-z0-9_-]+", "-", submission["name"]).strip("-_")[:80] or "student"
+            filename = f"{slug}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.{extension}"
+            asset = self.asset(submission["asset_id"])
+            source_folder = asset.get("source_folder") or workspace["source_folder"]
+            output_folder = self.output_directory(source_folder)
+            destination = output_folder / filename
+            try:
+                output_folder.mkdir(parents=True, exist_ok=True)
+                if format == "video":
+                    from .video_export import render_video
+                    render_video(self, submission, destination)
+                else:
+                    with zipfile.ZipFile(destination, "x", zipfile.ZIP_STORED) as package:
+                        package.writestr("index.html", document)
+                        package.writestr("README.txt", "Extract this entire ZIP, then open index.html in a modern browser. Keep the media folder beside it.\n")
+                        for asset_id in selected_assets:
+                            path = self.media_path(asset_id)
+                            package.write(path, "media/" + path.name)
+            except OSError as error:
+                raise ReviewError(f"Could not save the export in {output_folder}. Check that the folder is connected and writable.") from error
+            with self.connection() as db:
+                db.execute("INSERT INTO export_files VALUES (?, ?)", (filename, str(destination)))
+            submission["status"] = "Exported" if len(completed) == len(submission["feedback"]) else "In progress"
+            submission["last_export"] = {"id": export_id, "time": stamp(), "filename": filename, "path": str(destination)}
+            revision = self.save(state, workspace["revision"])
+        return {"url": f"/exports/{filename}", "filename": filename, "revision": revision, "state": state,
+                "saved_directory": str(output_folder), "saved_path": str(destination)}
+
+    def preview(self, submission_id):
+        workspace = self.read()
+        state = workspace["state"]
+        submission = next((item for item in state["submissions"] if item["id"] == submission_id), None)
+        if not submission:
+            raise ReviewError("Submission not found.")
+        assignment = next(item for item in state["assignments"] if item["id"] == submission["assignment_id"])
+        snapshot = {"student": submission["name"], "assignment": assignment["title"], "original": "/media/" + submission["asset_id"], "feedback": []}
+        for item in sorted(submission["feedback"], key=lambda item: item["start"]):
+            public = {key: item.get(key, "") for key in ("start", "end", "purpose", "category", "label", "note")}
+            public["id"] = item["id"]
+            public["clips"] = [{"id": clip.get("id", str(index)), "title": clip.get("title", "Signed feedback"), "url": "/media/" + clip["asset_id"], "duration": next(asset["duration"] for asset in workspace["assets"] if asset["id"] == clip["asset_id"]), **({"overlay": copy.deepcopy(clip["overlay"])} if "overlay" in clip else {})} for index, clip in enumerate(item["clips"])]
+            snapshot["feedback"].append(public)
+        template = (ROOT / "web" / "student.html").read_text(encoding="utf-8")
+        return template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))

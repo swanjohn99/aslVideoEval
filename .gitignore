@@ -1,0 +1,9 @@
+data/
+models/
+__pycache__/
+*.pyc
+student-assignments/*.mp4
+student-assignments/*.mov
+student-assignments/*.webm
+student-assignments/*.part
+test-results/

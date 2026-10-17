@@ -1,0 +1,267 @@
+import io
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+
+from asl_review.server import Server
+from asl_review.store import Conflict, ReviewError, Store, identifier
+
+
+class SourceFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.test_root = Path(__file__).resolve().parents[1] / "test-results" / "source-folders"
+        self.test_root.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(prefix="case-", dir=self.test_root)
+        self.root = Path(self.temporary.name)
+        self.store = Store(self.root / "workspace", seed=False)
+        # These tests exercise storage and routing, without encoding real media.
+        self.store.ffmpeg = self.store.ffprobe = None
+        self.assignment = identifier()
+        self.other_assignment = identifier()
+        workspace = self.store.read()
+        workspace["state"]["assignments"] = [
+            {"id": self.assignment, "title": "First assignment"},
+            {"id": self.other_assignment, "title": "Second assignment"},
+        ]
+        self.store.save(workspace["state"], workspace["revision"])
+
+    def tearDown(self):
+        self.assertTrue(self.root.resolve().is_relative_to(self.test_root.resolve()))
+        self.temporary.cleanup()
+
+    def folder(self, name="ASL class – October"):
+        path = self.root / name
+        path.mkdir()
+        return path.resolve()
+
+    def configure(self, path):
+        return self.store.configure_source_folder(str(path), self.store.read()["revision"])
+
+    def import_folder(self, assignment=None):
+        return self.store.import_source_folder(assignment or self.assignment, self.store.read()["revision"])
+
+    def add_upload(self, name="Student.mp4", payload=b"student source"):
+        asset = self.store.upload(io.BytesIO(payload), len(payload), name, "submission")
+        workspace = self.store.read()
+        submission_id = identifier()
+        workspace["state"]["submissions"].append({
+            "id": submission_id,
+            "assignment_id": self.assignment,
+            "asset_id": asset["id"],
+            "name": Path(name).stem,
+            "status": "Unreviewed",
+            "position": 0,
+            "feedback": [],
+        })
+        self.store.save(workspace["state"], workspace["revision"])
+        return submission_id, asset
+
+    def assert_export_in(self, result, directory):
+        destination = directory / result["filename"]
+        self.assertEqual(Path(result["saved_directory"]), directory)
+        self.assertEqual(Path(result["saved_path"]), destination)
+        self.assertTrue(destination.is_file())
+        self.assertEqual(self.store.export_path(result["filename"]), destination)
+        with zipfile.ZipFile(destination) as package:
+            self.assertIn("index.html", package.namelist())
+        return destination
+
+    def test_setting_persists_and_can_be_cleared(self):
+        source = self.folder()
+        expected_output = source.parent / ("output_" + source.name)
+        configured = self.configure(source)
+        self.assertEqual(Path(configured["source_folder"]), source)
+        self.assertEqual(Path(configured["output_folder"]), expected_output)
+        self.assertEqual(Path(configured["state"]["session"]["source_folder"]), source)
+        reopened = Store(self.store.directory, seed=False).read()
+        self.assertEqual(reopened["source_folder"], configured["source_folder"])
+        self.assertEqual(reopened["output_folder"], configured["output_folder"])
+        cleared = self.configure("")
+        self.assertFalse(cleared["source_folder"])
+        self.assertEqual(Path(cleared["output_folder"]), self.store.exports)
+
+    def test_invalid_folders_do_not_change_saved_setting(self):
+        source = self.folder()
+        self.configure(source)
+        file_path = self.root / "not-a-folder.mp4"
+        file_path.write_bytes(b"video")
+        before = self.store.read()
+        for invalid in [self.root / "missing", file_path, Path(source.anchor), "relative-folder"]:
+            with self.subTest(path=str(invalid)), self.assertRaises(ReviewError):
+                self.configure(invalid)
+            self.assertEqual(self.store.read(), before)
+
+    def test_stale_setting_and_import_requests_do_not_modify_workspace(self):
+        source = self.folder()
+        (source / "Student.mp4").write_bytes(b"source")
+        stale_revision = self.store.read()["revision"]
+        self.configure(source)
+        before = self.store.read()
+        with self.assertRaises(Conflict):
+            self.store.configure_source_folder("", stale_revision)
+        with self.assertRaises(Conflict):
+            self.store.import_source_folder(self.assignment, stale_revision)
+        self.assertEqual(self.store.read(), before)
+
+    def test_browser_lists_folders_and_previews_sibling_output(self):
+        source = self.folder()
+        child = source / "Next class"
+        child.mkdir()
+        (source / "Student.mp4").write_bytes(b"source")
+        listing = self.store.browse_folders(str(source))
+        self.assertEqual(Path(listing["path"]), source)
+        self.assertEqual(Path(listing["parent"]), source.parent)
+        self.assertEqual(Path(listing["output_folder"]), source.parent / ("output_" + source.name))
+        listed = {item["name"]: Path(item["path"]) for item in listing["folders"]}
+        self.assertEqual(listed, {child.name: child})
+
+    def test_import_keeps_originals_and_repeated_import_skips_same_assignment(self):
+        source = self.folder()
+        originals = {"Student One.mp4": b"first original", "Student Two.MOV": b"second original"}
+        for name, payload in originals.items():
+            (source / name).write_bytes(payload)
+        self.configure(source)
+        result = self.import_folder()
+        self.assertEqual(result["imported"], 2)
+        self.assertEqual(result["skipped"], 0)
+        self.assertEqual(result["errors"], [])
+        submissions = result["state"]["submissions"]
+        self.assertEqual(len(submissions), 2)
+        for submission in submissions:
+            asset = self.store.asset(submission["asset_id"])
+            original = Path(asset["source_path"])
+            self.assertEqual(Path(asset["source_folder"]), source)
+            self.assertEqual(original.parent, source)
+            self.assertEqual(original.read_bytes(), originals[original.name])
+            managed = self.store.media_path(asset["id"])
+            self.assertNotEqual(managed, original)
+            self.assertEqual(managed.read_bytes(), originals[original.name])
+        repeated = self.import_folder()
+        self.assertEqual(repeated["imported"], 0)
+        self.assertEqual(repeated["skipped"], 2)
+        self.assertEqual(repeated["errors"], [])
+        self.assertEqual(repeated["state"]["submissions"], submissions)
+        another_assignment = self.import_folder(self.other_assignment)
+        self.assertEqual(another_assignment["imported"], 2)
+        self.assertEqual(len(another_assignment["state"]["submissions"]), 4)
+
+    def test_import_ignores_non_video_files_and_nested_folders(self):
+        source = self.folder()
+        (source / "Student.mp4").write_bytes(b"source")
+        (source / "instructions.txt").write_text("Assignment instructions", encoding="utf-8")
+        nested = source / "Another assignment"
+        nested.mkdir()
+        (nested / "Other student.mp4").write_bytes(b"other source")
+        self.configure(source)
+        result = self.import_folder()
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(result["state"]["submissions"]), 1)
+
+    def test_one_unreadable_video_does_not_prevent_other_imports(self):
+        source = self.folder()
+        (source / "Student.mp4").write_bytes(b"valid source")
+        broken = source / "Empty video.mp4"
+        broken.write_bytes(b"")
+        self.configure(source)
+        result = self.import_folder()
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertIn(broken.name, result["errors"][0])
+        self.assertEqual(len(result["state"]["submissions"]), 1)
+        self.assertEqual(broken.read_bytes(), b"")
+
+    def test_browser_uploads_record_their_source_folder_without_tagging_teacher_media(self):
+        source = self.folder()
+        self.configure(source)
+        _, asset = self.add_upload()
+        self.assertEqual(Path(asset["source_folder"]), source)
+        for kind in ("correction", "reference"):
+            with self.subTest(kind=kind):
+                teacher = self.store.upload(io.BytesIO(b"teacher"), 7, "Teacher.mp4", kind)
+                self.assertFalse(teacher.get("source_folder"))
+                self.assertFalse(teacher.get("source_path"))
+
+    def test_exports_follow_each_submission_after_source_setting_changes(self):
+        source_a = self.folder("Class A")
+        source_b = self.folder("Class B")
+        (source_a / "Student A.mp4").write_bytes(b"student A source")
+        self.configure(source_a)
+        imported = self.import_folder()
+        student_a = imported["state"]["submissions"][0]["id"]
+        self.configure(source_b)
+        student_b, _ = self.add_upload("Student B.mp4", b"student B source")
+        self.configure(self.folder("Class C"))
+        exported_a = self.store.export(student_a, format="zip")
+        exported_b = self.store.export(student_b, format="zip")
+        self.assert_export_in(exported_a, self.root / "output_Class A")
+        self.assert_export_in(exported_b, self.root / "output_Class B")
+        self.assertEqual((source_a / "Student A.mp4").read_bytes(), b"student A source")
+        self.assertFalse(list(self.store.exports.glob("*.zip")))
+
+    def test_legacy_submission_uses_current_setting_then_default_when_cleared(self):
+        student, asset = self.add_upload()
+        self.assertFalse(asset.get("source_folder"))
+        source = self.folder()
+        self.configure(source)
+        exported = self.store.export(student, format="zip")
+        external_path = self.assert_export_in(exported, source.parent / ("output_" + source.name))
+        self.configure("")
+        fallback = self.store.export(student, format="zip")
+        self.assert_export_in(fallback, self.store.exports)
+        self.assertEqual(self.store.export_path(exported["filename"]), external_path)
+
+    def test_unwritable_output_destination_leaves_review_unchanged(self):
+        source = self.folder()
+        self.configure(source)
+        student, _ = self.add_upload()
+        output = source.parent / ("output_" + source.name)
+        output.write_bytes(b"A file already occupies the output folder path")
+        before = self.store.read()
+        with self.assertRaises(ReviewError):
+            self.store.export(student, format="zip")
+        self.assertEqual(self.store.read(), before)
+        self.assertEqual(output.read_bytes(), b"A file already occupies the output folder path")
+
+    def test_exports_remain_downloadable_after_setting_change_and_restart(self):
+        source = self.folder()
+        self.configure(source)
+        student, _ = self.add_upload()
+        result = self.store.export(student, format="zip")
+        destination = self.assert_export_in(result, source.parent / ("output_" + source.name))
+        self.configure(self.folder("Later assignment"))
+        reopened = Store(self.store.directory, seed=False)
+        self.assertEqual(reopened.export_path(result["filename"]), destination)
+        server = Server(("127.0.0.1", 0), reopened)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urllib.request.urlopen(url + result["url"]) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), destination.read_bytes())
+            with self.assertRaises(urllib.error.HTTPError) as missing:
+                urllib.request.urlopen(url + "/exports/unknown.zip")
+            self.assertEqual(missing.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_export_resolution_retains_legacy_files_and_rejects_traversal(self):
+        legacy = self.store.exports / "previous-review.zip"
+        legacy.write_bytes(b"legacy export")
+        self.assertEqual(self.store.export_path(legacy.name), legacy)
+        outside = self.root / "private.zip"
+        outside.write_bytes(b"not an export")
+        for invalid in ["../private.zip", str(outside), "missing.zip"]:
+            with self.subTest(filename=invalid), self.assertRaises(ReviewError):
+                self.store.export_path(invalid)
+
+
+if __name__ == "__main__":
+    unittest.main()

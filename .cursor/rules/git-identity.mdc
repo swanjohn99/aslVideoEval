@@ -1,0 +1,51 @@
+---
+description: Git author identity and GitHub remote creation (no git config)
+alwaysApply: true
+---
+
+# Git identity
+
+Do **not** run `git config` (local or global).
+
+Author for commits in this repo:
+
+- name / id: `swanjohn99`
+- email: `bora.india@gmail.com`
+
+Source of truth:
+
+- Unix: [`.cursor/git-identity.sh`](.cursor/git-identity.sh)
+- Windows: [`.cursor/git-identity.ps1`](.cursor/git-identity.ps1)
+
+Auto commit/push hook: `python .cursor/hooks/commit-and-push.py` (picks `.ps1` on Windows, `.sh` elsewhere).
+
+When committing, set author via env or one-shot `-c`:
+
+```bash
+. .cursor/git-identity.sh
+git commit -m "..."
+```
+
+PowerShell:
+
+```powershell
+. .\.cursor\git-identity.ps1
+git commit -m "..."
+```
+
+or:
+
+```bash
+git -c user.name="swanjohn99" -c user.email="bora.india@gmail.com" commit -m "..."
+```
+
+# Remote
+
+If this folder is not a git repo, `git init -b main`. Do not run `git config`.
+
+If `origin` is missing, or `https://github.com/swanjohn99/lmsVideoDownloader` does not exist:
+
+- Create a private GitHub repo `swanjohn99/lmsVideoDownloader`
+- Every commit uses `git -c user.name=swanjohn99 -c user.email=bora.india@gmail.com`
+- Remote URL: `https://github.com/swanjohn99/lmsVideoDownloader.git`
+- `gh` must already be logged in as `swanjohn99`. Do not create the repo under another account

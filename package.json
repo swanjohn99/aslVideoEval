@@ -1,0 +1,1 @@
+{"name":"still-asl-review","version":"1.0.0","private":true,"type":"module","scripts":{"test:core":"node --test tests/core.test.js","test:ui":"node scripts/test-ui.cjs"}}

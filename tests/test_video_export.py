@@ -1,0 +1,91 @@
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from asl_review.store import Store, ReviewError, identifier
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'Requires FFmpeg and FFprobe')
+class VideoExportTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1] / 'test-results' / 'video-export'
+        root.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=root)
+        self.store = Store(self.temporary.name, seed=False)
+        self.original = self.fixture('black', 4, audio=True)
+        self.red = self.fixture('red', .5)
+        self.green = self.fixture('lime', .5)
+        self.state = self.store.read()['state']
+        assignment = identifier()
+        self.student = identifier()
+        self.state['assignments'] = [{'id': assignment, 'title': 'Composite test'}]
+        def section(start, end, clips):
+            return {'id': identifier(), 'start': start, 'end': end, 'purpose': 'Correction', 'category': 'General feedback', 'note': '', 'clips': clips}
+        def clip(asset, x):
+            return {'id': identifier(), 'asset_id': asset, 'title': 'Response', 'overlay': {'x': x, 'y': .1, 'size': .25}}
+        self.state['submissions'] = [{'id': self.student, 'asset_id': self.original, 'assignment_id': assignment, 'name': 'Composite test', 'status': 'In progress', 'position': 0,
+                                      'feedback': [section(.5, 3, [clip(self.red, .1), clip(self.green, .6)]), section(1.5, 1.8, [clip(self.red, .1)])]}]
+        self.store.save(self.state, self.store.read()['revision'])
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def fixture(self, color, duration, audio=False):
+        path = self.store.media / (identifier() + '.mp4')
+        args = [self.store.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c={color}:s=160x120:r=30']
+        if audio:
+            args.extend(['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100'])
+        args.extend(['-t', str(duration), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)])
+        result = self.store.command(args)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        return self.store.register(path, 'Test fixture')['id']
+
+    def pixel(self, path, time, x, y):
+        result = self.store.command([self.store.ffmpeg, '-v', 'error', '-ss', str(time), '-i', str(path), '-vf', f'format=rgb24,crop=1:1:{x}:{y}', '-frames:v', '1', '-f', 'rawvideo', '-'])
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual(len(result.stdout), 3)
+        return tuple(result.stdout)
+
+    def test_composite_pixels_timing_positions_and_original_audio(self):
+        result = self.store.export(self.student)
+        self.assertTrue(result['filename'].endswith('.mp4'))
+        self.assertRegex(result['filename'], r'^Composite-test_\d{8}_\d{6}_\d{6}\.mp4$')
+        self.assertEqual(result['state']['submissions'][0]['last_export']['filename'], result['filename'])
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.name, result['filename'])
+        self.assertAlmostEqual(self.store.probe(path)['duration'], 4, delta=.1)
+        self.assertLess(max(self.pixel(path, .2, 20, 20)), 15, 'No response before its start')
+        red = self.pixel(path, .7, 20, 20)
+        self.assertGreater(red[0], 200)
+        self.assertLess(red[1], 30)
+        green = self.pixel(path, 1.2, 100, 20)
+        self.assertGreater(green[1], 200, 'Second clip plays at its own saved location')
+        self.assertLess(max(self.pixel(path, 1.2, 20, 20)), 15)
+        self.assertGreater(self.pixel(path, 1.6, 20, 20)[0], 200, 'New response interrupts the old response')
+        self.assertLess(max(self.pixel(path, 2.2, 100, 20)), 15, 'Interrupted response does not resume')
+        streams = self.store.command([self.store.ffprobe, '-v', 'error', '-show_streams', '-of', 'json', str(path)])
+        self.assertIn('audio', [stream['codec_type'] for stream in json.loads(streams.stdout)['streams']])
+
+    def test_last_frame_holds_until_marked_end(self):
+        self.state['submissions'][0]['feedback'] = self.state['submissions'][0]['feedback'][:1]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        self.assertGreater(self.pixel(path, 2.5, 100, 20)[1], 200)
+        self.assertLess(max(self.pixel(path, 3.2, 100, 20)), 15)
+
+    def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
+        before = self.store.read()
+        with patch.object(self.store, 'ffmpeg', None), self.assertRaisesRegex(ReviewError, 'FFmpeg and FFprobe'):
+            self.store.export(self.student)
+        self.assertEqual(self.store.read(), before)
+        self.assertTrue(self.store.media_path(self.original).is_file())
+        self.assertEqual(list(self.store.exports.glob('*.mp4')), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
