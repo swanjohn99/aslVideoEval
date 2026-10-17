@@ -150,8 +150,10 @@ class Store:
                         drives.append({"name": f"{letter}:", "path": f"{letter}:\\"})
                 except OSError:
                     continue
+        shown = videos[:200]
         return {"path": str(directory), "parent": str(directory.parent) if directory.parent != directory else None,
                 "root": directory.anchor, "folders": [{"name": child.name, "path": str(child)} for child in folders], "drives": drives,
+                "videos": [{"name": child.name} for child in shown], "video_count": len(videos),
                 "output_folder": str(self.output_directory(str(directory))) if directory.parent != directory else None}
 
     def configure_source_folder(self, path, revision):

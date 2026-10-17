@@ -112,12 +112,16 @@ class SourceFolderTests(unittest.TestCase):
         child = source / "Next class"
         child.mkdir()
         (source / "Student.mp4").write_bytes(b"source")
+        (child / "Nested.mp4").write_bytes(b"nested")
+        (source / "notes.txt").write_text("not a video", encoding="utf-8")
         listing = self.store.browse_folders(str(source))
         self.assertEqual(Path(listing["path"]), source)
         self.assertEqual(Path(listing["parent"]), source.parent)
         self.assertEqual(Path(listing["output_folder"]), source.parent / ("output_" + source.name))
         listed = {item["name"]: Path(item["path"]) for item in listing["folders"]}
         self.assertEqual(listed, {child.name: child})
+        self.assertEqual(listing["video_count"], 1)
+        self.assertEqual([item["name"] for item in listing["videos"]], ["Student.mp4"])
 
     def test_import_keeps_originals_and_repeated_import_skips_same_assignment(self):
         source = self.folder()
