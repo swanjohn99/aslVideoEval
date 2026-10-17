@@ -144,6 +144,10 @@ function renderPlayer() {
   $('student-status').textContent = item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('review-kicker').textContent = currentAssignment()?.title || 'SETTLE IN. TAKE YOUR TIME.';
+  const fullPath = asset?.source_path || asset?.source_folder || folderPaths.source || '';
+  const pathLabel = pathUnderVideo(fullPath);
+  $('video-path').textContent = pathLabel;
+  $('video-path').title = fullPath;
   $('empty-stage').hidden = !!item;
   $('source-note').replaceChildren();
   if (asset?.attribution?.source_url) {
@@ -154,7 +158,8 @@ function renderPlayer() {
   for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'ready', 'student-preview', 'export', 'feedback-toggle', 'rename-student']) $(id).disabled = !enabled;
   $('export').disabled = !enabled;
   if (selectedAsset !== item?.asset_id) {
-    selectedAsset = item?.asset_id || null; video.pause(); markedIn = markedOut = null; looping = false;
+    video.pause(); markedIn = markedOut = null; looping = false;
+    selectedAsset = item?.asset_id || null;
     if (selectedAsset) {video.src = `/media/${selectedAsset}`; video.load();} else {video.removeAttribute('src'); video.load();}
   }
   updateTransport();
