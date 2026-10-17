@@ -99,7 +99,7 @@ Import prerecorded reference clips from the shelf. Favorites and recent use prov
 | Recorder / library | R / F |
 | Previous / next feedback | P / N |
 | Previous / next submission video | [ / ] |
-| Review menu | V |
+| Browse for video | B |
 | Undo non-text edit | Ctrl+Z / Cmd+Z |
 | Menus | Arrows, Enter, Tab, Escape |
 

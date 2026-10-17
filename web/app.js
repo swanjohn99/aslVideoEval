@@ -802,7 +802,6 @@ bindClick('accepted-library', () => {closeDialog($('record-accepted-dialog')); e
 bindClick('ready', markReady); bindClick('export', exportFeedback); bindClick('student-preview', previewStudent);
 bindClick('mode', () => {state.session.sofa = !state.session.sofa; dirty(); applyPreferences();});
 bindClick('menu', () => openDialog('menu-dialog')); bindClick('controller-status', openControls);
-bindClick('menu-video-folders', closeMenuThen(browseForVideo));
 bindClick('menu-queue', closeMenuThen(() => {
   $('queue-dialog-list').replaceChildren();
   for (const item of submissions()) $('queue-dialog-list').append(button(item.name + ' · ' + item.status, () => {selectSubmission(item.id); closeDialog($('queue-dialog'));}, 'submission-card'));
