@@ -435,6 +435,9 @@ async function browseSourceFolder(path) {
       const videoNote = videoCount ? `${videoCount} video${videoCount === 1 ? '' : 's'} here. ` : '';
       folderStatus(data.path === folderPaths.source ? videoNote + 'This is your saved source folder.' : data.output_folder ? videoNote + 'Save this folder to select it.' : 'Choose a source folder inside this root folder.');
       renderFolderSettings();
+      const dialog = $('video-folders-dialog');
+      const delta = $('folder-list').getBoundingClientRect().top - dialog.getBoundingClientRect().top;
+      if (delta > dialog.clientHeight * .55) dialog.scrollTop += delta - 8;
     } catch (error) {folderStatus(error.message, true); throw error;}
   });
 }
