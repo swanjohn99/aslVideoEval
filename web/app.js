@@ -12,7 +12,7 @@ let editAssignmentId = null, referenceReplace = null, lastAcceptedAsset = null, 
 let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
 let padFocused = false;
 let previewSubmissionId = null;
-let folderPaths = {source: '', output: ''}, browsedFolder = null;
+let folderPaths = {source: '', output: ''};
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
