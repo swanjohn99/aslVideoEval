@@ -18,8 +18,9 @@ const trackingWait = new Set();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 
 const currentAssignment = () => state?.assignments.find(item => item.id === state.session.assignment_id);
-const submissions = () => state?.submissions.filter(item => item.assignment_id === state.session.assignment_id) || [];
-const submission = () => state?.submissions.find(item => item.id === state.session.submission_id);
+const visibleSubmission = item => item.demo || currentAssignment()?.demo || videoInSelectedFolder(assets.get(item.asset_id), state.session.source_folder || '');
+const submissions = () => state?.submissions.filter(item => item.assignment_id === state.session.assignment_id && visibleSubmission(item)) || [];
+const submission = () => submissions().find(item => item.id === state.session.submission_id);
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
 const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
 const activeDuration = () => Number.isFinite(video.duration) ? video.duration : assets.get(submission()?.asset_id)?.duration || 0;
