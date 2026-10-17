@@ -48,5 +48,12 @@ export function videoInSelectedFolder(asset, folder) {
   if (file.length) return file.length === selected.length + 1 && samePath(file.slice(0, -1), selected);
   return samePath(tagged, selected);
 }
+export function pathUnderVideo(fullPath) {
+  const text = String(fullPath || '');
+  const parts = text.split(/[\\/]/).filter(Boolean);
+  const index = parts.findIndex(part => part.toLowerCase() === 'video');
+  if (index < 0 || index >= parts.length - 1) return '';
+  return parts.slice(index + 1).join(text.includes('\\') ? '\\' : '/');
+}
 export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, markIn: 4, markOut: 5, rewind: 6, forward: 7, menu: 9};
 export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', menu: 'v'};
