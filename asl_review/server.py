@@ -67,6 +67,12 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin != "http://" + self.headers.get("Host", ""):
             raise ReviewError("Only this local app can modify the workspace.")
 
+    def client_is_localhost(self):
+        host = self.client_address[0]
+        if host.startswith("::ffff:"):
+            host = host.rsplit(":", 1)[-1]
+        return host in ("127.0.0.1", "::1")
+
     def serve_file(self, path, head=False):
         if not path.is_file():
             self.json_response({"error": "File not found"}, 404)
