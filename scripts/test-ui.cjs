@@ -15,10 +15,8 @@ const outputs = path.join(root, 'test-results');
 const run = path.join(outputs, 'ui-' + randomUUID());
 fs.mkdirSync(run, {recursive: true});
 const executablePath = process.env.ASL_TEST_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const server = spawn(process.env.ASL_TEST_PYTHON || 'python', [path.join(root, 'app.py'), '--port', '8766', '--data', path.join(run, 'data'), '--no-demos'], {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']});
+let server;
 let serverOutput = '';
-server.stdout.on('data', value => {serverOutput += value;});
-server.stderr.on('data', value => {serverOutput += value;});
 const url = 'http://127.0.0.1:8766';
 let browser;
 
