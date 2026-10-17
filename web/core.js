@@ -31,5 +31,22 @@ export function makeFeedback(start, end = start) {
 export function isFinished(submission) {
   return submission.feedback.every(item => item.note.trim() || item.clips.length);
 }
+function pathParts(value) {
+  return String(value || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter((part, index, parts) => part || (index === 0 && parts.length > 1 && !part));
+}
+function samePath(left, right) {
+  if (left.length !== right.length || !left.length) return false;
+  const windows = /^[A-Za-z]:/.test(left[0]) || /^[A-Za-z]:/.test(right[0]);
+  const same = (a, b) => windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return left.every((part, index) => same(part, right[index]));
+}
+export function videoInSelectedFolder(asset, folder) {
+  const selected = pathParts(folder);
+  const file = pathParts(asset?.source_path);
+  const tagged = pathParts(asset?.source_folder);
+  if (!selected.length) return !file.length && !tagged.length;
+  if (file.length) return file.length === selected.length + 1 && samePath(file.slice(0, -1), selected);
+  return samePath(tagged, selected);
+}
 export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, markIn: 4, markOut: 5, rewind: 6, forward: 7, menu: 9};
 export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', menu: 'v'};
