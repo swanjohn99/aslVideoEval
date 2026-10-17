@@ -49,11 +49,12 @@ export function videoInSelectedFolder(asset, folder) {
   return samePath(tagged, selected);
 }
 export function pathUnderVideo(fullPath) {
-  const text = String(fullPath || '');
-  const parts = text.split(/[\\/]/).filter(Boolean);
+  const parts = String(fullPath || '').split(/[\\/]/).filter(Boolean);
   const index = parts.findIndex(part => part.toLowerCase() === 'video');
   if (index < 0 || index >= parts.length - 1) return '';
-  return parts.slice(index + 1).join(text.includes('\\') ? '\\' : '/');
+  const relative = parts.slice(index + 1);
+  if (relative.length > 1 && /\.(mp4|mov|webm|mkv|m4v|avi)$/i.test(relative.at(-1))) relative.pop();
+  return relative.join(' / ');
 }
 export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, markIn: 4, markOut: 5, rewind: 6, forward: 7, menu: 9};
 export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', menu: 'v', browseVideos: 'b'};
