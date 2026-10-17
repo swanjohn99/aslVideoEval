@@ -42,8 +42,15 @@ async function waitForServer() {
     console.log('Using explicitly labeled synthetic test media; this is not a downloaded ASL demo.');
   }
   const sourceFolder = path.join(run, 'Class videos'), outputFolder = path.join(run, 'output_Class videos');
-  fs.mkdirSync(path.join(sourceFolder, 'Empty subfolder'), {recursive: true});
+  fs.mkdirSync(sourceFolder, {recursive: true});
   fs.copyFileSync(media, path.join(sourceFolder, path.basename(media)));
+  server = spawn(process.env.ASL_TEST_PYTHON || 'python', [path.join(root, 'app.py'), '--port', '8766', '--data', path.join(run, 'data'), '--no-demos'], {
+    cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, ASL_TEST_SOURCE_FOLDER: sourceFolder},
+  });
+  server.stdout.on('data', value => {serverOutput += value;});
+  server.stderr.on('data', value => {serverOutput += value;});
+  await waitForServer();
   browser = await playwright.chromium.launch({executablePath, headless: true, downloadsPath: path.join(run, 'downloads'), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']});
   const context = await browser.newContext({viewport: {width: 1440, height: 1000}, permissions: ['camera'], acceptDownloads: true});
   // Simulated gamepad data tests the input state machine, not physical hardware.
