@@ -899,7 +899,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === ' ' && event.target.closest('button')) return;
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
-  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: openRecorder, [keys.library]: openLibrary, [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.menu]: () => openDialog('menu-dialog')};
+  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: openRecorder, [keys.library]: openLibrary, [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.menu]: () => openDialog('menu-dialog'), [keys.browseVideos]: openVideoFolders};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {video.pause();});
