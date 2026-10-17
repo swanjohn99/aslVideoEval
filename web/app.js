@@ -387,95 +387,34 @@ function updateFolderPaths(data) {
   folderPaths.source = data.source_folder ?? state.session.source_folder ?? '';
   if (data.output_folder !== undefined) folderPaths.output = data.output_folder || '';
 }
-function folderStatus(message, error = false) {
-  $('folder-status').textContent = message;
-  $('folder-status').classList.toggle('folder-error', error);
-}
-function renderFolderSettings() {
-  $('saved-source-folder').textContent = folderPaths.source || 'No source folder selected';
-  $('saved-output-folder').textContent = folderPaths.output || 'Default output folder';
-  const pending = $('source-folder-path').value.trim() !== folderPaths.source;
-  $('save-source-folder').disabled = !!browsedFolder && $('source-folder-path').value.trim() === browsedFolder.path && !browsedFolder.output_folder;
-  $('load-source-folder').disabled = !folderPaths.source || pending;
-  $('load-source-folder').title = pending ? 'Save this folder before loading its videos.' : !folderPaths.source ? 'Choose and save a source folder first.' : '';
-}
 function acceptFolderWorkspace(data) {
   state = data.state; revision = data.revision;
   assets = new Map(data.assets.map(asset => [asset.id, asset]));
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data); selectedAsset = null;
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
-  render(); renderFolderSettings();
+  render();
 }
-async function browseSourceFolder(path) {
-  await work('Opening video folders…', async () => {
-    try {
-      const data = await post('/api/folders', {path});
-      browsedFolder = data;
-      $('source-folder-path').value = data.path;
-      $('folder-current-path').textContent = data.path || 'Computer folders';
-      $('folder-up').disabled = data.parent === null;
-      $('folder-root').disabled = !data.root || data.path === data.root;
-      $('folder-drives').replaceChildren();
-      for (const drive of data.drives || []) $('folder-drives').append(button(drive.name, () => browseSourceFolder(drive.path)));
-      $('folder-list').replaceChildren();
-      for (const item of data.folders) {
-        const entry = button(item.name, () => browseSourceFolder(item.path), 'folder-entry');
-        entry.setAttribute('aria-label', `Open folder ${item.name}`);
-        $('folder-list').append(entry);
-      }
-      const videos = data.videos || [];
-      const videoCount = data.video_count ?? videos.length;
-      if (videoCount) {
-        $('folder-list').append(element('p', 'muted', `${videoCount} video${videoCount === 1 ? '' : 's'} in this folder`));
-        for (const item of videos) $('folder-list').append(element('p', 'folder-file', item.name));
-        if (videoCount > videos.length) $('folder-list').append(element('p', 'muted', `Showing ${videos.length} of ${videoCount}.`));
-      } else if (!data.folders.length) $('folder-list').append(element('p', 'muted', 'No subfolders or videos in this folder.'));
-      $('folder-candidate-output').textContent = data.output_folder ? `Output for this folder: ${data.output_folder}` : '';
-      const videoNote = videoCount ? `${videoCount} video${videoCount === 1 ? '' : 's'} here. ` : '';
-      folderStatus(data.path === folderPaths.source ? videoNote + 'This is your saved source folder.' : data.output_folder ? videoNote + 'Save this folder to select it.' : 'Choose a source folder inside this root folder.');
-      renderFolderSettings();
-      const dialog = $('video-folders-dialog');
-      const delta = $('folder-list').getBoundingClientRect().top - dialog.getBoundingClientRect().top;
-      if (delta > dialog.clientHeight * .55) dialog.scrollTop += delta - 8;
-    } catch (error) {folderStatus(error.message, true); throw error;}
-  });
-}
-function openVideoFolders() {
-  $('source-folder-path').value = folderPaths.source;
-  renderFolderSettings(); folderStatus('');
-  openDialog('video-folders-dialog', 'source-folder-path');
-  browseSourceFolder('');
-}
-async function saveSourceFolder(event) {
-  event.preventDefault();
-  await work('Saving your video folder…', async () => {
-    try {
-      await saveNow();
-      const data = await post('/api/source-folder', {path: $('source-folder-path').value.trim(), revision});
-      acceptFolderWorkspace(data); $('source-folder-path').value = folderPaths.source; renderFolderSettings();
-      if ($('source-folder-path').value !== browsedFolder?.path) $('folder-candidate-output').textContent = '';
-      folderStatus(folderPaths.source ? 'Folder saved. Load its videos into the current assignment when you are ready.' : 'Source folder cleared. New uploads use the default output folder.');
-      notify('Video folder setting saved.');
-    } catch (error) {folderStatus(error.message, true); throw error;}
-  });
-}
-async function importSourceFolder() {
-  if (!currentAssignment()) {folderStatus('Create an assignment before loading videos from this folder.', true); notify('Create an assignment before loading videos from this folder.', true); return;}
-  if (!folderPaths.source || $('source-folder-path').value.trim() !== folderPaths.source) {folderStatus('Save a source folder before loading its videos.', true); return;}
-  await work('Loading videos from your folder…', async () => {
-    try {
-      await saveNow();
-      const data = await post('/api/import-source', {assignment_id: currentAssignment().id, revision});
-      acceptFolderWorkspace(data);
-      if (!submission() || submission().assignment_id !== state.session.assignment_id) {
-        const first = submissions()[0];
-        if (first) {selectSubmission(first.id); await saveNow();}
-      }
-      const errors = data.errors || [];
-      const message = `${data.imported} video${data.imported === 1 ? '' : 's'} loaded${data.skipped ? ` · ${data.skipped} already loaded` : ''}${errors.length ? '. ' + errors.join(' · ') : '.'}`;
-      folderStatus(message, !!errors.length); notify(message, !!errors.length);
-    } catch (error) {folderStatus(error.message, true); throw error;}
+async function browseForVideo() {
+  await work('Choose a video folder…', async () => {
+    if (!currentAssignment()) {
+      remember(); const id = uid();
+      state.assignments.push({id, title: 'My ASL class', instructions: '', target: ''});
+      state.session.assignment_id = id; dirty(); await saveNow();
+    }
+    const data = await post('/api/pick-source-folder', {
+      assignment_id: state.session.assignment_id, revision,
+      initial: folderPaths.source || state.session.source_folder || '',
+    });
+    if (data.cancelled) return;
+    acceptFolderWorkspace(data);
+    if (!submission() || submission().assignment_id !== state.session.assignment_id) {
+      const first = submissions()[0];
+      if (first) {selectSubmission(first.id); await saveNow();}
+    }
+    const errors = data.errors || [];
+    const message = `${data.imported} video${data.imported === 1 ? '' : 's'} loaded${data.skipped ? ` · ${data.skipped} already loaded` : ''}${errors.length ? '. ' + errors.join(' · ') : '.'}`;
+    notify(message, !!errors.length);
   });
 }
 async function upload(file, kind) {
