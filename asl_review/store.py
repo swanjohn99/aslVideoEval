@@ -202,6 +202,19 @@ class Store:
                 self.save(state, revision)
             return {**self.read(), "imported": imported, "skipped": skipped, "errors": errors}
 
+    def pick_and_import_source_folder(self, assignment_id, revision, initial=""):
+        from .folder_picker import pick_folder
+
+        workspace = self.read()
+        if workspace["revision"] != revision:
+            raise Conflict("This workspace changed in another window. Reload before importing videos.")
+        initial_path = (initial or workspace.get("source_folder") or "").strip()
+        path = pick_folder(initial_path or None)
+        if not path:
+            return {"cancelled": True}
+        configured = self.configure_source_folder(path, revision)
+        return {**self.import_source_folder(assignment_id, configured["revision"]), "cancelled": False}
+
     def export_path(self, filename):
         if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:zip|mp4)", filename):
             raise ReviewError("The exported file could not be found.")
