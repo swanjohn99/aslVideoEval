@@ -20,7 +20,7 @@ def pick_folder_tk(initial: str | None) -> str | None:
 
 def pick_folder_windows(initial: str | None) -> str | None:
     import ctypes
-    from ctypes import Structure, byref, c_int, c_void_p, create_unicode_buffer, windll, wintypes
+    from ctypes import Structure, byref, c_int, c_longlong, c_void_p, create_unicode_buffer, windll, wintypes
 
     BIF_RETURNONLYFSDIRS = 0x00000001
     BIF_USENEWUI = 0x00000050
@@ -33,7 +33,7 @@ def pick_folder_windows(initial: str | None) -> str | None:
             ("lpszTitle", wintypes.LPCWSTR),
             ("ulFlags", c_int),
             ("lpfn", c_void_p),
-            ("lParam", ctypes.c_longlong),
+            ("lParam", c_longlong),
             ("iImage", c_int),
         ]
 
@@ -42,8 +42,6 @@ def pick_folder_windows(initial: str | None) -> str | None:
     info.pszDisplayName = buffer
     info.lpszTitle = "Select a folder"
     info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_USENEWUI
-    if initial and os.path.isdir(initial):
-        info.lParam = ctypes.c_longlong(ctypes.cast(ctypes.c_wchar_p(initial), c_void_p).value or 0)
 
     pidl = windll.shell32.SHBrowseForFolderW(byref(info))
     if not pidl:
