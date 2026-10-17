@@ -127,11 +127,16 @@ def pick_folder_windows(initial: str | None) -> str | None:
             ole32.CoUninitialize()
 
 
+def emit_path(path: str) -> None:
+    sys.stdout.buffer.write((path + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
 def main() -> int:
     initial = sys.argv[1].strip() if len(sys.argv) > 1 else ""
     path = pick_folder_windows(initial or None) if sys.platform == "win32" else pick_folder_tk(initial or None)
     if path:
-        print(path, flush=True)
+        emit_path(path)
     return 0
 
 

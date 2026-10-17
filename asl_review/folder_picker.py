@@ -18,8 +18,11 @@ def pick_folder(initial_dir: str | None = None) -> str | None:
     command = [sys.executable, str(PICK_SCRIPT)]
     if initial and Path(initial).is_dir():
         command.append(initial)
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=3600, cwd=ROOT)
+        completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600, cwd=ROOT, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError("The folder picker could not open.") from error
     if completed.returncode != 0:
