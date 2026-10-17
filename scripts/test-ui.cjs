@@ -31,7 +31,6 @@ async function waitForServer() {
 }
 
 (async () => {
-  await waitForServer();
   const manifestPath = path.join(root, 'student-assignments', 'manifest.json');
   const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : [];
   const demos = Array.isArray(manifest) ? manifest : manifest.videos;
