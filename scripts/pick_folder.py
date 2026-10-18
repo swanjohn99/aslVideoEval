@@ -143,6 +143,25 @@ def pick_folder_tk(initial: str | None) -> str | None:
     return path or None
 
 
+def pick_file_tk(initial: str | None) -> str | None:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    initialdir = initial if initial and os.path.isdir(initial) and not _blocked(initial) else os.path.expanduser("~")
+    path = filedialog.askopenfilename(
+        initialdir=initialdir,
+        title="Import clip",
+        filetypes=[("Videos", "*.mp4 *.mov *.webm *.m4v *.mkv *.avi")],
+    )
+    root.destroy()
+    if path and _blocked(path):
+        raise ValueError("Deleted files cannot be added to the teacher response library.")
+    return path or None
+
+
 class GUID(ctypes.Structure):
     _fields_ = [
         ("Data1", c_ulong),
