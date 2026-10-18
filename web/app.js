@@ -298,8 +298,9 @@ function renderEditor() {
   $('attached-clips').replaceChildren();
   for (const [index, clip] of item.clips.entries()) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
+    const saved = !!(clip.library_id && state.library.some(entry => entry.id === clip.library_id));
     const actions = element('div', 'row');
-    actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)), button('Save to shelf', () => editLibrary(null, clip.asset_id)), button('↑', () => moveClip(index, -1)), button('↓', () => moveClip(index, 1)), button('Remove', () => {remember(); item.clips.splice(index, 1); touch(); dirty(); render();}));
+    actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)), button(saved ? 'Edit title and tags' : 'Save to library', () => editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id)), button('↑', () => moveClip(index, -1)), button('↓', () => moveClip(index, 1)), button('Remove', () => {remember(); item.clips.splice(index, 1); touch(); dirty(); render();}));
     actions.children[2].disabled = index === 0; actions.children[3].disabled = index === item.clips.length - 1;
     card.append(actions); $('attached-clips').append(card);
   }

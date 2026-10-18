@@ -81,9 +81,9 @@ The folder setting survives restarting the app. In LAN mode these paths belong t
 
 ### Reusable recordings
 
-While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** automatically saves tagged recordings to the searchable clip shelf and attaches them to the current feedback section. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time; **Edit title and tags** lets you update the saved details.
+While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** attaches the recording and returns to review. Tagged recordings are also saved to the searchable clip shelf. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time.
 
-For recordings without tags, **Save to library** asks for a title and optional tags, aliases, and description after accepting the recording. **Organize for reuse later** puts it in the Inbox without interrupting review for typing. Inbox clips do not appear in normal search until titled.
+For a recording without tags, open the feedback panel and choose **Save to library** on that clip. It asks for a title and optional tags, aliases, and description. **Edit title and tags** updates a clip that is already on the shelf. Inbox clips do not appear in normal search until titled.
 
 Import prerecorded reference clips from the shelf. Favorites and recent use provide fast recall. Editing metadata does not change student notes. Replacing a library video creates a new version; existing feedback retains its original attachment. Archiving hides a clip from normal search and preserves earlier feedback.
 

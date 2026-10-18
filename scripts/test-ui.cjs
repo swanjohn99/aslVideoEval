@@ -134,9 +134,9 @@ async function waitForServer() {
   await page.locator('#record-tags').fill('question, face, practice, QUESTION, ,');
   await page.screenshot({path: path.join(run, 'recording-tags.png'), fullPage: true});
   await page.locator('#record-use').click();
-  await page.waitForSelector('#record-accepted-dialog[open]', {timeout: 90000});
+  await page.waitForFunction(() => !document.getElementById('recorder-dialog').open, null, {timeout: 90000});
+  assert.equal(await page.locator('#record-accepted-dialog').count(), 0, 'Use this clip returns to review without another dialog');
   assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1);
-  assert.equal(await page.locator('#accepted-inbox').isVisible(), false);
   const {state: recordedState} = await (await fetch(url + '/api/state')).json();
   assert.equal(recordedState.library.length, 1, 'Tagged recordings are saved automatically');
   assert.deepEqual(recordedState.library[0].tags, ['QUESTION', 'face', 'practice']);
