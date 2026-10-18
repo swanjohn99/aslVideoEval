@@ -665,7 +665,7 @@ class Store:
 
     def _execute_export(self, job):
         destination = Path(job["saved_path"])
-        partial = Path(str(destination) + ".partial")
+        partial = destination.with_name(destination.stem + ".partial" + destination.suffix)
         try:
             partial.unlink(missing_ok=True)
             if job["format"] == "video":
