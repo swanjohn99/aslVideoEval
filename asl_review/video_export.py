@@ -1,7 +1,12 @@
 """Export one MP4. The student fills the frame except while a timestamped correction is showing."""
+import re
+import tempfile
+from pathlib import Path
+
 from .store import ReviewError
 
 FRAME = 1 / 30
+MIN_TEXT_SUBTITLE = 2.0
 
 
 def render_video(store, submission, destination):
