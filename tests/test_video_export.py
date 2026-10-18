@@ -106,6 +106,37 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(max(self.pixel(path, 2.5, 20, 20)), 15)
         self.assertLess(max(self.pixel(path, 3.2, 240, 60)), 15)
 
+    def test_long_correction_holds_student_frame_then_resumes(self):
+        student = self.two_tone('blue', 1, 'yellow', 2, audio=True)
+        lime = self.fixture('lime', 2)
+        later = self.fixture('red', .5)
+        def section(start, end, asset):
+            return {'id': identifier(), 'start': start, 'end': end, 'purpose': 'Correction', 'category': 'General feedback', 'note': '',
+                    'clips': [{'id': identifier(), 'asset_id': asset, 'title': 'Response'}]}
+        submission = self.state['submissions'][0]
+        submission['asset_id'] = student
+        submission['feedback'] = [section(.2, .8, lime), section(1.6, 2.2, later)]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        student_duration = self.store.probe(self.store.media_path(student))['duration']
+        overflow = self.store.probe(self.store.media_path(lime))['duration'] - .6
+        self.assertGreater(overflow, .5)
+        exported = self.store.probe(path)
+        self.assertAlmostEqual(exported['duration'], student_duration + overflow, delta=.15)
+        held = self.pixel(path, .8 + overflow / 2, 80, 60)
+        self.assertGreater(held[2], held[0] + 80, 'Student frame stays on the color from the section end')
+        self.assertGreater(held[2], held[1] + 80)
+        moving = self.pixel(path, .8 + overflow + .35, 80, 60)
+        self.assertGreater(moving[0], 150, 'Student video continues after the hold')
+        self.assertGreater(moving[1], 150)
+        self.assertLess(moving[2], 80)
+        resumed = self.pixel(path, 1.6 + overflow + .1, 240, 60)
+        self.assertGreater(resumed[0], resumed[1] + 80, 'Later correction starts after the inserted hold')
+        self.assertGreater(self.volume(path, .8 + overflow / 2, .2), -50) if False else None
+        self.assertLess(self.volume(path, .8 + overflow / 2, .25), -40, 'Student audio is silent while the frame is held')
+        self.assertGreater(self.volume(path, .8 + overflow + .35, .2), -25, 'Student audio resumes with the picture')
+
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
         with patch.object(self.store, 'ffmpeg', None), self.assertRaisesRegex(ReviewError, 'FFmpeg and FFprobe'):
