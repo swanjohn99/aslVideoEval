@@ -9,6 +9,127 @@ from ctypes import POINTER, WINFUNCTYPE, byref, c_long, c_uint, c_ulong, c_ushor
 from pathlib import Path
 
 
+def _blocked(path: str) -> bool:
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from asl_review.folder_picker import path_in_deleted_files
+
+    return path_in_deleted_files(path)
+
+
+def _shell_item_text(item, sigdn: int) -> str:
+    name = c_wchar_p()
+    ole32 = ctypes.windll.ole32
+    ole32.CoTaskMemFree.argtypes = [c_void_p]
+    result = _call(item, 5, c_long, (c_uint, POINTER(c_wchar_p)), sigdn, byref(name))
+    if result < 0 or not name:
+        return ""
+    try:
+        return name.value or ""
+    finally:
+        ole32.CoTaskMemFree(name)
+
+
+def _item_in_deleted_files(item, folder: bool) -> bool:
+    if folder:
+        display = _shell_item_text(item, 0)
+        if display.casefold() == "deleted files":
+            return True
+    path = _shell_item_text(item, 0x80058000)
+    return bool(path) and _blocked(path)
+
+
+class _FilterSpec(ctypes.Structure):
+    _fields_ = [("name", c_wchar_p), ("spec", c_wchar_p)]
+
+
+class _ComObject(ctypes.Structure):
+    _fields_ = [("vtable", c_void_p)]
+
+
+class FileDialogEvents:
+    """Blocks navigation into a folder named deleted files."""
+
+    def __init__(self):
+        self.refs = 1
+        denied = c_long(0x80070005).value
+        missing = c_long(0x80004002).value
+        unknown = _guid("00000000-0000-0000-C000-000000000046")
+        events = _guid("973510DB-7D7F-452B-8975-74A85828D354")
+
+        def query_interface(this, iid, out):
+            try:
+                if _guid_equal(iid.contents, unknown) or _guid_equal(iid.contents, events):
+                    self.refs += 1
+                    out[0] = this
+                    return 0
+            except Exception:
+                pass
+            out[0] = None
+            return missing
+
+        def add_ref(this):
+            self.refs += 1
+            return self.refs
+
+        def release(this):
+            self.refs = max(0, self.refs - 1)
+            return self.refs
+
+        def on_file_ok(this, dialog):
+            try:
+                item = c_void_p()
+                if _call(dialog, 20, c_long, (POINTER(c_void_p),), byref(item)) < 0:
+                    return 0
+                try:
+                    if _item_in_deleted_files(item, False):
+                        return denied
+                finally:
+                    _release(item)
+            except Exception:
+                return 0
+            return 0
+
+        def on_folder_changing(this, dialog, item):
+            try:
+                if item and _item_in_deleted_files(item, True):
+                    return denied
+            except Exception:
+                return 0
+            return 0
+
+        def allow(*_args):
+            return 0
+
+        query = WINFUNCTYPE(c_long, c_void_p, POINTER(GUID), POINTER(c_void_p))
+        count = WINFUNCTYPE(c_ulong, c_void_p)
+        file_ok = WINFUNCTYPE(c_long, c_void_p, c_void_p)
+        folder_changing = WINFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p)
+        simple = WINFUNCTYPE(c_long, c_void_p, c_void_p)
+        respond = WINFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p, POINTER(c_uint))
+        self._callbacks = [
+            query(query_interface),
+            count(add_ref),
+            count(release),
+            file_ok(on_file_ok),
+            folder_changing(on_folder_changing),
+            simple(allow),
+            simple(allow),
+            respond(allow),
+            simple(allow),
+            respond(allow),
+        ]
+        vtable = (c_void_p * len(self._callbacks))(*(ctypes.cast(callback, c_void_p) for callback in self._callbacks))
+        self._vtable = vtable
+        self._object = _ComObject(ctypes.cast(vtable, c_void_p))
+        self.pointer = ctypes.addressof(self._object)
+
+
+def _guid_equal(left: GUID, right: GUID) -> bool:
+    return ctypes.string_at(ctypes.addressof(left), 16) == ctypes.string_at(ctypes.addressof(right), 16)
+
+
 def pick_folder_tk(initial: str | None) -> str | None:
     import tkinter as tk
     from tkinter import filedialog
