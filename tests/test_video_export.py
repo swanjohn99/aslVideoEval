@@ -65,6 +65,12 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(len(result.stdout), 3)
         return tuple(result.stdout)
 
+    def volume(self, path, start, length):
+        result = self.store.command([self.store.ffmpeg, '-v', 'info', '-ss', str(start), '-t', str(length), '-i', str(path), '-af', 'volumedetect', '-f', 'null', '-'])
+        match = re.search(r'mean_volume:\s*(-inf|-?\d+(?:\.\d+)?) dB', result.stderr.decode(errors='replace'))
+        self.assertIsNotNone(match, result.stderr.decode(errors='replace'))
+        return -120.0 if match.group(1) == '-inf' else float(match.group(1))
+
     def test_composite_pixels_timing_positions_and_original_audio(self):
         result = self.store.export(self.student)
         self.assertTrue(result['filename'].endswith('.mp4'))
