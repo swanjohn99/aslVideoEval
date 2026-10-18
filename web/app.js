@@ -769,7 +769,7 @@ async function exportFeedback() {
   } catch (error) {stopExportWatch(item.id); renderPlayer(); notify(error.message, true);}
 }
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-function studentPreviewOn() {return $('student-preview').checked && !!submission();}
+function studentPreviewOn() {return !showingCorrection && $('student-preview').checked && !!submission();}
 function destroyPreview() {
   if (!previewOverlays.length && !previewKey && $('feedback-subtitle').hidden && $('preview-controls').hidden) return;
   for (const entry of previewOverlays) {entry.video.pause(); entry.box.remove(); entry.tools.remove();}
