@@ -163,7 +163,7 @@ def _schedule(responses, duration):
                     visible = window_end - place['student_start']
                     if visible <= 1e-4:
                         continue
-                    place = {**place, 'visible': visible, 'pad': 0.0}
+                    place = {**place, 'visible': visible, 'pad': 0.0, 'item': item}
                 if place['visible'] > 1e-4:
                     placements.append(place)
         else:
