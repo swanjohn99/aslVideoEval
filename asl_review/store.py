@@ -918,12 +918,15 @@ class Store:
             state = workspace["state"]
             submission = next((item for item in state["submissions"] if item["id"] == job["submission_id"]), None)
             last_export = {"id": job["export_id"], "time": stamp(), "filename": job["filename"], "path": job["saved_path"]}
+            counted = re.search(r"\[(\d{1,4})\]", job["filename"])
+            export_count = int(counted.group(1)) if counted else 0
             status_value = None
             if submission:
                 normalize_state(state)
                 if feedback_key(submission.get("feedback", [])) == job["feedback_key"]:
                     submission["status"] = "Exported" if job["mark_exported"] else "In progress"
                 submission["last_export"] = last_export
+                submission["export_count"] = export_count
                 status_value = submission["status"]
                 try:
                     revision = self.save(state, workspace["revision"])
