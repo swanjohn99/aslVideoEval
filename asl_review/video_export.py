@@ -70,6 +70,14 @@ def _render(store, submission, destination):
         filters.append(_span_audio(f'{1 + len(placements)}:a' if correction['audio'] else None, correction['duration'], '[atail]'))
         filters.append(f"{'[aout]' if audio_out else '[ahead]'}[atail]concat=n=2:v=0:a=1[afinal]")
         audio_out = '[afinal]'
+    if cues:
+        ass_path = _write_ass(cues, width, height)
+        try:
+            escaped = _ass_filter_path(ass_path)
+            filters.append(f'[{video}]subtitles={escaped}[subbed]')
+            video = 'subbed'
+        finally:
+            ass_path.unlink(missing_ok=True)
     maps = ['-map', f'[{video}]']
     if audio_out:
         maps.extend(['-map', audio_out])
