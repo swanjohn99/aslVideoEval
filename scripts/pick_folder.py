@@ -231,14 +231,26 @@ def pick_folder_windows(initial: str | None, choose_file: bool = False) -> str |
     item = c_void_p()
     attached = 0
     current_thread = 0
+    events = None
+    cookie = c_ulong()
     try:
         _check(ole32.CoCreateInstance(byref(cls_dialog), None, 1, byref(iid_dialog), byref(dialog)), "Open folder dialog")
         options = c_uint()
         _check(_call(dialog, 10, c_long, (POINTER(c_uint),), byref(options)), "Read dialog options")
-        options.value |= pick_folders | force_filesystem | path_must_exist
+        if choose_file:
+            options.value = (options.value & ~pick_folders) | force_filesystem | path_must_exist | file_must_exist
+        else:
+            options.value |= pick_folders | force_filesystem | path_must_exist
         _check(_call(dialog, 9, c_long, (c_uint,), options.value), "Set folder mode")
-        _check(_call(dialog, 17, c_long, (c_wchar_p,), "Browse for video"), "Set dialog title")
-        if initial and os.path.isdir(initial):
+        title = "Import clip" if choose_file else "Browse for video"
+        _check(_call(dialog, 17, c_long, (c_wchar_p,), title), "Set dialog title")
+        if choose_file:
+            spec = _FilterSpec("Videos", "*.mp4;*.mov;*.webm;*.m4v;*.mkv;*.avi")
+            _check(_call(dialog, 4, c_long, (c_uint, POINTER(_FilterSpec)), 1, byref(spec)), "Set file types")
+            _call(dialog, 5, c_long, (c_uint,), 1)
+            events = FileDialogEvents()
+            _check(_call(dialog, 7, c_long, (c_void_p, POINTER(c_ulong)), events.pointer, byref(cookie)), "Watch the file dialog")
+        if initial and os.path.isdir(initial) and not (choose_file and _blocked(initial)):
             if shell32.SHCreateItemFromParsingName(initial, None, byref(iid_shell), byref(folder)) >= 0:
                 _call(dialog, 12, c_long, (c_void_p,), folder)
         owner = user32.GetForegroundWindow()
