@@ -493,7 +493,7 @@ async function importSubmissions(files) {
     notify(`${count} video${count === 1 ? '' : 's'} imported${failures.length ? '. ' + failures.join(' · ') : ''}`, !!failures.length);
   });
 }
-function openLibrary(search = true, target = 'correction') {
+function openLibrary(search = true, target = 'section') {
   if (target === 'section' && submission() && !hasResponseRange()) return;
   libraryTarget = target;
   if (!submission() && !$('library-dialog').open) notify('You can organize the shelf before selecting a student.');
