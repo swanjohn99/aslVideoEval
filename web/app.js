@@ -114,12 +114,30 @@ function closeDialog(dialog = currentDialog()) {
 function shortcutLetter(name) {
   return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
 }
+function labelExportButtons() {
+  if (!state) return;
+  const item = submission();
+  const exporting = !!(item && exportJobs.has(item.id));
+  const exportable = canExport(item);
+  const exportLabel = exporting ? 'Exporting…' : 'Export feedback';
+  const letter = shortcutLetter('exportFeedback');
+  for (const id of ['export', 'menu-export']) {
+    const node = $(id);
+    node.disabled = !exportable || exporting;
+    node.title = exportable || exporting ? `Export feedback (${letter})` : 'Add a correction clip or written note before exporting feedback.';
+    if (id === 'export') {
+      node.replaceChildren(document.createTextNode(exportLabel + ' '), element('kbd', '', letter));
+      node.setAttribute('aria-keyshortcuts', letter);
+    } else node.textContent = exportLabel;
+  }
+}
 function applyShortcutLabels() {
   const letter = shortcutLetter('browseVideos');
   const node = $('video-folders');
   node.replaceChildren(document.createTextNode('Browse for video '), element('kbd', '', letter));
   node.title = `Browse for video (${letter})`;
   node.setAttribute('aria-keyshortcuts', letter);
+  labelExportButtons();
 }
 function updateHint() {
   const modal = currentDialog();
