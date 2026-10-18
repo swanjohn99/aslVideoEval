@@ -179,9 +179,12 @@ function renderPlayer() {
   }
   const enabled = !!item;
   const exporting = !!(item && exportJobs.has(item.id));
-  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'student-preview', 'export']) $(id).disabled = !enabled;
-  $('export').disabled = !enabled || exporting;
-  $('export').textContent = exporting ? 'Exporting…' : 'Export feedback';
+  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'student-preview']) $(id).disabled = !enabled;
+  const exportLabel = exporting ? 'Exporting…' : 'Export feedback';
+  for (const id of ['export', 'menu-export']) {
+    $(id).disabled = !enabled || exporting;
+    $(id).textContent = exportLabel;
+  }
   if (selectedAsset !== item?.asset_id) {
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
