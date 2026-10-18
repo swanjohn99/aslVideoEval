@@ -292,7 +292,7 @@ async function waitForServer() {
   await offlinePage.close();
   await page.waitForSelector('#student-status:has-text("Exported")');
   await page.reload(); await page.waitForSelector('#student-status:has-text("Exported")');
-  await page.locator('#library').click();
+  await page.keyboard.press('f');
   await page.locator('#library-search').fill('face practice');
   assert.equal(await page.locator('.library-card').count(), 1, 'Tags remain searchable after reload without duplicate shelf entries');
   await page.locator('#library-dialog [data-close]').click();
