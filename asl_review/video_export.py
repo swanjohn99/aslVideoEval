@@ -26,9 +26,10 @@ def render_video(store, submission, destination):
     filters = []
     audio_out = None
     if holds:
-        filters.extend(_timeline_filters(width, height, duration, _student_segments(duration, holds)))
+        segments = _student_segments(duration, holds)
+        filters.extend(_timeline_filters(width, height, duration, segments))
         if _has_audio(store, source):
-            filters.extend(_audio_filters(_student_segments(duration, holds)))
+            filters.extend(_audio_filters(segments))
             audio_out = '[aout]'
     else:
         filters.append(f'[0:v]scale={width}:{height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]')
