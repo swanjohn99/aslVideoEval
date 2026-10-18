@@ -139,6 +139,27 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(self.volume(path, .8 + overflow / 2, .25), -40, 'Student audio is silent while the frame is held')
         self.assertGreater(self.volume(path, .8 + overflow + .35, .2), -25, 'Student audio resumes with the picture')
 
+    def test_correction_past_student_end_holds_final_frame(self):
+        student = self.two_tone('blue', 3, 'yellow', 1, audio=True)
+        lime = self.fixture('lime', 3)
+        submission = self.state['submissions'][0]
+        submission['asset_id'] = student
+        submission['feedback'] = [{'id': identifier(), 'start': 2, 'end': 4, 'purpose': 'Correction', 'category': 'General feedback', 'note': '',
+                                   'clips': [{'id': identifier(), 'asset_id': lime, 'title': 'Response'}]}]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        overflow = self.store.probe(self.store.media_path(lime))['duration'] - 2
+        student_duration = self.store.probe(self.store.media_path(student))['duration']
+        exported = self.store.probe(path)
+        self.assertAlmostEqual(exported['duration'], student_duration + overflow, delta=.15)
+        held = self.pixel(path, student_duration + overflow / 2, 80, 60)
+        self.assertGreater(held[0], 150, 'Export holds the student video final frame')
+        self.assertGreater(held[1], 150)
+        correction = self.pixel(path, student_duration + overflow / 2, 240, 60)
+        self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
+        self.assertLess(self.volume(path, student_duration + .05, .2), -40)
+
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
         with patch.object(self.store, 'ffmpeg', None), self.assertRaisesRegex(ReviewError, 'FFmpeg and FFprobe'):
