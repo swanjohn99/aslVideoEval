@@ -323,7 +323,7 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(Path(status["saved_path"]).read_bytes(), b"combined")
         self.assertEqual(Path(status["saved_path"]).parent, source)
         self.assertEqual(self.store.read()["state"]["submissions"][0]["status"], "Exported")
-        self.assertEqual(list(source.glob("*.partial")), [])
+        self.assertEqual(list(source.glob("*.partial.*")), [])
 
     def test_background_export_failure_leaves_the_review_and_source_video(self):
         source = self.folder("Class A")

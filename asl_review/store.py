@@ -283,6 +283,8 @@ class Store:
             exported = self.exported_paths()
             imported, skipped, errors = 0, 0, []
             for video in videos:
+                if ".partial." in video.name:
+                    continue
                 source_path = str(video.resolve())
                 if source_path in known or source_path in exported:
                     skipped += 1
