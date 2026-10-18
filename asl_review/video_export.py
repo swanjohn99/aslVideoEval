@@ -223,11 +223,74 @@ def _audio_filters(segments):
     return filters
 
 
-def _correction_filter(index, width, height, place):
-    return (f'[{index}:v]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-            f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,'
-            f"tpad=stop_mode=clone:stop_duration={place['pad']:.6f},trim=duration={place['visible']:.6f},"
-            f"setpts=PTS-STARTPTS+{place['out_start']:.6f}/TB[clip{index}]")
+def _correction_asset(store, submission):
+    correction = submission.get('correction') or {}
+    if not isinstance(correction, dict) or not correction.get('asset_id'):
+        return None
+    path = store.media_path(correction['asset_id'])
+    info = store.probe(path)
+    if info['duration'] <= 0 or not info['width'] or not info['height']:
+        raise ReviewError('A correction video has no usable dimensions.')
+    return {'path': path, 'duration': float(info['duration']), 'audio': _has_audio(store, path),
+            'width': int(info['width']) // 2 * 2, 'height': int(info['height']) // 2 * 2}
+
+
+def _encode_file(store, media, destination):
+    if media['width'] < 2 or media['height'] < 2:
+        raise ReviewError('A correction video has no usable dimensions.')
+    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
+            '-vf', f"scale={media['width']}:{media['height']},setsar=1,format=yuv420p",
+            '-map', '0:v:0']
+    if media['audio']:
+        args.extend(['-map', '0:a:0', '-c:a', 'aac'])
+    args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+                 '-movflags', '+faststart', '-threads', '2', str(destination)])
+    result = store.command(args, max(600, media['duration'] * 20))
+    if result.returncode:
+        raise ReviewError('Combined video export failed. Original videos and feedback remain saved.')
+    exported = store.probe(destination)
+    if exported['duration'] <= 0:
+        raise ReviewError('FFmpeg did not produce a playable export.')
+
+
+def _pair_filters(width, height, placements):
+    count = len(placements)
+    half = max(2, (width // 2) // 2 * 2)
+    filters = [f'[left]split={count + 1}' + ''.join(f'[p{index}]' for index in range(count)) + '[base0]']
+    for index, place in enumerate(placements):
+        start, visible = place['out_start'], place['visible']
+        end = start + visible
+        filters.append(
+            f'[p{index}]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,'
+            f'scale={half}:{height},setsar=1,fps=30,format=yuv420p,'
+            f'tpad=stop_mode=clone:stop_duration={visible:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[s{index}]')
+        filters.append(
+            f'[{index + 1}:v]scale={half}:{height},setsar=1,fps=30,format=yuv420p,'
+            f"tpad=stop_mode=clone:stop_duration={place['pad']:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[c{index}]")
+        output = f'base{index + 1}'
+        filters.append(
+            f'[s{index}][c{index}]hstack=inputs=2,scale={width}:{height},setsar=1,'
+            f'setpts=PTS-STARTPTS+{start:.6f}/TB[pair{index}]')
+        filters.append(f'[base{index}][pair{index}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:'
+                       f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[{output}]")
+    return filters
+
+
+def _tail_filters(input_index, width, height, program_duration, video, correction):
+    return [
+        f'[{video}]trim=duration={program_duration:.6f},setpts=PTS-STARTPTS[program]',
+        f'[{input_index}:v]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+        f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,'
+        f"trim=duration={correction['duration']:.6f},setpts=PTS-STARTPTS[tailv]",
+        '[program][tailv]concat=n=2:v=1:a=0[final]',
+    ]
+
+
+def _span_audio(source, duration, label):
+    if source:
+        return (f'[{source}]aformat=sample_rates=44100:channel_layouts=stereo,atrim=duration={duration:.6f},'
+                f'asetpts=PTS-STARTPTS,apad=whole_dur={duration:.6f}{label}')
+    return f'anullsrc=sample_rate=44100:channel_layout=stereo,atrim=duration={duration:.6f},asetpts=PTS-STARTPTS{label}'
 
 
 def _has_audio(store, path):
