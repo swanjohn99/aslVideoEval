@@ -252,12 +252,134 @@ def _correction_asset(store, submission):
             'width': int(info['width']) // 2 * 2, 'height': int(info['height']) // 2 * 2}
 
 
-def _encode_file(store, media, destination):
+def feedback_note_end(start, end, planned_end=None):
+    marked = end if end > start else start
+    baseline = planned_end if planned_end is not None else marked
+    return max(baseline, start + MIN_TEXT_SUBTITLE)
+
+
+def _public_note(source):
+    if not isinstance(source, dict):
+        return ''
+    return (source.get('note') or '').strip()
+
+
+def _single_cue(start, duration, text, priority):
+    if not text or duration <= 0:
+        return []
+    return [{'start': start, 'end': start + duration, 'text': text, 'priority': priority}]
+
+
+def _build_subtitle_cues(submission, student_duration, holds, placements, program_duration, correction):
+    raw = []
+    for place in placements:
+        item = place.get('item') or {}
+        text = _public_note(item)
+        if not text:
+            continue
+        raw.extend(_single_cue(place['out_start'], place['visible'], text, float(item.get('start', 0))))
+    for item in sorted(submission.get('feedback') or [], key=lambda row: row.get('start', 0)):
+        text = _public_note(item)
+        if not text or item.get('clips'):
+            continue
+        start = float(item.get('start', 0))
+        end = feedback_note_end(start, float(item.get('end', start)))
+        out_start = _student_output(holds, start)
+        out_end = _student_output(holds, end)
+        raw.extend(_single_cue(out_start, max(0.0, out_end - out_start), text, start))
+    if correction:
+        text = _public_note(submission.get('correction') or {})
+        raw.extend(_single_cue(program_duration, correction['duration'], text, program_duration + 1))
+    export_end = program_duration + (correction['duration'] if correction else 0)
+    return _resolve_cues(raw, export_end)
+
+
+def _resolve_cues(raw, export_end):
+    if not raw:
+        return []
+    boundaries = {0.0, export_end}
+    for cue in raw:
+        boundaries.add(max(0.0, cue['start']))
+        boundaries.add(min(export_end, cue['end']))
+    points = sorted(boundaries)
+    merged = []
+    for index in range(len(points) - 1):
+        start, end = points[index], points[index + 1]
+        if end - start <= 1e-6:
+            continue
+        sample = (start + end) / 2
+        active = [cue for cue in raw if cue['start'] <= sample + 1e-6 < cue['end']]
+        if not active:
+            continue
+        winner = max(active, key=lambda cue: cue['priority'])
+        piece = {'start': start, 'end': end, 'text': winner['text']}
+        if merged and merged[-1]['text'] == piece['text'] and abs(merged[-1]['end'] - piece['start']) <= 1e-6:
+            merged[-1]['end'] = piece['end']
+        else:
+            merged.append(piece)
+    return merged
+
+
+def _ass_escape(text):
+    return re.sub(r'([\\{}])', r'\\\1', text.replace('\r\n', '\n').replace('\r', '\n')).replace('\n', r'\N')
+
+
+def _write_ass(cues, width, height):
+    margin = max(16, int(height * 0.04))
+    font = max(16, int(height * 0.045))
+    header = (
+        '[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\n\n'
+        '[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
+        'Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, '
+        'MarginL, MarginR, MarginV, Encoding\n'
+        'Style: Default,Arial,%d,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,3,2,0,2,24,24,%d,1\n\n'
+        '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+    ) % (width, height, font, margin)
+    lines = []
+    for cue in cues:
+        lines.append('Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n' % (
+            _ass_time(cue['start']), _ass_time(cue['end']), _ass_escape(cue['text'])))
+    handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.ass', delete=False, newline='\n')
+    try:
+        handle.write(header + ''.join(lines))
+        handle.close()
+        return Path(handle.name)
+    except Exception:
+        handle.close()
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
+def _ass_time(seconds):
+    whole = int(seconds)
+    centis = int(round((seconds - whole) * 100))
+    if centis >= 100:
+        whole += 1
+        centis = 0
+    minutes, second = divmod(whole, 60)
+    hours, minute = divmod(minutes, 60)
+    return f'{hours:d}:{minute:02d}:{second:02d}.{centis:02d}'
+
+
+def _ass_filter_path(path):
+    return "'" + str(path.resolve()).replace('\\', '/').replace(':', '\\:').replace("'", "\\'") + "'"
+
+
+def _encode_file(store, media, destination, cues=None):
     if media['width'] < 2 or media['height'] < 2:
         raise ReviewError('A correction video has no usable dimensions.')
-    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
-            '-vf', f"scale={media['width']}:{media['height']},setsar=1,format=yuv420p",
-            '-map', '0:v:0']
+    video_filter = f"scale={media['width']}:{media['height']},setsar=1,format=yuv420p"
+    if cues:
+        ass_path = _write_ass(cues, media['width'], media['height'])
+        try:
+            video_filter += f",subtitles={_ass_filter_path(ass_path)}"
+            args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
+                    '-vf', video_filter, '-map', '0:v:0']
+        finally:
+            ass_path.unlink(missing_ok=True)
+    else:
+        args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
+                '-vf', video_filter, '-map', '0:v:0']
     if media['audio']:
         args.extend(['-map', '0:a:0', '-c:a', 'aac'])
     args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
