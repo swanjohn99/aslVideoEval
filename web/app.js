@@ -721,6 +721,8 @@ function syncCorrectionControl() {
   button.title = ready ? label : 'Record a correction first';
   const hint = $('record').querySelector('small');
   if (hint) hint.replaceChildren(document.createTextNode(ready ? 'Record again to replace this correction. ' : 'Show it in your own words. '), element('kbd', '', shortcutLetter('record')));
+  const remove = $('delete-correction');
+  if (remove) remove.hidden = !ready;
   const noteWrap = $('correction-note-wrap');
   if (noteWrap) {
     noteWrap.hidden = !ready;

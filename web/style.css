@@ -26,7 +26,7 @@ body.sofa .preview-controls button{min-height:32px}
 .correction-stage{position:relative}
 .empty-stage,.break-overlay{z-index:6}
 .correction-actions{display:flex;align-items:center;gap:2px}
-.correction-actions .play-button{flex:0 0 auto}
+.correction-actions .play-button,.correction-actions #delete-correction{flex:0 0 auto}
 #correction-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:5;background:#0b1110}
 .video-shell.showing-correction > #student-video{visibility:hidden}
 .video-shell.showing-correction .teacher-overlay,.video-shell.showing-correction #feedback-subtitle{display:none!important}
