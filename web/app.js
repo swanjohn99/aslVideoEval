@@ -506,6 +506,7 @@ function renderLibrary() {
     if (submission() && !entry.inbox && !entry.archived) actions.append(button('Add to this section', () => {
       if (attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
+    actions.append(button('Delete', () => deleteLibraryClip(entry.id), 'small danger'));
     content.append(actions); card.append(image, content); list.append(card);
   }
   if (!entries.length) {

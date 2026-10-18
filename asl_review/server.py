@@ -220,6 +220,14 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.body()
                 self.json_response(self.server.store.pick_and_import_source_folder(
                     data["assignment_id"], data["revision"], data.get("initial", "")))
+            elif route == "/api/pick-reference":
+                if not self.client_is_localhost():
+                    raise ReviewError("Import clip opens on the computer running Still. Use http://127.0.0.1/ on that machine.")
+                data = self.body()
+                self.json_response(self.server.store.pick_and_import_reference(data.get("initial", "")))
+            elif route == "/api/delete-library-clip":
+                data = self.body()
+                self.json_response(self.server.store.delete_library_clip(data["id"], data["revision"]))
             else:
                 print(f"Unknown endpoint: POST {route}", flush=True)
                 self.json_response({"error": "Unknown endpoint"}, 404)
