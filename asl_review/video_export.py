@@ -1,4 +1,4 @@
-"""Build a clean FFmpeg composite matching the student player's response timeline."""
+"""Build a side-by-side FFmpeg composite matching the student player's response timeline."""
 from .store import ReviewError
 
 
@@ -12,9 +12,12 @@ def render_video(store, submission, destination):
     if width < 2 or height < 2 or duration <= 0:
         raise ReviewError('The student video has no usable dimensions or duration.')
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(source)]
-    filters = [f'[0:v]scale={width}:{height},setsar=1,fps=30,setpts=PTS-STARTPTS[base]']
+    filters = [
+        f'[0:v]scale={width}:{height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]',
+        f'color=c=black:s={width}x{height}:r=30:d={duration:.6f},format=yuv420p[right]',
+    ]
     responses = sorted((item for item in submission['feedback'] if item.get('clips')), key=lambda item: item['start'])
-    base, input_index, clip_index = 'base', 0, 0
+    base, input_index = 'right', 0
     for item_index, item in enumerate(responses):
         next_start = responses[item_index + 1]['start'] if item_index + 1 < len(responses) else duration
         start = item['start']
@@ -26,28 +29,25 @@ def render_video(store, submission, destination):
             if index == len(item['clips']) - 1:
                 end = max(end, item['end'])
             end = min(end, next_start, duration)
-            layout = clip.get('overlay', {'x': .65 - (clip_index % 2) * .34, 'y': .04 + (clip_index % 3) * .22, 'size': .32})
-            clip_index += 1
             if end > start and clip_duration > 0:
                 if not clip_info['width'] or not clip_info['height']:
                     raise ReviewError('A correction video has no usable dimensions.')
-                overlay_width = max(2, int(width * layout['size']) // 2 * 2)
-                overlay_height = max(2, int(overlay_width * clip_info['height'] / clip_info['width']) // 2 * 2)
-                x = max(0, min(int(width * layout['x']), width - overlay_width))
-                y = max(0, min(int(height * layout['y']), height - overlay_height))
                 input_index += 1
                 args.extend(['-i', str(path)])
                 hold = max(0, end - start - clip_duration)
-                filters.append(f'[{input_index}:v]scale={overlay_width}:{overlay_height},setsar=1,fps=30,'
-                               f'tpad=stop_mode=clone:stop_duration={hold:.6f},trim=duration={end-start:.6f},'
-                               f'setpts=PTS-STARTPTS+{start:.6f}/TB[clip{input_index}]')
-                output = f'layer{input_index}'
-                filters.append(f'[{base}][clip{input_index}]overlay=x={x}:y={y}:eof_action=pass:repeatlast=0:'
+                filters.append(
+                    f'[{input_index}:v]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+                    f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,'
+                    f'tpad=stop_mode=clone:stop_duration={hold:.6f},trim=duration={end-start:.6f},'
+                    f'setpts=PTS-STARTPTS+{start:.6f}/TB[clip{input_index}]')
+                output = f'right{input_index}'
+                filters.append(f'[{base}][clip{input_index}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:'
                                f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[{output}]")
                 base = output
             start += clip_duration
+    filters.append(f'[left][{base}]hstack=inputs=2[out]')
     args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters),
-                 '-map', f'[{base}]', '-map', '0:a?', '-t', str(duration),
+                 '-map', '[out]', '-map', '0:a?', '-t', str(duration),
                  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
                  '-c:a', 'aac', '-movflags', '+faststart', '-threads', '2', str(destination)])
     try:
