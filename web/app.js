@@ -335,25 +335,44 @@ function alignSubmissionToFolder() {
 function render() {alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
 function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
-function position() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
-function seek(seconds) {video.currentTime = Math.max(0, Math.min(activeDuration(), seconds)); if (submission()) {submission().position = video.currentTime; dirty();} updateTransport();}
+function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
+function position() {return showingCorrection ? Math.max(0, correctionVideo.currentTime || 0) : studentPosition();}
+function seek(seconds) {
+  const duration = activeDuration();
+  const target = Math.max(0, Math.min(duration, seconds));
+  if (showingCorrection) {correctionVideo.currentTime = target; updateTransport(); return;}
+  video.currentTime = target; if (submission()) {submission().position = video.currentTime; dirty();} updateTransport();
+}
 function stepVideo(delta) {
-  if (!submission() || video.readyState < 1) return;
+  if (!submission()) return;
+  if (showingCorrection) {correctionVideo.pause(); seek(position() + delta); return;}
+  if (video.readyState < 1) return;
   video.pause();
-  const target = Math.max(0, Math.min(activeDuration(), position() + delta));
+  const target = Math.max(0, Math.min(activeDuration(), studentPosition() + delta));
   if (looping && feedback() && (target < feedback().start || target >= feedback().end)) looping = false;
   seek(target);
 }
 function updateTransport() {
-  $('time').textContent = clock(video.currentTime); $('duration').textContent = clock(activeDuration());
-  $('seek').max = activeDuration() || 1; $('seek').value = video.currentTime || 0;
-  $('play').textContent = video.paused ? '▶' : 'Ⅱ'; $('play').setAttribute('aria-label', video.paused ? 'Play video' : 'Pause video');
+  const player = showingCorrection ? correctionVideo : video;
+  $('time').textContent = clock(player.currentTime); $('duration').textContent = clock(activeDuration());
+  $('seek').max = activeDuration() || 1; $('seek').value = player.currentTime || 0;
+  $('play').textContent = player.paused ? '▶' : 'Ⅱ';
+  $('play').setAttribute('aria-label', showingCorrection ? (player.paused ? 'Play correction' : 'Pause correction') : (player.paused ? 'Play video' : 'Pause video'));
   $('loop').setAttribute('aria-pressed', String(looping));
-  $('range-label').textContent = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : 'Choose a moment worth revisiting';
+  const range = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : 'Choose a moment worth revisiting';
+  $('range-label').textContent = showingCorrection ? `Signed correction · ${range}` : range;
 }
-function playPause() {if (!submission()) return; if (video.paused) video.play().catch(error => notify('Video could not play: ' + error.message, true)); else video.pause();}
+function playPause() {
+  if (!submission()) return;
+  if (showingCorrection) {
+    if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
+    else correctionVideo.pause();
+    return;
+  }
+  if (video.paused) video.play().catch(error => notify('Video could not play: ' + error.message, true)); else video.pause();
+}
 function selectSubmission(id) {
-  video.pause();
+  hideCorrection(); video.pause();
   if (submission()) submission().position = position();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
   state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
