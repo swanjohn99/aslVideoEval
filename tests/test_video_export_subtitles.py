@@ -32,8 +32,16 @@ class SubtitleCueTests(unittest.TestCase):
         self.assertAlmostEqual(cues[0]['end'], placements[0]['out_start'] + placements[0]['visible'])
         self.assertEqual(cues[0]['text'], 'Palm out')
 
-    def test_clip_subtitle_replaces_section_note(self):
+    def test_section_note_wins_over_clip_subtitle(self):
         item = {'start': 0.5, 'end': 3, 'note': 'Palm out', 'clips': [{}]}
+        media = [(object(), {'duration': 0.5}, 'Question face')]
+        holds, placements = _schedule([(item, media)], 4)
+        submission = {'feedback': [item]}
+        cues = _build_subtitle_cues(submission, 4, holds, placements, 4, None)
+        self.assertEqual(cues[0]['text'], 'Palm out')
+
+    def test_blank_section_note_uses_clip_subtitle(self):
+        item = {'start': 0.5, 'end': 3, 'note': '  ', 'clips': [{}]}
         media = [(object(), {'duration': 0.5}, 'Question face')]
         holds, placements = _schedule([(item, media)], 4)
         submission = {'feedback': [item]}

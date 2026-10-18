@@ -407,27 +407,26 @@ function addFeedback() {
   markedIn = markedOut = null; state.session.marked_in = state.session.marked_out = null;
   touch(); dirty(); render(); showFeedback(); return item;
 }
-function ensureFeedback() {return markedIn !== null ? addFeedback() : feedback() || addFeedback();}
+function ensureFeedback() {return feedback() || addFeedback();}
 function hasResponseRange() {
   if (!submission()) return false;
-  const marking = markedIn !== null;
-  const start = marking ? markedIn : feedback()?.start;
-  const end = marking ? markedOut : feedback()?.end;
-  if (!Number.isFinite(start)) {
+  const item = feedback();
+  if (item) return Number.isFinite(item.start) && Number.isFinite(item.end) && item.end >= item.start;
+  if (markedIn === null) {
     notify('Add feedback at a moment or mark a section on the original video before adding a teacher response.', true);
     return false;
   }
-  if (marking && markedOut === null) {
+  if (markedOut === null) {
     notify('Mark an end on the original video, or press Add feedback to use this moment.', true);
     return false;
   }
-  if (!Number.isFinite(end) || end < start) {
+  if (markedOut < markedIn) {
     notify('Mark an end after the start of the section.', true);
     return false;
   }
   return true;
 }
-function willReplaceSectionClip() {return markedIn === null && !!feedback()?.clips?.length;}
+function willReplaceSectionClip() {return !!feedback()?.clips?.length;}
 function undo() {if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
 function newAssignment(edit = false) {
   editAssignmentId = edit ? currentAssignment()?.id : null; const item = edit ? currentAssignment() : null;

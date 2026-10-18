@@ -190,7 +190,7 @@ class VideoExportTests(unittest.TestCase):
                                   'archived': False, 'inbox': False, 'version': 1, 'used_at': 0}]
         submission = self.state['submissions'][0]
         submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 2, 'purpose': 'Correction', 'category': 'General feedback',
-                                   'note': 'Section note should stay off',
+                                   'note': '',
                                    'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Palm', 'library_id': library_id}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)

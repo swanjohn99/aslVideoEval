@@ -301,7 +301,7 @@ def _build_subtitle_cues(submission, student_duration, holds, placements, progra
     raw = []
     for place in placements:
         item = place.get('item') or {}
-        text = (place.get('subtitle') or '').strip() or _public_note(item)
+        text = _public_note(item) or (place.get('subtitle') or '').strip()
         if not text:
             continue
         raw.extend(_single_cue(place['out_start'], place['visible'], text, float(item.get('start', 0))))
