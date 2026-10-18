@@ -289,8 +289,20 @@ def emit_path(path: str) -> None:
 
 
 def main() -> int:
-    initial = sys.argv[1].strip() if len(sys.argv) > 1 else ""
-    path = pick_folder_windows(initial or None) if sys.platform == "win32" else pick_folder_tk(initial or None)
+    args = [arg for arg in sys.argv[1:] if arg != "--file"]
+    choose_file = "--file" in sys.argv[1:]
+    initial = args[0].strip() if args else ""
+    try:
+        if choose_file:
+            path = pick_folder_windows(initial or None, True) if sys.platform == "win32" else pick_file_tk(initial or None)
+        else:
+            path = pick_folder_windows(initial or None) if sys.platform == "win32" else pick_folder_tk(initial or None)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    if path and choose_file and _blocked(path):
+        print("Deleted files cannot be added to the teacher response library.", file=sys.stderr)
+        return 1
     if path:
         emit_path(path)
     return 0
