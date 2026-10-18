@@ -103,7 +103,7 @@ Import prerecorded reference clips from the shelf. Favorites and recent use prov
 | Undo non-text edit | Ctrl+Z / Cmd+Z |
 | Menus | Arrows, Enter, Tab, Escape |
 
-Left/Right pauses and steps the video by 0.1 seconds; Shift+Left/Right steps by one second. These keys also work in Student preview and while the main timeline is focused. When a correction video itself is focused, its arrow keys move that window instead. A manual step outside a loop exits the loop. Customize letter shortcuts under **Controller & shortcuts**. Normal text entry retains its native editing keys.
+Left/Right pauses and steps the video by 0.1 seconds; Shift+Left/Right steps by one second. These keys keep working while Student preview is checked and while the main timeline is focused. When a correction video itself is focused, its arrow keys move that window instead. A manual step outside a loop exits the loop. Customize letter shortcuts under **Controller & shortcuts**. Normal text entry retains its native editing keys.
 
 ### Controller and sofa setup
 

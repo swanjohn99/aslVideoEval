@@ -331,16 +331,14 @@ async function waitForServer() {
   assert.ok(importedClip, 'The imported correction is reusable');
   assert.ok(importedState.submissions[0].feedback[0].clips.some(clip => clip.library_id === importedClip.id), 'Save and add attaches the imported clip to the current section');
   await page.locator('#add-feedback').click();
-  await page.locator('#student-preview').click();
-  assert.equal(await page.locator('#preview-export').isEnabled(), true, 'An empty draft does not disable preview export');
+  assert.equal(await page.locator('#export').isEnabled(), true, 'An empty draft does not disable export');
   const partialDownloadPromise = page.waitForEvent('download', {timeout:180000});
-  await page.locator('#preview-export').click();
+  await page.locator('#export').click();
   const partialDownload = await partialDownloadPromise;
   await partialDownload.saveAs(path.join(run, 'feedback-with-draft.mp4'));
   const {state: draftExportState} = await (await fetch(url + '/api/state')).json();
   assert.equal(draftExportState.submissions[0].feedback.length, 2, 'Export retains the empty draft in the workspace');
   assert.equal(draftExportState.submissions[0].status, 'In progress', 'Draft review remains in progress after export');
-  await page.locator('#student-view-dialog [data-close]').first().click();
   assert.deepEqual(errors, [], 'No browser script errors');
   assert.deepEqual(failedApi, [], 'No failed app API requests');
   console.log('PASS: ' + (demo ? 'downloaded ASL demo' : 'synthetic test fixture') + ' folder browsing/import/persistence, sibling video output, playback, manual range, fake-camera recording/trim, clip search/reuse and upload, student preview, export, controller edge behavior, and responsive layout.');
