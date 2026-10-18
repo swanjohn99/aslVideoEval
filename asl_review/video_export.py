@@ -60,7 +60,7 @@ def _render(store, submission, destination):
     if placements:
         filters.extend(_pair_filters(width, height, placements))
         video = f'base{len(placements)}'
-    cues = _build_subtitle_cues(submission, duration, holds, placements, output_duration, correction)
+    cues = _build_subtitle_cues(submission, duration, holds, placements, output_duration, correction, subtitles)
     ass_path = None
     if correction:
         filters.extend(_tail_filters(1 + len(placements), width, height, output_duration, video, correction))
