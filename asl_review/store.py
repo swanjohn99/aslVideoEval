@@ -280,10 +280,11 @@ class Store:
                 raise ReviewError("No supported videos were found directly inside this source folder.")
             asset_paths = {asset["id"]: asset.get("source_path") for asset in workspace["assets"]}
             known = {asset_paths.get(item["asset_id"]) for item in state["submissions"] if item["assignment_id"] == assignment_id}
+            exported = self.exported_paths()
             imported, skipped, errors = 0, 0, []
             for video in videos:
                 source_path = str(video.resolve())
-                if source_path in known:
+                if source_path in known or source_path in exported:
                     skipped += 1
                     continue
                 try:
