@@ -1413,7 +1413,7 @@ bindClick('menu-queue', closeMenuThen(() => {
 bindClick('menu-previous', closeMenuThen(() => nextStudent(-1))); bindClick('menu-next', closeMenuThen(() => nextStudent(1)));
 bindClick('menu-save', closeMenuThen(() => saveNow().then(() => notify('All review changes saved.')).catch(error => notify(error.message, true))));
 bindClick('menu-new', closeMenuThen(() => newAssignment())); bindClick('menu-import', closeMenuThen(() => $('video-import').click()));
-bindClick('menu-loop', closeMenuThen(() => $('loop').click())); bindClick('menu-slow', closeMenuThen(() => {$('speed').selectedIndex = ($('speed').selectedIndex + 1) % 3; $('speed').dispatchEvent(new Event('change'));}));
+bindClick('menu-loop', closeMenuThen(() => $('loop').click())); bindClick('menu-slow', closeMenuThen(() => {$('speed').selectedIndex = ($('speed').selectedIndex + 1) % $('speed').options.length; $('speed').dispatchEvent(new Event('change'));}));
 bindClick('menu-undo', closeMenuThen(undo)); bindClick('menu-scale', closeMenuThen(() => {state.session.scale = state.session.scale >= 1.5 ? 1 : +(state.session.scale + .1).toFixed(1); dirty(); applyPreferences();}));
 bindClick('menu-sofa', closeMenuThen(() => $('mode').click())); bindClick('menu-controller', closeMenuThen(openControls)); bindClick('menu-ready', closeMenuThen(markReady));
 bindClick('menu-export', closeMenuThen(exportFeedback));
