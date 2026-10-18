@@ -966,6 +966,7 @@ bindClick('loop', () => {if (!feedback() || feedback().end <= feedback().start) 
 bindClick('fullscreen', () => {if (document.fullscreenElement) document.exitFullscreen(); else $('video-shell').requestFullscreen().catch(error => notify(error.message, true));});
 bindClick('track-motion', startTracking); bindClick('view-tracking', () => viewTracking(false)); bindClick('view-points', () => viewTracking(true));
 $('tracking-video').addEventListener('error', () => {if ($('tracking-dialog').open && $('tracking-video').getAttribute('src')) notify('The tracking video could not play.', true);});
+$('correction-video').addEventListener('error', () => {if ($('correction-dialog').open && $('correction-video').getAttribute('src')) notify('This correction could not play.', true);});
 bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out')); bindClick('add-feedback', addFeedback);
 bindClick('previous-student', () => nextStudent(-1)); bindClick('next-student', () => nextStudent(1));
 bindClick('new-assignment', () => newAssignment()); bindClick('edit-assignment', () => newAssignment(true));
