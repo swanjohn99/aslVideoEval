@@ -394,20 +394,22 @@ def _encode_file(store, media, destination, cues=None):
 def _pair_filters(width, height, placements):
     count = len(placements)
     half = max(2, (width // 2) // 2 * 2)
+    fit = (f'scale={half}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+           f'pad={half}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p')
     filters = [f'[left]split={count + 1}' + ''.join(f'[p{index}]' for index in range(count)) + '[base0]']
     for index, place in enumerate(placements):
         start, visible = place['out_start'], place['visible']
         end = start + visible
         filters.append(
             f'[p{index}]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,'
-            f'scale={half}:{height},setsar=1,fps=30,format=yuv420p,'
+            f'{fit},'
             f'tpad=stop_mode=clone:stop_duration={visible:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[s{index}]')
         filters.append(
-            f'[{index + 1}:v]scale={half}:{height},setsar=1,fps=30,format=yuv420p,'
+            f'[{index + 1}:v]{fit},'
             f"tpad=stop_mode=clone:stop_duration={place['pad']:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[c{index}]")
         output = f'base{index + 1}'
         filters.append(
-            f'[s{index}][c{index}]hstack=inputs=2,scale={width}:{height},setsar=1,'
+            f'[s{index}][c{index}]hstack=inputs=2,pad={width}:{height}:(ow-iw)/2:0,setsar=1,'
             f'setpts=PTS-STARTPTS+{start:.6f}/TB[pair{index}]')
         filters.append(f'[base{index}][pair{index}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:'
                        f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[{output}]")
