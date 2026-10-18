@@ -649,6 +649,7 @@ async function useRecording() {
   const tags = [...new Map($('record-tags').value.split(',').map(tag => tag.trim()).filter(Boolean).map(tag => [tag.toLowerCase(), tag])).values()];
   if (tags.length > 100 || tags.some(tag => tag.length > 200)) {notify('Use up to 100 tags, each 200 characters or fewer.', true); return;}
   const title = $('record-title').value.trim() || (tags.length ? tags.join(', ').slice(0, 200) : 'Signed correction');
+  const note = recorderMode === 'submission' ? $('record-note').value.trim() : '';
   let libraryId = null;
   let result;
   let replaced = false;
