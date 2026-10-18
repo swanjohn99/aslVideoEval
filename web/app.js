@@ -639,7 +639,8 @@ function syncRecordSubtitle() {
 function syncCorrectionSubtitle() {
   const caption = $('correction-subtitle');
   if (!caption) return;
-  const note = showingCorrection ? (submission()?.correction?.note || '').trim() : '';
+  const correction = showingCorrection ? submission()?.correction : null;
+  const note = correction ? ((correction.note || '').trim() || librarySubtitle(correction.library_id)) : '';
   caption.textContent = note;
   caption.hidden = !note;
 }
