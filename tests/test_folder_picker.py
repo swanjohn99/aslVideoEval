@@ -19,6 +19,22 @@ class FolderPickerTests(unittest.TestCase):
         with patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": ""}):
             self.assertIsNone(pick_folder())
 
+    def test_reference_file_override_returns_path(self):
+        with patch.dict(os.environ, {"ASL_TEST_REFERENCE_FILE": r"C:\Clips\Palm.mp4"}):
+            self.assertEqual(pick_file(), r"C:\Clips\Palm.mp4")
+
+    def test_empty_reference_file_override_means_cancel(self):
+        with patch.dict(os.environ, {"ASL_TEST_REFERENCE_FILE": ""}):
+            self.assertIsNone(pick_file())
+
+    def test_deleted_files_directory_blocks_library_import_paths(self):
+        self.assertTrue(path_in_deleted_files(r"C:\Clips\deleted files\Palm.mp4"))
+        self.assertTrue(path_in_deleted_files(r"C:\Clips\Deleted Files"))
+        self.assertTrue(path_in_deleted_files(r"D:\Deleted Files\nested\clip.mov"))
+        self.assertFalse(path_in_deleted_files(r"C:\Clips\deleted files.mp4"))
+        self.assertFalse(path_in_deleted_files(r"C:\Clips\Palm.mp4"))
+        self.assertFalse(path_in_deleted_files(""))
+
     def test_picker_prints_non_ascii_paths_as_utf8(self):
         path = "C:\\Class \u2013 October \u00e9"
         completed = subprocess.run(
