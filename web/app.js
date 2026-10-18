@@ -426,7 +426,7 @@ function hasResponseRange() {
   }
   return true;
 }
-function moveClip(index, direction) {const item = feedback(), target = index + direction; if (!item || target < 0 || target >= item.clips.length) return; remember(); [item.clips[index], item.clips[target]] = [item.clips[target], item.clips[index]]; touch(); dirty(); renderEditor();}
+function willReplaceSectionClip() {return markedIn === null && !!feedback()?.clips.length;}
 function undo() {if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
 function newAssignment(edit = false) {
   editAssignmentId = edit ? currentAssignment()?.id : null; const item = edit ? currentAssignment() : null;
