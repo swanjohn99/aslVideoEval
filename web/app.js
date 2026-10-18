@@ -932,8 +932,12 @@ $('library-form').addEventListener('submit', event => {
   remember(); const values = {title, tags: $('library-tags').value.split(',').map(value => value.trim()).filter(Boolean), aliases: $('library-aliases').value.split(',').map(value => value.trim()).filter(Boolean), description: $('library-description').value, category: $('library-edit-category').value, favorite: $('library-favorite').checked, inbox: false};
   let entry;
   if (editEntryId) {entry = state.library.find(item => item.id === editEntryId); Object.assign(entry, values);}
-  else if (newEntryAsset) {entry = {id: uid(), asset_id: newEntryAsset, ...values, archived: false, version: 1, used_at: 0}; state.library.push(entry);}
-  dirty(); closeDialog($('library-edit-dialog')); renderLibrary(); notify('Clip details saved to the shelf.');
+  else if (newEntryAsset) {
+    entry = {id: uid(), asset_id: newEntryAsset, ...values, archived: false, version: 1, used_at: 0}; state.library.push(entry);
+    const clip = submission()?.feedback.flatMap(item => item.clips).find(row => row.id === libraryClipId);
+    if (clip) {clip.library_id = entry.id; entry.used_at = now();}
+  }
+  dirty(); closeDialog($('library-edit-dialog')); renderLibrary(); renderEditor(); notify('Clip details saved to the shelf.');
   if (event.submitter?.id === 'library-save-add' && entry && attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
 });
 bindClick('archive-library', () => {const entry = state.library.find(item => item.id === editEntryId); if (!entry) return; remember(); entry.archived = !entry.archived; dirty(); closeDialog($('library-edit-dialog')); closeDialog($('clip-dialog')); renderLibrary(); notify(entry.archived ? 'Clip archived. Existing student feedback remains playable.' : 'Clip restored.');});
