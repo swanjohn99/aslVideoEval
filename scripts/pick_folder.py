@@ -219,6 +219,7 @@ def pick_folder_windows(initial: str | None, choose_file: bool = False) -> str |
     pick_folders = 0x20
     force_filesystem = 0x40
     path_must_exist = 0x800
+    file_must_exist = 0x1000
     filesystem_path = 0x80058000
     cancelled = 0x800704C7
 
