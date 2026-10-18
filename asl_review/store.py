@@ -824,7 +824,7 @@ class Store:
             for item in sorted(completed, key=lambda item: item["start"]):
                 public = {key: item.get(key, "") for key in ("start", "end", "purpose", "category", "label", "note")}
                 public["clips"] = []
-                for clip in item["clips"]:
+                for clip in sole_clips(item.get("clips")):
                     selected.add(clip["asset_id"])
                     public["clips"].append({"title": clip.get("title", "Signed feedback"), "url": "media/" + self.media_path(clip["asset_id"]).name, "duration": durations[clip["asset_id"]]})
                     if "overlay" in clip:

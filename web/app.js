@@ -1,4 +1,4 @@
-import {uid, clone, clock, makeFeedback, feedbackNoteEnd, searchClips, isFinished, canExport, visibleInSelectedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
+import {uid, clone, clock, makeFeedback, feedbackNoteEnd, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {GamepadInput} from './gamepad.js';
 
 const $ = id => document.getElementById(id);
