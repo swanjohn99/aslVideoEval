@@ -14,6 +14,8 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+SIGTERM = getattr(signal, 'SIGTERM', 15)
+SIGKILL = getattr(signal, 'SIGKILL', 9)
 
 
 def lan_addresses():

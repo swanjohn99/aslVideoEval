@@ -152,7 +152,7 @@ class LaunchTests(unittest.TestCase):
             kills.append((pid, sig))
 
         def listening(port):
-            return [] if any(sig == launch.signal.SIGKILL for _, sig in kills) else [321]
+            return [] if any(sig == launch.SIGKILL for _, sig in kills) else [321]
 
         with patch.object(launch.sys, 'platform', 'darwin'), \
              patch.object(launch.os, 'kill', side_effect=kill), \
