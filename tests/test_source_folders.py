@@ -343,7 +343,7 @@ class SourceFolderTests(unittest.TestCase):
         self.assertIn("remain saved", status["error"])
         self.assertEqual(self.store.read(), before)
         self.assertEqual(sorted(path.name for path in source.glob("*.mp4")), ["Student.mp4"])
-        self.assertEqual(list(source.glob("*.partial")), [])
+        self.assertEqual(list(source.glob("*.partial.*")), [])
 
     def test_rendered_video_in_the_source_folder_is_not_imported_again(self):
         source = self.folder("Class A")
