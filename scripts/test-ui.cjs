@@ -81,6 +81,8 @@ async function waitForServer() {
   assert.equal(workspace.output_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'Exports are saved in the source video folder');
   assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Folder submissions persist after reload');
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
+  assert.equal(await page.locator('#export').isDisabled(), true, 'Export stays off until a note, clip, or untimed correction exists');
+  assert.equal(await page.locator('#menu-export').isDisabled(), true, 'Menu export stays off until a note, clip, or untimed correction exists');
   const reviewTime = () => page.locator('#student-video').evaluate(video => video.currentTime);
   await page.locator('#student-video').evaluate(video => {video.pause();video.currentTime=2;});
   await page.locator('#forward').click();
