@@ -959,6 +959,7 @@ function rememberExport(id, data) {
   const local = state.submissions.find(row => row.id === id);
   if (!local) return;
   if (data.last_export) local.last_export = data.last_export;
+  if (Number.isInteger(data.export_count)) local.export_count = data.export_count;
   if (data.submission_status && local.status !== 'In progress') local.status = data.submission_status;
   if (Number.isInteger(data.revision) && data.revision > revision) revision = data.revision;
 }
