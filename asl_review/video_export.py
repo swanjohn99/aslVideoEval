@@ -295,11 +295,12 @@ def _single_cue(start, duration, text, priority):
     return [{'start': start, 'end': start + duration, 'text': text, 'priority': priority}]
 
 
-def _build_subtitle_cues(submission, student_duration, holds, placements, program_duration, correction):
+def _build_subtitle_cues(submission, student_duration, holds, placements, program_duration, correction, subtitles=None):
+    subtitles = subtitles or {}
     raw = []
     for place in placements:
         item = place.get('item') or {}
-        text = _public_note(item)
+        text = (place.get('subtitle') or '').strip() or _public_note(item)
         if not text:
             continue
         raw.extend(_single_cue(place['out_start'], place['visible'], text, float(item.get('start', 0))))
