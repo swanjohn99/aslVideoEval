@@ -58,6 +58,7 @@ class LaunchTests(unittest.TestCase):
         self.assertIn('--data', command)
         self.assertIn('--no-demos', command)
         self.assertIn('192.168.1.20:8767', output)
+        reclaim.assert_called_once_with(8767)
         run.assert_not_called()
 
     def test_invalid_or_unsupported_ports_rejected_before_launch(self):
