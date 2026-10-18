@@ -186,7 +186,9 @@ def _timeline_filters(width, height, duration, segments):
 
 def _audio_filters(segments):
     plays = [index for index, segment in enumerate(segments) if segment[0] == 'play']
-    if len(plays) == 1:
+    if not plays:
+        filters = []
+    elif len(plays) == 1:
         filters = ['[0:a]aformat=sample_rates=44100:channel_layouts=stereo[asrc0]']
     else:
         filters = [f'[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit={len(plays)}'
