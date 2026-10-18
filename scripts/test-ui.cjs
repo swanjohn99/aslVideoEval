@@ -110,7 +110,7 @@ async function waitForServer() {
   await page.waitForFunction(() => !document.getElementById('library-dialog').open);
   await page.locator('#student-video').evaluate(video => {video.pause(); video.currentTime = 2;});
   await page.locator('#mark-in').click();
-  await page.locator('#record').click();
+  await page.keyboard.press('r');
   assert.equal(await page.locator('#recorder-dialog[open]').count(), 0, 'Start alone is insufficient');
   await page.locator('#student-video').evaluate(video => {video.currentTime = 4;});
   await page.locator('#mark-out').click();
