@@ -137,7 +137,7 @@ class SourceFolderTests(unittest.TestCase):
         listing = self.store.browse_folders(str(source))
         self.assertEqual(Path(listing["path"]), source)
         self.assertEqual(Path(listing["parent"]), source.parent)
-        self.assertEqual(Path(listing["output_folder"]), source.parent / ("output_" + source.name))
+        self.assertEqual(Path(listing["output_folder"]), source)
         listed = {item["name"]: Path(item["path"]) for item in listing["folders"]}
         self.assertEqual(listed, {child.name: child})
         self.assertEqual(listing["video_count"], 1)
