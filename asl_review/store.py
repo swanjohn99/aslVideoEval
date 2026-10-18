@@ -932,7 +932,7 @@ class Store:
         for item in sorted(submission["feedback"], key=lambda item: item["start"]):
             public = {key: item.get(key, "") for key in ("start", "end", "purpose", "category", "label", "note")}
             public["id"] = item["id"]
-            public["clips"] = [{"id": clip.get("id", str(index)), "title": clip.get("title", "Signed feedback"), "url": "/media/" + clip["asset_id"], "duration": next(asset["duration"] for asset in workspace["assets"] if asset["id"] == clip["asset_id"]), **({"overlay": copy.deepcopy(clip["overlay"])} if "overlay" in clip else {})} for index, clip in enumerate(item["clips"])]
+            public["clips"] = [{"id": clip.get("id", str(index)), "title": clip.get("title", "Signed feedback"), "url": "/media/" + clip["asset_id"], "duration": next(asset["duration"] for asset in workspace["assets"] if asset["id"] == clip["asset_id"]), **({"overlay": copy.deepcopy(clip["overlay"])} if "overlay" in clip else {})} for index, clip in enumerate(sole_clips(item.get("clips")))]
             snapshot["feedback"].append(public)
         template = (ROOT / "web" / "student.html").read_text(encoding="utf-8")
         return template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))
