@@ -677,25 +677,41 @@ function syncCorrectionControl() {
   const ready = !!(submission() && correction?.asset_id);
   const button = $('play-correction');
   button.disabled = !ready;
-  const label = ready ? `Play ${correction.title || 'correction'}` : 'Play correction';
+  const label = showingCorrection ? 'Back to student video' : ready ? `Play ${correction.title || 'correction'}` : 'Play correction';
   button.setAttribute('aria-label', label);
   button.title = ready ? label : 'Record a correction first';
   const hint = $('record').querySelector('small');
   if (hint) hint.replaceChildren(document.createTextNode(ready ? 'Record again to replace this correction. ' : 'Show it in your own words. '), element('kbd', '', shortcutLetter('record')));
-  const player = $('correction-video');
-  if ($('correction-dialog').open && player.dataset.asset !== (ready ? correction.asset_id : '')) closeDialog($('correction-dialog'));
+  if (!ready && showingCorrection) hideCorrection();
+  else if (ready && showingCorrection && correctionVideo.dataset.asset !== correction.asset_id) hideCorrection();
+}
+function hideCorrection() {
+  if (!showingCorrection) return;
+  correctionVideo.pause();
+  showingCorrection = false;
+  videoShell().classList.remove('showing-correction');
+  correctionVideo.hidden = true;
+  syncCorrectionControl();
+  updateTransport();
+  syncStudentPreview(true);
 }
 function playCorrection() {
+  if (showingCorrection) {hideCorrection(); return;}
   const correction = submission()?.correction;
   if (!correction?.asset_id) return;
-  const player = $('correction-video');
-  $('correction-title').textContent = correction.title || 'Signed correction';
-  if (player.dataset.asset !== correction.asset_id) {
-    player.dataset.asset = correction.asset_id;
-    player.src = `/media/${correction.asset_id}`;
+  video.pause();
+  if (correctionVideo.dataset.asset !== correction.asset_id) {
+    correctionVideo.dataset.asset = correction.asset_id;
+    correctionVideo.src = `/media/${correction.asset_id}`;
   }
-  openDialog('correction-dialog');
-  player.play().catch(error => notify('Correction could not play: ' + error.message, true));
+  destroyPreview();
+  showingCorrection = true;
+  videoShell().classList.add('showing-correction');
+  correctionVideo.hidden = false;
+  correctionVideo.currentTime = 0;
+  syncCorrectionControl();
+  updateTransport();
+  correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
 }
 async function markReady() {
   if (!submission()) return;
