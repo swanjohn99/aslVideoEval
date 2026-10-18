@@ -39,6 +39,33 @@ def feedback_key(feedback):
     return json.dumps(feedback, sort_keys=True, ensure_ascii=False)
 
 
+EXPORT_FILENAME_RE = re.compile(r"[A-Za-z0-9_-]+(?:\[\d{1,4}\])?\.(?:zip|mp4)\Z")
+
+
+def export_filename(name, count, extension):
+    suffix = f"[{count}].{extension}"
+    if count > 9999 or len(suffix) >= 20:
+        raise ReviewError("Export number is too large to fit in the file name.")
+    room = 20 - len(suffix)
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", str(name)).strip("-_")[:room].strip("-_")
+    if not slug:
+        slug = "export"[:room]
+    return f"{slug}{suffix}"
+
+
+def completed_export_count(submission):
+    number = submission.get("export_count")
+    count = number if isinstance(number, int) and not isinstance(number, bool) and 0 <= number <= 9999 else 0
+    last = submission.get("last_export")
+    filename = str(last.get("filename") or "") if isinstance(last, dict) else ""
+    match = re.search(r"\[(\d{1,4})\]\.(?:mp4|zip)$", filename)
+    if match:
+        return max(count, int(match.group(1)))
+    if filename:
+        return max(count, 1)
+    return count
+
+
 class ExportJobs:
     def __init__(self):
         self.lock = threading.Lock()
