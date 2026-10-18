@@ -170,7 +170,7 @@ function renderPlayer() {
   }
   const enabled = !!item;
   const exporting = !!(item && exportJobs.has(item.id));
-  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'ready', 'student-preview', 'export', 'feedback-toggle']) $(id).disabled = !enabled;
+  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'student-preview', 'export']) $(id).disabled = !enabled;
   $('export').disabled = !enabled || exporting;
   $('export').textContent = exporting ? 'Exporting…' : 'Export feedback';
   if (selectedAsset !== item?.asset_id) {
