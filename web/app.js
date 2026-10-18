@@ -28,7 +28,13 @@ const submissions = () => state?.submissions.filter(item => item.assignment_id =
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
 const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
-const activeDuration = () => Number.isFinite(video.duration) ? video.duration : assets.get(submission()?.asset_id)?.duration || 0;
+function activeDuration() {
+  if (showingCorrection) {
+    if (Number.isFinite(correctionVideo.duration) && correctionVideo.duration > 0) return correctionVideo.duration;
+    return assets.get(submission()?.correction?.asset_id)?.duration || 0;
+  }
+  return Number.isFinite(video.duration) ? video.duration : assets.get(submission()?.asset_id)?.duration || 0;
+}
 const now = () => Date.now() / 1000;
 const padNames = {confirm: 'Play / select', back: 'Back / cancel', feedback: 'Feedback actions', library: 'Clip shelf', markIn: 'Mark start', markOut: 'Mark end', rewind: 'Seek backward', forward: 'Seek forward', menu: 'Review menu'};
 
