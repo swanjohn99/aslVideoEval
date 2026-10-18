@@ -537,6 +537,24 @@ function resetRecording() {
   if (rec.url) URL.revokeObjectURL(rec.url);
   rec.blob = rec.url = rec.asset = null; rec.elapsed = 0; rec.previewed = false;
   $('recorded-video').pause(); $('recorded-video').removeAttribute('src');
+  syncRecordSubtitle();
+}
+function syncRecordSubtitle() {
+  const caption = $('record-subtitle');
+  if (!caption || rec.phase !== 'preview' || recorderMode !== 'submission') {
+    if (caption) {caption.textContent = ''; caption.hidden = true;}
+    return;
+  }
+  const note = $('record-note').value.trim();
+  caption.textContent = note;
+  caption.hidden = !note;
+}
+function syncCorrectionSubtitle() {
+  const caption = $('correction-subtitle');
+  if (!caption) return;
+  const note = showingCorrection ? (submission()?.correction?.note || '').trim() : '';
+  caption.textContent = note;
+  caption.hidden = !note;
 }
 async function prepareCamera() {
   stopCamera(); $('record-start').disabled = true; rec.phase = 'camera'; setRecorderView();
