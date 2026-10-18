@@ -314,7 +314,7 @@ def _build_subtitle_cues(submission, student_duration, holds, placements, progra
         out_end = _student_output(holds, end)
         raw.extend(_single_cue(out_start, max(0.0, out_end - out_start), text, start))
     if correction:
-        text = _public_note(submission.get('correction') or {})
+        text = _linked_subtitle(submission.get('correction') or {}, subtitles)
         raw.extend(_single_cue(program_duration, correction['duration'], text, program_duration + 1))
     export_end = program_duration + (correction['duration'] if correction else 0)
     return _resolve_cues(raw, export_end)
