@@ -161,7 +161,7 @@ class LaunchTests(unittest.TestCase):
              patch.object(launch, 'listening_pids', side_effect=listening):
             launch.stop_listener(321)
             self.assertTrue(launch.wait_until_free(8765))
-        self.assertEqual(kills, [(321, launch.signal.SIGTERM), (321, launch.signal.SIGKILL)])
+        self.assertEqual(kills, [(321, launch.SIGTERM), (321, launch.SIGKILL)])
 
     def test_foreign_listener_exits_without_stopping_or_starting(self):
         stdout = io.StringIO()
