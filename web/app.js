@@ -805,6 +805,7 @@ async function pollExport(id) {
 async function exportFeedback() {
   const item = submission();
   if (!item || exportJobs.has(item.id)) return;
+  if (!canExport(item)) {notify('Add a correction clip or written note before exporting feedback.', true); return;}
   exportJobs.set(item.id, null);
   renderPlayer();
   try {
