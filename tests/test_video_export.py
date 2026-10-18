@@ -79,8 +79,9 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
-        self.assertGreater(self.pixel(path, 2.5, 100, 20)[1], 200)
-        self.assertLess(max(self.pixel(path, 3.2, 100, 20)), 15)
+        self.assertGreater(self.pixel(path, 2.5, 240, 60)[1], 200)
+        self.assertLess(max(self.pixel(path, 2.5, 20, 20)), 15)
+        self.assertLess(max(self.pixel(path, 3.2, 240, 60)), 15)
 
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
