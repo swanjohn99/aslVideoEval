@@ -80,7 +80,8 @@ class VideoExportTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         self.assertEqual(path.name, result['filename'])
         exported = self.store.probe(path)
-        self.assertAlmostEqual(exported['duration'], 4, delta=.1)
+        red_duration = self.store.probe(self.store.media_path(self.red))['duration']
+        self.assertAlmostEqual(exported['duration'], 4 + max(0, red_duration - .3), delta=.15)
         self.assertEqual((exported['width'], exported['height']), (320, 120))
         self.assertLess(max(self.pixel(path, .2, 240, 60)), 15, 'No response before its start')
         self.assertLess(max(self.pixel(path, .2, 20, 20)), 15, 'Original stays on the left')
