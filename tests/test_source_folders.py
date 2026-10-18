@@ -233,7 +233,7 @@ class SourceFolderTests(unittest.TestCase):
         source = self.folder()
         self.configure(source)
         exported = self.store.export(student, format="zip")
-        external_path = self.assert_export_in(exported, source.parent / ("output_" + source.name))
+        external_path = self.assert_export_in(exported, source)
         self.configure("")
         fallback = self.store.export(student, format="zip")
         self.assert_export_in(fallback, self.store.exports)
