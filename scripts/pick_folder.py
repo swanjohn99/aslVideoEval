@@ -272,6 +272,8 @@ def pick_folder_windows(initial: str | None, choose_file: bool = False) -> str |
             if name:
                 ole32.CoTaskMemFree(name)
     finally:
+        if dialog and cookie.value:
+            _call(dialog, 8, c_long, (c_ulong,), cookie.value)
         _release(item)
         _release(folder)
         _release(dialog)
