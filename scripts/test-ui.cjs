@@ -350,6 +350,7 @@ async function waitForServer() {
   assert.equal(draftExportState.submissions[0].status, 'In progress', 'Draft review remains in progress after export');
   assert.deepEqual(errors, [], 'No browser script errors');
   assert.deepEqual(failedApi, [], 'No failed app API requests');
-  console.log('PASS: ' + (demo ? 'downloaded ASL demo' : 'synthetic test fixture') + ' folder browsing/import/persistence, sibling video output, playback, manual range, fake-camera recording/trim, clip search/reuse and upload, student preview, export, controller edge behavior, and responsive layout.');
+  assert.deepEqual(downloads, [], 'Export does not open a download dialog');
+  console.log('PASS: ' + (demo ? 'downloaded ASL demo' : 'synthetic test fixture') + ' folder browsing/import/persistence, source-folder video output, playback, manual range, fake-camera recording/trim, clip search/reuse and upload, student preview, export, controller edge behavior, and responsive layout.');
   console.log('Screenshots and isolated test data: ' + run);
 })().catch(error => {console.error(error);console.error(serverOutput.slice(-12000));process.exitCode=1;}).finally(async () => {if(browser)await browser.close();server.kill();});
