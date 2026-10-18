@@ -736,9 +736,8 @@ function subtitleText(current) {
   if (!item || video.ended) return '';
   const note = (item.note || '').trim();
   if (!note) return '';
-  if (item.clips.length) return current < responsePlan(item).end ? note : '';
-  const end = item.end > item.start ? item.end : item.start + 2;
-  return current < end ? note : '';
+  const planned = item.clips.length ? responsePlan(item).end : undefined;
+  return current < feedbackNoteEnd(item.start, item.end, planned) ? note : '';
 }
 function positionOverlay(entry, commit = false) {
   const shell = $('video-shell');

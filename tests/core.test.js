@@ -55,6 +55,14 @@ test('header path keeps only the hierarchy under the video folder', () => {
   assert.equal(pathUnderVideo('C:\\no\\match\\file.mp4'), '');
   assert.equal(pathUnderVideo(''), '');
 });
+test('feedback text stays up for at least two seconds', () => {
+  assert.equal(feedbackNoteEnd(1, 1.4), 3);
+  assert.equal(feedbackNoteEnd(1, 1), 3);
+  assert.equal(feedbackNoteEnd(1, 3), 3);
+  assert.equal(feedbackNoteEnd(1, 5), 5);
+  assert.equal(feedbackNoteEnd(1, 1.2, 8), 8);
+  assert.equal(feedbackNoteEnd(1, 1.2, 1.5), 3);
+});
 test('signed feedback can complete a review without typing, empty feedback cannot', () => {
   const item = makeFeedback(2, 4); const submission = {feedback: [item]};
   assert.equal(isFinished(submission), false);
