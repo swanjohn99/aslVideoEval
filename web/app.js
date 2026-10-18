@@ -517,8 +517,24 @@ async function prepareCamera() {
     rec.stream.getVideoTracks()[0].addEventListener('ended', () => {if (rec.phase === 'recording') stopRecording(); notify('Camera disconnected. Your review is preserved.', true);});
   } catch (error) {$('recorder-message').textContent = 'Camera unavailable. Check browser permission or use an existing clip; your review is preserved.'; notify(error.message, true);}
 }
-async function openRecorder() {
-  if (!hasResponseRange() || !ensureFeedback()) return;
+function cameraReadyMessage() {
+  if (recorderMode !== 'submission') return 'Check that your face, hands, and signing space are visible. The countdown gives you time to put the controller down.';
+  return submission()?.correction?.asset_id
+    ? 'Recording again replaces the saved correction. It stays off the student video.'
+    : 'This correction has no timing, so it stays off the student video. Play it from the button beside Record a correction.';
+}
+function previewReadyMessage() {
+  if (recorderMode !== 'submission') return 'Your correction is ready. Choose "Use this clip" to attach it, or adjust the trim and preview again.';
+  return submission()?.correction?.asset_id
+    ? 'Your correction is ready. Choose Replace correction to overwrite the saved video.'
+    : 'Your correction is ready. Choose Use this clip to save it. It will not play over the student video.';
+}
+async function openRecorder(mode = 'submission') {
+  if (!submission()) return;
+  const next = mode === 'section' ? 'section' : 'submission';
+  if (next === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
+  recorderMode = next;
+  $('recorder-title').textContent = next === 'submission' ? 'Record a correction' : 'Show the correction in ASL';
   $('record-title').value = ''; $('record-tags').value = '';
   resetRecording(); openDialog('recorder-dialog', 'record-start'); await prepareCamera();
 }
