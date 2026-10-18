@@ -34,9 +34,9 @@ class VideoExportTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def fixture(self, color, duration, audio=False):
+    def fixture(self, color, duration, audio=False, size='160x120'):
         path = self.store.media / (identifier() + '.mp4')
-        args = [self.store.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c={color}:s=160x120:r=30']
+        args = [self.store.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c={color}:s={size}:r=30']
         if audio:
             args.extend(['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100'])
         args.extend(['-t', str(duration), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)])
