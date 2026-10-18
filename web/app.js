@@ -883,8 +883,13 @@ async function boot() {
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 $('seek').addEventListener('input', event => seek(Number(event.target.value))); $('speed').addEventListener('change', event => {video.playbackRate = Number(event.target.value);});
-video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport();});
-video.addEventListener('play', updateTransport); video.addEventListener('pause', () => {updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
+video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
+video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
+video.addEventListener('seeked', () => syncStudentPreview(true));
+video.addEventListener('ratechange', () => syncStudentPreview(true));
+video.addEventListener('ended', () => syncStudentPreview(true));
+video.addEventListener('waiting', () => {previewWaiting = true; syncStudentPreview();});
+video.addEventListener('playing', () => {previewWaiting = false; syncStudentPreview(true);});
 video.addEventListener('timeupdate', () => {
   const item = feedback(); if (looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
   updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {submission().position = position(); lastPositionSave = Date.now(); dirty();}
