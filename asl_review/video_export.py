@@ -99,7 +99,13 @@ def _render(store, submission, destination):
         raise ReviewError('FFmpeg did not produce a playable export.')
 
 
-def _clip_media(store, clips):
+def _library_subtitles(store):
+    library = store.read()['state'].get('library') or []
+    return {entry['id']: (entry.get('description') or '').strip() for entry in library}
+
+
+def _clip_media(store, clips, subtitles=None):
+    subtitles = subtitles or {}
     media = []
     for clip in clips:
         path = store.media_path(clip['asset_id'])
@@ -108,8 +114,15 @@ def _clip_media(store, clips):
             continue
         if not info['width'] or not info['height']:
             raise ReviewError('A correction video has no usable dimensions.')
-        media.append((path, info))
+        library_id = clip.get('library_id') if isinstance(clip.get('library_id'), str) else ''
+        media.append((path, info, subtitles.get(library_id, '')))
     return media
+
+
+def _media_row(row):
+    if len(row) >= 3:
+        return row[0], row[1], row[2] or ''
+    return row[0], row[1], ''
 
 
 def _schedule(responses, duration):
