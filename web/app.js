@@ -71,6 +71,7 @@ async function saveNow() {
   clearTimeout(saveTimer);
   if (saving) {await saving; if (savedCount < editCount) return saveNow(); return;}
   if (savedCount === editCount) return;
+  keepOneSectionClip(state);
   const count = editCount, snapshot = clone(state);
   saving = post('/api/state', {state: snapshot, revision}).then(result => {
     revision = result.revision; savedCount = count;
