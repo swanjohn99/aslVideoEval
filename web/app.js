@@ -426,7 +426,7 @@ function hasResponseRange() {
   }
   return true;
 }
-function willReplaceSectionClip() {return markedIn === null && !!feedback()?.clips.length;}
+function willReplaceSectionClip() {return markedIn === null && !!feedback()?.clips?.length;}
 function undo() {if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
 function newAssignment(edit = false) {
   editAssignmentId = edit ? currentAssignment()?.id : null; const item = edit ? currentAssignment() : null;
