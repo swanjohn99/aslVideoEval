@@ -119,6 +119,18 @@ class WorkstationTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             self.save()
 
+    def test_untimed_correction_saves_without_overlay_and_rejects_bad_media(self):
+        self.state["submissions"][0]["correction"] = {"asset_id": self.correction, "title": "Whole correction"}
+        self.save()
+        saved = self.store.read()["state"]["submissions"][0]["correction"]
+        self.assertEqual(saved, {"asset_id": self.correction, "title": "Whole correction"})
+        self.state["submissions"][0]["correction"] = {"asset_id": self.correction, "title": "Whole correction", "overlay": {"x": 0, "y": 0, "size": .3}}
+        with self.assertRaisesRegex(ReviewError, "invalid"):
+            self.save()
+        self.state["submissions"][0]["correction"] = {"asset_id": identifier(), "title": "Missing"}
+        with self.assertRaisesRegex(ReviewError, "unavailable"):
+            self.save()
+
     def test_ready_requires_nonempty_saved_feedback(self):
         item = self.state["submissions"][0]
         item["status"] = "Ready"
