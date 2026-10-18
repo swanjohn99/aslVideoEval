@@ -9,13 +9,14 @@ export function clock(seconds, precise = false) {
 export function normalize(value) {
   return String(value || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
-export function searchClips(entries, query, filter = 'recent', category = '') {
+export function searchClips(entries, query, filter = 'recent', tags = []) {
   const normalized = normalize(query);
   const tokens = normalized.split(' ').filter(Boolean);
+  const selected = (Array.isArray(tags) ? tags : []).map(normalize).filter(Boolean);
   return entries.filter(entry => {
-    if (filter === 'inbox' ? !entry.inbox : filter === 'archived' ? !entry.archived : entry.inbox || entry.archived) return false;
+    if (filter !== 'all' && (entry.inbox || entry.archived)) return false;
     if (filter === 'favorites' && !entry.favorite) return false;
-    if (category && entry.category !== category) return false;
+    if (selected.length && !selected.some(tag => (entry.tags || []).some(item => normalize(item) === tag))) return false;
     const all = normalize([entry.title, entry.description, entry.category, ...(entry.tags || []), ...(entry.aliases || [])].join(' '));
     return tokens.every(token => all.includes(token));
   }).map(entry => {

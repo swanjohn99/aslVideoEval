@@ -14,11 +14,13 @@ test('multiword queries match across metadata and rank exact title ahead of rece
   assert.deepEqual(searchClips(entries, 'turn hand').map(entry => entry.id), ['c']);
   assert.equal(searchClips(entries, 'question palm').length, 0);
 });
-test('favorites, inbox and archive remain distinct', () => {
+test('favorites stay separate, all clips include inbox and archive, and tags match any selected tag', () => {
   assert.deepEqual(searchClips(entries, '', 'favorites').map(entry => entry.id), ['b']);
-  assert.deepEqual(searchClips(entries, '', 'inbox').map(entry => entry.id), ['e']);
-  assert.deepEqual(searchClips(entries, '', 'archived').map(entry => entry.id), ['d']);
-  assert.equal(searchClips(entries, '', 'all', 'Orientation')[0].id, 'c');
+  assert.deepEqual(searchClips(entries, '', 'recent').map(entry => entry.id), ['b', 'a', 'c']);
+  assert.deepEqual(searchClips(entries, '', 'all').map(entry => entry.id), ['b', 'a', 'e', 'c', 'd']);
+  assert.deepEqual(searchClips(entries, '', 'all', ['palm', 'question']).map(entry => entry.id), ['b', 'a', 'c', 'd']);
+  assert.deepEqual(searchClips(entries, '', 'recent', ['Question']).map(entry => entry.id), ['b', 'a']);
+  assert.deepEqual(searchClips(entries, '', 'favorites', ['palm']).map(entry => entry.id), []);
 });
 test('only a video directly inside the selected folder is included', () => {
   const folder = 'C:\\Classes\\Week 1';
