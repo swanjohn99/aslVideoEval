@@ -1269,7 +1269,7 @@ $('library-form').addEventListener('submit', event => {
     if (clip) {clip.library_id = entry.id; entry.used_at = now();}
   }
   dirty(); closeDialog($('library-edit-dialog')); renderLibrary(); renderEditor(); notify('Clip details saved to the shelf.');
-  if (event.submitter?.id === 'library-save-add' && entry && attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
+  if (event.submitter?.id === 'library-save-add' && entry && attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
 });
 bindClick('archive-library', () => {const entry = state.library.find(item => item.id === editEntryId); if (!entry) return; remember(); entry.archived = !entry.archived; dirty(); closeDialog($('library-edit-dialog')); closeDialog($('clip-dialog')); renderLibrary(); notify(entry.archived ? 'Clip archived. Existing student feedback remains playable.' : 'Clip restored.');});
 bindClick('replace-library-video', () => beginReferenceImport(editEntryId));
