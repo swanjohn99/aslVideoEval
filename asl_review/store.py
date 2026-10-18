@@ -35,6 +35,85 @@ class Conflict(ReviewError):
     pass
 
 
+def feedback_key(feedback):
+    return json.dumps(feedback, sort_keys=True, ensure_ascii=False)
+
+
+class ExportJobs:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jobs = {}
+        self.queue = []
+        self.running = False
+
+    def view(self, job):
+        return {"status": job.get("status", "idle"), "submission_id": job.get("submission_id", ""),
+                "filename": job.get("filename", ""), "saved_directory": job.get("saved_directory", ""),
+                "saved_path": job.get("saved_path", ""), "error": job.get("error", ""),
+                "revision": job.get("revision"), "last_export": job.get("last_export"),
+                "submission_status": job.get("submission_status")}
+
+    def status(self, submission_id):
+        with self.lock:
+            job = self.jobs.get(submission_id)
+            if not job:
+                return {"status": "idle", "submission_id": submission_id, "filename": "", "saved_directory": "",
+                        "saved_path": "", "error": ""}
+            return self.view(job)
+
+    def enqueue(self, store, prepared):
+        submission_id = prepared["submission_id"]
+        with self.lock:
+            active = self.jobs.get(submission_id)
+            if active and active.get("status") == "running":
+                return self.view(active)
+            record = {"status": "running", "error": "", "submission_id": submission_id, "filename": prepared["filename"],
+                      "saved_directory": prepared["saved_directory"], "saved_path": prepared["saved_path"], "prepared": prepared}
+            self.jobs[submission_id] = record
+            self.queue.append(submission_id)
+            if not self.running:
+                self.running = True
+                threading.Thread(target=self._worker, args=(store,), name="export", daemon=True).start()
+            return self.view(record)
+
+    def _worker(self, store):
+        while True:
+            with self.lock:
+                if not self.queue:
+                    self.running = False
+                    if not self.queue:
+                        return
+                    self.running = True
+                    continue
+                submission_id = self.queue.pop(0)
+                prepared = self.jobs[submission_id]["prepared"]
+            label = prepared.get("label") or submission_id[:8]
+            print(f"Export {label}: started", flush=True)
+            try:
+                result = store._execute_export(prepared)
+            except Exception as error:
+                if isinstance(error, ReviewError):
+                    message = str(error)
+                else:
+                    print(f"Export failed: {type(error).__name__}: {error}", flush=True)
+                    message = "Combined video export failed. Original videos and feedback remain saved."
+                with self.lock:
+                    record = self.jobs.get(submission_id)
+                    if record and record.get("prepared") is prepared:
+                        record["status"] = "error"
+                        record["error"] = message
+                print(f"Export {label}: failed - {message}", flush=True)
+                continue
+            with self.lock:
+                record = self.jobs.get(submission_id)
+                if record and record.get("prepared") is prepared:
+                    record.update({"status": "ready", "error": "", "revision": result["revision"],
+                                   "last_export": result["last_export"], "submission_status": result["submission_status"],
+                                   "filename": result["filename"], "saved_directory": result["saved_directory"],
+                                   "saved_path": result["saved_path"]})
+            print(f"Export {label}: ready", flush=True)
+
+
 def identifier():
     return uuid.uuid4().hex
 
