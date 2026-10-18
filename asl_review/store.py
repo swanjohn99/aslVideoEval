@@ -696,6 +696,8 @@ class Store:
         suffix = Path(filename).suffix.lower()
         if suffix not in VIDEO_SUFFIXES:
             raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
+        if kind == "reference" and path_in_deleted_files(source_path or ""):
+            raise ReviewError("Deleted files cannot be added to the teacher response library.")
         if not 0 < length <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
         path = self.media / f"{identifier()}{suffix}"
