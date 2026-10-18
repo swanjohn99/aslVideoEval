@@ -312,6 +312,7 @@ function renderSections() {
   requestAnimationFrame(fitSofa);
 }
 function renderEditor() {
+  if (keepOneSectionClip(state)) dirty();
   const item = feedback(); $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
   if (!item) return;
   $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
