@@ -127,9 +127,10 @@ Workspace data is under `data/` by default:
 
 - `review.sqlite3`: assignments, reviews, library metadata, and session preferences.
 - `media/`: managed original files, playback copies, accepted recordings, trimmed derivatives, and thumbnails.
+- `deleted files/`: teacher response videos removed from the shelf. They are not imported back into the library.
 - `exports/`: rendered combined MP4 files and interactive ZIP snapshots when the submission has no source folder. Folder-based submissions save exports in the same folder as the source video.
 
-Stop the server before backing up the entire `data/` directory. Also back up your source folders when using the folder setting, because exported videos are saved there. Copying only the database is insufficient. Use `--data <directory>` for a different local workspace. Imports do not overwrite their original files. Removing a feedback attachment does not delete its media or library source. The initial version favors retention; it does not permanently purge media.
+Stop the server before backing up the entire `data/` directory. Also back up your source folders when using the folder setting, because exported videos are saved there. Copying only the database is insufficient. Use `--data <directory>` for a different local workspace. Imports do not overwrite their original files. Removing a feedback attachment does not delete its media or library source. Deleting a library clip moves that video into `deleted files/` and detaches it from student feedback. Archive still hides a clip without moving the file.
 
 Only one active editing window is supported. Revision checks reject a stale window's save instead of silently overwriting newer work; reload that window after preserving any unsaved notes. Camera recordings are saved when **Use this clip** succeeds, not merely when Stop is pressed. Do not close the app while accepting a recording or while its save is pending.
 
