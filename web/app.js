@@ -1256,7 +1256,7 @@ $('library-search').addEventListener('input', renderLibrary); $('library-categor
 document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
 bindClick('library-import', () => beginReferenceImport());
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
-bindClick('clip-attach', () => {if (attachAsset($('clip-video').dataset.asset, $('clip-title').textContent, previewEntry)) {closeDialog($('clip-dialog')); closeDialog($('library-dialog'));}});
+bindClick('clip-attach', () => {if (attachLibraryEntry($('clip-video').dataset.asset, $('clip-title').textContent, previewEntry)) {closeDialog($('clip-dialog')); closeDialog($('library-dialog'));}});
 bindClick('clip-edit', () => editLibrary(previewEntry));
 $('library-form').addEventListener('submit', event => {
   event.preventDefault(); const title = $('library-title').value.trim(); if (!title) return;
