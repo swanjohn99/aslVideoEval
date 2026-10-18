@@ -170,8 +170,10 @@ class Store:
         self.directory = Path(directory).resolve()
         self.media = self.directory / "media"
         self.exports = self.directory / "exports"
+        self.deleted = self.directory / "deleted files"
         self.media.mkdir(parents=True, exist_ok=True)
         self.exports.mkdir(parents=True, exist_ok=True)
+        self.deleted.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.tracking_jobs = TrackingJobs()
         self.export_jobs = ExportJobs()
