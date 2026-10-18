@@ -867,10 +867,17 @@ class Store:
             template = (ROOT / "web" / "student.html").read_text(encoding="utf-8")
             document = template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))
             extension = "mp4" if format == "video" else "zip"
-            slug = re.sub(r"[^A-Za-z0-9_-]+", "-", submission["name"]).strip("-_")[:80] or "student"
-            filename = f"{slug}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.{extension}"
             asset = self.asset(submission["asset_id"])
             folder = self.export_directory(asset, workspace["source_folder"])
+            count = completed_export_count(submission)
+            filename = ""
+            while True:
+                count += 1
+                if count > 9999:
+                    raise ReviewError("Could not choose an export file name.")
+                filename = export_filename(submission["name"], count, extension)
+                if not (folder / filename).exists():
+                    break
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as error:
