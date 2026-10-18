@@ -1154,6 +1154,7 @@ bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this fee
 bindClick('record', () => openRecorder('submission'));
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('play-correction', playCorrection);
+bindClick('delete-correction', deleteCorrection);
 for (const id of ['library', 'editor-library']) bindClick(id, () => openLibrary());
 $('library-search').addEventListener('input', renderLibrary); $('library-category').addEventListener('change', renderLibrary);
 document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
