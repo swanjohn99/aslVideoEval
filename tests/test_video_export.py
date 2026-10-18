@@ -158,11 +158,12 @@ class VideoExportTests(unittest.TestCase):
         overflow = self.store.probe(self.store.media_path(lime))['duration'] - 2
         student_duration = self.store.probe(self.store.media_path(student))['duration']
         exported = self.store.probe(path)
+        self.assertEqual((exported['width'], exported['height']), (160, 120))
         self.assertAlmostEqual(exported['duration'], student_duration + overflow, delta=.15)
-        held = self.pixel(path, student_duration + overflow / 2, 80, 60)
+        held = self.pixel(path, student_duration + overflow / 2, 40, 60)
         self.assertGreater(held[0], 150, 'Export holds the student video final frame')
         self.assertGreater(held[1], 150)
-        correction = self.pixel(path, student_duration + overflow / 2, 240, 60)
+        correction = self.pixel(path, student_duration + overflow / 2, 120, 60)
         self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
         self.assertLess(self.volume(path, student_duration + .05, .2), -40)
 
