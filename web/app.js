@@ -742,6 +742,19 @@ function hideCorrection() {
   updateTransport();
   syncStudentPreview(true);
 }
+function deleteCorrection() {
+  const item = submission();
+  if (!item?.correction?.asset_id) return;
+  if (!confirm('Delete this correction? Library clips stay available.')) return;
+  remember();
+  delete item.correction;
+  correctionVideo.pause();
+  correctionVideo.removeAttribute('src');
+  correctionVideo.dataset.asset = '';
+  touch();
+  dirty();
+  render();
+}
 function playCorrection() {
   if (showingCorrection) {hideCorrection(); return;}
   const correction = submission()?.correction;
