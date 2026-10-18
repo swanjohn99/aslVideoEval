@@ -594,6 +594,7 @@ async function useRecording() {
   const title = $('record-title').value.trim() || (tags.length ? tags.join(', ').slice(0, 200) : 'Signed correction');
   let libraryId = null;
   let result;
+  let replaced = false;
   await work('Saving your signed correction…', async () => {
     const extension = rec.blob.type.includes('mp4') ? 'mp4' : 'webm';
     rec.asset ||= await upload(new File([rec.blob], `Correction-${Date.now()}.${extension}`, {type: rec.blob.type}), 'correction');
@@ -602,19 +603,65 @@ async function useRecording() {
     if (start > .04 || end < (rec.asset.duration || rec.elapsed) - .15) {
       const response = await post('/api/trim', {asset_id: rec.asset.id, start, end}); result = response.asset; assets.set(result.id, result);
     }
-    attachAsset(result.id, title);
-    if (tags.length) {
-      libraryId = uid();
-      state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: feedback()?.category || 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
-      feedback().clips.at(-1).library_id = libraryId;
-      dirty(); renderEditor();
+    if (recorderMode === 'submission') {
+      if (!submission()) return;
+      replaced = !!submission().correction?.asset_id;
+      remember();
+      submission().correction = {asset_id: result.id, title};
+      if (tags.length) {
+        libraryId = uid();
+        state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
+        submission().correction.library_id = libraryId;
+      }
+      touch(); dirty(); render();
+    } else {
+      attachAsset(result.id, title);
+      if (tags.length) {
+        libraryId = uid();
+        state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: feedback()?.category || 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
+        feedback().clips.at(-1).library_id = libraryId;
+        dirty(); renderEditor();
+      }
     }
     await saveNow();
   });
-  if (result && feedback()?.clips.some(clip => clip.asset_id === result.id)) {
+  const saved = recorderMode === 'submission'
+    ? submission()?.correction?.asset_id === result?.id
+    : !!feedback()?.clips.some(clip => clip.asset_id === result?.id);
+  if (result && saved) {
     resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
-    if (libraryId) notify('Saved to your clip shelf. Find this recording again by searching its tags.');
+    if (recorderMode === 'submission') {
+      const player = $('correction-video');
+      player.pause(); player.removeAttribute('src'); player.dataset.asset = '';
+      if ($('correction-dialog').open) closeDialog($('correction-dialog'));
+      notify(libraryId ? 'Saved to your clip shelf. The play button uses this correction.' : replaced ? 'Correction replaced.' : 'Correction saved.');
+    } else if (libraryId) notify('Saved to your clip shelf. Find this recording again by searching its tags.');
   }
+}
+function syncCorrectionControl() {
+  const correction = submission()?.correction;
+  const ready = !!(submission() && correction?.asset_id);
+  const button = $('play-correction');
+  button.disabled = !ready;
+  const label = ready ? `Play ${correction.title || 'correction'}` : 'Play correction';
+  button.setAttribute('aria-label', label);
+  button.title = ready ? label : 'Record a correction first';
+  const hint = $('record').querySelector('small');
+  if (hint) hint.replaceChildren(document.createTextNode(ready ? 'Record again to replace this correction. ' : 'Show it in your own words. '), element('kbd', '', shortcutLetter('record')));
+  const player = $('correction-video');
+  if ($('correction-dialog').open && player.dataset.asset !== (ready ? correction.asset_id : '')) closeDialog($('correction-dialog'));
+}
+function playCorrection() {
+  const correction = submission()?.correction;
+  if (!correction?.asset_id) return;
+  const player = $('correction-video');
+  $('correction-title').textContent = correction.title || 'Signed correction';
+  if (player.dataset.asset !== correction.asset_id) {
+    player.dataset.asset = correction.asset_id;
+    player.src = `/media/${correction.asset_id}`;
+  }
+  openDialog('correction-dialog');
+  player.play().catch(error => notify('Correction could not play: ' + error.message, true));
 }
 async function markReady() {
   if (!submission()) return;
