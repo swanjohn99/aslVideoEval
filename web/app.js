@@ -384,7 +384,8 @@ function selectFeedback(id) {state.session.feedback_id = id; if (feedback()) {se
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
 function mark(which) {
   if (!submission()) return;
-  if (which === 'in') {markedIn = position(); markedOut = null;} else {markedOut = position(); if (markedIn === null) markedIn = markedOut;}
+  const at = studentPosition();
+  if (which === 'in') {markedIn = at; markedOut = null;} else {markedOut = at; if (markedIn === null) markedIn = markedOut;}
   state.session.marked_in = markedIn; state.session.marked_out = markedOut; dirty(); updateTransport();
   notify(which === 'in' ? 'Section start marked' : 'Section end marked');
 }
