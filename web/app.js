@@ -87,7 +87,6 @@ function openDialog(id, focus = null) {
 }
 function closeDialog(dialog = currentDialog()) {
   if (!dialog) return;
-  if (dialog === $('student-view-dialog')) capturePreviewLayout();
   dialog.querySelectorAll('video').forEach(player => player.pause());
   dialog.close(); updateHint();
   if (!currentDialog()) requestAnimationFrame(() => {$('play').focus(); padFocused = false;});
