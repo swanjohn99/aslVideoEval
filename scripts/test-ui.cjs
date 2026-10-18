@@ -334,7 +334,7 @@ async function waitForServer() {
   await page.screenshot({path: path.join(run, 'mobile-review.png'), fullPage: true});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), 'No horizontal overflow at phone width');
   await page.setViewportSize({width: 1440, height: 1000});
-  await page.locator('#library').click();
+  await page.keyboard.press('f');
   await page.locator('#reference-import').setInputFiles(media);
   await page.waitForSelector('#library-edit-dialog[open]', {timeout: 90000});
   await page.locator('#library-title').fill('Imported reusable correction');
