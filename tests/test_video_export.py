@@ -133,7 +133,6 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(moving[2], 80)
         resumed = self.pixel(path, 1.6 + overflow + .1, 240, 60)
         self.assertGreater(resumed[0], resumed[1] + 80, 'Later correction starts after the inserted hold')
-        self.assertGreater(self.volume(path, .8 + overflow / 2, .2), -50) if False else None
         self.assertLess(self.volume(path, .8 + overflow / 2, .25), -40, 'Student audio is silent while the frame is held')
         self.assertGreater(self.volume(path, .8 + overflow + .35, .2), -25, 'Student audio resumes with the picture')
 
