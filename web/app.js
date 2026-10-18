@@ -1224,7 +1224,7 @@ bindClick('delete-correction', deleteCorrection);
 for (const id of ['library', 'editor-library']) bindClick(id, () => openLibrary());
 $('library-search').addEventListener('input', renderLibrary); $('library-category').addEventListener('change', renderLibrary);
 document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
-bindClick('library-import', () => {referenceReplace = null; $('reference-import').click();});
+bindClick('library-import', () => beginReferenceImport());
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
 bindClick('clip-attach', () => {if (attachAsset($('clip-video').dataset.asset, $('clip-title').textContent, previewEntry)) {closeDialog($('clip-dialog')); closeDialog($('library-dialog'));}});
 bindClick('clip-edit', () => editLibrary(previewEntry));
