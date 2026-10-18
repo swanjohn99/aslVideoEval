@@ -83,7 +83,7 @@ The folder setting survives restarting the app. In LAN mode these paths belong t
 
 While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** attaches the recording and returns to review. Tagged recordings are also saved to the searchable clip shelf. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time.
 
-For a recording without tags, open the feedback panel and choose **Save to library** on that clip. It asks for a title and optional tags, aliases, and description. **Edit title and tags** updates a clip that is already on the shelf. Inbox clips do not appear in normal search until titled.
+For a recording without tags, open the feedback panel and choose **Save to library** on that clip. It asks for a title and optional tags, aliases, and a subtitle. **Edit title and tags** updates a clip that is already on the shelf. Inbox clips do not appear in normal search until titled.
 
 Import prerecorded reference clips from the shelf. Favorites and recent use provide fast recall. Editing metadata does not change student notes. Replacing a library video creates a new version; existing feedback retains its original attachment. Archiving hides a clip from normal search and preserves earlier feedback. Deleting a clip moves its video into `data/deleted files`, removes it from the shelf, and removes it from student feedback. On this computer, Import clip will not open a folder named `deleted files`, and a video from that folder cannot be added to the shelf.
 
