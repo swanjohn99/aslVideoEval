@@ -588,15 +588,13 @@ async function useRecording() {
       libraryId = uid();
       state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: feedback()?.category || 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
       feedback().clips.at(-1).library_id = libraryId;
-      dirty();
+      dirty(); renderEditor();
     }
     await saveNow();
   });
   if (result && feedback()?.clips.some(clip => clip.asset_id === result.id)) {
-    lastAcceptedAsset = result.id; lastAcceptedLibraryId = libraryId;
-    $('accepted-message').textContent = libraryId ? 'Saved to your clip shelf. Find this recording again by searching its tags.' : 'Keep going, or save this explanation for another day.';
-    $('accepted-inbox').hidden = !!libraryId; $('accepted-library').textContent = libraryId ? 'Edit title and tags' : 'Save to library';
-    resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog')); openDialog('record-accepted-dialog');
+    resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
+    if (libraryId) notify('Saved to your clip shelf. Find this recording again by searching its tags.');
   }
 }
 async function markReady() {
