@@ -939,7 +939,7 @@ class Store:
                 db.execute("INSERT INTO export_files VALUES (?, ?)", (job["filename"], job["saved_path"]))
         return {"url": f"/exports/{job['filename']}", "filename": job["filename"], "revision": revision, "state": state,
                 "saved_directory": job["saved_directory"], "saved_path": job["saved_path"], "submission_id": job["submission_id"],
-                "last_export": last_export, "submission_status": status_value}
+                "last_export": last_export, "submission_status": status_value, "export_count": export_count}
 
     def export(self, submission_id, format="video"):
         return self._execute_export(self._prepare_export(submission_id, format))
