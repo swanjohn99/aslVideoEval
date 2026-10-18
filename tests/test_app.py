@@ -219,6 +219,23 @@ class WorkstationTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, 'Add a correction clip or written note'):
             self.store.export(self.student, format="zip")
 
+    def test_export_with_no_feedback_gives_actionable_error(self):
+        self.state["submissions"][0]["feedback"] = []
+        self.save()
+        before = self.store.read()
+        with self.assertRaisesRegex(ReviewError, "Add a correction clip or written note"):
+            self.store.export(self.student, format="zip")
+        self.assertEqual(self.store.read(), before)
+        self.assertEqual(list(self.store.exports.glob("*")), [])
+
+    def test_export_with_only_untimed_correction_is_allowed(self):
+        submission = self.state["submissions"][0]
+        submission["feedback"] = []
+        submission["correction"] = {"asset_id": self.correction, "title": "Whole correction"}
+        self.save()
+        result = self.store.export(self.student, format="zip")
+        self.assertEqual(result["state"]["submissions"][0]["status"], "Exported")
+
     def test_archived_library_version_does_not_change_attached_video(self):
         entry = {"id": identifier(), "asset_id": self.correction, "title": "Reference", "tags": ["palm"], "aliases": [], "description": "", "category": "Orientation", "inbox": False, "archived": False}
         self.state["library"] = [entry]
