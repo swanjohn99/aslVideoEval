@@ -534,9 +534,10 @@ function previewAsset(assetId, title, description = '', tags = []) {
 function attachAsset(assetId, title, libraryId = null) {
   if (!hasResponseRange()) return false;
   const item = ensureFeedback(); if (!item) return;
-  remember(); item.clips.push({id: uid(), asset_id: assetId, title: (title || 'Signed correction').slice(0, 200), library_id: libraryId});
+  const replaced = item.clips.length > 0;
+  remember(); item.clips = [{id: uid(), asset_id: assetId, title: (title || 'Signed correction').slice(0, 200), library_id: libraryId}];
   if (libraryId) {const entry = state.library.find(row => row.id === libraryId); if (entry) entry.used_at = now();}
-  touch(); dirty(); render(); showFeedback(); notify('Correction clip attached to this section.');
+  touch(); dirty(); render(); showFeedback(); notify(replaced ? 'Correction clip replaced.' : 'Correction clip attached to this section.');
   return true;
 }
 function editLibrary(id = null, assetId = null, clipId = null) {
