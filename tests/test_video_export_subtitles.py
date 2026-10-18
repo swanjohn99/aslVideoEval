@@ -1,9 +1,27 @@
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
-from asl_review.video_export import MIN_TEXT_SUBTITLE, _build_subtitle_cues, _resolve_cues, _schedule, feedback_note_end
+from asl_review.store import media_tool
+from asl_review.video_export import MIN_TEXT_SUBTITLE, _ass_filter_path, _build_subtitle_cues, _resolve_cues, _schedule, _write_ass, feedback_note_end
 
 
 class SubtitleCueTests(unittest.TestCase):
+    @unittest.skipUnless(media_tool('ffmpeg'), 'Requires FFmpeg')
+    def test_subtitle_filter_handles_special_characters_in_path(self):
+        with tempfile.TemporaryDirectory(prefix="Class O'Brien, [1]; ") as directory:
+            source = _write_ass([{'start': 0, 'end': 0.1, 'text': 'Test'}], 16, 16)
+            subtitle = Path(directory) / 'feedback.ass'
+            shutil.move(source, subtitle)
+            result = subprocess.run(
+                [media_tool('ffmpeg'), '-nostdin', '-v', 'error', '-f', 'lavfi',
+                 '-i', 'color=s=16x16:d=0.1', '-vf', 'subtitles=' + _ass_filter_path(subtitle),
+                 '-f', 'null', '-'], capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_feedback_note_end_matches_preview_rules(self):
         self.assertEqual(feedback_note_end(1, 1.4), 3)
         self.assertEqual(feedback_note_end(1, 1), 3)

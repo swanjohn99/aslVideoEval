@@ -2,6 +2,9 @@ data/
 models/
 __pycache__/
 *.pyc
+.venv/
+.tools/
+node_modules/
 student-assignments/*.mp4
 student-assignments/*.mov
 student-assignments/*.webm

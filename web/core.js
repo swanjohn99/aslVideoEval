@@ -44,6 +44,48 @@ export function feedbackNoteEnd(start, end, plannedEnd) {
   const marked = end > start ? end : start;
   return Math.max(plannedEnd ?? marked, start + 2);
 }
+export function studentPreviewTimeline(feedback, duration, clipDuration) {
+  const completed = (feedback || []).filter(item => (item.note || '').trim() || item.clips?.length);
+  if (!completed.length) return null;
+  const responses = completed.filter(item => item.clips?.length).sort((a, b) => a.start - b.start);
+  const holds = [];
+  const responseWindows = new Map();
+  for (let index = 0; index < responses.length; index++) {
+    const item = responses[index];
+    const clip = item.clips.at(-1);
+    const clipLength = Math.max(0, clipDuration(clip));
+    const sectionEnd = Math.min(item.end, duration);
+    const next = responses[index + 1]?.start;
+    const interrupted = next !== undefined && next < sectionEnd - 1e-4;
+    const windowEnd = Math.max(item.start, interrupted ? Math.min(next, sectionEnd) : sectionEnd);
+    const window = windowEnd - item.start;
+    const start = item.start + holds.reduce((sum, hold) => sum + (hold.at <= item.start ? hold.duration : 0), 0);
+    const visible = interrupted ? window : Math.max(window, clipLength);
+    responseWindows.set(item, {start, end: start + visible, clipLength});
+    const overflow = interrupted ? 0 : Math.max(0, clipLength - window);
+    if (overflow >= 1 / 30) holds.push({at: windowEnd, duration: overflow});
+  }
+  let shift = 0;
+  for (const hold of holds) {hold.start = hold.at + shift; hold.end = hold.start + hold.duration; shift += hold.duration;}
+  const items = completed.map(item => {
+    const response = responseWindows.get(item);
+    const start = response?.start ?? item.start + holds.reduce((sum, hold) => sum + (hold.at <= item.start ? hold.duration : 0), 0);
+    const end = response?.end ?? feedbackNoteEnd(item.start, item.end) + holds.reduce((sum, hold) => sum + (hold.at <= feedbackNoteEnd(item.start, item.end) ? hold.duration : 0), 0);
+    return {item, start, end, clipLength: response?.clipLength || 0};
+  });
+  const first = Math.min(...completed.map(item => item.start));
+  return {start: Math.max(0, first - 2), end: Math.max(...items.map(item => item.end)) + 2, holds, items, sourceEnd: duration + shift};
+}
+export function previewStudentTime(timeline, time, duration) {
+  let shift = 0;
+  for (const hold of timeline.holds) {
+    if (time < hold.start) break;
+    if (time < hold.end) return {student: hold.at, holding: true};
+    shift += hold.duration;
+  }
+  const student = Math.min(duration, Math.max(0, time - shift));
+  return {student, holding: time - shift >= duration};
+}
 export function isFinished(submission) {
   return submission.feedback.every(item => item.note.trim() || item.clips.length);
 }
@@ -53,11 +95,14 @@ export function canExport(submission) {
   return sections || !!submission.correction?.asset_id;
 }
 function pathParts(value) {
-  return String(value || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter((part, index, parts) => part || (index === 0 && parts.length > 1 && !part));
+  const path = String(value || '').replace(/\\/g, '/');
+  const parts = path.split('/').filter(Boolean);
+  if (path.startsWith('//')) return ['//', ...parts];
+  return path.startsWith('/') ? ['/', ...parts] : parts;
 }
 function samePath(left, right) {
   if (left.length !== right.length || !left.length) return false;
-  const windows = /^[A-Za-z]:/.test(left[0]) || /^[A-Za-z]:/.test(right[0]);
+  const windows = left[0] === '//' || right[0] === '//' || /^[A-Za-z]:/.test(left[0]) || /^[A-Za-z]:/.test(right[0]);
   const same = (a, b) => windows ? a.toLowerCase() === b.toLowerCase() : a === b;
   return left.every((part, index) => same(part, right[index]));
 }

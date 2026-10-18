@@ -3,7 +3,7 @@
   "hooks": {
     "afterFileEdit": [
       {
-        "command": "python .cursor/hooks/commit-and-push.py",
+        "command": "node .cursor/hooks/commit-and-push.cjs",
         "timeout": 120
       }
     ]

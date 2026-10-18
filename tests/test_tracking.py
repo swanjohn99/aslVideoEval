@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import tempfile
 import threading
@@ -47,6 +48,7 @@ class TrackingTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"timed out waiting for {statuses}: {status}")
 
+    @unittest.skipUnless(importlib.util.find_spec("cv2") and importlib.util.find_spec("numpy"), "OpenCV and NumPy are optional tracking dependencies")
     def test_points_are_drawn_for_fingertips_and_mouth(self):
         cv2 = __import__("cv2")
         numpy = __import__("numpy")

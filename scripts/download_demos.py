@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 
 def main():
@@ -20,7 +21,7 @@ def main():
     entries = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
     installed = Path(r"C:\Program Files\yt-dlp\yt-dlp.exe")
     executable = args.yt_dlp or shutil.which("yt-dlp") or (
-        str(installed) if installed.is_file() else None
+        str(installed) if sys.platform == "win32" and installed.is_file() else None
     )
     if not executable:
         parser.error("yt-dlp was not found; supply --yt-dlp PATH")

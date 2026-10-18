@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 import uuid
-from ctypes import POINTER, WINFUNCTYPE, byref, c_long, c_uint, c_ulong, c_ushort, c_void_p, c_wchar_p
+from ctypes import POINTER, byref, c_long, c_uint, c_ulong, c_ushort, c_void_p, c_wchar_p
 from pathlib import Path
+
+if sys.platform == "win32":
+    from ctypes import WINFUNCTYPE
 
 
 def _blocked(path: str) -> bool:
@@ -128,6 +132,34 @@ class FileDialogEvents:
 
 def _guid_equal(left: GUID, right: GUID) -> bool:
     return ctypes.string_at(ctypes.addressof(left), 16) == ctypes.string_at(ctypes.addressof(right), 16)
+
+
+def pick_macos(initial: str | None, choose_file: bool = False) -> str | None:
+    initialdir = initial if initial and os.path.isdir(initial) and not (choose_file and _blocked(initial)) else os.path.expanduser("~")
+    script = '''on run argv
+    set initialFolder to POSIX file (item 1 of argv) as alias
+    try
+        activate
+        if item 2 of argv is "file" then
+            set selectedItem to choose file with prompt "Import clip" default location initialFolder of type {"mp4", "mov", "webm", "m4v", "mkv", "avi"}
+        else
+            set selectedItem to choose folder with prompt "Browse for video" default location initialFolder
+        end if
+        return POSIX path of selectedItem
+    on error number -128
+        return ""
+    end try
+end run'''
+    result = subprocess.run(
+        ["/usr/bin/osascript", "-", initialdir, "file" if choose_file else "folder"],
+        input=script, capture_output=True, text=True, encoding="utf-8", timeout=3600,
+    )
+    if result.returncode:
+        raise ValueError((result.stderr or "The macOS file picker could not open.").strip())
+    path = result.stdout.strip()
+    if path and choose_file and _blocked(path):
+        raise ValueError("Deleted files cannot be added to the teacher response library.")
+    return path or None
 
 
 def pick_folder_tk(initial: str | None) -> str | None:
@@ -295,7 +327,9 @@ def main() -> int:
     choose_file = "--file" in sys.argv[1:]
     initial = args[0].strip() if args else ""
     try:
-        if choose_file:
+        if sys.platform == "darwin":
+            path = pick_macos(initial or None, choose_file)
+        elif choose_file:
             path = pick_folder_windows(initial or None, True) if sys.platform == "win32" else pick_file_tk(initial or None)
         else:
             path = pick_folder_windows(initial or None) if sys.platform == "win32" else pick_folder_tk(initial or None)

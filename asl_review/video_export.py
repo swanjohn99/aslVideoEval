@@ -38,8 +38,20 @@ def _render(store, submission, destination):
         cues = _resolve_cues(_single_cue(0, correction['duration'], note, 0), correction['duration'])
         _encode_file(store, correction, destination, cues=cues)
         return
+    first_feedback = min((float(item['start']) for item in submission['feedback']
+                          if (item.get('note') or '').strip() or item.get('clips')), default=0.0)
+    export_start = max(0.0, first_feedback - 2.0)
     holds, placements = _schedule(responses, duration)
-    output_duration = duration + sum(hold['duration'] for hold in holds)
+    feedback_ends = [place['out_start'] + place['visible'] for place in placements]
+    feedback_ends.extend(
+        _student_output(holds, feedback_note_end(float(item['start']), float(item['end'])))
+        for item in submission['feedback'] if (item.get('note') or '').strip() and not item.get('clips'))
+    output_duration = max(feedback_ends, default=duration) + 2.0
+    cues = _build_subtitle_cues(submission, duration, holds, placements, output_duration, correction, subtitles)
+    timeline_holds = list(holds)
+    tail = output_duration - (duration + sum(hold['duration'] for hold in holds))
+    if tail > 1e-4:
+        timeline_holds.append({'time': duration, 'duration': tail})
     total = output_duration + (correction['duration'] if correction else 0)
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(source)]
     for place in placements:
@@ -48,8 +60,8 @@ def _render(store, submission, destination):
         args.extend(['-i', str(correction['path'])])
     filters = []
     audio_out = None
-    if holds:
-        segments = _student_segments(duration, holds)
+    if timeline_holds:
+        segments = _student_segments(duration, timeline_holds)
         filters.extend(_timeline_filters(width, height, duration, segments))
         if _has_audio(store, source):
             filters.extend(_audio_filters(segments))
@@ -60,16 +72,16 @@ def _render(store, submission, destination):
     if placements:
         filters.extend(_pair_filters(width, height, placements))
         video = f'base{len(placements)}'
-    cues = _build_subtitle_cues(submission, duration, holds, placements, output_duration, correction, subtitles)
     ass_path = None
     if correction:
         filters.extend(_tail_filters(1 + len(placements), width, height, output_duration, video, correction))
         video = 'final'
-        program = audio_out or _span_audio('0:a' if _has_audio(store, source) else None, output_duration, '[ahead]')
-        if not audio_out:
-            filters.append(program)
+        if audio_out:
+            filters.append(f'{audio_out}atrim=duration={output_duration:.6f},asetpts=PTS-STARTPTS[ahead]')
+        else:
+            filters.append(_span_audio('0:a' if _has_audio(store, source) else None, output_duration, '[ahead]'))
         filters.append(_span_audio(f'{1 + len(placements)}:a' if correction['audio'] else None, correction['duration'], '[atail]'))
-        filters.append(f"{'[aout]' if audio_out else '[ahead]'}[atail]concat=n=2:v=0:a=1[afinal]")
+        filters.append('[ahead][atail]concat=n=2:v=0:a=1[afinal]')
         audio_out = '[afinal]'
     if cues:
         ass_path = _write_ass(cues, width, height)
@@ -78,13 +90,15 @@ def _render(store, submission, destination):
     maps = ['-map', f'[{video}]']
     if audio_out:
         maps.extend(['-map', audio_out])
-    elif not holds:
+    elif not timeline_holds:
         maps.extend(['-map', '0:a?'])
     args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters), *maps])
+    if export_start:
+        args.extend(['-ss', f'{export_start:.6f}'])
     if not correction:
-        args.extend(['-t', f'{output_duration:.6f}'])
+        args.extend(['-t', f'{output_duration - export_start:.6f}'])
     args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p'])
-    if audio_out or not holds:
+    if audio_out or not timeline_holds:
         args.extend(['-c:a', 'aac'])
     args.extend(['-movflags', '+faststart', '-threads', '2', str(destination)])
     try:
@@ -389,7 +403,12 @@ def _ass_time(seconds):
 
 
 def _ass_filter_path(path):
-    return "'" + str(path.resolve()).replace('\\', '/').replace(':', '\\:').replace("'", "\\'") + "'"
+    # FFmpeg parses filter options and then the filter graph. Escape for both
+    # passes; a quoted path loses apostrophes in directory names.
+    value = str(path.resolve()).replace('\\', '/')
+    for special in ("\\':", "\\'[],;"):
+        value = ''.join('\\' + char if char in special else char for char in value)
+    return value
 
 
 def _encode_file(store, media, destination, cues=None):

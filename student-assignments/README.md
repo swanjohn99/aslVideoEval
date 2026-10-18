@@ -20,7 +20,7 @@ No open license or permission to redistribute was established. Public availabili
 
 ## Download commands
 
-Run from the repository root in PowerShell, with network access authorized:
+Run from the repository root with network access authorized. On Windows:
 
 The reproducible helper reads these same three URLs from the manifest, skips existing nonempty MP4 files, and downloads missing files without overwriting existing assets:
 
@@ -28,7 +28,13 @@ The reproducible helper reads these same three URLs from the manifest, skips exi
 python scripts/download_demos.py
 ```
 
-Use `--yt-dlp PATH` to override the detected executable. It defaults to yt-dlp in PATH or `C:\Program Files\yt-dlp\yt-dlp.exe`. The equivalent individual commands are:
+On macOS/Linux:
+
+```sh
+python3 scripts/download_demos.py
+```
+
+Use `--yt-dlp PATH` to override the detected executable. It uses yt-dlp in PATH on either platform, with an additional Windows fallback at `C:\Program Files\yt-dlp\yt-dlp.exe`. FFmpeg must also be on PATH. The equivalent individual Windows commands are:
 
 ```powershell
 & 'C:\Program Files\yt-dlp\yt-dlp.exe' --no-playlist --no-progress -o 'student-assignments/lifeprint-story01-source.%(ext)s' 'https://www.lifeprint.com/asl101/topics/videos/s/story01.mp4'

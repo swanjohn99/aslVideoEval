@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchClips, makeFeedback, feedbackNoteEnd, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, pathUnderVideo} from '../web/core.js';
+import {searchClips, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, pathUnderVideo} from '../web/core.js';
 
 const entries = [
   {id: 'a', title: 'Question face', tags: ['question'], description: 'Facial marker demonstration', category: 'Facial marker', used_at: 1},
@@ -35,6 +35,15 @@ test('only a video directly inside the selected folder is included', () => {
   assert.equal(videoInSelectedFolder({source_path: folder + '\\Student.mp4'}, ''), false);
   assert.equal(videoInSelectedFolder({}, folder), false);
 });
+test('folder matching handles Windows shares and preserves POSIX case', () => {
+  const folder = String.raw`\\Server\Class videos\Week 1`;
+  assert.equal(videoInSelectedFolder({source_path: String.raw`\\server\class videos\week 1\Student.mp4`}, folder), true);
+  assert.equal(videoInSelectedFolder({source_path: '//server/class videos/week 1/Student.mp4'}, folder), true);
+  assert.equal(videoInSelectedFolder({source_folder: '//server/class videos/week 1'}, folder), true);
+  assert.equal(videoInSelectedFolder({source_path: '//server/class videos/week 10/Student.mp4'}, folder), false);
+  assert.equal(videoInSelectedFolder({source_path: '/Classes/Week 1/Student.mp4'}, '/classes/week 1'), false);
+  assert.equal(videoInSelectedFolder({source_path: '/classes/week 1/Student.mp4'}, 'classes/week 1'), false);
+});
 test('a selected folder hides demo videos stored outside it', () => {
   const folder = 'C:\\Classes\\Week 1';
   const inside = {source_path: folder + '\\Student.mp4'};
@@ -62,6 +71,40 @@ test('feedback text stays up for at least two seconds', () => {
   assert.equal(feedbackNoteEnd(1, 5), 5);
   assert.equal(feedbackNoteEnd(1, 1.2, 8), 8);
   assert.equal(feedbackNoteEnd(1, 1.2, 1.5), 3);
+});
+test('student preview starts and ends two seconds around feedback', () => {
+  const note = {...makeFeedback(3), note: 'Practice'};
+  const timeline = studentPreviewTimeline([{...makeFeedback(.2)}, note], 4, () => 0);
+  assert.equal(timeline.start, 1);
+  assert.equal(timeline.end, 7);
+  assert.deepEqual(previewStudentTime(timeline, 6, 4), {student: 4, holding: true});
+});
+test('student preview pauses the student frame while a long correction finishes', () => {
+  const item = {...makeFeedback(2, 4), clips: [{asset_id: 'long'}]};
+  const timeline = studentPreviewTimeline([item], 4, () => 3);
+  assert.equal(timeline.start, 0);
+  assert.equal(timeline.items[0].end, 5);
+  assert.equal(timeline.end, 7);
+  assert.deepEqual(previewStudentTime(timeline, 4.5, 4), {student: 4, holding: true});
+  assert.deepEqual(previewStudentTime(timeline, 6, 4), {student: 4, holding: true});
+});
+test('point feedback at the student end plays the full clip after the final two seconds', () => {
+  const item = {...makeFeedback(4), clips: [{asset_id: 'end'}]};
+  const timeline = studentPreviewTimeline([item], 4, () => 3);
+  assert.equal(timeline.start, 2);
+  assert.equal(timeline.items[0].start, 4);
+  assert.equal(timeline.items[0].end, 7);
+  assert.equal(timeline.end, 9);
+  assert.deepEqual(previewStudentTime(timeline, 5.5, 4), {student: 4, holding: true});
+});
+test('student preview resumes the student video after a response hold', () => {
+  const first = {...makeFeedback(.2, .8), clips: [{asset_id: 'long'}]};
+  const second = {...makeFeedback(1.6, 2.2), clips: [{asset_id: 'short'}]};
+  const timeline = studentPreviewTimeline([first, second], 3, clip => clip.asset_id === 'long' ? 2 : .5);
+  assert.ok(Math.abs(timeline.holds[0].duration - 1.4) < 1e-6);
+  assert.deepEqual(previewStudentTime(timeline, 1.5, 3), {student: .8, holding: true});
+  assert.ok(Math.abs(previewStudentTime(timeline, 2.5, 3).student - 1.1) < 1e-6);
+  assert.ok(Math.abs(timeline.items[1].start - 3) < 1e-6);
 });
 test('a feedback section keeps only its latest clip', () => {
   const item = makeFeedback(1, 2);

@@ -42,9 +42,12 @@ def lan_addresses():
 
 
 def main(argv=None):
+    if sys.version_info < (3, 10):
+        print('Still requires Python 3.10 or newer. Select it with ASL_PYTHON or install a supported Python.', file=sys.stderr)
+        return 1
     parser = argparse.ArgumentParser(description='Start Still locally, or share it on your network with --lan.')
     parser.add_argument('--lan', action='store_true', help='Enable network access with a generated access code')
-    parser.add_argument('--port', type=int, help='Local default: 8765; LAN default: 8000 (Windows LAN uses only 8000)')
+    parser.add_argument('--port', type=int, help='Local default: 8765; LAN default: 8000')
     parser.add_argument('--data', type=Path, help='Workspace data directory')
     parser.add_argument('--no-demos', action='store_true')
     options = parser.parse_args(argv)
@@ -52,11 +55,14 @@ def main(argv=None):
     if not 1 <= port <= 65535:
         parser.error('--port must be between 1 and 65535')
     if options.lan and sys.platform == 'win32':
-        if port != 8000 or options.data is not None or options.no_demos:
-            parser.error('Windows LAN mode supports --lan only (port 8000 and the default workspace).')
         print('Starting private-network review. Approve the administrator prompt for the temporary firewall rule.', flush=True)
-        return subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                               '-File', str(ROOT / 'start-lan.ps1')], cwd=ROOT).returncode
+        command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                   '-File', str(ROOT / 'start-lan.ps1'), '-PythonExecutable', sys.executable, '-Port', str(port)]
+        if options.data is not None:
+            command.extend(['-DataDirectory', str(options.data.resolve())])
+        if options.no_demos:
+            command.append('-NoDemos')
+        return subprocess.run(command, cwd=ROOT).returncode
 
     command = [sys.executable, str(ROOT / 'app.py'), '--port', str(port)]
     env = dict(os.environ)
@@ -146,7 +152,9 @@ def is_our_server(command):
     if not command:
         return False
     root = str(ROOT).replace('\\', '/').lower()
-    for token in command.replace('\\', '/').split():
+    # Preserve quoted script paths containing spaces on either platform.
+    for match in re.finditer(r'''"([^"]*)"|'([^']*)'|(\S+)''', command.replace('\\', '/')):
+        token = next(value for value in match.groups() if value is not None)
         token = token.strip('"').strip("'").lower()
         if not _is_server_script(token):
             continue
@@ -154,7 +162,8 @@ def is_our_server(command):
             if token.startswith(root + '/'):
                 return True
             continue
-        return True
+        if token.removeprefix('./') in ('app.py', 'scripts/launch.py', 'scripts/lan_launcher.py'):
+            return True
     return False
 
 

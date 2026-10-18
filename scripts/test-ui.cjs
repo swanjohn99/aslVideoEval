@@ -3,34 +3,37 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {spawn, spawnSync} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
-
-let playwright;
-try {playwright = require('playwright');}
-catch {
-  const modules = process.env.ASL_TEST_NODE_MODULES || 'C:/Users/borai/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules';
-  playwright = require(path.join(modules, 'playwright'));
-}
+const {findPython, loadPlaywright, browserOptions} = require('./dev-runtime.cjs');
 const root = path.resolve(__dirname, '..');
 const outputs = path.join(root, 'test-results');
 const run = path.join(outputs, 'ui-' + randomUUID());
 fs.mkdirSync(run, {recursive: true});
-const executablePath = process.env.ASL_TEST_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 let server;
 let serverOutput = '';
-const url = 'http://127.0.0.1:8766';
+let url;
 let browser;
+let serverError;
 
 async function waitForServer() {
   for (let i = 0; i < 100; i++) {
-    try {const response = await fetch(url + '/api/health'); if (response.ok) return;}
-    catch {}
+    if (serverError) throw serverError;
     if (server.exitCode !== null) throw new Error('Test server exited: ' + serverOutput);
+    if (url) {
+      try {const response = await fetch(url + '/api/health'); if (response.ok) return;}
+      catch {}
+    }
     await new Promise(resolve => setTimeout(resolve, 150));
   }
   throw new Error('Local test server did not become ready: ' + serverOutput);
 }
 
 (async () => {
+  const playwright = loadPlaywright();
+  const python = findPython(root);
+  for (const command of ['ffmpeg', 'ffprobe']) {
+    const result = spawnSync(command, ['-version'], {windowsHide: true});
+    assert.equal(result.status, 0, `${command} must be installed and available on PATH for UI tests.`);
+  }
   const manifestPath = path.join(root, 'student-assignments', 'manifest.json');
   const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : [];
   const demos = Array.isArray(manifest) ? manifest : manifest.videos;
@@ -44,14 +47,19 @@ async function waitForServer() {
   const sourceFolder = path.join(run, 'Class videos');
   fs.mkdirSync(sourceFolder, {recursive: true});
   fs.copyFileSync(media, path.join(sourceFolder, path.basename(media)));
-  server = spawn(process.env.ASL_TEST_PYTHON || 'python', [path.join(root, 'app.py'), '--port', '8766', '--data', path.join(run, 'data'), '--no-demos'], {
+  server = spawn(python.command, [...python.args, path.join(root, 'app.py'), '--port', '0', '--data', path.join(run, 'data'), '--no-demos'], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: {...process.env, ASL_TEST_SOURCE_FOLDER: sourceFolder},
   });
-  server.stdout.on('data', value => {serverOutput += value;});
+  server.on('error', error => {serverError = error;});
+  server.stdout.on('data', value => {
+    serverOutput += value;
+    const ready = serverOutput.match(/ASL Review is ready: (http:\/\/127\.0\.0\.1:\d+)\//);
+    if (ready) url = ready[1];
+  });
   server.stderr.on('data', value => {serverOutput += value;});
   await waitForServer();
-  browser = await playwright.chromium.launch({executablePath, headless: true, downloadsPath: path.join(run, 'downloads'), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']});
+  browser = await playwright.chromium.launch(browserOptions(path.join(run, 'downloads')));
   const context = await browser.newContext({viewport: {width: 1440, height: 1000}, permissions: ['camera'], acceptDownloads: true});
   // Simulated gamepad data tests the input state machine, not physical hardware.
   await context.addInitScript(() => {
@@ -159,10 +167,18 @@ async function waitForServer() {
   await page.locator('#library-search').fill('question face');
   await page.waitForSelector('.library-card');
   assert.equal(await page.locator('.library-card').count(), 1);
+  await page.locator('[data-library-view="large"]').click();
+  assert.equal(await page.locator('#library-results').getAttribute('data-view'), 'large');
+  assert.equal(await page.locator('.library-card img').count(), 1, 'Large view shows thumbnails');
+  await page.locator('[data-library-view="small"]').click();
+  assert.equal(await page.locator('#library-results').getAttribute('data-view'), 'small');
+  await page.locator('[data-library-view="list"]').click();
+  assert.equal(await page.locator('.library-card img').count(), 0, 'List view has no thumbnails');
   await page.locator('.library-card button').filter({hasText: "Replace this section's clip"}).click();
   assert.equal(await page.locator('#library-dialog[open]').count(), 0, 'Replacing a saved clip returns to the correction section');
   assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section keeps one clip');
-  await page.locator('#ready').click();
+  await page.locator('#menu').click();
+  await page.locator('#menu-ready').click();
   await page.waitForSelector('#student-status:has-text("Ready")');
   await page.waitForFunction(() => document.getElementById('save-state').textContent === 'Saved locally');
   await page.locator('#student-preview').click();
@@ -170,36 +186,44 @@ async function waitForServer() {
   assert.equal(await page.locator('.teacher-overlay').count(), 1, 'A section shows one clip');
   assert.ok(!(await page.locator('#feedback-subtitle').textContent()).includes('PRIVATE-TEST-NOTE'));
   const mainVideo = page.locator('#student-video'), overlayVideo = page.locator('.teacher-overlay video').first();
-  await mainVideo.evaluate(video => {video.pause();video.currentTime=2;video.focus();});
+  const seekPreview = async time => {
+    await page.locator('#seek').evaluate((slider, value) => {slider.value = String(value); slider.dispatchEvent(new Event('input', {bubbles: true}));}, time);
+    await page.waitForFunction(value => Math.abs(Number(document.getElementById('seek').value) - value) < .015 && !document.getElementById('student-video').seeking, time);
+  };
+  const waitStudentTime = time => page.waitForFunction(value => Math.abs(document.getElementById('student-video').currentTime - value) < .015, time);
+  await seekPreview(2);
+  await mainVideo.focus();
   await page.keyboard.press('ArrowRight');
-  assert.ok(Math.abs(await mainVideo.evaluate(video=>video.currentTime)-2.1)<.015, 'Right arrow seeks while student preview is on');
+  await waitStudentTime(2.1);
   await page.keyboard.press('ArrowLeft');
-  assert.ok(Math.abs(await mainVideo.evaluate(video=>video.currentTime)-2)<.015);
+  await waitStudentTime(2);
   await page.locator('#export').focus();
   await page.keyboard.press('Shift+ArrowRight');
-  assert.ok(Math.abs(await mainVideo.evaluate(video=>video.currentTime)-3)<.015, 'Arrow keys seek the main video while student preview is on');
-  await mainVideo.evaluate(video => {video.pause(); video.currentTime = 3;});
+  await waitStudentTime(3);
+  await seekPreview(3);
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 1);
   assert.equal(await page.locator('#feedback-subtitle').textContent(), 'A fake-camera test recording, not instructional ASL.');
   assert.ok(Math.abs(await overlayVideo.evaluate(video => video.currentTime) - 1) < .12, 'Seek synchronizes teacher offset');
-  await mainVideo.evaluate(video => {video.currentTime = 1;});
+  await seekPreview(1);
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 0, 'Hidden before start');
   assert.equal(await page.locator('#feedback-subtitle').isHidden(), true, 'Feedback text hides before the marked start');
-  await mainVideo.evaluate(video => {video.currentTime = 4;});
+  await seekPreview(4);
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 1, 'Long response continues past marked end');
   assert.equal(await page.locator('#feedback-subtitle').isHidden(), false, 'Feedback text stays with the correction');
   const firstDuration = await overlayVideo.evaluate(video=>video.duration);
-  await mainVideo.evaluate((video,duration)=>{video.currentTime=2+duration+.1;},firstDuration);
+  await seekPreview(2 + firstDuration + .1);
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 0, 'The section clip ends when its video ends');
-  await mainVideo.evaluate(video => {video.currentTime = 2.2; video.playbackRate = .5; return video.play();});
+  await seekPreview(2.2);
+  await mainVideo.evaluate(video => {video.playbackRate = .5;});
+  await page.locator('#play').click();
   await page.waitForTimeout(400);
   assert.equal(await overlayVideo.evaluate(video => video.paused), false, 'Overlay plays with original');
   assert.equal(await overlayVideo.evaluate(video => video.playbackRate), .5);
-  await mainVideo.evaluate(video => video.pause());
+  await page.locator('#play').click();
   await page.waitForTimeout(100);
   assert.equal(await overlayVideo.evaluate(video => video.paused), true, 'Overlay pauses with original');
   const handle = page.locator('.overlay-handle').first(), box = page.locator('.teacher-overlay').first();
@@ -253,7 +277,7 @@ async function waitForServer() {
   await page.waitForSelector('#student-status:has-text("Exported")');
   assert.ok(fs.statSync(path.join(run, 'feedback.zip')).size > 1000);
   const offline = path.join(run, 'offline');
-  const unpack = spawnSync(process.env.ASL_TEST_PYTHON || 'python', ['-m', 'zipfile', '-e', path.join(run, 'feedback.zip'), offline], {windowsHide:true});
+  const unpack = spawnSync(python.command, [...python.args, '-m', 'zipfile', '-e', path.join(run, 'feedback.zip'), offline], {windowsHide:true});
   assert.equal(unpack.status, 0);
   const offlinePage = await context.newPage();
   await offlinePage.goto(require('node:url').pathToFileURL(path.join(offline, 'index.html')).href);
@@ -293,14 +317,16 @@ async function waitForServer() {
   await page.waitForSelector('#student-status:has-text("Exported")');
   await page.reload(); await page.waitForSelector('#student-status:has-text("Exported")');
   await page.keyboard.press('f');
+  assert.equal(await page.locator('#library-results').getAttribute('data-view'), 'list', 'Saved clip display survives a page reload');
+  assert.equal(await page.locator('[data-library-view="list"]').getAttribute('aria-pressed'), 'true');
   await page.locator('#library-search').fill('face practice');
   assert.equal(await page.locator('.library-card').count(), 1, 'Tags remain searchable after reload without duplicate shelf entries');
   await page.locator('#library-dialog [data-close]').click();
-  await page.locator('#feedback-toggle').click();
+  await page.locator('#timeline-markers button').first().click();
   assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section still has one clip after reload');
-  assert.equal(await page.locator('#feedback-note').inputValue(), 'Practice this phrase with the attached signed example.');
+  assert.equal(await page.locator('#feedback-note').inputValue(), 'A fake-camera test recording, not instructional ASL.', 'Replacing the section clip preserves its saved subtitle after reload');
 
-  // A new range must create a new item, not attach feedback to an older selection.
+  // Adding a marked range creates a new section before recording its response.
   await page.locator('#student-video').evaluate(video => {video.currentTime = 5;});
   await page.locator('#mark-in').click();
   await page.locator('#student-video').evaluate(video => {video.currentTime = 6;});
@@ -311,6 +337,29 @@ async function waitForServer() {
   assert.ok(Number(await page.locator('#feedback-start').inputValue()) >= 4.9);
   await page.waitForFunction(() => !document.getElementById('record-start').disabled);
   await page.locator('#record-cancel').click();
+  page.once('dialog', dialog => dialog.accept()); await page.locator('#remove-feedback').click();
+
+  // The button and M shortcut both pause at a point and leave Subtitle ready for typing.
+  await page.locator('#student-video').evaluate(async video => {video.currentTime = 7; await video.play();});
+  await page.locator('#add-feedback').click();
+  assert.equal(await page.locator('#student-video').evaluate(video => video.paused), true);
+  assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play video');
+  assert.equal(await page.locator('.teacher-overlay video').evaluateAll(videos => videos.every(video => video.paused)), true);
+  assert.equal(await page.locator('#feedback-start').inputValue(), await page.locator('#feedback-end').inputValue());
+  assert.ok(Math.abs(Number(await page.locator('#feedback-start').inputValue()) - await reviewTime()) < .02);
+  assert.equal(await page.locator('#feedback-note').evaluate(node => document.activeElement === node), true);
+  await page.keyboard.type('A point subtitle');
+  assert.equal(await page.locator('#feedback-note').inputValue(), 'A point subtitle');
+  page.once('dialog', dialog => dialog.accept()); await page.locator('#remove-feedback').click();
+
+  await page.locator('#student-video').evaluate(async video => {video.currentTime = 8; await video.play();});
+  await page.keyboard.press('m');
+  assert.equal(await page.locator('#student-video').evaluate(video => video.paused), true);
+  assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play video');
+  assert.equal(await page.locator('.teacher-overlay video').evaluateAll(videos => videos.every(video => video.paused)), true);
+  assert.equal(await page.locator('#feedback-start').inputValue(), await page.locator('#feedback-end').inputValue());
+  assert.ok(Math.abs(Number(await page.locator('#feedback-start').inputValue()) - await reviewTime()) < .02);
+  assert.equal(await page.locator('#feedback-note').evaluate(node => document.activeElement === node), true);
   page.once('dialog', dialog => dialog.accept()); await page.locator('#remove-feedback').click();
 
   // Connect held: no accidental action. Neutral then a new press opens the shelf once.
@@ -361,4 +410,4 @@ async function waitForServer() {
   assert.deepEqual(downloads, [], 'Export does not open a download dialog');
   console.log('PASS: ' + (demo ? 'downloaded ASL demo' : 'synthetic test fixture') + ' folder browsing/import/persistence, source-folder video output, playback, manual range, fake-camera recording/trim, clip search/reuse and upload, student preview, export, controller edge behavior, and responsive layout.');
   console.log('Screenshots and isolated test data: ' + run);
-})().catch(error => {console.error(error);console.error(serverOutput.slice(-12000));process.exitCode=1;}).finally(async () => {if(browser)await browser.close();server.kill();});
+})().catch(error => {console.error(error);console.error(serverOutput.slice(-12000));process.exitCode=1;}).finally(async () => {try {if(browser)await browser.close();} finally {if(server)server.kill();}});

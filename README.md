@@ -6,6 +6,8 @@ A local, fully manual workstation for a teacher reviewing ASL sentence videos fr
 
 Requires Python 3.10 or newer. Review itself needs no Python packages. Finger and mouth tracking needs `pip install -r requirements.txt`.
 
+Both launchers prefer a supported Python in the project's `.venv`, then look for Python 3.10 or newer on PATH (including the `py -3` launcher on Windows). Set `ASL_PYTHON` to an executable path to choose an interpreter explicitly. Windows LAN elevation preserves that interpreter and its installed packages. A virtual environment belongs to the machine that created it; create a new `.venv` when moving between Windows and macOS.
+
 **Local use (default):** double-click `start.cmd` on Windows, or run `./start.command` on macOS. Local mode listens only on this computer; open **http://127.0.0.1:8765/**. No administrator permission is needed.
 
 On macOS, make the Finder launcher executable once from Terminal in this folder:
@@ -32,7 +34,7 @@ sh start.sh --lan
 
 Windows asks for administrator permission to manage its temporary firewall rule. macOS does not require elevation or change firewall settings; if prompted by the host firewall, allow incoming connections for Python. Both launchers default to port **8000** in LAN mode. The console shows candidate addresses such as `http://192.168.1.20:8000/`, username **teacher**, and a newly generated access code. On the other computer, open the address for your shared network and enter those credentials. Both computers must be on the same trusted network; the host's Windows network profile must be **Private**. Guest Wi-Fi, client isolation, VPNs, or school network policies may prevent access. The host must remain awake.
 
-The Windows LAN launcher opens only inbound TCP 8000 for this Python executable, Private profiles, and local-subnet clients. Ctrl+C shuts down the app and removes only its named `Still-ASLReview-LAN-8000` rule. Forced termination, closing the console, or power loss can prevent cleanup; the next launch removes the stale rule before starting. No router changes or internet publishing are performed. To remove a stale rule manually, use administrator PowerShell:
+The Windows LAN launcher opens only the selected inbound TCP port for this Python executable, Private profiles, and local-subnet clients. Ctrl+C shuts down the app and removes only its named `Still-ASLReview-LAN-<port>` rule (default: `Still-ASLReview-LAN-8000`). Forced termination, closing the console, or power loss can prevent cleanup; the next launch on that port removes the stale rule before starting. No router changes or internet publishing are performed. To remove a stale rule for the default port manually, use administrator PowerShell:
 
 ```powershell
 Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object { $_.Name -eq 'Still-ASLReview-LAN-8000' } | Remove-NetFirewallRule -ErrorAction Stop
@@ -52,9 +54,11 @@ Remote HTTP does not provide a secure browser context: webcam recording and some
 
 In laptop-only mode, open **http://127.0.0.1:8765/** in Chrome, Edge, or a modern browser. Keep the server terminal open. Connect the laptop to the television through HDMI; screen mirroring is the simplest setup. The interface starts in sofa mode; **Desk view** reveals the queue and detailed editing layout.
 
-If the local port is busy, use `.\start.cmd --port 8766` on Windows or `sh start.sh --port 8766` on macOS/Linux. macOS/Linux LAN mode also accepts `--port`, for example `sh start.sh --lan --port 8766`. Open the matching URL. Stop the server with Ctrl+C. Direct launch defaults to loopback; only explicit LAN mode listens on the network. The Windows LAN launcher always uses port 8000 and refuses to start if it is occupied.
+If the local port is busy, use `.\start.cmd --port 8766` on Windows or `sh start.sh --port 8766` on macOS/Linux. Both launchers accept `--lan --port 8766`, `--data PATH`, and `--no-demos`. Open the matching URL. Stop the server with Ctrl+C. Direct launch defaults to loopback; only explicit LAN mode listens on the network. Windows LAN mode refuses an occupied port before changing its firewall rule.
 
-FFmpeg and FFprobe should be on PATH for media checks, browser-compatible conversion, thumbnails, correction trimming, and combined video export. Your current machine has these installed. With them, MOV/WebM recordings are saved as H.264 MP4 playback copies; managed source files are retained. Without FFmpeg, compatible source media can still be imported, but trimming, conversion, and combined MP4 export are unavailable.
+FFmpeg and FFprobe should be on PATH for media checks, browser-compatible conversion, thumbnails, correction trimming, and combined video export. Check with `ffmpeg -version` and `ffprobe -version` on either platform. With them, MOV/WebM recordings are saved as H.264 MP4 playback copies; managed source files are retained. Without FFmpeg, compatible source media can still be imported, but trimming, conversion, and combined MP4 export are unavailable.
+
+For a portable installation, place both executables in `.tools/bin/` inside this project (`ffmpeg.exe` and `ffprobe.exe` on Windows), then restart the app. Still also checks this folder when the launcher's PATH does not include FFmpeg, including launches from Finder. Use a build with `libx264` and `libass` for H.264 export and burned-in captions. Native Apple Silicon builds with both libraries are available from [Martin Riedl's FFmpeg build server](https://ffmpeg.martin-riedl.de/). These local tools are excluded from Git and must match the computer's operating system and processor.
 
 ## Everyday review
 
@@ -65,15 +69,17 @@ FFmpeg and FFprobe should be on PATH for media checks, browser-compatible conver
 5. Add an optional written note. Each feedback section holds one clip; recording or choosing another clip replaces it. Private instructor notes are excluded from student feedback.
 6. **Mark review ready**, check **Student preview** on the main viewer, and **Export feedback**. Export renders one H.264 MP4 with FFmpeg in the background, so review can continue. The finished file is saved in the same folder as the source video (or `data/exports/` when that video has no source folder). The browser does not ask where to download it. Share the MP4 through your existing course system; the student can play it in a normal video player.
 
-**Student preview** overlays each teacher response on the submission in the main viewer, starting at the marked section, and shows a subtitle along the bottom. While a reusable clip plays, that clip's subtitle is the caption. Otherwise the section's written feedback is the caption. Responses follow the main video's playback, pause, seeking, and speed. Drag the response video itself to move it away from the student's hands. Its controls sit under the player: use minus/plus to resize down to 10% width, or the direction buttons to move it. A focused response video also accepts arrow keys. The correction window shows that video with its written feedback as a subtitle along the bottom, or the linked clip subtitle when that note is empty. **Full screen** keeps both layers together. Teacher audio starts muted and can be enabled per response. Uncheck **Student preview** to watch the submission alone.
+**Student preview** starts two seconds before the first completed feedback (or at the video start), plays through the full response, and ends two seconds after the last feedback finishes. If a response reaches past the source video, the final student frame stays paused while that response plays. It overlays each teacher response on the submission in the main viewer, starting at the marked section, and shows a subtitle along the bottom. While a reusable clip plays, that clip's subtitle is the caption. Otherwise the section's written feedback is the caption. Responses follow the main video's playback, pause, seeking, and speed. Drag the response video itself to move it away from the student's hands. Its controls sit under the player: use minus/plus to resize down to 10% width, or the direction buttons to move it. A focused response video also accepts arrow keys. The correction window shows that video with its written feedback as a subtitle along the bottom, or the linked clip subtitle when that note is empty. **Full screen** keeps both layers together. Teacher audio starts muted and can be enabled per response. Uncheck **Student preview** to watch the submission alone.
 
-Add feedback at a moment (**M**) or mark a section with **I** and **O** on the original video before recording or selecting a library response. A point starts the response at that time; a marked range can hold the last frame of a shorter clip until the end. Responses play at their original speed relative to the submission: a shorter response holds its last frame until the marked end, and a longer response continues until it finishes. A newer response takes priority at its marked start, interrupting the earlier response. The interrupted response does not resume automatically. Full response clips remain available individually below the player. Positions and sizes are saved per attached response and restored the next time **Student preview** is checked. They apply to the preview only. **Export feedback** keeps the student video full frame. While a timestamped correction plays, that frame splits in half: the student on the left and the correction on the right, each scaled evenly on both axes to fit its half, with bars when the shape does not match. When the correction ends, the student video fills the frame again. A shorter correction holds its last frame until the marked end. A longer correction holds the student frame at the marked end until that correction finishes, then the student video continues full frame, so the MP4 can be longer than the submission. An untimed correction with no timestamped clips is exported by itself. When both exist, the untimed correction is appended full frame at the end, with its audio if it has any, still as one MP4. Export includes a written note, a correction clip, or an untimed correction. A review with none of those is refused. Empty draft sections are omitted from the export and retained in the workspace; reviews with remaining drafts stay In progress. A review without drafts becomes Exported automatically. The MP4 preserves the original student audio. Timestamped correction audio stays muted. Preview still plays both in real time. Written feedback and reusable clip subtitles are burned into exported MP4s as on-screen captions (hard subs). A clip subtitle is the caption while that clip is on screen. Private instructor notes stay out of exports. The interactive HTML ZIP is still supported by `/api/export` with `format: "zip"`, but the Export buttons now render MP4.
+Add feedback at a moment (**M**) or mark a section with **I** and **O** on the original video before recording or selecting a library response. A point starts the response at that time; a marked range can hold the last frame of a shorter clip until the end. Responses play at their original speed relative to the submission: a shorter response holds its last frame until the marked end, and a longer response continues until it finishes. A newer response takes priority at its marked start, interrupting the earlier response. The interrupted response does not resume automatically. Full response clips remain available individually below the player. Positions and sizes are saved per attached response and restored the next time **Student preview** is checked. They apply to the preview only. **Export feedback** starts two seconds before the first completed feedback (or at the video start) and ends the student portion two seconds after the last feedback finishes. If feedback continues past the source video, the last student frame stays on screen and its audio is silent. The student video stays full frame. While a timestamped correction plays, that frame splits in half: the student on the left and the correction on the right, each scaled evenly on both axes to fit its half, with bars when the shape does not match. When the correction ends, the student video fills the frame again. A shorter correction holds its last frame until the marked end. A longer correction holds the student frame at the marked end until that correction finishes, then the student video continues full frame, so the MP4 can be longer than the submission. An untimed correction with no timestamped clips is exported by itself. When both exist, the untimed correction is appended full frame at the end, with its audio if it has any, still as one MP4. Export includes a written note, a correction clip, or an untimed correction. A review with none of those is refused. Empty draft sections are omitted from the export and retained in the workspace; reviews with remaining drafts stay In progress. A review without drafts becomes Exported automatically. The MP4 preserves the original student audio. Timestamped correction audio stays muted. Preview still plays both in real time. Written feedback and reusable clip subtitles are burned into exported MP4s as on-screen captions (hard subs). A clip subtitle is the caption while that clip is on screen. Private instructor notes stay out of exports. The interactive HTML ZIP is still supported by `/api/export` with `format: "zip"`, but the Export buttons now render MP4.
 
 An empty feedback item must be completed or removed before the review is ready. A complete review with no section comments can also be marked ready.
 
 ### Source and output folders
 
 **Browse for video** (`B`) is in the top bar. Still opens the system folder picker on the computer running the app. Choose a folder and confirm; supported videos directly inside that folder load into the current assignment. Subfolders are not scanned. Choosing the same folder again skips videos already imported into that assignment. Source files remain unchanged, with managed playback copies kept in the workspace. Use http://127.0.0.1/ on the host computer for Browse for video; LAN browsers cannot open the host folder picker.
+
+Windows uses its native file dialog; macOS uses its native chooser through the built-in `osascript` command and does not need Tkinter. Linux uses Tkinter.
 
 Reviewed videos are saved in the same folder as the source video. For example, `C:\Classes\Week 1\Student.mp4` produces `C:\Classes\Week 1\Student_20261017_153045_123456.mp4`. Export starts immediately and finishes in the background; one export runs at a time. A later **Browse for video** does not import those rendered files as new submissions. Each submission remembers its own source video, so changing the folder setting does not redirect its later exports. Submissions imported with the ordinary file picker use the selected source folder when they have no original path. Earlier submissions without a saved source use the currently selected folder, or `data/exports/` if none is selected. The export message shows the actual save location.
 
@@ -136,15 +142,32 @@ Only one active editing window is supported. Revision checks reject a stale wind
 
 ## Verification
 
+Windows:
+
 ```powershell
 python -m unittest discover -s tests -v
-node --test tests/core.test.js
-node scripts/test-ui.cjs
+```
+
+macOS/Linux:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+JavaScript and browser tests on either platform require Node.js 20 or newer:
+
+```sh
+npm install
+npx playwright install chromium
+npm run test:core
+npm run test:ui
 ```
 
 Python tests cover persistent state, invalid/missing media, ready-state validation, stale-write protection, student-specific exports, private-note exclusion, script escaping, clip-version retention, and HTTP range serving. Node tests cover metadata search and signed-feedback completion. Browser tests use an isolated headless Chrome profile and a fake test camera, not the user's real webcam; they exercise actual recording, saving, trimming, reuse, student preview, export, reload, and controller event behavior.
 
-For browser tests, set `ASL_TEST_NODE_MODULES` to a Node module directory containing Playwright when it is not installed in the project. Chrome's executable can be selected with `ASL_TEST_BROWSER`. Browser test media and screenshots belong to `test-results/`, separate from normal `data/`.
+Browser tests use Playwright's bundled Chromium by default. Set `ASL_TEST_BROWSER` to a browser executable to override it, or `ASL_TEST_NODE_MODULES` to an existing Node module directory containing Playwright. Python is detected from `.venv` or PATH; `ASL_TEST_PYTHON` overrides it, followed by `ASL_PYTHON`. FFmpeg and FFprobe must be on PATH for browser tests and media integration tests. OpenCV and MediaPipe are optional for the tracking integration tests; tests requiring missing media/tracking tools or native Windows APIs are skipped. Browser test media and screenshots belong to `test-results/`, separate from normal `data/`.
+
+The optional Cursor Git hook also requires Node.js 20+. Its bootstrap discovers Python on either platform before dispatching to the existing PowerShell or Bash hook.
 
 ## Implementation status and limits
 

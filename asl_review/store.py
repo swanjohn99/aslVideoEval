@@ -123,6 +123,11 @@ def stamp():
     return time.time()
 
 
+def media_tool(name):
+    """Find a system installation or the project's portable media tools."""
+    return shutil.which(name) or shutil.which(name, path=str(ROOT / ".tools" / "bin"))
+
+
 def finite(value, low=0, high=86400):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
 
@@ -188,8 +193,8 @@ class Store:
         self.lock = threading.RLock()
         self.tracking_jobs = TrackingJobs()
         self.export_jobs = ExportJobs()
-        self.ffmpeg = shutil.which("ffmpeg")
-        self.ffprobe = shutil.which("ffprobe")
+        self.ffmpeg = media_tool("ffmpeg")
+        self.ffprobe = media_tool("ffprobe")
         if self.ffmpeg and not self.ffprobe:
             candidate = Path(self.ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
             self.ffprobe = str(candidate) if candidate.is_file() else None

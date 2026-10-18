@@ -249,7 +249,7 @@ def main():
     options = parser.parse_args()
     password = os.environ.get('ASL_LAN_PASSWORD') if options.lan else None
     if options.lan and not password:
-        parser.error('LAN mode requires an access code. Use start.cmd or scripts/lan_launcher.py.')
+        parser.error('LAN mode requires an access code. Run your platform launcher with --lan (start.cmd on Windows, start.command or start.sh on macOS).')
     store = Store(options.data, seed=not options.no_demos)
     try:
         server = Server(("0.0.0.0" if options.lan else "127.0.0.1", options.port), store, password)

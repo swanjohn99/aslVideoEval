@@ -74,6 +74,15 @@ class SourceFolderTests(unittest.TestCase):
             self.assertIn("index.html", package.namelist())
         return destination
 
+    def add_feedback(self, submission_id):
+        workspace = self.store.read()
+        submission = next(item for item in workspace["state"]["submissions"] if item["id"] == submission_id)
+        submission["feedback"].append({
+            "id": identifier(), "start": 0, "end": 0, "purpose": "Correction",
+            "category": "General feedback", "note": "Keep practicing this sign.", "clips": [],
+        })
+        self.store.save(workspace["state"], workspace["revision"])
+
     def test_setting_persists_and_can_be_cleared(self):
         source = self.folder()
         expected_output = source
@@ -220,6 +229,8 @@ class SourceFolderTests(unittest.TestCase):
         self.configure(source_b)
         student_b, _ = self.add_upload("Student B.mp4", b"student B source")
         self.configure(self.folder("Class C"))
+        self.add_feedback(student_a)
+        self.add_feedback(student_b)
         exported_a = self.store.export(student_a, format="zip")
         exported_b = self.store.export(student_b, format="zip")
         self.assert_export_in(exported_a, source_a)
@@ -232,6 +243,7 @@ class SourceFolderTests(unittest.TestCase):
         self.assertFalse(asset.get("source_folder"))
         source = self.folder()
         self.configure(source)
+        self.add_feedback(student)
         exported = self.store.export(student, format="zip")
         external_path = self.assert_export_in(exported, source)
         self.configure("")
@@ -243,6 +255,7 @@ class SourceFolderTests(unittest.TestCase):
         source = self.folder()
         self.configure(source)
         student, asset = self.add_upload()
+        self.add_feedback(student)
         blocker = self.root / "blocked-output"
         blocker.write_bytes(b"A file already occupies the output folder path")
         metadata = self.store.asset(asset["id"])
@@ -259,6 +272,7 @@ class SourceFolderTests(unittest.TestCase):
         source = self.folder()
         self.configure(source)
         student, _ = self.add_upload()
+        self.add_feedback(student)
         result = self.store.export(student, format="zip")
         destination = self.assert_export_in(result, source)
         self.configure(self.folder("Later assignment"))
@@ -294,6 +308,7 @@ class SourceFolderTests(unittest.TestCase):
         (source / "Student.mp4").write_bytes(b"student source")
         self.configure(source)
         student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.add_feedback(student)
         self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
         started, release, calls = threading.Event(), threading.Event(), []
 
@@ -330,6 +345,7 @@ class SourceFolderTests(unittest.TestCase):
         (source / "Student.mp4").write_bytes(b"student source")
         self.configure(source)
         student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.add_feedback(student)
         self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
         before = self.store.read()
 
@@ -350,6 +366,7 @@ class SourceFolderTests(unittest.TestCase):
         (source / "Student.mp4").write_bytes(b"student source")
         self.configure(source)
         student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.add_feedback(student)
         self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
         with patch("asl_review.video_export.render_video", side_effect=lambda store, submission, destination: destination.write_bytes(b"combined")):
             result = self.store.export(student)

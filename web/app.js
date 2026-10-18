@@ -1,4 +1,4 @@
-import {uid, clone, clock, makeFeedback, feedbackNoteEnd, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
+import {uid, clone, clock, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {GamepadInput} from './gamepad.js';
 
 const $ = id => document.getElementById(id);
@@ -11,10 +11,18 @@ let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
 let libraryFilter = 'recent', libraryTarget = 'correction', previewEntry = null, editEntryId = null, newEntryAsset = null;
+const libraryViewKey = 'still-library-view';
+const libraryViews = ['large', 'small', 'list'];
+function savedLibraryView() {
+  try {const value = localStorage.getItem(libraryViewKey); return libraryViews.includes(value) ? value : 'small';}
+  catch {return 'small';}
+}
+let libraryView = savedLibraryView();
 let editAssignmentId = null, referenceReplace = null, libraryClipId = null;
 let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
 let padFocused = false;
 let previewOverlays = [], previewKey = '', previewWaiting = false, previewRaf = 0;
+let previewPlayback = null, previewSeeking = false;
 let folderPaths = {source: '', output: ''};
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
@@ -259,13 +267,13 @@ function logTracking(assetId, data) {
   console.log(line);
 }
 function trackingFailure(error) {
-  if (/unknown endpoint/i.test(error.message) || capabilities.tracking === undefined) return 'Close the start.cmd window and open it again, then click Track fingers & mouth.';
+  if (/unknown endpoint/i.test(error.message) || capabilities.tracking === undefined) return 'Restart Still using your launcher, then click Track fingers & mouth.';
   return error.message;
 }
 async function startTracking() {
   const assetId = submission()?.asset_id;
   if (!assetId || $('track-motion').disabled) return;
-  if (capabilities.tracking === undefined) {notify(trackingFailure(new Error('Unknown endpoint')), true); console.error('Tracking route is missing. Restart start.cmd so this server loads the tracking endpoint.'); return;}
+  if (capabilities.tracking === undefined) {notify(trackingFailure(new Error('Unknown endpoint')), true); console.error('Tracking route is missing. Restart Still using your launcher so this server loads the tracking endpoint.'); return;}
   $('track-motion').disabled = true; $('track-motion').textContent = 'Starting tracking…';
   console.log('Tracking ' + assetId.slice(0, 8) + ': requested');
   try {
@@ -282,7 +290,7 @@ function viewTracking(points) {
   if (points && button.dataset.ready !== '1') {
     if (button.disabled) return;
     if (!trackingStatus || !Object.prototype.hasOwnProperty.call(trackingStatus, 'points_ready')) {
-      notify('Close the start.cmd window and open it again, then click View points only.', true);
+      notify('Restart Still using your launcher, then click View points only.', true);
       return;
     }
     pointsViewPending = assetId;
@@ -351,12 +359,17 @@ function seek(seconds) {
   const duration = activeDuration();
   const target = Math.max(0, Math.min(duration, seconds));
   if (showingCorrection) {correctionVideo.currentTime = target; updateTransport(); return;}
+  if (studentPreviewOn() && previewPlayback) {
+    const timeline = previewTimeline();
+    if (timeline) {setPreviewTime(target + timeline.holds.filter(hold => hold.at < target - 1e-4).reduce((sum, hold) => sum + hold.duration, 0), timeline); return;}
+  }
   video.currentTime = target; if (submission()) {submission().position = video.currentTime; dirty();} updateTransport();
 }
 function stepVideo(delta) {
   if (!submission()) return;
   if (showingCorrection) {correctionVideo.pause(); seek(position() + delta); return;}
   if (video.readyState < 1) return;
+  if (studentPreviewOn() && previewPlayback) {previewPlayback.playing = false; setPreviewTime(previewPlayback.time + delta); return;}
   video.pause();
   const target = Math.max(0, Math.min(activeDuration(), studentPosition() + delta));
   if (looping && feedback() && (target < feedback().start || target >= feedback().end)) looping = false;
@@ -364,10 +377,14 @@ function stepVideo(delta) {
 }
 function updateTransport() {
   const player = showingCorrection ? correctionVideo : video;
-  $('time').textContent = clock(player.currentTime); $('duration').textContent = clock(activeDuration());
-  $('seek').max = activeDuration() || 1; $('seek').value = player.currentTime || 0;
-  $('play').textContent = player.paused ? '▶' : 'Ⅱ';
-  $('play').setAttribute('aria-label', showingCorrection ? (player.paused ? 'Play correction' : 'Pause correction') : (player.paused ? 'Play video' : 'Pause video'));
+  const timeline = studentPreviewOn() && previewPlayback ? previewTimeline() : null;
+  const current = timeline ? previewPlayback.time : player.currentTime || 0;
+  const end = timeline?.end ?? activeDuration();
+  const paused = timeline ? !previewPlayback.playing : player.paused;
+  $('time').textContent = clock(current); $('duration').textContent = clock(end);
+  $('seek').min = timeline?.start ?? 0; $('seek').max = end || 1; $('seek').value = current;
+  $('play').textContent = paused ? '▶' : 'Ⅱ';
+  $('play').setAttribute('aria-label', showingCorrection ? (paused ? 'Play correction' : 'Pause correction') : (paused ? 'Play video' : 'Pause video'));
   $('loop').setAttribute('aria-pressed', String(looping));
   const range = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : 'Choose a moment worth revisiting';
   $('range-label').textContent = showingCorrection ? `Signed correction · ${range}` : range;
@@ -377,6 +394,13 @@ function playPause() {
   if (showingCorrection) {
     if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
     else correctionVideo.pause();
+    return;
+  }
+  if (studentPreviewOn() && previewPlayback) {
+    if (previewPlayback.time >= (previewTimeline()?.end || 0) - .01) setPreviewTime(previewTimeline().start);
+    previewPlayback.playing = !previewPlayback.playing;
+    previewPlayback.wall = performance.now();
+    applyPreviewFrame(); updateTransport(); syncPlayback(true);
     return;
   }
   if (video.paused) video.play().catch(error => notify('Video could not play: ' + error.message, true)); else video.pause();
@@ -401,11 +425,16 @@ function mark(which) {
 }
 function addFeedback() {
   if (!submission()) return null;
+  hideCorrection(); video.pause();
+  correctionVideo.pause();
+  for (const entry of previewOverlays) entry.video.pause();
+  updateTransport();
   if (markedIn !== null && markedOut !== null && markedOut < markedIn) {notify('Mark an end after the start of the section.', true); return null;}
-  remember(); const start = markedIn ?? position(), end = markedOut ?? start;
+  const at = studentPosition();
+  remember(); const start = markedIn ?? at, end = markedOut ?? start;
   const item = makeFeedback(start, end); submission().feedback.push(item); state.session.feedback_id = item.id;
   markedIn = markedOut = null; state.session.marked_in = state.session.marked_out = null;
-  touch(); dirty(); render(); showFeedback(); return item;
+  touch(); dirty(); render(); showFeedback(); $('feedback-note').focus(); return item;
 }
 function ensureFeedback() {return feedback() || addFeedback();}
 function hasResponseRange() {
@@ -494,7 +523,6 @@ async function importSubmissions(files) {
   });
 }
 function openLibrary(search = true, target = 'section') {
-  if (target === 'section' && submission() && !hasResponseRange()) return;
   libraryTarget = target;
   if (!submission() && !$('library-dialog').open) notify('You can organize the shelf before selecting a student.');
   renderLibrary(); openDialog('library-dialog', search ? 'library-search' : null);
@@ -515,9 +543,14 @@ function renderLibrary() {
   applyLibraryTarget();
   const entries = searchClips(state.library, $('library-search').value, libraryFilter, $('library-category').value);
   document.querySelectorAll('[data-filter]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.filter === libraryFilter)));
-  const list = $('library-results'); list.replaceChildren();
+  document.querySelectorAll('[data-library-view]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.libraryView === libraryView)));
+  const list = $('library-results'); list.dataset.view = libraryView; list.replaceChildren();
   for (const entry of entries) {
-    const card = element('article', 'library-card'); const image = element('img'); image.src = `/media/${entry.asset_id}/thumb`; image.alt = ''; image.loading = 'lazy'; image.onerror = () => {image.style.visibility = 'hidden';};
+    const card = element('article', 'library-card');
+    if (libraryView !== 'list') {
+      const image = element('img'); image.src = `/media/${entry.asset_id}/thumb`; image.alt = ''; image.loading = 'lazy'; image.onerror = () => {image.style.visibility = 'hidden';};
+      card.append(image);
+    }
     const content = element('div', 'library-card-content');
     content.append(element('h3', 'library-card-title', entry.title || 'Waiting for a title'), element('p', 'library-card-description', entry.description || `${entry.category} · ${clock(assets.get(entry.asset_id)?.duration)} · v${entry.version || 1}`));
     const tags = element('div', 'tag-row'); (entry.tags || []).slice(0, 5).forEach(tag => tags.append(element('span', 'tag', tag))); content.append(tags);
@@ -527,7 +560,7 @@ function renderLibrary() {
       if (attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
     actions.append(button('Delete', () => deleteLibraryClip(entry.id), 'small danger'));
-    content.append(actions); card.append(image, content); list.append(card);
+    content.append(actions); card.append(content); list.append(card);
   }
   if (!entries.length) {
     const empty = element('div', 'library-empty'); empty.append(element('h3', '', libraryFilter === 'inbox' ? 'A place for explanations to organize later.' : 'Your next good explanation belongs here.'), element('p', '', $('library-search').value ? 'No matching clips. Try fewer words, another tag, or record a new explanation.' : 'Import a prerecorded clip, or save a correction after recording it.'));
@@ -942,6 +975,53 @@ async function exportFeedback() {
 }
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 function studentPreviewOn() {return !showingCorrection && $('student-preview').checked && !!submission();}
+function previewTimeline() {
+  const item = submission();
+  if (!item) return null;
+  return studentPreviewTimeline(item.feedback, activeDuration(), clip => {
+    const entry = previewOverlays.find(row => row.clip.asset_id === clip.asset_id);
+    return entry ? clipDuration(entry) : assets.get(clip.asset_id)?.duration || 0;
+  });
+}
+function applyPreviewFrame(timeline = previewTimeline()) {
+  if (!previewPlayback || !timeline || video.readyState < 1) return;
+  const mapped = previewStudentTime(timeline, previewPlayback.time, activeDuration());
+  if (mapped.holding || !previewPlayback.playing) video.pause();
+  if (mapped.holding) previewWaiting = false;
+  if (Math.abs(video.currentTime - mapped.student) > (mapped.holding || !previewPlayback.playing ? .005 : .15)) {
+    previewSeeking = true;
+    video.currentTime = mapped.student;
+  }
+  if (!mapped.holding && previewPlayback.playing && video.paused && !video.seeking && !video.ended) {
+    video.play().catch(error => {previewPlayback.playing = false; notify('Video could not play: ' + error.message, true);});
+  }
+}
+function setPreviewTime(time, timeline = previewTimeline()) {
+  if (!previewPlayback || !timeline) return;
+  previewPlayback.time = clamp(time, timeline.start, timeline.end);
+  previewPlayback.wall = performance.now();
+  if (previewPlayback.time >= timeline.end - .001) previewPlayback.playing = false;
+  applyPreviewFrame(timeline); syncPlayback(true); updateTransport();
+}
+function advancePreview() {
+  const timeline = previewTimeline();
+  if (!previewPlayback || !timeline) return;
+  const now = performance.now(), elapsed = Math.max(0, (now - previewPlayback.wall) / 1000);
+  previewPlayback.wall = now;
+  if (previewPlayback.playing) {
+    const mapped = previewStudentTime(timeline, previewPlayback.time, activeDuration());
+    if (mapped.holding) previewPlayback.time += elapsed * video.playbackRate;
+    else if (!video.paused && !video.seeking && !previewWaiting) {
+      const shift = timeline.holds.filter(hold => hold.end <= previewPlayback.time + 1e-4).reduce((sum, hold) => sum + hold.duration, 0);
+      previewPlayback.time = video.currentTime + shift;
+    } else if (video.ended) {
+      const endHold = timeline.holds.find(hold => hold.at >= activeDuration() - 1e-3 && hold.start >= previewPlayback.time - 1e-3);
+      previewPlayback.time = endHold?.start ?? timeline.sourceEnd;
+    }
+    if (previewPlayback.time >= timeline.end) {previewPlayback.time = timeline.end; previewPlayback.playing = false;}
+  }
+  applyPreviewFrame(timeline); syncPlayback(); updateTransport();
+}
 function destroyPreview() {
   if (!previewOverlays.length && !previewKey && $('feedback-subtitle').hidden && $('preview-controls').hidden) return;
   for (const entry of previewOverlays) {entry.video.pause(); entry.box.remove(); entry.tools.remove();}
@@ -968,35 +1048,15 @@ function clipDuration(entry) {
   if (Number.isFinite(entry.video.duration) && entry.video.duration > 0) return entry.video.duration;
   return assets.get(entry.clip.asset_id)?.duration || 0;
 }
-function responsePlan(item) {
-  const entries = previewOverlays.filter(entry => entry.item === item);
-  let offset = 0;
-  const clips = entries.map(entry => {
-    const duration = clipDuration(entry);
-    const part = {entry, start: item.start + offset, duration};
-    offset += duration;
-    return part;
-  });
-  return {clips, end: Math.max(item.end, item.start + offset)};
+function latestPreviewItem(current, timeline) {
+  return timeline?.items.reduce((latest, row) => row.start <= current && current < row.end && (!latest || row.start >= latest.start) ? row : latest, null);
 }
-function latestPreviewItem(current) {
-  return (submission()?.feedback || []).reduce((latest, item) => {
-    const relevant = item.clips.length || (item.note || '').trim();
-    return relevant && item.start <= current && (!latest || item.start >= latest.start) ? item : latest;
-  }, null);
-}
-function subtitleText(current) {
-  const item = latestPreviewItem(current);
-  if (!item || video.ended) return '';
-  const plan = item.clips.length ? responsePlan(item) : null;
-  const note = (item.note || '').trim();
-  if (plan && current < plan.end) {
-    if (note) return note;
-    const part = plan.clips.find(row => current >= row.start && current < row.start + row.duration) || plan.clips.at(-1);
-    return librarySubtitle(part?.entry.clip.library_id);
-  }
-  if (!note) return '';
-  return current < feedbackNoteEnd(item.start, item.end, plan?.end) ? note : '';
+function subtitleText(row) {
+  if (!row) return '';
+  const note = (row.item.note || '').trim();
+  if (note) return note;
+  const clip = row.item.clips?.at(-1);
+  return clip ? librarySubtitle(clip.library_id) : '';
 }
 function positionOverlay(entry, commit = false) {
   const shell = $('video-shell');
@@ -1089,27 +1149,27 @@ function rebuildPreview() {
 function syncPlayback(force = false) {
   if (!studentPreviewOn()) return;
   if (!rebindPreview()) {previewKey = ''; rebuildPreview(); if (!rebindPreview()) return;}
-  const current = video.currentTime || 0, activeItem = latestPreviewItem(current);
-  const plan = activeItem?.clips.length ? responsePlan(activeItem) : null;
-  let activePart = null;
-  if (plan && current < plan.end && !video.ended) activePart = plan.clips.find(part => current >= part.start && current < part.start + part.duration) || plan.clips.at(-1);
+  const timeline = previewTimeline();
+  const current = previewPlayback?.time ?? (video.currentTime || 0);
+  const activeItem = latestPreviewItem(current, timeline);
+  const activeEntry = activeItem?.item.clips?.length ? previewOverlays.find(entry => entry.item === activeItem.item) : null;
   for (const entry of previewOverlays) {
-    const active = activePart?.entry === entry;
+    const active = activeEntry === entry;
     entry.box.hidden = !active; entry.tools.hidden = !active;
     if (!active) {entry.video.pause(); continue;}
     positionOverlay(entry);
     if (!Number.isFinite(entry.video.duration) || entry.video.duration <= 0 || entry.failed) continue;
-    const elapsed = current - activePart.start, target = clamp(elapsed, 0, Math.max(0, entry.video.duration - .001));
+    const elapsed = current - activeItem.start, target = clamp(elapsed, 0, Math.max(0, entry.video.duration - .001));
     if (!entry.video.seeking && (force || Math.abs(entry.video.currentTime - target) > .08)) entry.video.currentTime = target;
     try {entry.video.playbackRate = video.playbackRate;} catch {}
-    const shouldPlay = !video.paused && !video.seeking && !previewWaiting && elapsed < entry.video.duration;
+    const shouldPlay = (previewPlayback?.playing ?? !video.paused) && !previewWaiting && elapsed < entry.video.duration;
     if (!shouldPlay) entry.video.pause();
     else if (entry.video.paused && !entry.pending) {
       entry.pending = true;
       entry.video.play().catch(() => {entry.failed = true; entry.label.textContent = 'Teacher playback unavailable';}).finally(() => {entry.pending = false;});
     }
   }
-  const note = subtitleText(current), caption = $('feedback-subtitle');
+  const note = subtitleText(activeItem), caption = $('feedback-subtitle');
   if (caption.textContent !== note) caption.textContent = note;
   caption.hidden = !note;
   $('preview-controls').hidden = !previewOverlays.some(entry => !entry.tools.hidden);
@@ -1118,13 +1178,21 @@ function startPreviewLoop() {
   if (previewRaf) return;
   const tick = () => {
     if (!studentPreviewOn()) {previewRaf = 0; return;}
-    syncPlayback(false); previewRaf = requestAnimationFrame(tick);
+    if (previewPlayback) advancePreview(); else syncPlayback(false);
+    previewRaf = requestAnimationFrame(tick);
   };
   previewRaf = requestAnimationFrame(tick);
 }
 function syncStudentPreview(force = false) {
-  if (!studentPreviewOn()) {destroyPreview(); return;}
-  rebuildPreview(); syncPlayback(force); startPreviewLoop();
+  if (!studentPreviewOn()) {previewPlayback = null; destroyPreview(); return;}
+  rebuildPreview();
+  const timeline = previewTimeline();
+  if (timeline && (!previewPlayback || previewPlayback.submissionId !== submission().id)) {
+    const playing = !video.paused;
+    previewPlayback = {submissionId: submission().id, time: timeline.start, playing, wall: performance.now()};
+    previewSeeking = true; video.currentTime = timeline.start;
+  }
+  syncPlayback(force); startPreviewLoop(); updateTransport();
 }
 function renderBindings() {
   $('pad-labels').value = state.session.pad_labels || 'positions'; $('countdown-setting').value = String(state.session.countdown ?? 3);
@@ -1208,10 +1276,20 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
-$('seek').addEventListener('input', event => seek(Number(event.target.value)));
+$('seek').addEventListener('input', event => {
+  if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
+  else seek(Number(event.target.value));
+});
 video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
-video.addEventListener('seeked', () => syncStudentPreview(true));
+video.addEventListener('seeked', () => {
+  if (studentPreviewOn() && previewPlayback && !previewSeeking) {
+    const timeline = previewTimeline();
+    if (timeline) setPreviewTime(video.currentTime + timeline.holds.filter(hold => hold.at < video.currentTime - 1e-4).reduce((sum, hold) => sum + hold.duration, 0), timeline);
+  }
+  previewSeeking = false;
+  syncStudentPreview(true);
+});
 video.addEventListener('ratechange', () => syncStudentPreview(true));
 video.addEventListener('ended', () => syncStudentPreview(true));
 video.addEventListener('waiting', () => {previewWaiting = true; syncStudentPreview();});
@@ -1261,6 +1339,11 @@ bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
 $('library-search').addEventListener('input', renderLibrary); $('library-category').addEventListener('change', renderLibrary);
 document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
+document.querySelectorAll('[data-library-view]').forEach(node => node.addEventListener('click', () => {
+  libraryView = node.dataset.libraryView;
+  try {localStorage.setItem(libraryViewKey, libraryView);} catch {}
+  renderLibrary();
+}));
 bindClick('library-import', () => beginReferenceImport());
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
 bindClick('clip-attach', () => {if (attachLibraryEntry($('clip-video').dataset.asset, $('clip-title').textContent, previewEntry)) {closeDialog($('clip-dialog')); closeDialog($('library-dialog'));}});

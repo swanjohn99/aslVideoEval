@@ -46,8 +46,11 @@ class LaunchTests(unittest.TestCase):
 
     def test_windows_lan_uses_existing_firewall_supervisor(self):
         _, run, server, reclaim, _ = self.run_launcher(['--lan'], 'nt')
-        self.assertEqual(run.call_args.args[0][0], 'powershell.exe')
-        self.assertEqual(run.call_args.args[0][-1], str(launch.ROOT / 'start-lan.ps1'))
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], 'powershell.exe')
+        self.assertEqual(command[command.index('-File') + 1], str(launch.ROOT / 'start-lan.ps1'))
+        self.assertEqual(command[command.index('-PythonExecutable') + 1], launch.sys.executable)
+        self.assertEqual(command[command.index('-Port') + 1], '8000')
         server.assert_not_called()
         reclaim.assert_not_called()
 
@@ -61,16 +64,39 @@ class LaunchTests(unittest.TestCase):
         reclaim.assert_called_once_with(8767)
         run.assert_not_called()
 
-    def test_invalid_or_unsupported_ports_rejected_before_launch(self):
+    def test_windows_lan_forwards_custom_options_and_interpreter(self):
+        result, run, _, _, _ = self.run_launcher(['--lan', '--port', '8767', '--data', 'Class videos', '--no-demos'], 'nt')
+        command = run.call_args.args[0]
+        self.assertEqual(result, 7)
+        self.assertEqual(command[command.index('-Port') + 1], '8767')
+        self.assertEqual(command[command.index('-DataDirectory') + 1], str((launch.ROOT / 'Class videos').resolve()))
+        self.assertIn('-NoDemos', command)
+
+    def test_invalid_ports_rejected_before_launch(self):
         with patch.object(launch.sys, 'platform', 'win32'), patch.object(launch.subprocess, 'run') as run, \
              patch.object(launch, 'start_server') as server, \
              contextlib.redirect_stderr(io.StringIO()):
-            for args in [['--port', '0'], ['--port', '65536'], ['--lan', '--port', '8767']]:
+            for args in [['--port', '0'], ['--port', '65536'], ['--lan', '--port', '-1']]:
                 with self.assertRaises(SystemExit) as raised:
                     launch.main(args)
                 self.assertEqual(raised.exception.code, 2)
             run.assert_not_called()
             server.assert_not_called()
+
+    def test_unsupported_python_exits_before_launch(self):
+        with patch.object(launch.sys, 'version_info', (3, 9)), patch.object(launch, 'start_server') as server, \
+             contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(launch.main([]), 1)
+        self.assertIn('Python 3.10', output.getvalue())
+        server.assert_not_called()
+
+    def test_server_command_paths_with_spaces_on_both_platforms(self):
+        for root in [launch.ROOT / 'Class videos', launch.Path('C:/Class videos/Still')]:
+            with self.subTest(root=str(root)), patch.object(launch, 'ROOT', root):
+                self.assertTrue(launch.is_our_server(f'python "{root}/app.py"'))
+                self.assertTrue(launch.is_our_server(f'python "{root}/scripts/launch.py"'.replace('/', '\\')))
+                self.assertFalse(launch.is_our_server('python other/app.py'))
+                self.assertFalse(launch.is_our_server('python "C:/Other class/app.py"'))
 
     def test_interface_addresses_exclude_loopback_and_duplicates(self):
         interfaces = 'inet 127.0.0.1 netmask x\ninet 192.168.1.20 netmask x\ninet 169.254.1.2 netmask x'
