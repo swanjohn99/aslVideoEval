@@ -954,8 +954,6 @@ $('recorded-video').addEventListener('playing', () => {
   $('recorder-message').textContent = 'Your correction is ready. Choose “Use this clip” to attach it, or adjust the trim and preview again.';
 });
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
-bindClick('accepted-inbox', () => {if (!lastAcceptedAsset) return; remember(); state.library.push({id: uid(), asset_id: lastAcceptedAsset, title: '', description: '', tags: [], aliases: [], category: feedback()?.category || 'General feedback', favorite: false, archived: false, inbox: true, version: 1, used_at: 0}); dirty(); closeDialog($('record-accepted-dialog')); notify('Saved to the library inbox. Add a title and tags whenever you’re ready.');});
-bindClick('accepted-library', () => {closeDialog($('record-accepted-dialog')); editLibrary(lastAcceptedLibraryId, lastAcceptedAsset);});
 bindClick('ready', markReady); bindClick('export', exportFeedback);
 $('student-preview').addEventListener('change', () => syncStudentPreview(true));
 bindClick('mode', () => {state.session.sofa = !state.session.sofa; dirty(); applyPreferences();});
