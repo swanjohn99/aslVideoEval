@@ -63,6 +63,13 @@ test('feedback text stays up for at least two seconds', () => {
   assert.equal(feedbackNoteEnd(1, 1.2, 8), 8);
   assert.equal(feedbackNoteEnd(1, 1.2, 1.5), 3);
 });
+test('a feedback section keeps only its latest clip', () => {
+  const item = makeFeedback(1, 2);
+  item.clips.push({asset_id: 'first'}, {asset_id: 'latest'});
+  assert.equal(keepOneSectionClip({submissions: [{feedback: [item]}]}), true);
+  assert.deepEqual(item.clips, [{asset_id: 'latest'}]);
+  assert.equal(keepOneSectionClip({submissions: [{feedback: [item]}]}), false);
+});
 test('signed feedback can complete a review without typing, empty feedback cannot', () => {
   const item = makeFeedback(2, 4); const submission = {feedback: [item]};
   assert.equal(isFinished(submission), false);

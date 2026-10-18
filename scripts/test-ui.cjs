@@ -191,8 +191,7 @@ async function waitForServer() {
   const firstDuration = await overlayVideo.evaluate(video=>video.duration);
   await mainVideo.evaluate((video,duration)=>{video.currentTime=2+duration+.1;},firstDuration);
   await page.waitForTimeout(200);
-  assert.equal(await page.locator('.teacher-overlay').first().isVisible(), false);
-  assert.equal(await page.locator('.teacher-overlay').last().isVisible(), true, 'Clips in a section play in saved order');
+  assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 0, 'The section clip ends when its video ends');
   await mainVideo.evaluate(video => {video.currentTime = 2.2; video.playbackRate = .5; return video.play();});
   await page.waitForTimeout(400);
   assert.equal(await overlayVideo.evaluate(video => video.paused), false, 'Overlay plays with original');

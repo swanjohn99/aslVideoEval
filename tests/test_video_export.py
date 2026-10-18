@@ -104,7 +104,9 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
-        self.assertGreater(self.pixel(path, 2.5, 120, 60)[1], 200)
+        held = self.pixel(path, 2.5, 120, 60)
+        self.assertGreater(held[0], 200, 'The section clip holds until the marked end')
+        self.assertLess(held[1], 40)
         self.assertLess(max(self.pixel(path, 2.5, 20, 20)), 15)
         self.assertLess(max(self.pixel(path, 3.2, 140, 60)), 15, 'Student fills the frame after the held correction')
 

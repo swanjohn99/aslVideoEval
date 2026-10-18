@@ -291,7 +291,7 @@ Controller support is a release-validation requirement, not a guarantee inferred
 | --- | --- |
 | Assignment | Title, instructions, optional target meanings/sentences, submission list. |
 | Submission | Student label, assignment, original managed video, media duration, review state, playback position. |
-| Feedback item | Submission, point/range, purpose, optional category/label, written note, ordered clip attachments. |
+| Feedback item | Submission, point/range, purpose, optional category/label, written note, one clip attachment. |
 | Video asset | Managed media location, duration, capture/import origin, orientation metadata, availability state. |
 | Library entry | Video asset/version, title, tags, description, categories, aliases, usage references. |
 | Export snapshot | Submission, included feedback and clip versions, package location, export time and outcome. |
