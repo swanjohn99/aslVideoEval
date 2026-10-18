@@ -529,7 +529,7 @@ function previewAsset(assetId, title, description = '', tags = []) {
   const caption = (description || entry?.description || '').trim();
   $('clip-description').textContent = caption; $('clip-description').hidden = !caption;
   $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
-  $('clip-edit').hidden = !previewEntry; $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
+  $('clip-edit').hidden = !previewEntry; $('clip-attach').textContent = willReplaceSectionClip() ? "Replace this section's clip" : 'Attach to this section'; $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
 }
 function attachAsset(assetId, title, libraryId = null) {
   if (!hasResponseRange()) return false;
