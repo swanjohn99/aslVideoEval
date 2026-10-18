@@ -515,10 +515,17 @@ function renderLibrary() {
   }
 }
 function previewLibrary(id) {const entry = state.library.find(item => item.id === id); if (!entry) return; previewEntry = id; previewAsset(entry.asset_id, entry.title, entry.description, entry.tags); $('clip-edit').hidden = false; $('clip-attach').disabled = !submission() || entry.inbox || entry.archived;}
+function librarySubtitle(libraryId) {
+  if (!libraryId || !state) return '';
+  return (state.library.find(entry => entry.id === libraryId)?.description || '').trim();
+}
 function previewAsset(assetId, title, description = '', tags = []) {
-  previewEntry = state.library.find(item => item.asset_id === assetId)?.id || null;
+  const entry = state.library.find(item => item.asset_id === assetId);
+  previewEntry = entry?.id || null;
   $('clip-title').textContent = title || 'Signed feedback'; $('clip-video').src = `/media/${assetId}`; $('clip-video').dataset.asset = assetId;
-  $('clip-description').textContent = description; $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
+  const caption = (description || entry?.description || '').trim();
+  $('clip-description').textContent = caption; $('clip-description').hidden = !caption;
+  $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
   $('clip-edit').hidden = !previewEntry; $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
 }
 function attachAsset(assetId, title, libraryId = null) {
