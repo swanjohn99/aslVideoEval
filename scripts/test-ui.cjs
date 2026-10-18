@@ -78,7 +78,7 @@ async function waitForServer() {
   await page.waitForSelector('#save-state:has-text("Saved locally")');
   const workspace = await (await fetch(url + '/api/state')).json();
   assert.equal(workspace.source_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'The source folder setting persists after reload');
-  assert.equal(workspace.output_folder.replace(/\\/g, '/').toLowerCase(), outputFolder.replace(/\\/g, '/').toLowerCase(), 'The saved output destination persists after reload');
+  assert.equal(workspace.output_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'Exports are saved in the source video folder');
   assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Folder submissions persist after reload');
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
   const reviewTime = () => page.locator('#student-video').evaluate(video => video.currentTime);
