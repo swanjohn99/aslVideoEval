@@ -511,7 +511,7 @@ function renderLibrary() {
   }
   if (!entries.length) {
     const empty = element('div', 'library-empty'); empty.append(element('h3', '', libraryFilter === 'inbox' ? 'A place for explanations to organize later.' : 'Your next good explanation belongs here.'), element('p', '', $('library-search').value ? 'No matching clips. Try fewer words, another tag, or record a new explanation.' : 'Import a prerecorded clip, or save a correction after recording it.'));
-    empty.append(button('Import a clip', () => {referenceReplace = null; $('reference-import').click();})); list.append(empty);
+    empty.append(button('Import a clip', () => beginReferenceImport())); list.append(empty);
   }
 }
 function previewLibrary(id) {const entry = state.library.find(item => item.id === id); if (!entry) return; previewEntry = id; previewAsset(entry.asset_id, entry.title, entry.description, entry.tags); $('clip-edit').hidden = false; $('clip-attach').disabled = !submission() || entry.inbox || entry.archived;}
