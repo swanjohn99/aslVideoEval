@@ -485,7 +485,7 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   $('library-description').value = entry?.description || ''; $('library-aliases').value = entry?.aliases?.join(', ') || '';
   $('library-edit-category').value = entry?.category || feedback()?.category || 'General feedback'; $('library-favorite').checked = !!entry?.favorite;
   $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry; $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
-  $('library-save-add').hidden = !!entry || !assetId || !submission();
+  $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
 }
 async function importReference(file) {
