@@ -607,8 +607,9 @@ function applyLibraryTarget() {
 }
 function renderLibrary() {
   applyLibraryTarget();
-  const entries = searchClips(state.library, $('library-search').value, libraryFilter, $('library-category').value);
-  document.querySelectorAll('[data-filter]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.filter === libraryFilter)));
+  renderLibraryTagFilters();
+  const entries = searchClips(state.library, $('library-search').value, libraryFilter, [...libraryTags]);
+  document.querySelectorAll('#library-tabs [data-filter]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.filter === libraryFilter)));
   document.querySelectorAll('[data-library-view]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.libraryView === libraryView)));
   const list = $('library-results'); list.dataset.view = libraryView; list.replaceChildren();
   for (const entry of entries) {
