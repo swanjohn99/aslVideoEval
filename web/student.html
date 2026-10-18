@@ -15,7 +15,7 @@ get('student').textContent=data.student;get('assignment').textContent=data.assig
 function showNotes(item,index) {
   selected=item;get('feedback').replaceChildren();
   get('feedback').append(node('span',item.purpose+' · '+item.category,'badge'),node('h2',item.label||'A moment to revisit'),node('small',time(item.start)+(item.end>item.start?'–'+time(item.end):'')),node('p',item.note));
-  for(const clip of item.clips){const section=node('div',undefined,'correction');section.append(node('h3',clip.title));const video=node('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=clip.url;video.addEventListener('play',()=>original.pause());section.append(video);get('feedback').append(section);}
+  for(const clip of item.clips.slice(-1)){const section=node('div',undefined,'correction');section.append(node('h3',clip.title));const video=node('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=clip.url;video.addEventListener('play',()=>original.pause());section.append(video);get('feedback').append(section);}
   [...get('items').children].forEach((button,i)=>{button.classList.toggle('active',i===index);button.setAttribute('aria-pressed',String(i===index));});
 }
 function choose(item,index){stopAt=null;original.pause();showNotes(item,index);original.currentTime=item.start;sync(true);}
