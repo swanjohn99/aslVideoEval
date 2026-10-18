@@ -1156,6 +1156,6 @@ window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();})
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
-document.addEventListener('visibilitychange', () => {if (document.hidden) video.pause();});
+document.addEventListener('visibilitychange', () => {if (document.hidden) {video.pause(); correctionVideo.pause();}});
 window.addEventListener('beforeunload', event => {if (savedCount < editCount || rec.blob || ['recording', 'countdown'].includes(rec.phase)) {event.preventDefault(); event.returnValue = '';}});
 boot();
