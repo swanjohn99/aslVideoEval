@@ -693,7 +693,7 @@ function setRecorderView() {
   $('recording-badge').hidden = !recording; $('countdown-overlay').hidden = !counting;
   $('record-cancel').textContent = counting ? 'Cancel countdown' : recording ? 'Stop and preview' : 'Cancel';
   $('record-start').textContent = `Record${state.session.countdown ? ' · ' + state.session.countdown + ' second countdown' : ''}`;
-  $('record-use').textContent = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip';
+  $('record-use').textContent = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
   syncRecordSubtitle();
 }
 function startCountdown() {
