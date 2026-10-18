@@ -881,7 +881,7 @@ function renderBindings() {
     input.addEventListener('change', () => {
       const value = input.value.toLowerCase(); const others = {...DEFAULT_KEYS, ...state.session.shortcuts};
       if (!/^[a-z]$/.test(value) || Object.entries(others).some(([name, shortcut]) => name !== key && shortcut === value)) {notify('Choose a unique letter shortcut.', true); input.value = others[key]; return;}
-      state.session.shortcuts ||= {}; state.session.shortcuts[key] = value; dirty(); applyShortcutLabels(); updateHint();
+      state.session.shortcuts ||= {}; state.session.shortcuts[key] = value; dirty(); applyShortcutLabels(); updateHint(); syncCorrectionControl();
     }); row.append(input); $('shortcut-bindings').append(row);
   }
 }
