@@ -951,10 +951,15 @@ function latestPreviewItem(current) {
 function subtitleText(current) {
   const item = latestPreviewItem(current);
   if (!item || video.ended) return '';
+  const plan = item.clips.length ? responsePlan(item) : null;
+  if (plan && current < plan.end) {
+    const part = plan.clips.find(row => current >= row.start && current < row.start + row.duration) || plan.clips.at(-1);
+    const clipText = librarySubtitle(part?.entry.clip.library_id);
+    if (clipText) return clipText;
+  }
   const note = (item.note || '').trim();
   if (!note) return '';
-  const planned = item.clips.length ? responsePlan(item).end : undefined;
-  return current < feedbackNoteEnd(item.start, item.end, planned) ? note : '';
+  return current < feedbackNoteEnd(item.start, item.end, plan?.end) ? note : '';
 }
 function positionOverlay(entry, commit = false) {
   const shell = $('video-shell');
