@@ -1050,7 +1050,7 @@ function rebuildPreview() {
   if (!key) return;
   let index = 0;
   for (const item of [...submission().feedback].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)))) {
-    for (const clip of item.clips) makeTeacherOverlay(item, clip, index++);
+    for (const clip of item.clips.slice(0, 1)) makeTeacherOverlay(item, clip, index++);
   }
 }
 function syncPlayback(force = false) {
