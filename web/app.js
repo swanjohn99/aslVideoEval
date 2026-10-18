@@ -816,7 +816,7 @@ function syncCorrectionControl() {
   const noteWrap = $('correction-note-wrap');
   if (noteWrap) {
     noteWrap.hidden = !ready;
-    if (ready && document.activeElement !== $('correction-note')) $('correction-note').value = correction.note || '';
+    if (ready && document.activeElement !== $('correction-note')) $('correction-note').value = (correction.note || '').trim() || librarySubtitle(correction.library_id);
   }
   if (!ready && showingCorrection) hideCorrection();
   else if (ready && showingCorrection && correctionVideo.dataset.asset !== correction.asset_id) hideCorrection();
