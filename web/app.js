@@ -400,10 +400,19 @@ function addFeedback() {
 function ensureFeedback() {return markedIn !== null ? addFeedback() : feedback() || addFeedback();}
 function hasResponseRange() {
   if (!submission()) return false;
-  const start = markedIn !== null ? markedIn : feedback()?.start;
-  const end = markedIn !== null ? markedOut : feedback()?.end;
-  if (start === undefined || end === undefined || end === null || end <= start) {
-    notify('Mark a start and an end on the original video before adding a teacher response.', true);
+  const marking = markedIn !== null;
+  const start = marking ? markedIn : feedback()?.start;
+  const end = marking ? markedOut : feedback()?.end;
+  if (!Number.isFinite(start)) {
+    notify('Add feedback at a moment or mark a section on the original video before adding a teacher response.', true);
+    return false;
+  }
+  if (marking && markedOut === null) {
+    notify('Mark an end on the original video, or press Add feedback to use this moment.', true);
+    return false;
+  }
+  if (!Number.isFinite(end) || end < start) {
+    notify('Mark an end after the start of the section.', true);
     return false;
   }
   return true;
