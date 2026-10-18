@@ -33,7 +33,9 @@ def _render(store, submission, destination):
             responses.append((item, media))
     correction = _correction_asset(store, submission)
     if correction and not responses:
-        _encode_file(store, correction, destination)
+        note = _public_note(submission.get('correction') or {})
+        cues = _resolve_cues(_single_cue(0, correction['duration'], note, 0), correction['duration'])
+        _encode_file(store, correction, destination, cues=cues)
         return
     holds, placements = _schedule(responses, duration)
     output_duration = duration + sum(hold['duration'] for hold in holds)
