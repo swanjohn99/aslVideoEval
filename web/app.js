@@ -411,7 +411,11 @@ function ensureFeedback() {return feedback() || addFeedback();}
 function hasResponseRange() {
   if (!submission()) return false;
   const item = feedback();
-  if (item) return Number.isFinite(item.start) && Number.isFinite(item.end) && item.end >= item.start;
+  if (item) {
+    if (Number.isFinite(item.start) && Number.isFinite(item.end) && item.end >= item.start) return true;
+    notify('Mark an end after the start of the section.', true);
+    return false;
+  }
   if (markedIn === null) {
     notify('Add feedback at a moment or mark a section on the original video before adding a teacher response.', true);
     return false;
