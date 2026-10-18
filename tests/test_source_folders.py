@@ -280,6 +280,85 @@ class SourceFolderTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def wait_export(self, submission_id):
+        status = {}
+        for _ in range(150):
+            status = self.store.export_status(submission_id)
+            if status["status"] in ("ready", "error"):
+                return status
+            time.sleep(0.02)
+        self.fail(f"export did not finish: {status}")
+
+    def test_video_export_runs_in_the_background_beside_the_source_video(self):
+        source = self.folder("Class A")
+        (source / "Student.mp4").write_bytes(b"student source")
+        self.configure(source)
+        student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
+        started, release, calls = threading.Event(), threading.Event(), []
+
+        def slow(store, submission, destination):
+            calls.append(destination)
+            started.set()
+            release.wait(3)
+            destination.write_bytes(b"combined")
+
+        with patch("asl_review.video_export.render_video", side_effect=slow):
+            try:
+                first = self.store.start_export(student)
+                self.assertTrue(started.wait(2))
+                self.assertEqual(first["status"], "running")
+                self.assertEqual(Path(first["saved_directory"]), source)
+                self.assertFalse(Path(first["saved_path"]).is_file())
+                self.assertNotEqual(self.store.read()["state"]["submissions"][0]["status"], "Exported")
+                second = self.store.start_export(student)
+                self.assertEqual(second["status"], "running")
+                self.assertEqual(second["filename"], first["filename"])
+                release.set()
+                status = self.wait_export(student)
+            finally:
+                release.set()
+        self.assertEqual(status["status"], "ready")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(Path(status["saved_path"]).read_bytes(), b"combined")
+        self.assertEqual(Path(status["saved_path"]).parent, source)
+        self.assertEqual(self.store.read()["state"]["submissions"][0]["status"], "Exported")
+        self.assertEqual(list(source.glob("*.partial")), [])
+
+    def test_background_export_failure_leaves_the_review_and_source_video(self):
+        source = self.folder("Class A")
+        (source / "Student.mp4").write_bytes(b"student source")
+        self.configure(source)
+        student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
+        before = self.store.read()
+
+        def boom(store, submission, destination):
+            raise ReviewError("Combined video export failed. Original videos and feedback remain saved.")
+
+        with patch("asl_review.video_export.render_video", side_effect=boom):
+            self.store.start_export(student)
+            status = self.wait_export(student)
+        self.assertEqual(status["status"], "error")
+        self.assertIn("remain saved", status["error"])
+        self.assertEqual(self.store.read(), before)
+        self.assertEqual(sorted(path.name for path in source.glob("*.mp4")), ["Student.mp4"])
+        self.assertEqual(list(source.glob("*.partial")), [])
+
+    def test_rendered_video_in_the_source_folder_is_not_imported_again(self):
+        source = self.folder("Class A")
+        (source / "Student.mp4").write_bytes(b"student source")
+        self.configure(source)
+        student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
+        with patch("asl_review.video_export.render_video", side_effect=lambda store, submission, destination: destination.write_bytes(b"combined")):
+            result = self.store.export(student)
+        self.assertEqual(Path(result["saved_path"]).parent, source)
+        again = self.import_folder()
+        self.assertEqual(again["imported"], 0)
+        self.assertEqual(len(again["state"]["submissions"]), 1)
+        self.assertEqual((source / "Student.mp4").read_bytes(), b"student source")
+
     def test_export_resolution_retains_legacy_files_and_rejects_traversal(self):
         legacy = self.store.exports / "previous-review.zip"
         legacy.write_bytes(b"legacy export")
