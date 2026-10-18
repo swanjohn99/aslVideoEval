@@ -138,7 +138,8 @@ def _schedule(responses, duration):
         window = max(0.0, window_end - start)
         offset = overflow = 0.0
         group = []
-        for clip_index, (path, info) in enumerate(media):
+        for clip_index, row in enumerate(media):
+            path, info, subtitle = _media_row(row)
             dur = float(info['duration'])
             last = clip_index == len(media) - 1
             if interrupted:
