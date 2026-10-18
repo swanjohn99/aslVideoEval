@@ -328,8 +328,20 @@ class Store:
                         raise ReviewError("Finish or remove empty feedback before marking this review ready.")
                     for clip in clips:
                         self.media_path(clip["asset_id"])
+            correction = submission.get("correction")
+            if correction is not None:
+                allowed = {"asset_id", "title", "library_id"}
+                if not isinstance(correction, dict) or not set(correction) or set(correction) - allowed or "asset_id" not in correction:
+                    raise ReviewError("A correction recording is invalid.")
+                if correction.get("asset_id") not in assets:
+                    raise ReviewError("A correction recording is unavailable.")
+                text(correction.get("title", ""), 200)
+                if "library_id" in correction and (not isinstance(correction.get("library_id"), str) or correction["library_id"] not in library_ids):
+                    raise ReviewError("A correction recording is unavailable.")
             if submission["status"] in ("Ready", "Exported"):
                 self.media_path(submission["asset_id"])
+                if isinstance(correction, dict):
+                    self.media_path(correction["asset_id"])
         if not isinstance(state["session"], dict):
             raise ReviewError("Session preferences are invalid.")
         if not finite(state["session"].get("scale", 1), .8, 2):
