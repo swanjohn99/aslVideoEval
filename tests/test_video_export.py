@@ -174,8 +174,8 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
-        quiet = max(self.pixel(path, .2, 80, 110))
-        active = max(self.pixel(path, 2, 80, 110))
+        quiet = max(self.pixel(path, .2, 80, 100))
+        active = max(self.pixel(path, 2, 80, 100))
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
         self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
 
