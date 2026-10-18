@@ -713,7 +713,7 @@ async function boot() {
   try {
     const data = await api('/api/state'); state = data.state; revision = data.revision; capabilities = data.capabilities; updateFolderPaths(data);
     assets = new Map(data.assets.map(asset => [asset.id, asset]));
-    setOptions($('category'), data.categories); setOptions($('library-edit-category'), data.categories); setOptions($('library-category'), data.categories, true); setOptions($('purpose'), data.purposes);
+    setOptions($('library-edit-category'), data.categories); setOptions($('library-category'), data.categories, true);
     state.session.gamepad ||= {}; state.session.shortcuts ||= {};
     if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
     if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
