@@ -666,7 +666,7 @@ function cameraReadyMessage() {
     : 'This correction is not placed on the student timeline. Play it in the main video window from the button beside Record a correction.';
 }
 function previewReadyMessage() {
-  if (recorderMode !== 'submission') return 'Your correction is ready. Choose "Use this clip" to attach it, or adjust the trim and preview again.';
+  if (recorderMode !== 'submission') return feedback()?.clips.length ? 'Your correction is ready. Choose "Replace this clip" to use it, or adjust the trim and preview again.' : 'Your correction is ready. Choose "Use this clip" to attach it, or adjust the trim and preview again.';
   return submission()?.correction?.asset_id
     ? 'Your correction is ready. Choose Replace correction to overwrite the saved video.'
     : 'Your correction is ready. Choose Use this clip to save it. It plays in the main video window and is not placed on the student timeline.';
