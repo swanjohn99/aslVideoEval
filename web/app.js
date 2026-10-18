@@ -1062,7 +1062,7 @@ $('recorded-video').addEventListener('playing', () => {
   $('recorder-message').textContent = previewReadyMessage();
 });
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
-bindClick('ready', markReady); bindClick('export', exportFeedback);
+bindClick('export', exportFeedback);
 $('student-preview').addEventListener('change', () => syncStudentPreview(true));
 bindClick('mode', () => {state.session.sofa = !state.session.sofa; dirty(); applyPreferences();});
 bindClick('menu', () => openDialog('menu-dialog')); bindClick('controller-status', openControls);
