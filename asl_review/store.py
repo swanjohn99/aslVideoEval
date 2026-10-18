@@ -661,7 +661,9 @@ class Store:
             if not submission:
                 raise ReviewError("Submission not found.")
             completed = [item for item in submission["feedback"] if item.get("note", "").strip() or item.get("clips")]
-            if submission["feedback"] and not completed:
+            correction = submission.get("correction") or {}
+            has_correction = isinstance(correction, dict) and bool(correction.get("asset_id"))
+            if not completed and not has_correction:
                 raise ReviewError("Add a correction clip or written note before exporting feedback.")
             normalize_state(state)
             self.validate(state)

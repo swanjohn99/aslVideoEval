@@ -35,6 +35,11 @@ export function feedbackNoteEnd(start, end, plannedEnd) {
 export function isFinished(submission) {
   return submission.feedback.every(item => item.note.trim() || item.clips.length);
 }
+export function canExport(submission) {
+  if (!submission) return false;
+  const sections = (submission.feedback || []).some(item => String(item.note || '').trim() || (item.clips || []).length);
+  return sections || !!submission.correction?.asset_id;
+}
 function pathParts(value) {
   return String(value || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter((part, index, parts) => part || (index === 0 && parts.length > 1 && !part));
 }
