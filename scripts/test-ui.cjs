@@ -164,7 +164,7 @@ async function waitForServer() {
   await page.waitForFunction(() => document.getElementById('save-state').textContent === 'Saved locally');
   await page.locator('#student-preview').click();
   await page.locator('.teacher-overlay video').first().evaluate(video => video.readyState >= 1 || new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once: true})));
-  assert.equal(await page.locator('.teacher-overlay').count(), 2);
+  assert.equal(await page.locator('.teacher-overlay').count(), 1, 'A section shows one clip');
   assert.ok(!(await page.locator('#feedback-subtitle').textContent()).includes('PRIVATE-TEST-NOTE'));
   const mainVideo = page.locator('#student-video'), overlayVideo = page.locator('.teacher-overlay video').first();
   await mainVideo.evaluate(video => {video.pause();video.currentTime=2;video.focus();});
