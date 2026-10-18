@@ -141,6 +141,7 @@ class Store:
         self.exports.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.tracking_jobs = TrackingJobs()
+        self.export_jobs = ExportJobs()
         self.ffmpeg = shutil.which("ffmpeg")
         self.ffprobe = shutil.which("ffprobe")
         if self.ffmpeg and not self.ffprobe:
