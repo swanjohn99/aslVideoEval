@@ -200,7 +200,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response({"asset": self.server.store.trim(data["asset_id"], data["start"], data["end"])}, 201)
             elif route == "/api/export":
                 data = self.body()
-                self.json_response(self.server.store.export(data["submission_id"], data.get("format", "video")))
+                fmt = data.get("format", "video")
+                if fmt == "video":
+                    self.json_response(self.server.store.start_export(data["submission_id"], fmt), 202)
+                else:
+                    self.json_response(self.server.store.export(data["submission_id"], fmt))
             elif route == "/api/folders":
                 data = self.body()
                 self.json_response(self.server.store.browse_folders(data.get("path", "")))

@@ -169,8 +169,10 @@ function renderPlayer() {
     link.href = asset.attribution.source_url; link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
   }
   const enabled = !!item;
+  const exporting = !!(item && exportJobs.has(item.id));
   for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'ready', 'student-preview', 'export', 'feedback-toggle']) $(id).disabled = !enabled;
-  $('export').disabled = !enabled;
+  $('export').disabled = !enabled || exporting;
+  $('export').textContent = exporting ? 'Exporting…' : 'Export feedback';
   if (selectedAsset !== item?.asset_id) {
     video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
