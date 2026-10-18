@@ -619,7 +619,7 @@ function renderLibrary() {
       card.append(image);
     }
     const content = element('div', 'library-card-content');
-    content.append(element('h3', 'library-card-title', entry.title || 'Waiting for a title'), element('p', 'library-card-description', entry.description || `${entry.category} · ${clock(assets.get(entry.asset_id)?.duration)} · v${entry.version || 1}`));
+    content.append(element('h3', 'library-card-title', entry.title || 'Waiting for a title'), element('p', 'library-card-description', entry.description || `${clock(assets.get(entry.asset_id)?.duration)} · v${entry.version || 1}`));
     const tags = element('div', 'tag-row'); (entry.tags || []).slice(0, 5).forEach(tag => tags.append(element('span', 'tag', tag))); content.append(tags);
     const actions = element('div', 'row'); actions.append(button('Preview', () => previewLibrary(entry.id)), button('Edit', () => editLibrary(entry.id)), button(entry.favorite ? '★' : '☆', () => {remember(); entry.favorite = !entry.favorite; dirty(); renderLibrary();}));
     actions.children[2].setAttribute('aria-label', entry.favorite ? 'Remove favorite' : 'Favorite clip');
