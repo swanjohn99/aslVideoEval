@@ -52,7 +52,7 @@ class LaunchTests(unittest.TestCase):
         reclaim.assert_not_called()
 
     def test_mac_custom_port_and_workspace_arguments(self):
-        _, run, server, output = self.run_launcher(['--lan', '--port', '8767', '--data', 'test-results', '--no-demos'], 'posix')
+        _, run, server, reclaim, output = self.run_launcher(['--lan', '--port', '8767', '--data', 'test-results', '--no-demos'], 'posix')
         command = server.call_args.args[0]
         self.assertIn('8767', command)
         self.assertIn('--data', command)
