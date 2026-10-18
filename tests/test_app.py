@@ -93,7 +93,7 @@ class WorkstationTests(unittest.TestCase):
         teacher = {"id": identifier(), "asset_id": self.correction, "title": "Teacher correction"}
         manual = {"id": identifier(), "asset_id": self.original, "title": "Explicitly saved example"}
         self.state["library"] = [seeded, teacher, manual]
-        self.state["submissions"][0]["feedback"][0]["clips"].append({"asset_id": self.original, "title": "Existing attachment", "library_id": seeded["id"]})
+        self.state["submissions"][0]["feedback"][0]["clips"] = [{"asset_id": self.original, "title": "Existing attachment", "library_id": seeded["id"]}]
         self.save()
         with patch("asl_review.store.ROOT", root):
             self.store.seed_demos()

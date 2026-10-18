@@ -156,9 +156,9 @@ async function waitForServer() {
   await page.locator('#library-search').fill('question face');
   await page.waitForSelector('.library-card');
   assert.equal(await page.locator('.library-card').count(), 1);
-  await page.locator('.library-card button').filter({hasText: 'Add to this section'}).click();
-  assert.equal(await page.locator('#library-dialog[open]').count(), 0, 'Adding a saved clip returns to the correction section');
-  assert.equal(await page.locator('#attached-clips .attached-clip').count(), 2);
+  await page.locator('.library-card button').filter({hasText: "Replace this section's clip"}).click();
+  assert.equal(await page.locator('#library-dialog[open]').count(), 0, 'Replacing a saved clip returns to the correction section');
+  assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section keeps one clip');
   await page.locator('#ready').click();
   await page.waitForSelector('#student-status:has-text("Ready")');
   await page.waitForFunction(() => document.getElementById('save-state').textContent === 'Saved locally');
