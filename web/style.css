@@ -22,6 +22,11 @@ body.sofa .preview-controls button{min-height:32px}
 .teacher-overlay video{display:block;width:100%;height:auto;max-height:none;border-radius:0;pointer-events:none;object-fit:contain}
 .teacher-overlay:focus-visible{outline:2px solid var(--warm);outline-offset:-2px}
 .feedback-subtitle{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:min(92%,880px);z-index:4;margin:0;padding:5px 12px;border-radius:6px;background:#000c;color:#fff;text-align:center;font-size:.95rem;line-height:1.35;pointer-events:none;white-space:pre-wrap}
+.feedback-subtitle.above-controls{bottom:48px}
+.correction-stage{position:relative}
 .empty-stage,.break-overlay{z-index:6}
 .correction-actions{display:flex;align-items:center;gap:2px}
 .correction-actions .play-button{flex:0 0 auto}
+#correction-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:5;background:#0b1110}
+.video-shell.showing-correction > #student-video{visibility:hidden}
+.video-shell.showing-correction .teacher-overlay,.video-shell.showing-correction .feedback-subtitle{display:none!important}
