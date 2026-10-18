@@ -286,12 +286,12 @@ function viewTracking(points) {
   player.play().catch(() => {});
 }
 function renderSections() {
-  $('timeline-markers').replaceChildren(); $('feedback-strip').replaceChildren();
+  $('timeline-markers').replaceChildren();
   for (const item of [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start)) {
     const label = `${clock(item.start)}${item.end > item.start ? '–' + clock(item.end) : ''}`;
-    $('timeline-markers').append(button(label, () => selectFeedback(item.id)));
-    const chip = button(`${label} · ${item.label || item.category}${item.purpose === 'Strength' ? ' · Strength' : ''}`, () => selectFeedback(item.id), `feedback-chip${feedback()?.id === item.id ? ' selected' : ''}`);
-    chip.setAttribute('aria-pressed', String(feedback()?.id === item.id)); $('feedback-strip').append(chip);
+    const marker = button(label, () => selectFeedback(item.id));
+    marker.setAttribute('aria-pressed', String(feedback()?.id === item.id));
+    $('timeline-markers').append(marker);
   }
   requestAnimationFrame(fitSofa);
 }
