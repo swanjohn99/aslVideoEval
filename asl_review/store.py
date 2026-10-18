@@ -195,8 +195,26 @@ class Store:
     def output_directory(self, source_folder):
         if not source_folder:
             return self.exports
-        source = self.source_directory(source_folder)
-        return source.with_name("output_" + source.name)
+        return self.source_directory(source_folder)
+
+    def export_directory(self, asset, source_folder=""):
+        source_path = asset.get("source_path") or ""
+        if isinstance(source_path, str) and source_path.strip():
+            return Path(source_path).expanduser().parent
+        folder = asset.get("source_folder") or source_folder
+        if folder:
+            return self.source_directory(folder, must_exist=True)
+        return self.exports
+
+    def exported_paths(self):
+        with self.connection() as db:
+            found = set()
+            for (value,) in db.execute("SELECT path FROM export_files"):
+                try:
+                    found.add(str(Path(value).resolve()))
+                except OSError:
+                    found.add(str(value))
+            return found
 
     def browse_folders(self, path=""):
         if not path:
