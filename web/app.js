@@ -1327,7 +1327,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
   if (event.key === ' ' && event.target.closest('button')) return;
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
-  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('submission'), [keys.library]: openLibrary, [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo};
+  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();});
