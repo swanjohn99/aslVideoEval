@@ -3,7 +3,10 @@ import {GamepadInput} from './gamepad.js';
 
 const $ = id => document.getElementById(id);
 const video = $('student-video');
+const correctionVideo = $('correction-video');
+const videoShell = () => $('video-shell');
 const dialogs = [...document.querySelectorAll('dialog')];
+let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
