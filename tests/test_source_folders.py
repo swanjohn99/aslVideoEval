@@ -376,6 +376,31 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(len(again["state"]["submissions"]), 1)
         self.assertEqual((source / "Student.mp4").read_bytes(), b"student source")
 
+    def test_repeat_export_uses_a_short_counted_name(self):
+        student, _ = self.add_upload("A very long student name that should shrink.mp4")
+        self.add_feedback(student)
+        first = self.store.export(student, format="zip")
+        second = self.store.export(student, format="zip")
+        self.assertEqual(first["filename"], "A-very-long-s[1].zip")
+        self.assertEqual(second["filename"], "A-very-long-s[2].zip")
+        self.assertLessEqual(len(first["filename"]), 20)
+        self.assertLessEqual(len(second["filename"]), 20)
+        self.assertNotIn("_", first["filename"])
+        saved = next(item for item in self.store.read()["state"]["submissions"] if item["id"] == student)
+        self.assertEqual(saved["export_count"], 2)
+        self.assertEqual(saved["last_export"]["filename"], second["filename"])
+
+    def test_prior_export_advances_the_counter(self):
+        student, _ = self.add_upload()
+        self.add_feedback(student)
+        workspace = self.store.read()
+        submission = next(item for item in workspace["state"]["submissions"] if item["id"] == student)
+        submission["last_export"] = {"id": "old", "time": 1, "filename": "Student_20260101_010101_000001.zip", "path": "x"}
+        self.store.save(workspace["state"], workspace["revision"])
+        result = self.store.export(student, format="zip")
+        self.assertEqual(result["filename"], "Student[2].zip")
+        self.assertEqual(result["export_count"], 2)
+
     def test_export_resolution_retains_legacy_files_and_rejects_traversal(self):
         legacy = self.store.exports / "previous-review.zip"
         legacy.write_bytes(b"legacy export")

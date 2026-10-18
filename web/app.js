@@ -114,16 +114,29 @@ function closeDialog(dialog = currentDialog()) {
 function shortcutLetter(name) {
   return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
 }
+function exportCount(item) {
+  if (!item) return 0;
+  const stored = Number.isInteger(item.export_count) && item.export_count > 0 ? item.export_count : 0;
+  const filename = String(item.last_export?.filename || '');
+  const match = filename.match(/\[(\d+)\]\.(?:mp4|zip)$/i);
+  const named = match ? Number(match[1]) : 0;
+  const count = Math.max(stored, named);
+  if (count) return count;
+  return filename || item.status === 'Exported' ? 1 : 0;
+}
 function labelExportButtons() {
   if (!state) return;
   const item = submission();
   const exporting = !!(item && exportJobs.has(item.id));
   const exportable = canExport(item);
-  const exportLabel = exporting ? 'Exporting…' : 'Export feedback';
+  const count = exportCount(item);
+  const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}` : 'Export feedback';
   const letter = shortcutLetter('exportFeedback');
   for (const id of ['export', 'menu-export']) {
     const node = $(id);
     node.disabled = !exportable || exporting;
+    node.classList.toggle('primary', !count);
+    node.classList.toggle('exported', !!count);
     node.title = exportable || exporting ? `Export feedback (${letter})` : 'Add a correction clip or written note before exporting feedback.';
     if (id === 'export') {
       node.replaceChildren(document.createTextNode(exportLabel + ' '), element('kbd', '', letter));
