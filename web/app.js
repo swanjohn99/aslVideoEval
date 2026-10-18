@@ -1242,7 +1242,8 @@ $('library-form').addEventListener('submit', event => {
   if (event.submitter?.id === 'library-save-add' && entry && attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
 });
 bindClick('archive-library', () => {const entry = state.library.find(item => item.id === editEntryId); if (!entry) return; remember(); entry.archived = !entry.archived; dirty(); closeDialog($('library-edit-dialog')); closeDialog($('clip-dialog')); renderLibrary(); notify(entry.archived ? 'Clip archived. Existing student feedback remains playable.' : 'Clip restored.');});
-bindClick('replace-library-video', () => {referenceReplace = editEntryId; $('reference-import').click();});
+bindClick('replace-library-video', () => beginReferenceImport(editEntryId));
+bindClick('delete-library', () => deleteLibraryClip(editEntryId));
 bindClick('record-start', startCountdown); bindClick('record-stop', stopRecording); bindClick('record-cancel', cancelRecorder); bindClick('recorder-close', cancelRecorder); bindClick('record-use', useRecording);
 bindClick('record-retake', () => {resetRecording(); prepareCamera();}); $('microphone').addEventListener('change', prepareCamera);
 $('mirror-preview').addEventListener('change', event => {$('camera-video').style.transform = event.target.checked ? 'scaleX(-1)' : '';});
