@@ -28,7 +28,7 @@ class VideoExportTests(unittest.TestCase):
         def clip(asset, x):
             return {'id': identifier(), 'asset_id': asset, 'title': 'Response', 'overlay': {'x': x, 'y': .1, 'size': .25}}
         self.state['submissions'] = [{'id': self.student, 'asset_id': self.original, 'assignment_id': assignment, 'name': 'Composite test', 'status': 'In progress', 'position': 0,
-                                      'feedback': [section(.5, 3, [clip(self.red, .1), clip(self.green, .6)]), section(1.5, 1.8, [clip(self.red, .1)])]}]
+                                      'feedback': [section(.5, 3, [clip(self.red, .1)]), section(1.5, 1.8, [clip(self.green, .6)])]}]
         self.store.save(self.state, self.store.read()['revision'])
 
     def tearDown(self):
