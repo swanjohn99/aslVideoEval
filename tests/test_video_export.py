@@ -44,6 +44,21 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         return self.store.register(path, 'Test fixture')['id']
 
+    def two_tone(self, first, first_length, second, second_length, audio=False):
+        path = self.store.media / (identifier() + '.mp4')
+        total = first_length + second_length
+        args = [self.store.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c={first}:s=160x120:r=30:d={first_length}',
+                '-f', 'lavfi', '-i', f'color=c={second}:s=160x120:r=30:d={second_length}']
+        if audio:
+            args.extend(['-f', 'lavfi', '-i', f'sine=frequency=440:sample_rate=44100:d={total}'])
+        args.extend(['-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]'])
+        if audio:
+            args.extend(['-map', '2:a', '-c:a', 'aac'])
+        args.extend(['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-t', str(total), str(path)])
+        result = self.store.command(args)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        return self.store.register(path, 'Two tone')['id']
+
     def pixel(self, path, time, x, y):
         result = self.store.command([self.store.ffmpeg, '-v', 'error', '-ss', str(time), '-i', str(path), '-vf', f'format=rgb24,crop=1:1:{x}:{y}', '-frames:v', '1', '-f', 'rawvideo', '-'])
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
