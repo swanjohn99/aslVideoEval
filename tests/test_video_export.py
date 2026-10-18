@@ -223,8 +223,8 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
-        red_duration = self.store.probe(self.store.media_path(self.red))['duration']
-        program = 4 + max(0, red_duration - .3)
+        green_duration = self.store.probe(self.store.media_path(self.green))['duration']
+        program = 4 + max(0, green_duration - .3)
         exported = self.store.probe(path)
         self.assertEqual((exported['width'], exported['height']), (160, 120))
         self.assertAlmostEqual(exported['duration'], program + 1, delta=.2)

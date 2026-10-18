@@ -489,11 +489,23 @@ async function importSubmissions(files) {
     notify(`${count} video${count === 1 ? '' : 's'} imported${failures.length ? '. ' + failures.join(' · ') : ''}`, !!failures.length);
   });
 }
-function openLibrary(search = true) {
-  if (submission() && !hasResponseRange()) return;
+function openLibrary(search = true, target = 'correction') {
+  if (target === 'section' && submission() && !hasResponseRange()) return;
+  libraryTarget = target;
   if (!submission() && !$('library-dialog').open) notify('You can organize the shelf before selecting a student.');
   renderLibrary(); openDialog('library-dialog', search ? 'library-search' : null);
   if (!search) requestAnimationFrame(() => $('library-tabs').querySelector('button')?.focus());
+}
+function libraryUseLabel() {
+  return submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip';
+}
+function applyLibraryTarget() {
+  const correction = libraryTarget === 'correction';
+  $('library-help').textContent = correction
+    ? 'Choose a saved clip. It plays beside Record a correction, and its subtitle fills the correction feedback.'
+    : 'Teacher responses are kept separately from student submissions. Preview a response, then attach it to this section.';
+  $('clip-attach').textContent = correction ? libraryUseLabel() : 'Attach to this section';
+  $('library-save-add').textContent = correction ? 'Save and use this clip' : 'Save and add to this section';
 }
 function renderLibrary() {
   const entries = searchClips(state.library, $('library-search').value, libraryFilter, $('library-category').value);
