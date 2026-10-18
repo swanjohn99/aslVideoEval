@@ -587,12 +587,15 @@ async function openRecorder(mode = 'submission') {
   $('recorder-title').textContent = next === 'submission' ? 'Record a correction' : 'Show the correction in ASL';
   $('recorder-message').textContent = cameraReadyMessage();
   $('record-title').value = ''; $('record-tags').value = '';
+  $('record-note').value = next === 'submission' ? (submission()?.correction?.note || '') : '';
+  $('record-note-field').hidden = next !== 'submission';
   resetRecording(); openDialog('recorder-dialog', 'record-start'); await prepareCamera();
 }
 function setRecorderView() {
   const preview = rec.phase === 'preview', recording = rec.phase === 'recording', counting = rec.phase === 'countdown';
   $('camera-video').hidden = preview; $('recorded-video').hidden = !preview; $('trim-controls').hidden = !preview;
   $('record-details').hidden = !preview;
+  $('record-note-field').hidden = recorderMode !== 'submission' || !preview;
   $('camera-options').hidden = preview || recording || counting; $('record-start').hidden = preview || recording || counting;
   $('record-stop').hidden = !recording; $('record-retake').hidden = !preview; $('record-use').hidden = !preview;
   $('recording-badge').hidden = !recording; $('countdown-overlay').hidden = !counting;
