@@ -1018,7 +1018,7 @@ $('recorded-video').addEventListener('timeupdate', () => {if ($('recorded-video'
 $('recorded-video').addEventListener('playing', () => {
   if (rec.phase !== 'preview') return;
   rec.previewed = true; updateTrim();
-  $('recorder-message').textContent = 'Your correction is ready. Choose “Use this clip” to attach it, or adjust the trim and preview again.';
+  $('recorder-message').textContent = previewReadyMessage();
 });
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
 bindClick('ready', markReady); bindClick('export', exportFeedback);
