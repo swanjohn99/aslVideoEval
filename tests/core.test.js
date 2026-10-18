@@ -70,3 +70,15 @@ test('signed feedback can complete a review without typing, empty feedback canno
   assert.equal(isFinished(submission), true);
   assert.equal(item.start, 2); assert.equal(item.end, 4);
 });
+test('export needs a note, clip, or untimed correction', () => {
+  assert.equal(canExport(null), false);
+  assert.equal(canExport({feedback: []}), false);
+  assert.equal(canExport({feedback: [makeFeedback(0)]}), false);
+  const noted = makeFeedback(0);
+  noted.note = '  hello';
+  assert.equal(canExport({feedback: [noted]}), true);
+  const signed = makeFeedback(0);
+  signed.clips.push({asset_id: 'clip'});
+  assert.equal(canExport({feedback: [signed]}), true);
+  assert.equal(canExport({feedback: [], correction: {asset_id: 'whole'}}), true);
+});
