@@ -368,23 +368,22 @@ def _ass_filter_path(path):
 def _encode_file(store, media, destination, cues=None):
     if media['width'] < 2 or media['height'] < 2:
         raise ReviewError('A correction video has no usable dimensions.')
+    ass_path = None
     video_filter = f"scale={media['width']}:{media['height']},setsar=1,format=yuv420p"
     if cues:
         ass_path = _write_ass(cues, media['width'], media['height'])
-        try:
-            video_filter += f",subtitles={_ass_filter_path(ass_path)}"
-            args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
-                    '-vf', video_filter, '-map', '0:v:0']
-        finally:
-            ass_path.unlink(missing_ok=True)
-    else:
-        args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
-                '-vf', video_filter, '-map', '0:v:0']
+        video_filter += f",subtitles={_ass_filter_path(ass_path)}"
+    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
+            '-vf', video_filter, '-map', '0:v:0']
     if media['audio']:
         args.extend(['-map', '0:a:0', '-c:a', 'aac'])
     args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
                  '-movflags', '+faststart', '-threads', '2', str(destination)])
-    result = store.command(args, max(600, media['duration'] * 20))
+    try:
+        result = store.command(args, max(600, media['duration'] * 20))
+    finally:
+        if ass_path:
+            ass_path.unlink(missing_ok=True)
     if result.returncode:
         raise ReviewError('Combined video export failed. Original videos and feedback remain saved.')
     exported = store.probe(destination)
