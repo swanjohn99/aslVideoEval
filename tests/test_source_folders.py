@@ -242,14 +242,18 @@ class SourceFolderTests(unittest.TestCase):
     def test_unwritable_output_destination_leaves_review_unchanged(self):
         source = self.folder()
         self.configure(source)
-        student, _ = self.add_upload()
-        output = source.parent / ("output_" + source.name)
-        output.write_bytes(b"A file already occupies the output folder path")
+        student, asset = self.add_upload()
+        blocker = self.root / "blocked-output"
+        blocker.write_bytes(b"A file already occupies the output folder path")
+        metadata = self.store.asset(asset["id"])
+        metadata["source_path"] = str(blocker / "Student.mp4")
+        with self.store.connection() as db:
+            db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(metadata), asset["id"]))
         before = self.store.read()
         with self.assertRaises(ReviewError):
             self.store.export(student, format="zip")
         self.assertEqual(self.store.read(), before)
-        self.assertEqual(output.read_bytes(), b"A file already occupies the output folder path")
+        self.assertEqual(blocker.read_bytes(), b"A file already occupies the output folder path")
 
     def test_exports_remain_downloadable_after_setting_change_and_restart(self):
         source = self.folder()
