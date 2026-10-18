@@ -32,5 +32,5 @@ body.sofa .preview-controls button{min-height:32px}
 .video-shell.showing-correction > #student-video{visibility:hidden}
 .video-shell.showing-correction .teacher-overlay,.video-shell.showing-correction #feedback-subtitle{display:none!important}
 #correction-subtitle{z-index:6}
-.correction-note-wrap{grid-column:1/-1;margin-top:4px}
+.correction-note-wrap{flex:1 0 100%;margin-top:4px}
 .correction-note-wrap textarea{width:100%}
