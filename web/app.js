@@ -294,8 +294,7 @@ function renderEditor() {
   const item = feedback(); $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
   if (!item) return;
   $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
-  $('purpose').value = item.purpose; $('category').value = item.category;
-  $('feedback-label').value = item.label; $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
+  $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   for (const [index, clip] of item.clips.entries()) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
