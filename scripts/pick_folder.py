@@ -6,6 +6,7 @@ import os
 import sys
 import uuid
 from ctypes import POINTER, WINFUNCTYPE, byref, c_long, c_uint, c_ulong, c_ushort, c_void_p, c_wchar_p
+from pathlib import Path
 
 
 def pick_folder_tk(initial: str | None) -> str | None:
