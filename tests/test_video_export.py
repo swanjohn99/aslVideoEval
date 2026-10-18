@@ -102,9 +102,9 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
-        self.assertGreater(self.pixel(path, 2.5, 240, 60)[1], 200)
+        self.assertGreater(self.pixel(path, 2.5, 120, 60)[1], 200)
         self.assertLess(max(self.pixel(path, 2.5, 20, 20)), 15)
-        self.assertLess(max(self.pixel(path, 3.2, 240, 60)), 15)
+        self.assertLess(max(self.pixel(path, 3.2, 140, 60)), 15, 'Student fills the frame after the held correction')
 
     def test_long_correction_holds_student_frame_then_resumes(self):
         student = self.two_tone('blue', 1, 'yellow', 2, audio=True)
