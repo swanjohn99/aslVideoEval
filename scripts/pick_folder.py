@@ -192,7 +192,7 @@ def _check(result: int, action: str) -> None:
         raise OSError(f"{action} failed ({result & 0xFFFFFFFF:08X})")
 
 
-def pick_folder_windows(initial: str | None) -> str | None:
+def pick_folder_windows(initial: str | None, choose_file: bool = False) -> str | None:
     ole32 = ctypes.windll.ole32
     shell32 = ctypes.windll.shell32
     user32 = ctypes.windll.user32
