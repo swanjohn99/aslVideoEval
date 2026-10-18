@@ -176,6 +176,7 @@ function renderPlayer() {
   }
   updateTransport();
   syncTracking();
+  syncStudentPreview(true);
 }
 function syncTracking() {
   const assetId = submission()?.asset_id || null;
