@@ -78,7 +78,7 @@ class ExportJobs:
                 "filename": job.get("filename", ""), "saved_directory": job.get("saved_directory", ""),
                 "saved_path": job.get("saved_path", ""), "error": job.get("error", ""),
                 "revision": job.get("revision"), "last_export": job.get("last_export"),
-                "submission_status": job.get("submission_status")}
+                "submission_status": job.get("submission_status"), "export_count": job.get("export_count")}
 
     def status(self, submission_id):
         with self.lock:
