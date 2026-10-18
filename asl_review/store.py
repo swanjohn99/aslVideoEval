@@ -526,7 +526,7 @@ class Store:
         return destination
 
     def export_path(self, filename):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:zip|mp4)", filename):
+        if not EXPORT_FILENAME_RE.fullmatch(filename):
             raise ReviewError("The exported file could not be found.")
         with self.connection() as db:
             row = db.execute("SELECT path FROM export_files WHERE filename=?", (filename,)).fetchone()
