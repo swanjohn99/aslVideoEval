@@ -7,4 +7,6 @@ if errorlevel 1 (
   exit /b 1
 )
 python scripts\launch.py %*
-exit /b %errorlevel%
+set EXITCODE=%ERRORLEVEL%
+if "%EXITCODE%"=="1" pause
+exit /b %EXITCODE%
