@@ -900,7 +900,6 @@ bindClick('track-motion', startTracking); bindClick('view-tracking', () => viewT
 $('tracking-video').addEventListener('error', () => {if ($('tracking-dialog').open && $('tracking-video').getAttribute('src')) notify('The tracking video could not play.', true);});
 bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out')); bindClick('add-feedback', addFeedback);
 bindClick('previous-student', () => nextStudent(-1)); bindClick('next-student', () => nextStudent(1));
-bindClick('rename-student', () => {const name = prompt('Student or submission label', submission()?.name); if (name?.trim()) {remember(); submission().name = name.trim().slice(0, 200); touch(); dirty(); render();}});
 bindClick('new-assignment', () => newAssignment()); bindClick('edit-assignment', () => newAssignment(true));
 $('assignment').addEventListener('change', event => {state.session.assignment_id = event.target.value; const item = submissions()[0]; state.session.submission_id = null; if (item) selectSubmission(item.id); else {selectedAsset = null; render(); dirty();}});
 $('assignment-form').addEventListener('submit', event => {
