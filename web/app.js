@@ -666,6 +666,7 @@ async function useRecording() {
       replaced = !!submission().correction?.asset_id;
       remember();
       submission().correction = {asset_id: result.id, title};
+      if (note) submission().correction.note = note;
       if (tags.length) {
         libraryId = uid();
         state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
