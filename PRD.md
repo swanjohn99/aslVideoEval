@@ -190,11 +190,11 @@ Each feedback item supports:
 - A feedback purpose: correction, practice suggestion, question, or strength.
 - An optional instructional category, such as handshape, orientation, location, movement, facial marker, grammar, use of space, meaning, or fluency.
 - An optional sign/phrase label and written note.
-- One or more ordered correction/reference clips.
+- One correction or reference clip.
 
-The only required content is a written note or at least one accepted clip. Categories and labels must not obstruct quick feedback entry.
+The only required content is a written note or one accepted clip. Categories and labels must not obstruct quick feedback entry.
 
-The instructor can replace or remove attachments, rearrange clips within a feedback item, edit notes, and undo reversible changes. Removing a feedback attachment must not remove the source clip from the reference library.
+The instructor can replace or remove the clip, edit notes, and undo reversible changes. Removing a feedback attachment must not remove the source clip from the reference library.
 
 ### FR-05: Reference-library creation
 

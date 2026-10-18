@@ -139,6 +139,15 @@ class WorkstationTests(unittest.TestCase):
         with self.assertRaisesRegex(ReviewError, "unavailable"):
             self.save()
 
+    def test_feedback_section_keeps_only_the_latest_clip(self):
+        item = self.state["submissions"][0]["feedback"][0]
+        latest = {"asset_id": self.correction, "title": "Latest correction"}
+        item["clips"].append(latest)
+        with self.assertRaisesRegex(ReviewError, "only one clip"):
+            self.store.validate(self.state)
+        self.save()
+        self.assertEqual(self.store.read()["state"]["submissions"][0]["feedback"][0]["clips"], [latest])
+
     def test_ready_requires_nonempty_saved_feedback(self):
         item = self.state["submissions"][0]
         item["status"] = "Ready"
