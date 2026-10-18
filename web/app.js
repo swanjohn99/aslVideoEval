@@ -91,7 +91,7 @@ async function work(label, operation) {
   finally {busy = false; $('busy').hidden = true; document.body.append($('busy')); if (modal) modal.inert = false; document.querySelector('.workspace').inert = false; document.querySelector('.topbar').inert = false;}
 }
 function openDialog(id, focus = null) {
-  video.pause(); const dialog = $(id);
+  hideCorrection(); video.pause(); const dialog = $(id);
   if (!dialog.open) dialog.showModal();
   const target = focus ? $(focus) : dialog.querySelector('button:not([disabled]), input, select');
   requestAnimationFrame(() => target?.focus()); updateHint();
