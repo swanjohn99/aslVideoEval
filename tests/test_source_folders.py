@@ -260,7 +260,7 @@ class SourceFolderTests(unittest.TestCase):
         self.configure(source)
         student, _ = self.add_upload()
         result = self.store.export(student, format="zip")
-        destination = self.assert_export_in(result, source.parent / ("output_" + source.name))
+        destination = self.assert_export_in(result, source)
         self.configure(self.folder("Later assignment"))
         reopened = Store(self.store.directory, seed=False)
         self.assertEqual(reopened.export_path(result["filename"]), destination)
