@@ -124,7 +124,7 @@ async function waitForServer() {
   assert.ok(Number(await page.locator('#feedback-start').inputValue()) >= 1.9);
   assert.ok(Number(await page.locator('#feedback-end').inputValue()) >= 3.9);
 
-  await page.locator('#record').click();
+  await page.locator('#editor-record').click();
   await page.waitForFunction(() => !document.getElementById('record-start').disabled);
   await page.locator('#record-start').click();
   await page.waitForSelector('#recording-badge:not([hidden])', {timeout: 15000});
