@@ -222,8 +222,8 @@ class SourceFolderTests(unittest.TestCase):
         self.configure(self.folder("Class C"))
         exported_a = self.store.export(student_a, format="zip")
         exported_b = self.store.export(student_b, format="zip")
-        self.assert_export_in(exported_a, self.root / "output_Class A")
-        self.assert_export_in(exported_b, self.root / "output_Class B")
+        self.assert_export_in(exported_a, source_a)
+        self.assert_export_in(exported_b, source_b)
         self.assertEqual((source_a / "Student A.mp4").read_bytes(), b"student A source")
         self.assertFalse(list(self.store.exports.glob("*.zip")))
 
