@@ -69,8 +69,9 @@ def main():
     head = git(root, "rev-parse", "HEAD").stdout.decode().strip()
     remote_url = git(root, "remote", "get-url", REMOTE, check=False).stdout.decode().strip()
     if event == "start":
-        baseline = {"head": head, "branch": branch, "dirty": sorted(dirty_paths(root))}
-        state.write_text(json.dumps(baseline))
+        if not state.exists():
+            baseline = {"head": head, "branch": branch, "dirty": sorted(dirty_paths(root))}
+            state.write_text(json.dumps(baseline))
         return
     if not state.exists():
         notify("Auto commit skipped: no start-of-turn snapshot was available.")
