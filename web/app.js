@@ -11,7 +11,7 @@ let libraryFilter = 'recent', previewEntry = null, editEntryId = null, newEntryA
 let editAssignmentId = null, referenceReplace = null, lastAcceptedAsset = null, lastAcceptedLibraryId = null;
 let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
 let padFocused = false;
-let previewSubmissionId = null;
+let previewOverlays = [], previewKey = '', previewWaiting = false, previewRaf = 0;
 let folderPaths = {source: '', output: ''};
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
