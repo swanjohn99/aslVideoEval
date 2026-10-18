@@ -161,9 +161,51 @@ function updateHint() {
   $('context-hint').textContent = modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
-function setOptions(node, values, includeAll = false) {
-  node.replaceChildren(); if (includeAll) {const option = element('option', '', 'All categories'); option.value = ''; node.append(option);}
-  for (const value of values) {const option = element('option', '', value); option.value = value; node.append(option);}
+function libraryTagList() {
+  const tags = new Map();
+  for (const entry of state?.library || []) for (const tag of entry.tags || []) {
+    const label = String(tag || '').trim();
+    const key = normalize(label);
+    if (key && !tags.has(key)) tags.set(key, label);
+  }
+  return [...tags.entries()].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+}
+function renderLibraryTagFilters() {
+  const tags = libraryTagList();
+  const known = new Set(tags.map(([key]) => key));
+  for (const key of libraryTags) if (!known.has(key)) libraryTags.delete(key);
+  const box = $('library-tag-filters');
+  const active = document.activeElement?.dataset?.tag;
+  box.replaceChildren();
+  for (const [key, label] of tags) {
+    const node = element('button', '', label);
+    node.type = 'button';
+    node.dataset.tag = key;
+    node.setAttribute('aria-pressed', String(libraryTags.has(key)));
+    box.append(node);
+  }
+  if (active) box.querySelector(`[data-tag="${CSS.escape(active)}"]`)?.focus();
+}
+function renderTagChoices(entry) {
+  const chosen = new Set((entry?.tags || []).map(tag => normalize(tag)));
+  const box = $('library-tag-checks');
+  box.replaceChildren();
+  const tags = libraryTagList();
+  $('library-tag-fieldset').hidden = !tags.length;
+  for (const [key, label] of tags) {
+    const input = element('input');
+    input.type = 'checkbox';
+    input.value = label;
+    input.checked = chosen.has(key);
+    const row = element('label', 'checkbox');
+    row.append(input, document.createTextNode(label));
+    box.append(row);
+  }
+}
+function chosenLibraryTags() {
+  const checked = [...$('library-tag-checks').querySelectorAll('input:checked')].map(input => input.value);
+  const typed = $('library-tags').value.split(',').map(value => value.trim()).filter(Boolean);
+  return [...new Map([...checked, ...typed].map(tag => [tag.toLowerCase(), tag])).values()];
 }
 function applyPreferences() {
   document.body.classList.toggle('sofa', state.session.sofa);
