@@ -506,7 +506,7 @@ function renderLibrary() {
     const tags = element('div', 'tag-row'); (entry.tags || []).slice(0, 5).forEach(tag => tags.append(element('span', 'tag', tag))); content.append(tags);
     const actions = element('div', 'row'); actions.append(button('Preview', () => previewLibrary(entry.id)), button('Edit', () => editLibrary(entry.id)), button(entry.favorite ? '★' : '☆', () => {remember(); entry.favorite = !entry.favorite; dirty(); renderLibrary();}));
     actions.children[2].setAttribute('aria-label', entry.favorite ? 'Remove favorite' : 'Favorite clip');
-    if (submission() && !entry.inbox && !entry.archived) actions.append(button('Add to this section', () => {
+    if (submission() && !entry.inbox && !entry.archived) actions.append(button(willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section', () => {
       if (attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
     actions.append(button('Delete', () => deleteLibraryClip(entry.id), 'small danger'));
