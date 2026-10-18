@@ -137,7 +137,7 @@ def _schedule(responses, duration):
                     group.append({'path': path, 'basis': 'student', 'student_start': start + offset, 'visible': play + pad, 'pad': pad, 'item': item})
                 offset += dur
             elif offset >= window - 1e-4:
-                group.append({'path': path, 'basis': 'freeze', 'freeze_offset': offset - window, 'visible': dur, 'pad': 0.0})
+                group.append({'path': path, 'basis': 'freeze', 'freeze_offset': offset - window, 'visible': dur, 'pad': 0.0, 'item': item})
                 overflow += dur
                 offset += dur
             elif offset + dur > window + 1e-4:
