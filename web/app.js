@@ -1018,7 +1018,7 @@ $('assignment-form').addEventListener('submit', event => {
 for (const id of ['import', 'empty-import']) bindClick(id, () => $('video-import').click());
 bindClick('video-folders', browseForVideo);
 $('video-import').addEventListener('change', event => {if (event.target.files.length) importSubmissions(event.target.files); event.target.value = '';});
-bindClick('feedback-toggle', () => {$('feedback-panel').hidden ? showFeedback() : hideFeedback();}); bindClick('close-feedback', hideFeedback);
+bindClick('close-feedback', hideFeedback);
 for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_note']]) {
   $(id).addEventListener('focus', () => {if (state) remember();});
   $(id).addEventListener('input', event => {if (!feedback()) return; feedback()[key] = event.target.value; touch(); dirty(); renderQueue(); renderSections(); renderPlayer();});
