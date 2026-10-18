@@ -101,9 +101,9 @@ async function waitForServer() {
   await page.locator('#play').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.locator('#student-video').evaluate(video=>video.paused), true, 'Fine seeking pauses playback so the step remains visible');
-  await page.locator('#record').click();
+  await page.keyboard.press('r');
   assert.equal(await page.locator('#recorder-dialog[open]').count(), 0, 'A response requires a marked range');
-  await page.locator('#library').click();
+  await page.keyboard.press('f');
   await page.waitForSelector('#library-dialog[open]');
   assert.equal(await page.locator('#library-dialog[open]').count(), 1, 'Find a saved clip opens without a marked range');
   await page.locator('#library-dialog [data-close]').click();
