@@ -556,6 +556,31 @@ function attachAsset(assetId, title, libraryId = null) {
   touch(); dirty(); render(); showFeedback(); notify(replaced ? 'Correction clip replaced.' : 'Correction clip attached to this section.');
   return true;
 }
+function correctionFeedbackText(correction) {
+  if (!correction) return '';
+  if (Object.hasOwn(correction, 'note')) return String(correction.note || '');
+  return librarySubtitle(correction.library_id);
+}
+function attachSavedCorrection(assetId, title, libraryId = null) {
+  const item = submission();
+  if (!item || !assetId) return false;
+  const entry = libraryId ? state.library.find(row => row.id === libraryId) : null;
+  const subtitle = (entry?.description || '').trim();
+  remember();
+  const correction = {asset_id: assetId, title: (title || entry?.title || 'Signed correction').slice(0, 200)};
+  if (libraryId) correction.library_id = libraryId;
+  if (subtitle) correction.note = subtitle;
+  item.correction = correction;
+  if (entry) entry.used_at = now();
+  touch(); dirty(); render();
+  hideCorrection();
+  correctionVideo.removeAttribute('src'); correctionVideo.dataset.asset = '';
+  notify(subtitle ? 'Saved clip ready. Its subtitle is in the correction feedback.' : 'Saved clip ready.');
+  return true;
+}
+function attachLibraryEntry(assetId, title, libraryId = null) {
+  return libraryTarget === 'correction' ? attachSavedCorrection(assetId, title, libraryId) : attachAsset(assetId, title, libraryId);
+}
 function editLibrary(id = null, assetId = null, clipId = null) {
   editEntryId = id; newEntryAsset = assetId; libraryClipId = clipId; const entry = state.library.find(item => item.id === id);
   $('library-title').value = entry?.title || ''; $('library-tags').value = entry?.tags?.join(', ') || '';
