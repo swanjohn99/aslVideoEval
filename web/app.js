@@ -318,7 +318,7 @@ function renderEditor() {
   $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
   $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
-  const clip = item.clips[0];
+  const clip = item.clips?.[0];
   if (clip) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
     const saved = !!(clip.library_id && state.library.some(entry => entry.id === clip.library_id));
@@ -520,8 +520,8 @@ function renderLibrary() {
     const tags = element('div', 'tag-row'); (entry.tags || []).slice(0, 5).forEach(tag => tags.append(element('span', 'tag', tag))); content.append(tags);
     const actions = element('div', 'row'); actions.append(button('Preview', () => previewLibrary(entry.id)), button('Edit', () => editLibrary(entry.id)), button(entry.favorite ? '★' : '☆', () => {remember(); entry.favorite = !entry.favorite; dirty(); renderLibrary();}));
     actions.children[2].setAttribute('aria-label', entry.favorite ? 'Remove favorite' : 'Favorite clip');
-    if (submission() && !entry.inbox && !entry.archived) actions.append(button(willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section', () => {
-      if (attachAsset(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
+    if (submission() && !entry.inbox && !entry.archived) actions.append(button(libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section'), () => {
+      if (attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
     actions.append(button('Delete', () => deleteLibraryClip(entry.id), 'small danger'));
     content.append(actions); card.append(image, content); list.append(card);

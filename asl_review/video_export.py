@@ -280,9 +280,10 @@ def _public_note(source):
 
 
 def _linked_subtitle(source, subtitles):
-    text = _public_note(source)
-    if text or not isinstance(source, dict):
-        return text
+    if not isinstance(source, dict):
+        return ''
+    if 'note' in source:
+        return _public_note(source)
     library_id = source.get('library_id')
     if not isinstance(library_id, str):
         return ''
