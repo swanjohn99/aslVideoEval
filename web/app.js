@@ -1131,7 +1131,7 @@ bindClick('menu-new', closeMenuThen(() => newAssignment())); bindClick('menu-imp
 bindClick('menu-loop', closeMenuThen(() => $('loop').click())); bindClick('menu-slow', closeMenuThen(() => {$('speed').selectedIndex = ($('speed').selectedIndex + 1) % 3; $('speed').dispatchEvent(new Event('change'));}));
 bindClick('menu-undo', closeMenuThen(undo)); bindClick('menu-scale', closeMenuThen(() => {state.session.scale = state.session.scale >= 1.5 ? 1 : +(state.session.scale + .1).toFixed(1); dirty(); applyPreferences();}));
 bindClick('menu-sofa', closeMenuThen(() => $('mode').click())); bindClick('menu-controller', closeMenuThen(openControls)); bindClick('menu-ready', closeMenuThen(markReady));
-bindClick('menu-break', closeMenuThen(async () => {try {await saveNow(); video.pause(); $('break-overlay').hidden = false; $('resume').focus();} catch (error) {notify(error.message, true);}}));
+bindClick('menu-break', closeMenuThen(async () => {try {await saveNow(); hideCorrection(); video.pause(); $('break-overlay').hidden = false; $('resume').focus();} catch (error) {notify(error.message, true);}}));
 bindClick('resume', () => {$('break-overlay').hidden = true; $('play').focus();});
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
