@@ -10,7 +10,7 @@ let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
-let libraryFilter = 'recent', previewEntry = null, editEntryId = null, newEntryAsset = null;
+let libraryFilter = 'recent', libraryTarget = 'correction', previewEntry = null, editEntryId = null, newEntryAsset = null;
 let editAssignmentId = null, referenceReplace = null, libraryClipId = null;
 let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
 let padFocused = false;

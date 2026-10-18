@@ -294,7 +294,7 @@ async function waitForServer() {
   assert.equal(await page.locator('.library-card').count(), 1, 'Tags remain searchable after reload without duplicate shelf entries');
   await page.locator('#library-dialog [data-close]').click();
   await page.locator('#feedback-toggle').click();
-  assert.equal(await page.locator('#attached-clips .attached-clip').count(), 2);
+  assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section still has one clip after reload');
   assert.equal(await page.locator('#feedback-note').inputValue(), 'Practice this phrase with the attached signed example.');
 
   // A new range must create a new item, not attach feedback to an older selection.
