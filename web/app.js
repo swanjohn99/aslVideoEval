@@ -706,6 +706,11 @@ function syncCorrectionControl() {
   button.title = ready ? label : 'Record a correction first';
   const hint = $('record').querySelector('small');
   if (hint) hint.replaceChildren(document.createTextNode(ready ? 'Record again to replace this correction. ' : 'Show it in your own words. '), element('kbd', '', shortcutLetter('record')));
+  const noteWrap = $('correction-note-wrap');
+  if (noteWrap) {
+    noteWrap.hidden = !ready;
+    if (ready && document.activeElement !== $('correction-note')) $('correction-note').value = correction.note || '';
+  }
   if (!ready && showingCorrection) hideCorrection();
   else if (ready && showingCorrection && correctionVideo.dataset.asset !== correction.asset_id) hideCorrection();
 }
@@ -715,6 +720,7 @@ function hideCorrection() {
   showingCorrection = false;
   videoShell().classList.remove('showing-correction');
   correctionVideo.hidden = true;
+  syncCorrectionSubtitle();
   syncCorrectionControl();
   updateTransport();
   syncStudentPreview(true);
