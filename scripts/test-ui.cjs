@@ -104,7 +104,10 @@ async function waitForServer() {
   await page.locator('#record').click();
   assert.equal(await page.locator('#recorder-dialog[open]').count(), 0, 'A response requires a marked range');
   await page.locator('#library').click();
-  assert.equal(await page.locator('#library-dialog[open]').count(), 0, 'Library response selection requires a marked range');
+  await page.waitForSelector('#library-dialog[open]');
+  assert.equal(await page.locator('#library-dialog[open]').count(), 1, 'Find a saved clip opens without a marked range');
+  await page.locator('#library-dialog [data-close]').click();
+  await page.waitForFunction(() => !document.getElementById('library-dialog').open);
   await page.locator('#student-video').evaluate(video => {video.pause(); video.currentTime = 2;});
   await page.locator('#mark-in').click();
   await page.locator('#record').click();
