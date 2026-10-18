@@ -279,6 +279,16 @@ def _public_note(source):
     return (source.get('note') or '').strip()
 
 
+def _linked_subtitle(source, subtitles):
+    text = _public_note(source)
+    if text or not isinstance(source, dict):
+        return text
+    library_id = source.get('library_id')
+    if not isinstance(library_id, str):
+        return ''
+    return (subtitles.get(library_id) or '').strip()
+
+
 def _single_cue(start, duration, text, priority):
     if not text or duration <= 0:
         return []
