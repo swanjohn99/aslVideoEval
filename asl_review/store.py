@@ -19,6 +19,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from .folder_picker import path_in_deleted_files
 from .tracking import TrackingJobs, tracking_installed
 
 ROOT = Path(__file__).resolve().parents[1]
