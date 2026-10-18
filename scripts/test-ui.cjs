@@ -346,10 +346,9 @@ async function waitForServer() {
   const {state: importedState} = await (await fetch(url + '/api/state')).json();
   const importedClip = importedState.library.find(entry => entry.title === 'Imported reusable correction');
   assert.ok(importedClip, 'The imported correction is reusable');
-  assert.equal(importedState.submissions[0].correction?.library_id, importedClip.id, 'Save and use sets the saved clip as the correction');
-  assert.equal(importedState.submissions[0].correction?.note, 'Imported clip subtitle', 'The saved clip subtitle is stored on the correction');
-  assert.equal(await page.locator('#correction-note').inputValue(), 'Imported clip subtitle', 'The saved clip subtitle is shown in the correction feedback');
-  assert.equal(await page.locator('#correction-note-wrap').isHidden(), false);
+  assert.equal(importedState.submissions[0].feedback[0].clips[0].library_id, importedClip.id, 'Save and add attaches the saved clip to this section');
+  assert.equal(importedState.submissions[0].feedback[0].note, 'Imported clip subtitle', 'The saved clip subtitle is stored on the section');
+  assert.equal(await page.locator('#feedback-note').inputValue(), 'Imported clip subtitle', 'The saved clip subtitle is shown in the section feedback');
   await page.locator('#add-feedback').click();
   assert.equal(await page.locator('#export').isEnabled(), true, 'An empty draft does not disable export');
   await page.locator('#export').click();
