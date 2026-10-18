@@ -30,6 +30,35 @@ class SubtitleCueTests(unittest.TestCase):
         self.assertEqual(len(cues), 1)
         self.assertAlmostEqual(cues[0]['start'], placements[0]['out_start'])
         self.assertAlmostEqual(cues[0]['end'], placements[0]['out_start'] + placements[0]['visible'])
+        self.assertEqual(cues[0]['text'], 'Palm out')
+
+    def test_clip_subtitle_replaces_section_note(self):
+        item = {'start': 0.5, 'end': 3, 'note': 'Palm out', 'clips': [{}]}
+        media = [(object(), {'duration': 0.5}, 'Question face')]
+        holds, placements = _schedule([(item, media)], 4)
+        submission = {'feedback': [item]}
+        cues = _build_subtitle_cues(submission, 4, holds, placements, 4, None)
+        self.assertEqual(cues[0]['text'], 'Question face')
+
+    def test_blank_clip_subtitle_keeps_section_note(self):
+        item = {'start': 0.5, 'end': 3, 'note': 'Palm out', 'clips': [{}]}
+        media = [(object(), {'duration': 0.5}, '  ')]
+        holds, placements = _schedule([(item, media)], 4)
+        submission = {'feedback': [item]}
+        cues = _build_subtitle_cues(submission, 4, holds, placements, 4, None)
+        self.assertEqual(cues[0]['text'], 'Palm out')
+
+    def test_correction_library_subtitle_when_note_empty(self):
+        submission = {'feedback': [], 'correction': {'library_id': 'lib'}}
+        cues = _build_subtitle_cues(submission, 4, [], [], 4, {'duration': 2}, {'lib': 'Slow the sign'})
+        self.assertEqual(len(cues), 1)
+        self.assertEqual(cues[0]['text'], 'Slow the sign')
+        self.assertAlmostEqual(cues[0]['start'], 4)
+
+    def test_correction_note_wins_over_library_subtitle(self):
+        submission = {'feedback': [], 'correction': {'note': 'Practice slowly', 'library_id': 'lib'}}
+        cues = _build_subtitle_cues(submission, 4, [], [], 4, {'duration': 2}, {'lib': 'Slow the sign'})
+        self.assertEqual(cues[0]['text'], 'Practice slowly')
 
     def test_later_feedback_wins_during_overlap(self):
         raw = [

@@ -179,6 +179,23 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
         self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
 
+    def test_burned_library_subtitle_during_clip(self):
+        library_id = identifier()
+        self.state['library'] = [{'id': library_id, 'asset_id': self.red, 'title': 'Palm', 'tags': [], 'aliases': [],
+                                  'description': 'Watch the palm', 'category': 'General feedback', 'favorite': False,
+                                  'archived': False, 'inbox': False, 'version': 1, 'used_at': 0}]
+        submission = self.state['submissions'][0]
+        submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 2, 'purpose': 'Correction', 'category': 'General feedback',
+                                   'note': 'Section note should stay off',
+                                   'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Palm', 'library_id': library_id}]}]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        quiet = max(self.pixel(path, .2, 50, 100))
+        active = max(self.pixel(path, 1.3, 50, 100))
+        self.assertLess(quiet, 20, 'Clip subtitle should not appear before the clip')
+        self.assertGreater(active, 40, 'Library subtitle should be burned in while the clip is on screen')
+
     def test_correction_only_exports_that_video(self):
         blue = self.fixture('blue', 1.2, audio=True, size='120x90')
         submission = self.state['submissions'][0]

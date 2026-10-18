@@ -178,7 +178,7 @@ async function waitForServer() {
   await mainVideo.evaluate(video => {video.pause(); video.currentTime = 3;});
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 1);
-  assert.equal(await page.locator('#feedback-subtitle').textContent(), 'Practice this phrase with the attached signed example.');
+  assert.equal(await page.locator('#feedback-subtitle').textContent(), 'A fake-camera test recording, not instructional ASL.');
   assert.ok(Math.abs(await overlayVideo.evaluate(video => video.currentTime) - 1) < .12, 'Seek synchronizes teacher offset');
   await mainVideo.evaluate(video => {video.currentTime = 1;});
   await page.waitForTimeout(200);
