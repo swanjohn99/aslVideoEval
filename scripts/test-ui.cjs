@@ -41,7 +41,7 @@ async function waitForServer() {
     assert.equal(fixture.status, 0, 'Create isolated test media: ' + fixture.stderr?.toString());
     console.log('Using explicitly labeled synthetic test media; this is not a downloaded ASL demo.');
   }
-  const sourceFolder = path.join(run, 'Class videos'), outputFolder = path.join(run, 'output_Class videos');
+  const sourceFolder = path.join(run, 'Class videos');
   fs.mkdirSync(sourceFolder, {recursive: true});
   fs.copyFileSync(media, path.join(sourceFolder, path.basename(media)));
   server = spawn(process.env.ASL_TEST_PYTHON || 'python', [path.join(root, 'app.py'), '--port', '8766', '--data', path.join(run, 'data'), '--no-demos'], {

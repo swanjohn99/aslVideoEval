@@ -76,7 +76,7 @@ class SourceFolderTests(unittest.TestCase):
 
     def test_setting_persists_and_can_be_cleared(self):
         source = self.folder()
-        expected_output = source.parent / ("output_" + source.name)
+        expected_output = source
         configured = self.configure(source)
         self.assertEqual(Path(configured["source_folder"]), source)
         self.assertEqual(Path(configured["output_folder"]), expected_output)
