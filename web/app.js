@@ -984,7 +984,9 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
 }
 for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {if (!feedback()) return; const start = Number($('feedback-start').value), end = Number($('feedback-end').value); if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {notify('Choose a range within the student video.', true); renderEditor(); return;} remember(); Object.assign(feedback(), {start, end}); touch(); dirty(); renderSections(); updateTransport();});
 bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this feedback item? Library clips stay available.')) return; remember(); submission().feedback = submission().feedback.filter(item => item.id !== feedback().id); state.session.feedback_id = submission().feedback[0]?.id || null; touch(); dirty(); render();});
-for (const id of ['record', 'editor-record']) bindClick(id, openRecorder);
+bindClick('record', () => openRecorder('submission'));
+bindClick('editor-record', () => openRecorder('section'));
+bindClick('play-correction', playCorrection);
 for (const id of ['library', 'editor-library']) bindClick(id, () => openLibrary());
 $('library-search').addEventListener('input', renderLibrary); $('library-category').addEventListener('change', renderLibrary);
 document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
