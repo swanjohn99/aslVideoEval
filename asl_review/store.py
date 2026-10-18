@@ -589,8 +589,10 @@ class Store:
                 for key in ("note", "label", "private_note"):
                     text(item.get(key, ""))
                 clips = item.get("clips", [])
-                if not isinstance(clips, list) or len(clips) > 100:
+                if not isinstance(clips, list):
                     raise ReviewError("Feedback attachments are invalid.")
+                if len(clips) > 1:
+                    raise ReviewError("A feedback section can contain only one clip.")
                 for clip in clips:
                     if clip.get("asset_id") not in assets:
                         raise ReviewError("A correction recording is unavailable.")
