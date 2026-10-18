@@ -1152,7 +1152,7 @@ document.addEventListener('keydown', event => {
   const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('submission'), [keys.library]: openLibrary, [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
-window.addEventListener('blur', () => {video.pause();});
+window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();});
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
