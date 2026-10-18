@@ -156,7 +156,8 @@ async function waitForServer() {
   assert.equal(recordedState.library[0].inbox, false);
   assert.equal(recordedState.submissions[0].feedback[0].clips[0].library_id, recordedState.library[0].id);
   await page.locator('#attached-clips .attached-clip button').filter({hasText: 'Edit title and tags'}).click();
-  assert.equal(await page.locator('#library-tags').inputValue(), 'QUESTION, face, practice');
+  assert.equal(await page.locator('#library-tags').inputValue(), '');
+  assert.deepEqual(await page.locator('#library-tag-checks input:checked').evaluateAll(nodes => nodes.map(node => node.value)), ['QUESTION', 'face', 'practice']);
   assert.equal(await page.locator('#library-title').inputValue(), 'QUESTION, face, practice');
   await page.locator('#library-title').fill('Question facial marker demonstration');
   await page.locator('#library-tags').fill('question, face, practice');
