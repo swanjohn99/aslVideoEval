@@ -111,5 +111,147 @@ def start_server(command, env):
                 os.environ[key] = previous
 
 
+def reclaim_port(port):
+    """Stop a previous copy of this app so the new window owns the port."""
+    pids = [pid for pid in listening_pids(port) if pid > 0 and pid != os.getpid()]
+    if not pids:
+        return
+    if not (health_is_ours(port) or all(is_our_server(command_line(pid)) for pid in pids)):
+        refuse_busy_port(port)
+    print(f'Replacing the server already running on port {port}.', flush=True)
+    for pid in pids:
+        stop_listener(pid)
+    if not wait_until_free(port):
+        refuse_busy_port(port)
+
+
+def refuse_busy_port(port):
+    print(f'Cannot start on port {port}: address already in use\nTry --port 8766.\n', file=sys.stderr, end='')
+    raise SystemExit(1)
+
+
+def health_is_ours(port):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f'http://127.0.0.1:{port}/api/health', timeout=2) as response:
+            payload = json.loads(response.read().decode('utf-8'))
+    except (OSError, ValueError):
+        return False
+    return isinstance(payload, dict) and payload.get('ok') is True and payload.get('app') == 'ASL Review'
+
+
+def is_our_server(command):
+    if not command:
+        return False
+    root = str(ROOT).replace('\\', '/').lower()
+    for token in command.replace('\\', '/').split():
+        token = token.strip('"').strip("'").lower()
+        if not _is_server_script(token):
+            continue
+        if _is_absolute(token):
+            return token.startswith(root + '/')
+        return True
+    return False
+
+
+def _is_server_script(token):
+    names = ('app.py', 'scripts/launch.py', 'scripts/lan_launcher.py')
+    return token in names or any(token.endswith('/' + name) for name in names)
+
+
+def _is_absolute(token):
+    return token.startswith('/') or (len(token) > 2 and token[1] == ':')
+
+
+def listening_pids(port):
+    try:
+        if sys.platform == 'win32':
+            result = subprocess.run(['netstat', '-ano', '-p', 'tcp'], capture_output=True, text=True, timeout=5, check=False)
+            return _pids_from_netstat(result.stdout or '', port)
+        result = subprocess.run(['lsof', '-nP', f'-iTCP:{port}', '-sTCP:LISTEN', '-t'], capture_output=True, text=True, timeout=5, check=False)
+        return _pids_from_lsof(result.stdout or '')
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
+def _pids_from_netstat(output, port):
+    pids = set()
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0] != 'TCP' or parts[3] != 'LISTENING':
+            continue
+        if _local_port(parts[1]) != port:
+            continue
+        if parts[4].isdigit():
+            pid = int(parts[4])
+            if pid > 0:
+                pids.add(pid)
+    return sorted(pids)
+
+
+def _local_port(address):
+    if address.startswith('['):
+        _, separator, suffix = address.rpartition(']:')
+    else:
+        _, separator, suffix = address.rpartition(':')
+    if separator and suffix.isdigit():
+        return int(suffix)
+    return None
+
+
+def _pids_from_lsof(output):
+    pids = set()
+    for line in output.splitlines():
+        line = line.strip()
+        if line.isdigit():
+            pid = int(line)
+            if pid > 0:
+                pids.add(pid)
+    return sorted(pids)
+
+
+def command_line(pid):
+    try:
+        if sys.platform == 'win32':
+            result = subprocess.run(
+                ['powershell.exe', '-NoProfile', '-Command',
+                 f'(Get-CimInstance Win32_Process -Filter "ProcessId={int(pid)}").CommandLine'],
+                capture_output=True, text=True, timeout=10, check=False)
+        else:
+            result = subprocess.run(['ps', '-p', str(int(pid)), '-o', 'args='], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return (result.stdout or '').strip()
+
+
+def stop_listener(pid, force=False):
+    pid = int(pid)
+    if pid <= 0 or pid == os.getpid():
+        return
+    if sys.platform == 'win32':
+        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, text=True, timeout=15, check=False)
+        return
+    try:
+        os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def wait_until_free(port, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    force_after = time.monotonic() + 0.5
+    while True:
+        pids = [pid for pid in listening_pids(port) if pid > 0 and pid != os.getpid()]
+        if not pids:
+            return True
+        if sys.platform != 'win32' and time.monotonic() >= force_after:
+            for pid in pids:
+                stop_listener(pid, force=True)
+            force_after = deadline + 1
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
 if __name__ == '__main__':
     raise SystemExit(main())
