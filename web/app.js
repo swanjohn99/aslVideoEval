@@ -508,6 +508,7 @@ function applyLibraryTarget() {
   $('library-save-add').textContent = correction ? 'Save and use this clip' : 'Save and add to this section';
 }
 function renderLibrary() {
+  applyLibraryTarget();
   const entries = searchClips(state.library, $('library-search').value, libraryFilter, $('library-category').value);
   document.querySelectorAll('[data-filter]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.filter === libraryFilter)));
   const list = $('library-results'); list.replaceChildren();
