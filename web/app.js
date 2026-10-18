@@ -609,47 +609,197 @@ async function markReady() {
 }
 async function exportFeedback() {
   if (!submission()) return;
-  capturePreviewLayout();
   await work('Rendering the combined feedback video…', async () => {
     await saveNow(); const result = await post('/api/export', {submission_id: submission().id});
     state = result.state; revision = result.revision; savedCount = editCount; render();
     const link = document.createElement('a'); link.href = result.url; link.download = result.filename; document.body.append(link); link.click(); link.remove();
     const drafts = submission().feedback.filter(item => !item.note.trim() && !item.clips.length).length;
     const message = `${result.filename} exported. Saved in ${result.saved_directory || result.saved_path || 'the output folder'}.${drafts ? ' Empty drafts remain saved for later.' : ''}`;
-    $('preview-export-help').textContent = message;
     notify(message);
   });
 }
-async function previewStudent() {
-  if (!submission()) return;
-  try {
-    await saveNow(); previewSubmissionId = submission().id;
-    $('preview-export').disabled = false;
-    $('preview-export-help').textContent = 'Position and resize the teacher videos before exporting. Export renders an MP4 using your saved layout. Original audio is kept; teacher audio matches the muted preview. Empty draft sections are left out and remain saved for later.';
-    $('student-preview-frame').src = `/preview/${previewSubmissionId}`; openDialog('student-view-dialog');
-  } catch (error) {notify(error.message, true);}
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+function studentPreviewOn() {return $('student-preview').checked && !!submission();}
+function destroyPreview() {
+  if (!previewOverlays.length && !previewKey && $('feedback-subtitle').hidden && $('preview-controls').hidden) return;
+  for (const entry of previewOverlays) {entry.video.pause(); entry.box.remove(); entry.tools.remove();}
+  previewOverlays = []; previewKey = '';
+  $('feedback-subtitle').textContent = ''; $('feedback-subtitle').hidden = true;
+  $('preview-controls').replaceChildren(); $('preview-controls').hidden = true;
 }
-function capturePreviewLayout() {
-  if (!$('student-view-dialog').open || previewSubmissionId !== submission()?.id) return;
-  const layouts = $('student-preview-frame').contentWindow?.getTeacherLayouts?.();
-  if (!Array.isArray(layouts)) return;
-  const changes = [];
-  for (const layout of layouts) {
-    const item = submission().feedback.find(item => item.id === layout.feedback_id);
-    const clip = item?.clips.find((clip, index) => (clip.id || String(index)) === layout.clip_id);
-    const overlay = layout.overlay;
-    if (!clip || !overlay || ![overlay.x, overlay.y, overlay.size].every(Number.isFinite) || overlay.x < 0 || overlay.x > 1 || overlay.y < 0 || overlay.y > 1 || overlay.size < .1 || overlay.size > .8) continue;
-    if (JSON.stringify(clip.overlay) !== JSON.stringify(overlay)) changes.push({clip, overlay});
+function previewSignature() {
+  const item = submission();
+  if (!item) return '';
+  return item.id + '\n' + [...item.feedback].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id))).map(row => [row.id, row.start, row.end, ...row.clips.map(clip => `${clip.id || ''}:${clip.asset_id}`)].join('|')).join('\n');
+}
+function rebindPreview() {
+  const rows = submission()?.feedback || [];
+  for (const entry of previewOverlays) {
+    const item = rows.find(row => row.id === entry.item.id);
+    const clip = item?.clips.find(row => row.id === entry.clip.id);
+    if (!item || !clip) return false;
+    entry.item = item; entry.clip = clip;
   }
-  if (changes.length) {remember(); changes.forEach(({clip, overlay}) => {clip.overlay = {...overlay};}); dirty();}
+  return true;
 }
-window.addEventListener('message', event => {
-  if (event.origin === location.origin && event.source === $('student-preview-frame').contentWindow && event.data?.type === 'teacher-layout-changed') capturePreviewLayout();
-});
-bindClick('preview-export', async () => {
-  capturePreviewLayout();
-  await exportFeedback();
-});
+function clipDuration(entry) {
+  if (Number.isFinite(entry.video.duration) && entry.video.duration > 0) return entry.video.duration;
+  return assets.get(entry.clip.asset_id)?.duration || 0;
+}
+function responsePlan(item) {
+  const entries = previewOverlays.filter(entry => entry.item === item);
+  let offset = 0;
+  const clips = entries.map(entry => {
+    const duration = clipDuration(entry);
+    const part = {entry, start: item.start + offset, duration};
+    offset += duration;
+    return part;
+  });
+  return {clips, end: Math.max(item.end, item.start + offset)};
+}
+function latestPreviewItem(current) {
+  return (submission()?.feedback || []).reduce((latest, item) => {
+    const relevant = item.clips.length || (item.note || '').trim();
+    return relevant && item.start <= current && (!latest || item.start >= latest.start) ? item : latest;
+  }, null);
+}
+function subtitleText(current) {
+  const item = latestPreviewItem(current);
+  if (!item || video.ended) return '';
+  const note = (item.note || '').trim();
+  if (!note) return '';
+  if (item.clips.length) return current < responsePlan(item).end ? note : '';
+  const end = item.end > item.start ? item.end : item.start + 2;
+  return current < end ? note : '';
+}
+function positionOverlay(entry, commit = false) {
+  const shell = $('video-shell');
+  const width = shell.clientWidth, height = shell.clientHeight;
+  let x = entry.x, y = entry.y;
+  if (video.readyState >= 1 && entry.video.readyState >= 1 && width && height && entry.video.videoWidth) {
+    const videoHeight = (width * entry.size - 2) * entry.video.videoHeight / entry.video.videoWidth + 2;
+    x = clamp(x, 0, Math.max(0, 1 - entry.size));
+    y = clamp(y, 0, Math.max(0, 1 - videoHeight / height));
+  }
+  if (commit) {entry.x = x; entry.y = y;}
+  entry.box.style.left = x * 100 + '%';
+  entry.box.style.top = y * 100 + '%';
+}
+function resizeOverlay(entry, delta, commit = true) {
+  entry.size = clamp(entry.size + delta, .1, .8);
+  entry.box.style.width = entry.size * 100 + '%';
+  positionOverlay(entry, commit);
+  if (commit) saveOverlay(entry);
+}
+function saveOverlay(entry) {
+  rebindPreview();
+  const overlay = {x: entry.x, y: entry.y, size: entry.size};
+  if (![overlay.x, overlay.y, overlay.size].every(Number.isFinite) || overlay.x < 0 || overlay.x > 1 || overlay.y < 0 || overlay.y > 1 || overlay.size < .1 || overlay.size > .8) return;
+  if (JSON.stringify(entry.clip.overlay) === JSON.stringify(overlay)) return;
+  remember(); entry.clip.overlay = {...overlay}; dirty();
+}
+function moveOverlay(entry, dx, dy) {entry.x += dx; entry.y += dy; positionOverlay(entry, true); saveOverlay(entry);}
+function makeTeacherOverlay(item, clip, index) {
+  const box = element('div', 'teacher-overlay overlay-handle');
+  box.hidden = true; box.tabIndex = 0; box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', (clip.title || 'Teacher response') + ' - drag or use arrow keys to move');
+  const player = element('video');
+  player.src = `/media/${clip.asset_id}`; player.playsInline = true; player.muted = true; player.preload = 'auto';
+  box.append(player); $('video-shell').append(box);
+  const tools = element('div', 'overlay-tools'), label = element('span', 'response-title', clip.title || 'Teacher response');
+  const smaller = element('button', 'small', '-'), larger = element('button', 'small', '+'), audio = element('button', 'small', 'Unmute');
+  for (const node of [smaller, larger, audio]) node.type = 'button';
+  smaller.setAttribute('aria-label', 'Shrink teacher response'); larger.setAttribute('aria-label', 'Enlarge teacher response');
+  audio.setAttribute('aria-label', 'Unmute teacher response'); audio.setAttribute('aria-pressed', 'false');
+  tools.append(label, smaller, larger); tools.hidden = true;
+  const defaults = {x: .65 - (index % 2) * .34, y: .04 + (index % 3) * .22, size: .32};
+  const entry = {item, clip, box, video: player, tools, label, ...defaults, ...clip.overlay, pending: false, failed: false};
+  previewOverlays.push(entry); resizeOverlay(entry, 0, false);
+  smaller.addEventListener('click', () => resizeOverlay(entry, -.05));
+  larger.addEventListener('click', () => resizeOverlay(entry, .05));
+  for (const [name, text, x, y] of [['left', '←', -.02, 0], ['up', '↑', 0, -.02], ['down', '↓', 0, .02], ['right', '→', .02, 0]]) {
+    const control = element('button', 'small', text); control.type = 'button';
+    control.setAttribute('aria-label', 'Move teacher response ' + name);
+    control.addEventListener('click', () => moveOverlay(entry, x, y)); tools.append(control);
+  }
+  tools.append(audio); $('preview-controls').append(tools);
+  audio.addEventListener('click', () => {
+    player.muted = !player.muted; audio.textContent = player.muted ? 'Unmute' : 'Mute';
+    audio.setAttribute('aria-label', audio.textContent + ' teacher response'); audio.setAttribute('aria-pressed', String(!player.muted));
+  });
+  let drag = null;
+  box.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault(); drag = {x: event.clientX, y: event.clientY, left: entry.x, top: entry.y}; box.setPointerCapture(event.pointerId); box.focus();
+  });
+  box.addEventListener('pointermove', event => {
+    if (!drag) return;
+    entry.x = drag.left + (event.clientX - drag.x) / $('video-shell').clientWidth;
+    entry.y = drag.top + (event.clientY - drag.y) / $('video-shell').clientHeight;
+    positionOverlay(entry, true);
+  });
+  const endDrag = () => {if (!drag) return; drag = null; saveOverlay(entry);};
+  box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel', endDrag); box.addEventListener('lostpointercapture', endDrag);
+  box.addEventListener('keydown', event => {
+    const shifts = {ArrowLeft: [-.02, 0], ArrowRight: [.02, 0], ArrowUp: [0, -.02], ArrowDown: [0, .02]};
+    if (!shifts[event.key]) return;
+    event.preventDefault(); event.stopPropagation(); moveOverlay(entry, ...shifts[event.key]);
+  });
+  player.addEventListener('loadedmetadata', () => syncPlayback(true));
+  player.addEventListener('seeked', () => syncPlayback());
+  player.addEventListener('error', () => {entry.failed = true; label.textContent = 'Teacher video unavailable';});
+}
+function rebuildPreview() {
+  const key = previewSignature();
+  if (key === previewKey) return;
+  for (const entry of previewOverlays) {entry.video.pause(); entry.box.remove(); entry.tools.remove();}
+  previewOverlays = []; previewKey = key; $('preview-controls').replaceChildren();
+  if (!key) return;
+  let index = 0;
+  for (const item of [...submission().feedback].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)))) {
+    for (const clip of item.clips) makeTeacherOverlay(item, clip, index++);
+  }
+}
+function syncPlayback(force = false) {
+  if (!studentPreviewOn()) return;
+  if (!rebindPreview()) {previewKey = ''; rebuildPreview(); if (!rebindPreview()) return;}
+  const current = video.currentTime || 0, activeItem = latestPreviewItem(current);
+  const plan = activeItem?.clips.length ? responsePlan(activeItem) : null;
+  let activePart = null;
+  if (plan && current < plan.end && !video.ended) activePart = plan.clips.find(part => current >= part.start && current < part.start + part.duration) || plan.clips.at(-1);
+  for (const entry of previewOverlays) {
+    const active = activePart?.entry === entry;
+    entry.box.hidden = !active; entry.tools.hidden = !active;
+    if (!active) {entry.video.pause(); continue;}
+    positionOverlay(entry);
+    if (!Number.isFinite(entry.video.duration) || entry.video.duration <= 0 || entry.failed) continue;
+    const elapsed = current - activePart.start, target = clamp(elapsed, 0, Math.max(0, entry.video.duration - .001));
+    if (!entry.video.seeking && (force || Math.abs(entry.video.currentTime - target) > .08)) entry.video.currentTime = target;
+    try {entry.video.playbackRate = video.playbackRate;} catch {}
+    const shouldPlay = !video.paused && !video.seeking && !previewWaiting && elapsed < entry.video.duration;
+    if (!shouldPlay) entry.video.pause();
+    else if (entry.video.paused && !entry.pending) {
+      entry.pending = true;
+      entry.video.play().catch(() => {entry.failed = true; entry.label.textContent = 'Teacher playback unavailable';}).finally(() => {entry.pending = false;});
+    }
+  }
+  const note = subtitleText(current), caption = $('feedback-subtitle');
+  if (caption.textContent !== note) caption.textContent = note;
+  caption.hidden = !note;
+  $('preview-controls').hidden = !previewOverlays.some(entry => !entry.tools.hidden);
+}
+function startPreviewLoop() {
+  if (previewRaf) return;
+  const tick = () => {
+    if (!studentPreviewOn()) {previewRaf = 0; return;}
+    syncPlayback(false); previewRaf = requestAnimationFrame(tick);
+  };
+  previewRaf = requestAnimationFrame(tick);
+}
+function syncStudentPreview(force = false) {
+  if (!studentPreviewOn()) {destroyPreview(); return;}
+  rebuildPreview(); syncPlayback(force); startPreviewLoop();
+}
 function renderBindings() {
   $('pad-labels').value = state.session.pad_labels || 'positions'; $('countdown-setting').value = String(state.session.countdown ?? 3);
   $('pad-bindings').replaceChildren();
