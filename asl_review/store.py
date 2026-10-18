@@ -882,6 +882,7 @@ class Store:
             last_export = {"id": job["export_id"], "time": stamp(), "filename": job["filename"], "path": job["saved_path"]}
             status_value = None
             if submission:
+                normalize_state(state)
                 if feedback_key(submission.get("feedback", [])) == job["feedback_key"]:
                     submission["status"] = "Exported" if job["mark_exported"] else "In progress"
                 submission["last_export"] = last_export

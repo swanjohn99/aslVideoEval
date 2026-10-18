@@ -341,7 +341,7 @@ function alignSubmissionToFolder() {
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   dirty();
 }
-function render() {alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
+function render() {if (keepOneSectionClip(state)) dirty(); alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
 function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
