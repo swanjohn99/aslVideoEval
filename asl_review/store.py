@@ -136,8 +136,8 @@ class ExportJobs:
                 if record and record.get("prepared") is prepared:
                     record.update({"status": "ready", "error": "", "revision": result["revision"],
                                    "last_export": result["last_export"], "submission_status": result["submission_status"],
-                                   "filename": result["filename"], "saved_directory": result["saved_directory"],
-                                   "saved_path": result["saved_path"]})
+                                   "export_count": result["export_count"], "filename": result["filename"],
+                                   "saved_directory": result["saved_directory"], "saved_path": result["saved_path"]})
             print(f"Export {label}: ready", flush=True)
 
 
