@@ -130,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response({"ok": True, "app": "ASL Review"})
         elif re.fullmatch(r"/api/tracking/[a-f0-9]{32}", route):
             self.json_response(self.server.store.tracking_status(route.rsplit("/", 1)[1]))
+        elif re.fullmatch(r"/api/export/(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})", route):
+            self.json_response(self.server.store.export_status(route.rsplit("/", 1)[1]))
         elif re.fullmatch(r"/media/[a-f0-9]{32}/tracking-points", route):
             self.serve_file(self.server.store.media_path(route.split("/")[2], tracking="points"), head)
         elif re.fullmatch(r"/media/[a-f0-9]{32}/tracking", route):

@@ -15,6 +15,7 @@ let previewOverlays = [], previewKey = '', previewWaiting = false, previewRaf = 
 let folderPaths = {source: '', output: ''};
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
+const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 let recorderMode = 'submission';
 

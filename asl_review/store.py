@@ -612,9 +612,11 @@ class Store:
         if changed:
             self.save(state, workspace["revision"])
 
-    def export(self, submission_id, format="video"):
+    def _prepare_export(self, submission_id, format="video"):
         if format not in ("video", "zip"):
             raise ReviewError("Unknown export format.")
+        if format == "video" and (not self.ffmpeg or not self.ffprobe):
+            raise ReviewError("FFmpeg and FFprobe are needed to export a combined video. Install them and restart the app.")
         with self.lock:
             workspace = self.read()
             state = workspace["state"]
@@ -627,47 +629,108 @@ class Store:
             self.validate(state)
             assignment = next(item for item in state["assignments"] if item["id"] == submission["assignment_id"])
             snapshot = {"student": submission["name"], "assignment": assignment["title"], "original": "media/" + self.media_path(submission["asset_id"]).name, "feedback": []}
-            selected_assets = {submission["asset_id"]}
+            media_files = []
+            selected = {submission["asset_id"]}
+            durations = {asset["id"]: asset["duration"] for asset in workspace["assets"]}
             for item in sorted(completed, key=lambda item: item["start"]):
                 public = {key: item.get(key, "") for key in ("start", "end", "purpose", "category", "label", "note")}
                 public["clips"] = []
                 for clip in item["clips"]:
-                    selected_assets.add(clip["asset_id"])
-                    public["clips"].append({"title": clip.get("title", "Signed feedback"), "url": "media/" + self.media_path(clip["asset_id"]).name, "duration": next(asset["duration"] for asset in workspace["assets"] if asset["id"] == clip["asset_id"])})
+                    selected.add(clip["asset_id"])
+                    public["clips"].append({"title": clip.get("title", "Signed feedback"), "url": "media/" + self.media_path(clip["asset_id"]).name, "duration": durations[clip["asset_id"]]})
                     if "overlay" in clip:
                         public["clips"][-1]["overlay"] = copy.deepcopy(clip["overlay"])
                 snapshot["feedback"].append(public)
+            for asset_id in selected:
+                path = self.media_path(asset_id)
+                media_files.append((str(path), "media/" + path.name))
             template = (ROOT / "web" / "student.html").read_text(encoding="utf-8")
             document = template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))
-            export_id = identifier()
             extension = "mp4" if format == "video" else "zip"
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", submission["name"]).strip("-_")[:80] or "student"
             filename = f"{slug}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.{extension}"
             asset = self.asset(submission["asset_id"])
-            source_folder = asset.get("source_folder") or workspace["source_folder"]
-            output_folder = self.output_directory(source_folder)
-            destination = output_folder / filename
-            try:
-                output_folder.mkdir(parents=True, exist_ok=True)
-                if format == "video":
-                    from .video_export import render_video
-                    render_video(self, submission, destination)
-                else:
-                    with zipfile.ZipFile(destination, "x", zipfile.ZIP_STORED) as package:
-                        package.writestr("index.html", document)
-                        package.writestr("README.txt", "Extract this entire ZIP, then open index.html in a modern browser. Keep the media folder beside it.\n")
-                        for asset_id in selected_assets:
-                            path = self.media_path(asset_id)
-                            package.write(path, "media/" + path.name)
-            except OSError as error:
-                raise ReviewError(f"Could not save the export in {output_folder}. Check that the folder is connected and writable.") from error
+            folder = self.export_directory(asset, workspace["source_folder"])
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ReviewError(f"Could not save the export in {folder}. Check that the folder is connected and writable.") from error
+        destination = (folder / filename).resolve()
+        return {"submission_id": submission_id, "format": format, "filename": filename, "saved_directory": str(destination.parent),
+                "saved_path": str(destination), "export_id": identifier(), "submission": copy.deepcopy(submission),
+                "document": document, "media_files": media_files, "feedback_key": feedback_key(submission["feedback"]),
+                "mark_exported": len(completed) == len(submission["feedback"]), "label": submission["name"][:80]}
+
+    def _execute_export(self, job):
+        destination = Path(job["saved_path"])
+        partial = Path(str(destination) + ".partial")
+        try:
+            partial.unlink(missing_ok=True)
+            if job["format"] == "video":
+                from .video_export import render_video
+                render_video(self, job["submission"], partial)
+            else:
+                with zipfile.ZipFile(partial, "x", zipfile.ZIP_STORED) as package:
+                    package.writestr("index.html", job["document"])
+                    package.writestr("README.txt", "Extract this entire ZIP, then open index.html in a modern browser. Keep the media folder beside it.\n")
+                    for source, arcname in job["media_files"]:
+                        package.write(source, arcname)
+            partial.replace(destination)
+        except OSError as error:
+            partial.unlink(missing_ok=True)
+            raise ReviewError(f"Could not save the export in {destination.parent}. Check that the folder is connected and writable.") from error
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
+        return self._commit_export(job)
+
+    def _commit_export(self, job):
+        destination = Path(job["saved_path"])
+        with self.lock:
+            workspace = self.read()
+            state = workspace["state"]
+            submission = next((item for item in state["submissions"] if item["id"] == job["submission_id"]), None)
+            last_export = {"id": job["export_id"], "time": stamp(), "filename": job["filename"], "path": job["saved_path"]}
+            status_value = None
+            if submission:
+                if feedback_key(submission.get("feedback", [])) == job["feedback_key"]:
+                    submission["status"] = "Exported" if job["mark_exported"] else "In progress"
+                submission["last_export"] = last_export
+                status_value = submission["status"]
+                try:
+                    revision = self.save(state, workspace["revision"])
+                except Exception:
+                    destination.unlink(missing_ok=True)
+                    raise
+            else:
+                revision = workspace["revision"]
             with self.connection() as db:
-                db.execute("INSERT INTO export_files VALUES (?, ?)", (filename, str(destination)))
-            submission["status"] = "Exported" if len(completed) == len(submission["feedback"]) else "In progress"
-            submission["last_export"] = {"id": export_id, "time": stamp(), "filename": filename, "path": str(destination)}
-            revision = self.save(state, workspace["revision"])
-        return {"url": f"/exports/{filename}", "filename": filename, "revision": revision, "state": state,
-                "saved_directory": str(output_folder), "saved_path": str(destination)}
+                db.execute("INSERT INTO export_files VALUES (?, ?)", (job["filename"], job["saved_path"]))
+        return {"url": f"/exports/{job['filename']}", "filename": job["filename"], "revision": revision, "state": state,
+                "saved_directory": job["saved_directory"], "saved_path": job["saved_path"], "submission_id": job["submission_id"],
+                "last_export": last_export, "submission_status": status_value}
+
+    def export(self, submission_id, format="video"):
+        return self._execute_export(self._prepare_export(submission_id, format))
+
+    def start_export(self, submission_id, format="video"):
+        if format not in ("video", "zip"):
+            raise ReviewError("Unknown export format.")
+        with self.export_jobs.lock:
+            active = self.export_jobs.jobs.get(submission_id)
+            if active and active.get("status") == "running":
+                return self.export_jobs.view(active)
+        return self.export_jobs.enqueue(self, self._prepare_export(submission_id, format))
+
+    def export_status(self, submission_id):
+        if not isinstance(submission_id, str) or not re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", submission_id):
+            raise ReviewError("Submission not found.")
+        status = self.export_jobs.status(submission_id)
+        if status["status"] == "idle":
+            workspace = self.read()
+            if not any(item["id"] == submission_id for item in workspace["state"]["submissions"]):
+                raise ReviewError("Submission not found.")
+        return status
 
     def preview(self, submission_id):
         workspace = self.read()
