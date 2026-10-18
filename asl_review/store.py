@@ -431,12 +431,14 @@ class Store:
                         self.media_path(clip["asset_id"])
             correction = submission.get("correction")
             if correction is not None:
-                allowed = {"asset_id", "title", "library_id"}
+                allowed = {"asset_id", "title", "library_id", "note"}
                 if not isinstance(correction, dict) or not set(correction) or set(correction) - allowed or "asset_id" not in correction:
                     raise ReviewError("A correction recording is invalid.")
                 if correction.get("asset_id") not in assets:
                     raise ReviewError("A correction recording is unavailable.")
                 text(correction.get("title", ""), 200)
+                if "note" in correction:
+                    text(correction["note"])
                 if "library_id" in correction and (not isinstance(correction.get("library_id"), str) or correction["library_id"] not in library_ids):
                     raise ReviewError("A correction recording is unavailable.")
             if submission["status"] in ("Ready", "Exported"):
