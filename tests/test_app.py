@@ -132,8 +132,9 @@ class WorkstationTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             self.save()
         self.state["submissions"][0]["correction"] = {"asset_id": self.correction, "title": "Whole correction", "overlay": {"x": 0, "y": 0, "size": .3}}
-        with self.assertRaisesRegex(ReviewError, "invalid"):
-            self.save()
+        self.save()
+        saved = self.store.read()["state"]["submissions"][0]["correction"]
+        self.assertEqual(saved, {"asset_id": self.correction, "title": "Whole correction"})
         self.state["submissions"][0]["correction"] = {"asset_id": identifier(), "title": "Missing"}
         with self.assertRaisesRegex(ReviewError, "unavailable"):
             self.save()

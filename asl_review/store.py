@@ -132,6 +132,38 @@ def text(value, limit=10000):
     return value
 
 
+CORRECTION_KEYS = ("asset_id", "title", "library_id", "note")
+
+
+def normalize_correction(correction):
+    if correction is None:
+        return None
+    if not isinstance(correction, dict):
+        raise ReviewError("A correction recording is invalid.")
+    cleaned = {}
+    for key in CORRECTION_KEYS:
+        if key not in correction:
+            continue
+        value = correction[key]
+        if key == "library_id" and not isinstance(value, str):
+            continue
+        cleaned[key] = value
+    if not cleaned.get("asset_id"):
+        return None
+    return cleaned
+
+
+def normalize_state(state):
+    for submission in state.get("submissions", []):
+        if "correction" not in submission:
+            continue
+        normalized = normalize_correction(submission.get("correction"))
+        if normalized is None:
+            submission.pop("correction", None)
+        else:
+            submission["correction"] = normalized
+
+
 class Store:
     def __init__(self, directory, seed=True):
         self.directory = Path(directory).resolve()
