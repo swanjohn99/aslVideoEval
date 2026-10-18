@@ -559,7 +559,7 @@ function previewReadyMessage() {
   if (recorderMode !== 'submission') return 'Your correction is ready. Choose "Use this clip" to attach it, or adjust the trim and preview again.';
   return submission()?.correction?.asset_id
     ? 'Your correction is ready. Choose Replace correction to overwrite the saved video.'
-    : 'Your correction is ready. Choose Use this clip to save it. It will not play over the student video.';
+    : 'Your correction is ready. Choose Use this clip to save it. It plays in the main video window and is not placed on the student timeline.';
 }
 async function openRecorder(mode = 'submission') {
   if (!submission()) return;
