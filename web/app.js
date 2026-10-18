@@ -569,7 +569,9 @@ function startRecording() {
       setRecorderView(); updateTrim(); $('play-trim').focus();
       $('recorder-message').textContent = 'Starting your preview… You can trim the beginning or end before using this clip.';
       $('recorded-video').play().catch(() => {
-        if (rec.phase === 'preview' && !rec.previewed) $('recorder-message').textContent = 'Select “Preview selected trim” to watch your recording and enable “Use this clip”.';
+        if (rec.phase !== 'preview' || rec.previewed) return;
+        const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip';
+        $('recorder-message').textContent = `Select "Preview selected trim" to watch your recording and enable "${action}".`;
       });
     };
     rec.media.start(1000); setRecorderView(); $('record-stop').focus();
