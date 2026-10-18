@@ -504,8 +504,8 @@ function applyLibraryTarget() {
   $('library-help').textContent = correction
     ? 'Choose a saved clip. It plays beside Record a correction, and its subtitle fills the correction feedback.'
     : 'Teacher responses are kept separately from student submissions. Preview a response, then attach it to this section.';
-  $('clip-attach').textContent = correction ? libraryUseLabel() : 'Attach to this section';
-  $('library-save-add').textContent = correction ? 'Save and use this clip' : 'Save and add to this section';
+  $('clip-attach').textContent = correction ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Attach to this section');
+  $('library-save-add').textContent = correction ? 'Save and use this clip' : (willReplaceSectionClip() ? "Save and replace this section's clip" : 'Save and add to this section');
 }
 function renderLibrary() {
   applyLibraryTarget();
