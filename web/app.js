@@ -678,16 +678,51 @@ async function markReady() {
     render(); notify('Review ready. You can preview or export the student feedback.');
   });
 }
+function stopExportWatch(id) {
+  const timer = exportJobs.get(id);
+  if (timer) clearTimeout(timer);
+  exportJobs.delete(id);
+}
+function rememberExport(id, data) {
+  const local = state.submissions.find(row => row.id === id);
+  if (!local) return;
+  if (data.last_export) local.last_export = data.last_export;
+  if (data.submission_status && local.status !== 'In progress') local.status = data.submission_status;
+  if (Number.isInteger(data.revision) && data.revision > revision) revision = data.revision;
+}
+async function applyFinishedExport(id, data) {
+  if (savedCount !== editCount) {rememberExport(id, data); render(); return;}
+  const fresh = await api('/api/state');
+  if (savedCount !== editCount) {if (Number.isInteger(fresh.revision) && fresh.revision > revision) revision = fresh.revision; rememberExport(id, data); render(); return;}
+  state = fresh.state; revision = fresh.revision;
+  assets = new Map(fresh.assets.map(asset => [asset.id, asset]));
+  render();
+}
+async function pollExport(id) {
+  try {
+    const data = await api('/api/export/' + id);
+    if (!exportJobs.has(id)) return;
+    if (data.status === 'running') {exportJobs.set(id, setTimeout(() => pollExport(id), 800)); return;}
+    stopExportWatch(id);
+    if (data.status === 'error') {renderPlayer(); notify(data.error || 'Export failed. Original videos and feedback remain saved.', true); return;}
+    if (data.status !== 'ready') {renderPlayer(); return;}
+    await applyFinishedExport(id, data);
+    const current = state.submissions.find(row => row.id === id);
+    const drafts = current?.feedback.filter(row => !row.note.trim() && !row.clips.length).length || 0;
+    notify(`${data.filename} exported. Saved in ${data.saved_directory || data.saved_path}.${drafts ? ' Empty drafts remain saved for later.' : ''}`);
+  } catch (error) {stopExportWatch(id); renderPlayer(); notify(error.message, true);}
+}
 async function exportFeedback() {
-  if (!submission()) return;
-  await work('Rendering the combined feedback video…', async () => {
-    await saveNow(); const result = await post('/api/export', {submission_id: submission().id});
-    state = result.state; revision = result.revision; savedCount = editCount; render();
-    const link = document.createElement('a'); link.href = result.url; link.download = result.filename; document.body.append(link); link.click(); link.remove();
-    const drafts = submission().feedback.filter(item => !item.note.trim() && !item.clips.length).length;
-    const message = `${result.filename} exported. Saved in ${result.saved_directory || result.saved_path || 'the output folder'}.${drafts ? ' Empty drafts remain saved for later.' : ''}`;
-    notify(message);
-  });
+  const item = submission();
+  if (!item || exportJobs.has(item.id)) return;
+  exportJobs.set(item.id, null);
+  renderPlayer();
+  try {
+    await saveNow();
+    const result = await post('/api/export', {submission_id: item.id});
+    notify(`Export started. Saving in ${result.saved_directory}.`);
+    pollExport(item.id);
+  } catch (error) {stopExportWatch(item.id); renderPlayer(); notify(error.message, true);}
 }
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 function studentPreviewOn() {return $('student-preview').checked && !!submission();}
