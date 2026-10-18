@@ -1422,11 +1422,13 @@ bindClick('clip-attach', () => {if (attachLibraryEntry($('clip-video').dataset.a
 bindClick('clip-edit', () => editLibrary(previewEntry));
 $('library-form').addEventListener('submit', event => {
   event.preventDefault(); const title = $('library-title').value.trim(); if (!title) return;
-  remember(); const values = {title, tags: $('library-tags').value.split(',').map(value => value.trim()).filter(Boolean), aliases: $('library-aliases').value.split(',').map(value => value.trim()).filter(Boolean), description: $('library-description').value, category: $('library-edit-category').value, favorite: $('library-favorite').checked, inbox: false};
+  const tags = chosenLibraryTags();
+  if (tags.length > 100 || tags.some(tag => tag.length > 200)) {notify('Use up to 100 tags, each 200 characters or fewer.', true); return;}
+  remember(); const values = {title, tags, aliases: $('library-aliases').value.split(',').map(value => value.trim()).filter(Boolean), description: $('library-description').value, favorite: $('library-favorite').checked, inbox: false};
   let entry;
   if (editEntryId) {entry = state.library.find(item => item.id === editEntryId); Object.assign(entry, values);}
   else if (newEntryAsset) {
-    entry = {id: uid(), asset_id: newEntryAsset, ...values, archived: false, version: 1, used_at: 0}; state.library.push(entry);
+    entry = {id: uid(), asset_id: newEntryAsset, ...values, category: 'General feedback', archived: false, version: 1, used_at: 0}; state.library.push(entry);
     const clip = submission()?.feedback.flatMap(item => item.clips).find(row => row.id === libraryClipId);
     if (clip) {clip.library_id = entry.id; entry.used_at = now();}
   }
