@@ -286,6 +286,7 @@ class Store:
                     raise ReviewError("Clip tags are invalid.")
                 for tag in entry.get(key, []):
                     text(tag, 200)
+        library_ids = {entry["id"] for entry in state["library"]}
         for submission in state["submissions"]:
             if submission.get("assignment_id") not in assignment_ids or submission.get("asset_id") not in assets:
                 raise ReviewError("A submission references an unavailable assignment or video.")
