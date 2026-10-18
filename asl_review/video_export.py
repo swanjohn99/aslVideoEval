@@ -72,12 +72,8 @@ def _render(store, submission, destination):
         audio_out = '[afinal]'
     if cues:
         ass_path = _write_ass(cues, width, height)
-        try:
-            escaped = _ass_filter_path(ass_path)
-            filters.append(f'[{video}]subtitles={escaped}[subbed]')
-            video = 'subbed'
-        finally:
-            ass_path.unlink(missing_ok=True)
+        filters.append(f'[{video}]subtitles={_ass_filter_path(ass_path)}[subbed]')
+        video = 'subbed'
     maps = ['-map', f'[{video}]']
     if audio_out:
         maps.extend(['-map', audio_out])
