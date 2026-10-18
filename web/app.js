@@ -666,9 +666,8 @@ async function useRecording() {
   if (result && saved) {
     resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
     if (recorderMode === 'submission') {
-      const player = $('correction-video');
-      if ($('correction-dialog').open) closeDialog($('correction-dialog'));
-      player.removeAttribute('src'); player.dataset.asset = '';
+      hideCorrection();
+      correctionVideo.removeAttribute('src'); correctionVideo.dataset.asset = '';
       notify(libraryId ? 'Saved to your clip shelf. The play button uses this correction.' : replaced ? 'Correction replaced.' : 'Correction saved.');
     } else if (libraryId) notify('Saved to your clip shelf. Find this recording again by searching its tags.');
   }
