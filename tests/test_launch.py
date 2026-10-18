@@ -78,6 +78,70 @@ class LaunchTests(unittest.TestCase):
              patch.object(launch.subprocess, 'run', return_value=SimpleNamespace(stdout=interfaces)):
             self.assertEqual(launch.lan_addresses(), ['10.0.0.2', '192.168.1.20'])
 
+    def launch_with_listener(self, pids, health, command):
+        seen = {'n': 0}
+
+        def listening(port):
+            seen['n'] += 1
+            self.assertEqual(port, 8765)
+            if seen['n'] == 1:
+                return list(pids)
+            return []
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.object(launch.sys, 'platform', 'win32'), \
+             patch.object(launch, 'listening_pids', side_effect=listening), \
+             patch.object(launch, 'health_is_ours', return_value=health), \
+             patch.object(launch, 'command_line', return_value=command) as command_line, \
+             patch.object(launch, 'stop_listener') as stop, \
+             patch.object(launch, 'start_server', return_value=0) as server, \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = launch.main([])
+        return result, stop, server, command_line, stdout.getvalue(), stderr.getvalue()
+
+    def test_free_port_starts_without_stopping_anything(self):
+        result, stop, server, command_line, output, _ = self.launch_with_listener([], False, '')
+        self.assertEqual(result, 0)
+        stop.assert_not_called()
+        command_line.assert_not_called()
+        server.assert_called_once()
+        self.assertNotIn('Replacing', output)
+
+    def test_replaces_listener_identified_by_health(self):
+        result, stop, server, command_line, output, _ = self.launch_with_listener([555], True, '')
+        self.assertEqual(result, 0)
+        command_line.assert_not_called()
+        stop.assert_called_once_with(555)
+        server.assert_called_once()
+        self.assertIn('Replacing the server already running on port 8765.', output)
+
+    def test_replaces_listener_identified_by_command_line(self):
+        result, stop, server, _, output, _ = self.launch_with_listener([555], False, 'python scripts\\launch.py')
+        self.assertEqual(result, 0)
+        stop.assert_called_once_with(555)
+        server.assert_called_once()
+        self.assertIn('Replacing the server already running on port 8765.', output)
+
+    def test_foreign_listener_exits_without_stopping_or_starting(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.object(launch.sys, 'platform', 'win32'), \
+             patch.object(launch, 'listening_pids', return_value=[99]), \
+             patch.object(launch, 'health_is_ours', return_value=False), \
+             patch.object(launch, 'command_line', return_value='python C:/other/app.py'), \
+             patch.object(launch, 'stop_listener') as stop, \
+             patch.object(launch, 'start_server') as server, \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                launch.main([])
+        self.assertEqual(raised.exception.code, 1)
+        stop.assert_not_called()
+        server.assert_not_called()
+        self.assertNotIn('Replacing', stdout.getvalue())
+        self.assertIn('Cannot start on port 8765: address already in use', stderr.getvalue())
+        self.assertIn('Try --port 8766.', stderr.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
