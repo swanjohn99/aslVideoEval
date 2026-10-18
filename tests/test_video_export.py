@@ -124,9 +124,12 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(overflow, .5)
         exported = self.store.probe(path)
         self.assertAlmostEqual(exported['duration'], student_duration + overflow, delta=.15)
-        held = self.pixel(path, .8 + overflow / 2, 80, 60)
+        held_at = .8 + overflow / 2
+        held = self.pixel(path, held_at, 80, 60)
         self.assertGreater(held[2], held[0] + 80, 'Student frame stays on the color from the section end')
         self.assertGreater(held[2], held[1] + 80)
+        correction = self.pixel(path, held_at, 240, 60)
+        self.assertGreater(correction[1], correction[0] + 80, 'The rest of the correction plays during the hold')
         moving = self.pixel(path, .8 + overflow + .35, 80, 60)
         self.assertGreater(moving[0], 150, 'Student video continues after the hold')
         self.assertGreater(moving[1], 150)
