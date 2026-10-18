@@ -354,6 +354,135 @@ class Store:
         configured = self.configure_source_folder(path, revision)
         return {**self.import_source_folder(assignment_id, configured["revision"]), "cancelled": False}
 
+    def import_reference(self, path):
+        if not isinstance(path, str) or not path.strip():
+            raise ReviewError("Choose a video file.")
+        try:
+            source = Path(path).expanduser().resolve()
+        except OSError as error:
+            raise ReviewError("The selected video is unavailable.") from error
+        if path_in_deleted_files(path) or path_in_deleted_files(str(source)):
+            raise ReviewError("Deleted files cannot be added to the teacher response library.")
+        if not source.is_file():
+            raise ReviewError("The selected video is unavailable.")
+        if source.suffix.lower() not in VIDEO_SUFFIXES:
+            raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
+        try:
+            size = source.stat().st_size
+        except OSError as error:
+            raise ReviewError("The selected video is unavailable.") from error
+        with source.open("rb") as stream:
+            return self.upload(stream, size, source.name, "reference", source_path=str(source))
+
+    def pick_and_import_reference(self, initial=""):
+        from .folder_picker import pick_file
+
+        initial_path = initial.strip() if isinstance(initial, str) else ""
+        if path_in_deleted_files(initial_path):
+            initial_path = ""
+        try:
+            path = pick_file(initial_path or None)
+        except RuntimeError as error:
+            raise ReviewError(str(error)) from error
+        if not path:
+            return {"cancelled": True}
+        return {"cancelled": False, "asset": self.import_reference(path)}
+
+    def delete_library_clip(self, entry_id, revision):
+        if not isinstance(entry_id, str) or not entry_id:
+            raise ReviewError("That library clip could not be found.")
+        with self.lock:
+            workspace = self.read()
+            if workspace["revision"] != revision:
+                raise Conflict("This workspace changed in another window. Reload before editing so saved work is not overwritten.")
+            state = workspace["state"]
+            entry = next((item for item in state["library"] if isinstance(item, dict) and item.get("id") == entry_id), None)
+            if not entry or not isinstance(entry.get("asset_id"), str):
+                raise ReviewError("That library clip could not be found.")
+            asset_id = entry["asset_id"]
+            if any(isinstance(item, dict) and item.get("asset_id") == asset_id for item in state["submissions"]):
+                raise ReviewError("This video belongs to a student submission and was not moved.")
+            removed_ids = {item["id"] for item in state["library"] if isinstance(item, dict) and item.get("asset_id") == asset_id and isinstance(item.get("id"), str)}
+            state["library"] = [item for item in state["library"] if not (isinstance(item, dict) and item.get("asset_id") == asset_id)]
+            self._detach_deleted_clip(state, asset_id, removed_ids)
+            self.save(state, revision)
+            try:
+                for path in self._asset_media_files(asset_id):
+                    self._move_to_deleted(path)
+            except OSError as error:
+                raise ReviewError("The clip was removed from the shelf, but its video could not be moved to deleted files.") from error
+            with self.connection() as db:
+                db.execute("DELETE FROM assets WHERE id=?", (asset_id,))
+            return self.read()
+
+    def _detach_deleted_clip(self, state, asset_id, library_ids):
+        remaining = set()
+        for submission in state["submissions"]:
+            if not isinstance(submission, dict):
+                continue
+            kept = []
+            for item in submission.get("feedback") or []:
+                if not isinstance(item, dict):
+                    continue
+                clips = item.get("clips") if isinstance(item.get("clips"), list) else []
+                # An older library version uses a different asset and keeps playing.
+                item["clips"] = [clip for clip in clips if not isinstance(clip, dict) or clip.get("asset_id") != asset_id]
+                note = item.get("note") if isinstance(item.get("note"), str) else ""
+                if note.strip() or item["clips"]:
+                    kept.append(item)
+                    if isinstance(item.get("id"), str):
+                        remaining.add(item["id"])
+            submission["feedback"] = kept
+            correction = submission.get("correction")
+            if isinstance(correction, dict) and (correction.get("asset_id") == asset_id or correction.get("library_id") in library_ids):
+                if correction.get("asset_id") != asset_id:
+                    correction.pop("library_id", None)
+                else:
+                    submission.pop("correction", None)
+        session = state.get("session")
+        if isinstance(session, dict) and session.get("feedback_id") not in remaining:
+            session["feedback_id"] = None
+
+    def _asset_media_files(self, asset_id):
+        if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
+            return []
+        root = self.media.resolve()
+        found = []
+        try:
+            children = list(self.media.iterdir())
+        except OSError as error:
+            raise ReviewError("The saved video could not be moved.") from error
+        for child in children:
+            if not (child.name.startswith(asset_id + ".") or child.name.startswith(asset_id + "-")):
+                continue
+            try:
+                if child.is_file() and child.resolve().parent == root:
+                    found.append(child)
+            except OSError:
+                continue
+        return found
+
+    def _move_to_deleted(self, path):
+        self.deleted.mkdir(parents=True, exist_ok=True)
+        name = Path(path.name).name
+        if not name or name in (".", ".."):
+            raise OSError("The saved video could not be moved.")
+        destination = self.deleted / name
+        if destination.exists():
+            stem, suffix = Path(name).stem, Path(name).suffix
+            index = 2
+            while True:
+                destination = self.deleted / f"{stem}-{index}{suffix}"
+                if not destination.exists():
+                    break
+                index += 1
+                if index > 10000:
+                    raise OSError("The saved video could not be moved.")
+        shutil.move(str(path), str(destination))
+        if destination.resolve().parent != self.deleted.resolve():
+            raise OSError("The saved video could not be moved.")
+        return destination
+
     def export_path(self, filename):
         if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:zip|mp4)", filename):
             raise ReviewError("The exported file could not be found.")
