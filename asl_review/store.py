@@ -491,6 +491,7 @@ class Store:
 
     def save(self, state, revision):
         with self.lock:
+            normalize_state(state)
             self.validate(state)
             with self.connection() as db:
                 current = db.execute("SELECT revision FROM workspace WHERE id=1").fetchone()[0]
