@@ -167,6 +167,18 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
         self.assertLess(self.volume(path, student_duration + .05, .2), -40)
 
+    def test_burned_subtitle_on_text_only_feedback(self):
+        submission = self.state['submissions'][0]
+        submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 1, 'purpose': 'Correction', 'category': 'General feedback',
+                                   'note': 'Watch your handshape', 'clips': []}]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        quiet = max(self.pixel(path, .2, 80, 110))
+        active = max(self.pixel(path, 2, 80, 110))
+        self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
+        self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
+
     def test_correction_only_exports_that_video(self):
         blue = self.fixture('blue', 1.2, audio=True, size='120x90')
         submission = self.state['submissions'][0]
