@@ -1165,7 +1165,7 @@ function padDispatch(command, argument) {
   if (command === 'navigate') {navigateController(argument); return;}
   if (modal) return;
   if (command === 'feedback') {addFeedback(); showFeedback(); $('editor-record').focus();}
-  if (command === 'library') openLibrary(false);
+  if (command === 'library') openLibrary(false, 'section');
   if (command === 'markIn') mark('in');
   if (command === 'markOut') mark('out');
   if (command === 'seek') seek(position() + argument);
