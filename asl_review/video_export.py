@@ -29,7 +29,7 @@ def _render(store, submission, destination):
     subtitles = _library_subtitles(store)
     responses = []
     for item in sorted((row for row in submission['feedback'] if row.get('clips')), key=lambda row: row['start']):
-        media = _clip_media(store, item['clips'], subtitles)
+        media = _clip_media(store, (item.get('clips') or [])[-1:], subtitles)
         if media:
             responses.append((item, media))
     correction = _correction_asset(store, submission)

@@ -154,8 +154,19 @@ def normalize_correction(correction):
     return cleaned
 
 
+def sole_clips(clips):
+    if not isinstance(clips, list) or not clips:
+        return []
+    return [clips[-1]]
+
+
 def normalize_state(state):
-    for submission in state.get("submissions", []):
+    for submission in state.get("submissions") or []:
+        if not isinstance(submission, dict):
+            continue
+        for item in submission.get("feedback") or []:
+            if isinstance(item, dict) and isinstance(item.get("clips"), list) and len(item["clips"]) > 1:
+                item["clips"] = sole_clips(item["clips"])
         if "correction" not in submission:
             continue
         normalized = normalize_correction(submission.get("correction"))

@@ -28,6 +28,18 @@ export function searchClips(entries, query, filter = 'recent', category = '') {
 export function makeFeedback(start, end = start) {
   return {id: uid(), start, end, purpose: 'Correction', category: 'General feedback', label: '', note: '', private_note: '', clips: []};
 }
+export function keepOneSectionClip(state) {
+  let changed = false;
+  for (const submission of state?.submissions || []) {
+    for (const item of submission?.feedback || []) {
+      if (Array.isArray(item?.clips) && item.clips.length > 1) {
+        item.clips = item.clips.slice(-1);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
 export function feedbackNoteEnd(start, end, plannedEnd) {
   const marked = end > start ? end : start;
   return Math.max(plannedEnd ?? marked, start + 2);
