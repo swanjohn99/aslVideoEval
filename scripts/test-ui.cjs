@@ -218,15 +218,26 @@ async function waitForServer() {
   await page.locator('.teacher-overlay video').first().evaluate(video => video.readyState >= 1 || new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once:true})));
   const reopenedLayout = await page.locator('.teacher-overlay').first().evaluate(node => ({x:parseFloat(node.style.left)/100,y:parseFloat(node.style.top)/100,size:parseFloat(node.style.width)/100}));
   assert.deepEqual(reopenedLayout, savedLayout, 'Turning student preview back on restores the teacher layout');
-  const downloadPromise = page.waitForEvent('download', {timeout:180000});
-  await page.locator('#export').click(); const download = await downloadPromise;
-  assert.ok(download.suggestedFilename().endsWith('.mp4'), 'Preview exports a rendered MP4');
-  await download.saveAs(path.join(run, 'feedback.mp4'));
-  await page.waitForFunction(name => (document.getElementById('toast').textContent || '').includes(name + ' exported.'), download.suggestedFilename());
+  const downloads = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await page.locator('#export').click();
+  await page.waitForFunction(() => {
+    const text = document.getElementById('toast').textContent || '';
+    return text.includes('Export started') || /\.mp4 exported\./.test(text);
+  });
+  if ((await page.locator('#toast').textContent()).includes('Export started')) {
+    assert.equal(await page.locator('#busy').isHidden(), true, 'Export does not block the review');
+    assert.equal(await page.locator('#play').isDisabled(), false, 'Review stays available while export renders');
+  }
+  await page.waitForFunction(() => /\.mp4 exported\./.test(document.getElementById('toast').textContent || ''), null, {timeout:180000});
   const exportToast = await page.locator('#toast').textContent();
-  assert.ok(exportToast.includes(download.suggestedFilename() + ' exported.'), 'Export confirms the exact exported filename');
-  assert.ok(exportToast.includes(outputFolder), 'Export confirmation shows the actual sibling output location');
-  assert.ok(fs.statSync(path.join(outputFolder, download.suggestedFilename())).size > 1000, 'The rendered video is saved beside its source folder');
+  const exportedName = exportToast.match(/(\S+\.mp4) exported/)[1];
+  const exportToastPath = exportToast.toLowerCase().replace(/\\/g, '/');
+  assert.ok(exportToastPath.includes(sourceFolder.replace(/\\/g, '/').toLowerCase()), 'Export confirmation shows the source video folder');
+  const exportedPath = path.join(sourceFolder, exportedName);
+  assert.ok(fs.statSync(exportedPath).size > 1000, 'The rendered video is saved in the source video folder');
+  assert.deepEqual(downloads, [], 'Export does not open a download dialog');
+  fs.copyFileSync(exportedPath, path.join(run, 'feedback.mp4'));
   const videoProbe = spawnSync('ffprobe', ['-v','error','-show_format','-of','json',path.join(run,'feedback.mp4')], {windowsHide:true});
   assert.equal(videoProbe.status, 0, 'Combined export is a readable video');
   assert.ok(Number(JSON.parse(videoProbe.stdout).format.duration) > 1);
