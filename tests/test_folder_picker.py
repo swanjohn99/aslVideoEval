@@ -44,6 +44,9 @@ class FolderPickerTests(unittest.TestCase):
         events = FileDialogEvents()
         self.assertGreater(events.pointer, 0)
         self.assertEqual(len(events._callbacks), 10)
+        with patch.dict(os.environ, {"ASL_TEST_SKIP_DIALOG": "1"}):
+            from pick_folder import pick_folder_windows
+            self.assertIsNone(pick_folder_windows(None, True))
 
     def test_picker_prints_non_ascii_paths_as_utf8(self):
         path = "C:\\Class \u2013 October \u00e9"

@@ -253,6 +253,8 @@ def pick_folder_windows(initial: str | None, choose_file: bool = False) -> str |
         if initial and os.path.isdir(initial) and not (choose_file and _blocked(initial)):
             if shell32.SHCreateItemFromParsingName(initial, None, byref(iid_shell), byref(folder)) >= 0:
                 _call(dialog, 12, c_long, (c_void_p,), folder)
+        if os.environ.get("ASL_TEST_SKIP_DIALOG") == "1":
+            return None
         owner = user32.GetForegroundWindow()
         if owner:
             current_thread = kernel32.GetCurrentThreadId()
