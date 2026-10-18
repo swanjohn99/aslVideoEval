@@ -62,6 +62,7 @@ def main(argv=None):
         command.extend(['--data', str(options.data.resolve())])
     if options.no_demos:
         command.append('--no-demos')
+    reclaim_port(port)
     if options.lan:
         command.append('--lan')
         env['ASL_LAN_PASSWORD'] = secrets.token_urlsafe(12)
@@ -75,7 +76,6 @@ def main(argv=None):
         print('HTTP is not encrypted. Use only a trusted private network.\n'
               'If the host firewall prompts, allow incoming connections for Python.\n'
               'This launcher does not change macOS firewall settings.', flush=True)
-    reclaim_port(port)
     print(f'Open on this computer: http://127.0.0.1:{port}/\n'
           'Use this local address for camera recording. Keep this terminal open; Ctrl+C stops the app.', flush=True)
     # Run in this process. A second Python process stays alive after cmd.exe
