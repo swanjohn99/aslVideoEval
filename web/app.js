@@ -206,16 +206,8 @@ function renderPlayer() {
     link.href = asset.attribution.source_url; link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
   }
   const enabled = !!item;
-  const exporting = !!(item && exportJobs.has(item.id));
   for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'student-preview']) $(id).disabled = !enabled;
-  const exportable = canExport(item);
-  const exportLabel = exporting ? 'Exporting…' : 'Export feedback';
-  for (const id of ['export', 'menu-export']) {
-    const button = $(id);
-    button.disabled = !exportable || exporting;
-    button.textContent = exportLabel;
-    button.title = exportable || exporting ? '' : 'Add a correction clip or written note before exporting feedback.';
-  }
+  labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
