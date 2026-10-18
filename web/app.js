@@ -479,8 +479,8 @@ function attachAsset(assetId, title, libraryId = null) {
   touch(); dirty(); render(); showFeedback(); notify('Correction clip attached to this section.');
   return true;
 }
-function editLibrary(id = null, assetId = null) {
-  editEntryId = id; newEntryAsset = assetId; const entry = state.library.find(item => item.id === id);
+function editLibrary(id = null, assetId = null, clipId = null) {
+  editEntryId = id; newEntryAsset = assetId; libraryClipId = clipId; const entry = state.library.find(item => item.id === id);
   $('library-title').value = entry?.title || ''; $('library-tags').value = entry?.tags?.join(', ') || '';
   $('library-description').value = entry?.description || ''; $('library-aliases').value = entry?.aliases?.join(', ') || '';
   $('library-edit-category').value = entry?.category || feedback()?.category || 'General feedback'; $('library-favorite').checked = !!entry?.favorite;
