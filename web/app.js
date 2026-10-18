@@ -547,6 +547,7 @@ function setRecorderView() {
   $('recording-badge').hidden = !recording; $('countdown-overlay').hidden = !counting;
   $('record-cancel').textContent = counting ? 'Cancel countdown' : recording ? 'Stop and preview' : 'Cancel';
   $('record-start').textContent = `Record${state.session.countdown ? ' · ' + state.session.countdown + ' second countdown' : ''}`;
+  $('record-use').textContent = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip';
 }
 function startCountdown() {
   if (!rec.stream || rec.phase !== 'camera') return;
