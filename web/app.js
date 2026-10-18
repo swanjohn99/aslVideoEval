@@ -717,7 +717,7 @@ function startRecording() {
       $('recorder-message').textContent = 'Starting your preview… You can trim the beginning or end before using this clip.';
       $('recorded-video').play().catch(() => {
         if (rec.phase !== 'preview' || rec.previewed) return;
-        const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip';
+        const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
         $('recorder-message').textContent = `Select "Preview selected trim" to watch your recording and enable "${action}".`;
       });
     };
