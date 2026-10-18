@@ -513,7 +513,7 @@ async function prepareCamera() {
     rec.stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: $('microphone').checked});
     if (!$('recorder-dialog').open) {stopCamera(); return;}
     $('camera-video').srcObject = rec.stream; $('record-start').disabled = false; $('record-start').focus();
-    $('recorder-message').textContent = 'Check that your face, hands, and signing space are visible. The countdown gives you time to put the controller down.';
+    $('recorder-message').textContent = cameraReadyMessage();
     rec.stream.getVideoTracks()[0].addEventListener('ended', () => {if (rec.phase === 'recording') stopRecording(); notify('Camera disconnected. Your review is preserved.', true);});
   } catch (error) {$('recorder-message').textContent = 'Camera unavailable. Check browser permission or use an existing clip; your review is preserved.'; notify(error.message, true);}
 }
