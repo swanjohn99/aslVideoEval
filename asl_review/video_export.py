@@ -86,7 +86,11 @@ def _render(store, submission, destination):
     if audio_out or not holds:
         args.extend(['-c:a', 'aac'])
     args.extend(['-movflags', '+faststart', '-threads', '2', str(destination)])
-    result = store.command(args, max(600, total * 20))
+    try:
+        result = store.command(args, max(600, total * 20))
+    finally:
+        if ass_path:
+            ass_path.unlink(missing_ok=True)
     if result.returncode:
         raise ReviewError('Combined video export failed. Original videos and feedback remain saved.')
     exported = store.probe(destination)
