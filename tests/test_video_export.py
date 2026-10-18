@@ -167,6 +167,41 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
         self.assertLess(self.volume(path, student_duration + .05, .2), -40)
 
+    def test_correction_only_exports_that_video(self):
+        blue = self.fixture('blue', 1.2, audio=True, size='120x90')
+        submission = self.state['submissions'][0]
+        submission['feedback'] = [{'id': identifier(), 'start': 0, 'end': 1, 'purpose': 'Correction', 'category': 'General feedback', 'note': 'See the correction', 'clips': []}]
+        submission['correction'] = {'asset_id': blue, 'title': 'Whole correction'}
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        exported = self.store.probe(path)
+        self.assertAlmostEqual(exported['duration'], 1.2, delta=.15)
+        self.assertEqual((exported['width'], exported['height']), (120, 90))
+        pixel = self.pixel(path, .4, 60, 45)
+        self.assertGreater(pixel[2], 200)
+        self.assertLess(pixel[0], 40)
+        self.assertGreater(self.volume(path, .2, .3), -25)
+
+    def test_appended_correction_follows_the_review(self):
+        blue = self.fixture('blue', 1, audio=True, size='80x120')
+        submission = self.state['submissions'][0]
+        submission['correction'] = {'asset_id': blue, 'title': 'Whole correction'}
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        red_duration = self.store.probe(self.store.media_path(self.red))['duration']
+        program = 4 + max(0, red_duration - .3)
+        exported = self.store.probe(path)
+        self.assertEqual((exported['width'], exported['height']), (160, 120))
+        self.assertAlmostEqual(exported['duration'], program + 1, delta=.2)
+        self.assertGreater(self.pixel(path, .7, 120, 60)[0], 200, 'Timestamped correction stays in the review')
+        tail_at = exported['duration'] - .35
+        center = self.pixel(path, tail_at, 80, 60)
+        self.assertGreater(center[2], center[0] + 80, 'Untimed correction fills the frame at the end')
+        self.assertLess(max(self.pixel(path, tail_at, 8, 60)), 20, 'A narrower correction is letterboxed')
+        self.assertGreater(self.volume(path, tail_at - .15, .2), -25, 'Appended correction keeps its audio')
+
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
         with patch.object(self.store, 'ffmpeg', None), self.assertRaisesRegex(ReviewError, 'FFmpeg and FFprobe'):
