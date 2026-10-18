@@ -82,7 +82,7 @@ async function saveNow() {
 }
 async function work(label, operation) {
   if (busy) return;
-  busy = true; $('busy-label').textContent = label; $('busy').hidden = false; video.pause();
+  busy = true; $('busy-label').textContent = label; $('busy').hidden = false; video.pause(); correctionVideo.pause();
   document.querySelector('.workspace').inert = true;
   document.querySelector('.topbar').inert = true;
   const modal = currentDialog();
