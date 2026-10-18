@@ -122,6 +122,46 @@ class LaunchTests(unittest.TestCase):
         stop.assert_called_once_with(555)
         server.assert_called_once()
         self.assertIn('Replacing the server already running on port 8765.', output)
+        self.assertTrue(launch.is_our_server('python scripts\\launch.py'))
+        self.assertTrue(launch.is_our_server('python "' + str(launch.ROOT / 'app.py') + '"'))
+        self.assertFalse(launch.is_our_server('python C:/other/app.py'))
+
+    def test_listening_pid_parsers_match_only_the_requested_port(self):
+        netstat = '\n'.join([
+            '  Proto  Local Address          Foreign Address        State           PID',
+            '  TCP    127.0.0.1:8765         0.0.0.0:0              LISTENING       42',
+            '  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       7',
+            '  TCP    [::1]:8765             [::]:0                 LISTENING       42',
+            '  TCP    127.0.0.1:87650        0.0.0.0:0              LISTENING       9',
+            '  TCP    127.0.0.1:8765         127.0.0.1:50000        ESTABLISHED     42',
+        ])
+        self.assertEqual(launch._pids_from_netstat(netstat, 8765), [42])
+        self.assertEqual(launch._pids_from_lsof('42\n\n42\n'), [42])
+
+    def test_posix_stop_sends_term_then_kill_if_the_port_stays_busy(self):
+        clock = {'now': 0.0}
+        kills = []
+
+        def monotonic():
+            return clock['now']
+
+        def sleep(seconds):
+            clock['now'] += seconds
+
+        def kill(pid, sig):
+            kills.append((pid, sig))
+
+        def listening(port):
+            return [] if any(sig == launch.signal.SIGKILL for _, sig in kills) else [321]
+
+        with patch.object(launch.sys, 'platform', 'darwin'), \
+             patch.object(launch.os, 'kill', side_effect=kill), \
+             patch.object(launch.time, 'monotonic', side_effect=monotonic), \
+             patch.object(launch.time, 'sleep', side_effect=sleep), \
+             patch.object(launch, 'listening_pids', side_effect=listening):
+            launch.stop_listener(321)
+            self.assertTrue(launch.wait_until_free(8765))
+        self.assertEqual(kills, [(321, launch.signal.SIGTERM), (321, launch.signal.SIGKILL)])
 
     def test_foreign_listener_exits_without_stopping_or_starting(self):
         stdout = io.StringIO()
