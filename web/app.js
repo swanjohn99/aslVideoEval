@@ -538,6 +538,71 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
 }
+function onThisComputer() {
+  const host = location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+function beginReferenceImport(replaceId = null) {
+  referenceReplace = replaceId;
+  if (onThisComputer()) pickReference();
+  else $('reference-import').click();
+}
+function applyWorkspace(data) {
+  const assetId = selectedAsset;
+  state = data.state; revision = data.revision;
+  assets = new Map(data.assets.map(item => [item.id, item]));
+  history = []; savedCount = editCount; clearTimeout(saveTimer);
+  updateFolderPaths(data);
+  selectedAsset = assetId === submission()?.asset_id ? assetId : null;
+  $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
+  render();
+}
+function deletedClipUseCount(entry) {
+  const ids = new Set(state.library.filter(item => item.asset_id === entry.asset_id).map(item => item.id));
+  let count = 0;
+  for (const submission of state.submissions || []) {
+    for (const item of submission.feedback || []) count += (item.clips || []).filter(clip => clip.asset_id === entry.asset_id).length;
+    const correction = submission.correction;
+    if (correction && (correction.asset_id === entry.asset_id || ids.has(correction.library_id))) count += 1;
+  }
+  return count;
+}
+async function deleteLibraryClip(id) {
+  const entry = state.library.find(item => item.id === id);
+  if (!entry) return;
+  const count = deletedClipUseCount(entry);
+  const message = count
+    ? `Delete this clip? It is used in ${count} student response${count === 1 ? '' : 's'}. The video moves to deleted files and those responses are removed.`
+    : 'Delete this clip? The video moves to deleted files.';
+  if (!confirm(message)) return;
+  await work('Moving the clip to deleted files…', async () => {
+    await saveNow();
+    const data = await post('/api/delete-library-clip', {id, revision});
+    if ($('library-edit-dialog').open) closeDialog($('library-edit-dialog'));
+    if ($('clip-dialog').open) closeDialog($('clip-dialog'));
+    applyWorkspace(data);
+    if ($('library-dialog').open) renderLibrary();
+    notify('Clip deleted. The video is in deleted files.');
+  });
+}
+async function pickReference() {
+  const replacing = referenceReplace;
+  await work(replacing ? 'Choose a new clip version…' : 'Choose a clip…', async () => {
+    const data = await post('/api/pick-reference', {});
+    if (data.cancelled) {referenceReplace = null; return;}
+    const asset = data.asset;
+    assets.set(asset.id, asset);
+    if (asset.warning) notify(asset.warning, true);
+    if (replacing) {
+      remember();
+      const entry = state.library.find(item => item.id === replacing);
+      if (entry) {entry.asset_id = asset.id; entry.version = (entry.version || 1) + 1;}
+      dirty(); await saveNow();
+      notify('New version saved. Previously attached feedback keeps its original video.');
+    } else editLibrary(null, asset.id);
+    referenceReplace = null; renderLibrary();
+  });
+}
 async function importReference(file) {
   let asset;
   await work(referenceReplace ? 'Saving a new clip version…' : 'Importing your reference clip…', async () => {
