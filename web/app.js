@@ -1267,9 +1267,7 @@ $('correction-note').addEventListener('focus', () => {if (state) remember();});
 $('correction-note').addEventListener('input', event => {
   const correction = submission()?.correction;
   if (!correction) return;
-  const value = event.target.value;
-  if (value.trim()) correction.note = value;
-  else delete correction.note;
+  correction.note = event.target.value;
   touch(); dirty(); syncCorrectionSubtitle();
 });
 for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {if (!feedback()) return; const start = Number($('feedback-start').value), end = Number($('feedback-end').value); if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {notify('Choose a range within the student video.', true); renderEditor(); return;} remember(); Object.assign(feedback(), {start, end}); touch(); dirty(); renderSections(); updateTransport();});
