@@ -127,7 +127,7 @@ class SourceFolderTests(unittest.TestCase):
         self.assertTrue(result["cancelled"])
         self.assertEqual(self.store.read(), before)
 
-    def test_browser_lists_folders_and_previews_sibling_output(self):
+    def test_browser_lists_folders_and_previews_the_source_directory(self):
         source = self.folder()
         child = source / "Next class"
         child.mkdir()
