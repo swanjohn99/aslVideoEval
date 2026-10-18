@@ -1404,8 +1404,13 @@ for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('cha
 bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this feedback item? Library clips stay available.')) return; remember(); submission().feedback = submission().feedback.filter(item => item.id !== feedback().id); state.session.feedback_id = submission().feedback[0]?.id || null; touch(); dirty(); render();});
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
-$('library-search').addEventListener('input', renderLibrary); $('library-category').addEventListener('change', renderLibrary);
-document.querySelectorAll('[data-filter]').forEach(node => node.addEventListener('click', () => {libraryFilter = node.dataset.filter; renderLibrary();}));
+$('library-search').addEventListener('input', renderLibrary);
+$('library-tabs').addEventListener('click', event => {
+  const tag = event.target.closest('[data-tag]');
+  const view = event.target.closest('[data-filter]');
+  if (tag && $('library-tabs').contains(tag)) {const key = tag.dataset.tag; if (libraryTags.has(key)) libraryTags.delete(key); else libraryTags.add(key); renderLibrary(); return;}
+  if (view && $('library-tabs').contains(view)) {libraryFilter = view.dataset.filter; renderLibrary();}
+});
 document.querySelectorAll('[data-library-view]').forEach(node => node.addEventListener('click', () => {
   libraryView = node.dataset.libraryView;
   try {localStorage.setItem(libraryViewKey, libraryView);} catch {}
