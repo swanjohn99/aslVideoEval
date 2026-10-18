@@ -222,8 +222,10 @@ async function waitForServer() {
   await page.locator('#export').click(); const download = await downloadPromise;
   assert.ok(download.suggestedFilename().endsWith('.mp4'), 'Preview exports a rendered MP4');
   await download.saveAs(path.join(run, 'feedback.mp4'));
-  assert.ok((await page.locator('#preview-export-help').textContent()).includes(download.suggestedFilename() + ' exported.'), 'Preview confirms the exact exported filename');
-  assert.ok((await page.locator('#preview-export-help').textContent()).includes(outputFolder), 'Export confirmation shows the actual sibling output location');
+  await page.waitForFunction(name => (document.getElementById('toast').textContent || '').includes(name + ' exported.'), download.suggestedFilename());
+  const exportToast = await page.locator('#toast').textContent();
+  assert.ok(exportToast.includes(download.suggestedFilename() + ' exported.'), 'Export confirms the exact exported filename');
+  assert.ok(exportToast.includes(outputFolder), 'Export confirmation shows the actual sibling output location');
   assert.ok(fs.statSync(path.join(outputFolder, download.suggestedFilename())).size > 1000, 'The rendered video is saved beside its source folder');
   const videoProbe = spawnSync('ffprobe', ['-v','error','-show_format','-of','json',path.join(run,'feedback.mp4')], {windowsHide:true});
   assert.equal(videoProbe.status, 0, 'Combined export is a readable video');
