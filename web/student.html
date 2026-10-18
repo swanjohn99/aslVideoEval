@@ -106,7 +106,7 @@ function sync(force=false) {
 }
 function handlePlaybackError(entry){entry.label.textContent='Teacher playback unavailable · see clip below';}
 
-data.feedback.forEach((item,index)=>{const button=node('button',time(item.start)+' · '+(item.label||item.category),'item');button.addEventListener('click',()=>choose(item,index));get('items').append(button);item.clips.forEach(clip=>makeOverlay(item,clip,overlays.length));});
+data.feedback.forEach((item,index)=>{const button=node('button',time(item.start)+' · '+(item.label||item.category),'item');button.addEventListener('click',()=>choose(item,index));get('items').append(button);item.clips.slice(-1).forEach(clip=>makeOverlay(item,clip,overlays.length));});
 get('replay').addEventListener('click',()=>{if(!selected)return;original.currentTime=selected.start;const next=data.feedback.filter(item=>item.clips.length&&item.start>selected.start).map(item=>item.start);stopAt=Math.min(responsePlan(selected).end,...next);original.play().catch(()=>{});});
 for(const event of ['play','pause','seeking','seeked','ratechange','ended','loadedmetadata'])original.addEventListener(event,()=>sync(true));
 original.addEventListener('waiting',()=>{waiting=true;sync();});original.addEventListener('playing',()=>{waiting=false;sync(true);});
