@@ -35,6 +35,16 @@ class FolderPickerTests(unittest.TestCase):
         self.assertFalse(path_in_deleted_files(r"C:\Clips\Palm.mp4"))
         self.assertFalse(path_in_deleted_files(""))
 
+    def test_windows_import_dialog_events_can_be_built(self):
+        if sys.platform != "win32":
+            self.skipTest("windows file dialog")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from pick_folder import FileDialogEvents
+
+        events = FileDialogEvents()
+        self.assertGreater(events.pointer, 0)
+        self.assertEqual(len(events._callbacks), 10)
+
     def test_picker_prints_non_ascii_paths_as_utf8(self):
         path = "C:\\Class \u2013 October \u00e9"
         completed = subprocess.run(
