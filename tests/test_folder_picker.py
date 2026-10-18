@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from asl_review.folder_picker import pick_folder
+from asl_review.folder_picker import path_in_deleted_files, pick_file, pick_folder
 
 ROOT = Path(__file__).resolve().parents[1]
 

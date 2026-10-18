@@ -559,9 +559,9 @@ function applyWorkspace(data) {
 }
 function deletedClipUseCount(entry) {
   let count = 0;
-  for (const submission of state.submissions || []) {
-    for (const item of submission.feedback || []) count += (item.clips || []).filter(clip => clip.asset_id === entry.asset_id).length;
-    const correction = submission.correction;
+  for (const row of state.submissions || []) {
+    for (const item of row.feedback || []) count += (item.clips || []).filter(clip => clip.asset_id === entry.asset_id).length;
+    const correction = row.correction;
     if (correction?.asset_id === entry.asset_id) count += 1;
   }
   return count;

@@ -120,7 +120,7 @@ class FileDialogEvents:
             simple(allow),
             respond(allow),
         ]
-        vtable = (c_void_p * len(self._callbacks))(*(ctypes.cast(callback, c_void_p) for callback in self._callbacks))
+        vtable = (c_void_p * len(self._callbacks))(*[ctypes.cast(callback, c_void_p) for callback in self._callbacks])
         self._vtable = vtable
         self._object = _ComObject(ctypes.cast(vtable, c_void_p))
         self.pointer = ctypes.addressof(self._object)
