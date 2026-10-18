@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchClips, makeFeedback, isFinished, videoInSelectedFolder, visibleInSelectedFolder, pathUnderVideo} from '../web/core.js';
+import {searchClips, makeFeedback, feedbackNoteEnd, isFinished, videoInSelectedFolder, visibleInSelectedFolder, pathUnderVideo} from '../web/core.js';
 
 const entries = [
   {id: 'a', title: 'Question face', tags: ['question'], description: 'Facial marker demonstration', category: 'Facial marker', used_at: 1},

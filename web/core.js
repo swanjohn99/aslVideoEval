@@ -28,6 +28,10 @@ export function searchClips(entries, query, filter = 'recent', category = '') {
 export function makeFeedback(start, end = start) {
   return {id: uid(), start, end, purpose: 'Correction', category: 'General feedback', label: '', note: '', private_note: '', clips: []};
 }
+export function feedbackNoteEnd(start, end, plannedEnd) {
+  const marked = end > start ? end : start;
+  return Math.max(plannedEnd ?? marked, start + 2);
+}
 export function isFinished(submission) {
   return submission.feedback.every(item => item.note.trim() || item.clips.length);
 }
