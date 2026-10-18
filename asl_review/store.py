@@ -542,6 +542,8 @@ class Store:
         for entry in state["library"]:
             if entry.get("asset_id") not in assets:
                 raise ReviewError("A library clip references unavailable media.")
+            if path_in_deleted_files(assets[entry["asset_id"]].get("source_path") or ""):
+                raise ReviewError("Deleted files cannot be added to the teacher response library.")
             if not entry.get("inbox") and not text(entry.get("title", ""), 200).strip():
                 raise ReviewError("A searchable library clip needs a title.")
             for key in ("title", "description", "category"):
