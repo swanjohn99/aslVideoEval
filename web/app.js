@@ -689,9 +689,9 @@ function attachLibraryEntry(assetId, title, libraryId = null) {
 }
 function editLibrary(id = null, assetId = null, clipId = null) {
   editEntryId = id; newEntryAsset = assetId; libraryClipId = clipId; const entry = state.library.find(item => item.id === id);
-  $('library-title').value = entry?.title || ''; $('library-tags').value = entry?.tags?.join(', ') || '';
+  $('library-title').value = entry?.title || ''; $('library-tags').value = '';
   $('library-description').value = entry?.description || ''; $('library-aliases').value = entry?.aliases?.join(', ') || '';
-  $('library-edit-category').value = entry?.category || feedback()?.category || 'General feedback'; $('library-favorite').checked = !!entry?.favorite;
+  $('library-favorite').checked = !!entry?.favorite; renderTagChoices(entry);
   $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry; $('delete-library').hidden = !entry; $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
