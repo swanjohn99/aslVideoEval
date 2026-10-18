@@ -552,7 +552,7 @@ async function prepareCamera() {
 function cameraReadyMessage() {
   if (recorderMode !== 'submission') return 'Check that your face, hands, and signing space are visible. The countdown gives you time to put the controller down.';
   return submission()?.correction?.asset_id
-    ? 'Recording again replaces the saved correction. It stays off the student video.'
+    ? 'Recording again replaces the saved correction. It plays in the main video window and is not placed on the student timeline.'
     : 'This correction is not placed on the student timeline. Play it in the main video window from the button beside Record a correction.';
 }
 function previewReadyMessage() {
