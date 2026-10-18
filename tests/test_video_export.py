@@ -214,6 +214,29 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(max(self.pixel(path, tail_at, 8, 60)), 20, 'A narrower correction is letterboxed')
         self.assertGreater(self.volume(path, tail_at - .15, .2), -25, 'Appended correction keeps its audio')
 
+    def test_side_by_side_scales_both_axes(self):
+        student = self.fixture('red', 3, size='160x120')
+        blue = self.fixture('blue', 1, size='160x120')
+        submission = self.state['submissions'][0]
+        submission['asset_id'] = student
+        submission['feedback'] = [{'id': identifier(), 'start': .5, 'end': 2, 'purpose': 'Correction', 'category': 'General feedback', 'note': '',
+                                   'clips': [{'id': identifier(), 'asset_id': blue, 'title': 'Response'}]}]
+        self.store.save(self.state, self.store.read()['revision'])
+        result = self.store.export(self.student)
+        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        exported = self.store.probe(path)
+        self.assertEqual((exported['width'], exported['height']), (160, 120))
+        before = self.pixel(path, .2, 40, 8)
+        self.assertGreater(before[0], 200, 'Student fills the frame before the correction')
+        left = self.pixel(path, 1, 40, 60)
+        self.assertGreater(left[0], 200)
+        self.assertLess(max(left[1:]), 40)
+        right = self.pixel(path, 1, 120, 60)
+        self.assertGreater(right[2], 200)
+        self.assertLess(max(right[:2]), 40)
+        self.assertLess(max(self.pixel(path, 1, 40, 8)), 20, 'Student half is letterboxed')
+        self.assertLess(max(self.pixel(path, 1, 120, 8)), 20, 'Correction half is letterboxed')
+
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
         with patch.object(self.store, 'ffmpeg', None), self.assertRaisesRegex(ReviewError, 'FFmpeg and FFprobe'):
