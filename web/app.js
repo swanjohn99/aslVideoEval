@@ -739,6 +739,7 @@ function playCorrection() {
   videoShell().classList.add('showing-correction');
   correctionVideo.hidden = false;
   correctionVideo.currentTime = 0;
+  syncCorrectionSubtitle();
   syncCorrectionControl();
   updateTransport();
   correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
