@@ -167,7 +167,7 @@ function renderPlayer() {
     link.href = asset.attribution.source_url; link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
   }
   const enabled = !!item;
-  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'ready', 'student-preview', 'export', 'feedback-toggle', 'rename-student']) $(id).disabled = !enabled;
+  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'ready', 'student-preview', 'export', 'feedback-toggle']) $(id).disabled = !enabled;
   $('export').disabled = !enabled;
   if (selectedAsset !== item?.asset_id) {
     video.pause(); markedIn = markedOut = null; looping = false;
