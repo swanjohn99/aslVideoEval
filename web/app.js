@@ -535,6 +535,7 @@ async function openRecorder(mode = 'submission') {
   if (next === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
   recorderMode = next;
   $('recorder-title').textContent = next === 'submission' ? 'Record a correction' : 'Show the correction in ASL';
+  $('recorder-message').textContent = cameraReadyMessage();
   $('record-title').value = ''; $('record-tags').value = '';
   resetRecording(); openDialog('recorder-dialog', 'record-start'); await prepareCamera();
 }
