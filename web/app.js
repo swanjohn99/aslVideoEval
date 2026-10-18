@@ -838,20 +838,6 @@ async function useRecording() {
 function syncCorrectionControl() {
   const correction = submission()?.correction;
   const ready = !!(submission() && correction?.asset_id);
-  const button = $('play-correction');
-  button.disabled = !ready;
-  const label = showingCorrection ? 'Back to student video' : ready ? `Play ${correction.title || 'correction'}` : 'Play correction';
-  button.setAttribute('aria-label', label);
-  button.title = ready ? label : 'Record a correction first';
-  const hint = $('record').querySelector('small');
-  if (hint) hint.replaceChildren(document.createTextNode(ready ? 'Record again to replace this correction. ' : 'Show it in your own words. '), element('kbd', '', shortcutLetter('record')));
-  const remove = $('delete-correction');
-  if (remove) remove.hidden = !ready;
-  const noteWrap = $('correction-note-wrap');
-  if (noteWrap) {
-    noteWrap.hidden = !ready;
-    if (ready && document.activeElement !== $('correction-note')) $('correction-note').value = correctionFeedbackText(correction);
-  }
   if (!ready && showingCorrection) hideCorrection();
   else if (ready && showingCorrection && correctionVideo.dataset.asset !== correction.asset_id) hideCorrection();
 }
