@@ -180,7 +180,7 @@ function renderPlayer() {
   }
   const enabled = !!item;
   const exporting = !!(item && exportJobs.has(item.id));
-  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'record', 'library', 'student-preview']) $(id).disabled = !enabled;
+  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'student-preview']) $(id).disabled = !enabled;
   const exportable = canExport(item);
   const exportLabel = exporting ? 'Exporting…' : 'Export feedback';
   for (const id of ['export', 'menu-export']) {
