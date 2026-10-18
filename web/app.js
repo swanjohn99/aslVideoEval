@@ -978,12 +978,6 @@ document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); undo(); return;}
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const modal = currentDialog(); if (modal) {
-    if (modal === $('student-view-dialog') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-      const delta = (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1 : .1);
-      const step = $('student-preview-frame').contentWindow?.stepOriginal;
-      if (step) {event.preventDefault(); step(delta);}
-      return;
-    }
     if (event.key.startsWith('Arrow')) {event.preventDefault(); navigateController({vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0, horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0});}
     if (event.key === 'Escape' && modal === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();} return;
   }
