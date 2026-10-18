@@ -16,6 +16,7 @@ let folderPaths = {source: '', output: ''};
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
+let recorderMode = 'submission';
 
 const currentAssignment = () => state?.assignments.find(item => item.id === state.session.assignment_id);
 const visibleSubmission = item => visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
