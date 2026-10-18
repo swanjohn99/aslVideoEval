@@ -149,7 +149,9 @@ def is_our_server(command):
         if not _is_server_script(token):
             continue
         if _is_absolute(token):
-            return token.startswith(root + '/')
+            if token.startswith(root + '/'):
+                return True
+            continue
         return True
     return False
 
