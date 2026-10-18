@@ -1031,7 +1031,7 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
-$('seek').addEventListener('input', event => seek(Number(event.target.value))); $('speed').addEventListener('change', event => {video.playbackRate = Number(event.target.value);});
+$('seek').addEventListener('input', event => seek(Number(event.target.value)));
 video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
 video.addEventListener('seeked', () => syncStudentPreview(true));
