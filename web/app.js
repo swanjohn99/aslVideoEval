@@ -563,7 +563,7 @@ function deletedClipUseCount(entry) {
   for (const submission of state.submissions || []) {
     for (const item of submission.feedback || []) count += (item.clips || []).filter(clip => clip.asset_id === entry.asset_id).length;
     const correction = submission.correction;
-    if (correction && (correction.asset_id === entry.asset_id || ids.has(correction.library_id))) count += 1;
+    if (correction?.asset_id === entry.asset_id) count += 1;
   }
   return count;
 }
