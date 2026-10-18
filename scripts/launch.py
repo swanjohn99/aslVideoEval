@@ -236,7 +236,7 @@ def stop_listener(pid, force=False):
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, text=True, timeout=15, check=False)
         return
     try:
-        os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+        os.kill(pid, SIGKILL if force else SIGTERM)
     except OSError:
         pass
 
