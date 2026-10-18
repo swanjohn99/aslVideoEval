@@ -149,7 +149,7 @@ def _schedule(responses, duration):
                 if last and offset + dur < window - 1e-4:
                     play, pad = dur, window - (offset + dur)
                 if play + pad > 1e-4:
-                    group.append({'path': path, 'basis': 'student', 'student_start': start + offset, 'visible': play + pad, 'pad': pad, 'item': item})
+                    group.append({'path': path, 'basis': 'student', 'student_start': start + offset, 'visible': play + pad, 'pad': pad, 'subtitle': subtitle, 'item': item})
                 offset += dur
             elif offset >= window - 1e-4:
                 group.append({'path': path, 'basis': 'freeze', 'freeze_offset': offset - window, 'visible': dur, 'pad': 0.0, 'item': item})
