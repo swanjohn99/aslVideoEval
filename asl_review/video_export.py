@@ -26,14 +26,15 @@ def _render(store, submission, destination):
     duration = info['duration']
     if width < 2 or height < 2 or duration <= 0:
         raise ReviewError('The student video has no usable dimensions or duration.')
+    subtitles = _library_subtitles(store)
     responses = []
     for item in sorted((row for row in submission['feedback'] if row.get('clips')), key=lambda row: row['start']):
-        media = _clip_media(store, item['clips'])
+        media = _clip_media(store, item['clips'], subtitles)
         if media:
             responses.append((item, media))
     correction = _correction_asset(store, submission)
     if correction and not responses:
-        note = _public_note(submission.get('correction') or {})
+        note = _linked_subtitle(submission.get('correction') or {}, subtitles)
         cues = _resolve_cues(_single_cue(0, correction['duration'], note, 0), correction['duration'])
         _encode_file(store, correction, destination, cues=cues)
         return
