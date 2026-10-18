@@ -305,7 +305,8 @@ async function waitForServer() {
   await page.locator('#mark-in').click();
   await page.locator('#student-video').evaluate(video => {video.currentTime = 6;});
   await page.locator('#mark-out').click();
-  await page.locator('#record').click();
+  await page.locator('#add-feedback').click();
+  await page.locator('#editor-record').click();
   assert.equal(await page.locator('#record-tags').inputValue(), '', 'A new recording starts with fresh tags');
   assert.ok(Number(await page.locator('#feedback-start').inputValue()) >= 4.9);
   await page.waitForFunction(() => !document.getElementById('record-start').disabled);
