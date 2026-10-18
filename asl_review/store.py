@@ -663,6 +663,7 @@ class Store:
             completed = [item for item in submission["feedback"] if item.get("note", "").strip() or item.get("clips")]
             if submission["feedback"] and not completed:
                 raise ReviewError("Add a correction clip or written note before exporting feedback.")
+            normalize_state(state)
             self.validate(state)
             assignment = next(item for item in state["assignments"] if item["id"] == submission["assignment_id"])
             snapshot = {"student": submission["name"], "assignment": assignment["title"], "original": "media/" + self.media_path(submission["asset_id"]).name, "feedback": []}
