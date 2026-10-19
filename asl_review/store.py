@@ -40,6 +40,70 @@ def feedback_key(feedback):
 
 
 EXPORT_FILENAME_RE = re.compile(r"[A-Za-z0-9_-]+(?:\[\d{1,4}\])?\.(?:zip|mp4)\Z")
+EVALUATED_FOLDER = "evaluated"
+
+
+def safe_export_name(filename):
+    if not isinstance(filename, str) or not filename or filename in {".", ".."}:
+        return False
+    if Path(filename).name != filename:
+        return False
+    return not any(ord(char) < 32 or char in "/\\" for char in filename)
+
+
+def video_export_filename(asset):
+    """Use the source video's file name. Non-MP4 sources keep that stem and use .mp4."""
+    source = asset.get("source_path") or ""
+    if isinstance(source, str) and source.strip():
+        raw = Path(source).name
+    else:
+        named = str(asset.get("name") or "")
+        original = str(asset.get("original") or "")
+        if Path(named).suffix.lower() in VIDEO_SUFFIXES:
+            raw = Path(named).name
+        elif Path(original).suffix.lower() in VIDEO_SUFFIXES:
+            raw = Path(original).name
+        else:
+            raw = Path(named).name or Path(original).name or "export"
+    raw = Path(str(raw)).name
+    if not safe_export_name(raw):
+        raw = "export.mp4"
+    if Path(raw).suffix.lower() == ".mp4" and Path(raw).stem not in {"", ".", ".."}:
+        return raw
+    stem = Path(raw).stem
+    if stem in {"", ".", ".."}:
+        stem = "export"
+    return f"{stem}.mp4"
+
+
+def displaced_export_path(destination):
+    stem, suffix = destination.stem, destination.suffix
+    for index in range(1, 10000):
+        candidate = destination.with_name(f"{stem} ({index}){suffix}")
+        if not candidate.exists():
+            return candidate
+    raise ReviewError("Could not rename the previous export.")
+
+
+def displace_existing_export(destination):
+    if not destination.exists():
+        return None
+    if not destination.is_file():
+        raise ReviewError(f"Could not save the export in {destination.parent}. A folder is using the video name.")
+    target = displaced_export_path(destination)
+    try:
+        destination.rename(target)
+    except OSError as error:
+        raise ReviewError(f"Could not rename the previous export in {destination.parent}.") from error
+    return target
+
+
+def restore_displaced_export(displaced, destination):
+    if displaced and displaced.is_file() and not destination.exists():
+        try:
+            displaced.rename(destination)
+        except OSError:
+            pass
 
 
 def export_filename(name, count, extension):
