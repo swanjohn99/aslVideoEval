@@ -134,7 +134,7 @@ Workspace data is under `data/` by default:
 - `review.sqlite3`: assignments, reviews, library metadata, and session preferences.
 - `media/`: managed original files, playback copies, accepted recordings, trimmed derivatives, and thumbnails.
 - `deleted files/`: teacher response videos removed from the shelf. They are not imported back into the library.
-- `exports/`: rendered combined MP4 files and interactive ZIP snapshots when the submission has no source folder. Folder-based submissions save exports in the same folder as the source video.
+- `exports/evaluated/`: rendered combined MP4 files when the submission has no source folder. Folder-based submissions save MP4 exports in an `evaluated` folder beside the source video. ZIP snapshots stay in `exports/` or the source folder.
 
 Stop the server before backing up the entire `data/` directory. Also back up your source folders when using the folder setting, because exported videos are saved there. Copying only the database is insufficient. Use `--data <directory>` for a different local workspace. Imports do not overwrite their original files. Removing a feedback attachment does not delete its media or library source. Deleting a library clip moves that video into `deleted files/` and detaches it from student feedback. Archive still hides a clip without moving the file.
 

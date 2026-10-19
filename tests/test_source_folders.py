@@ -372,7 +372,8 @@ class SourceFolderTests(unittest.TestCase):
         self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
         with patch("asl_review.video_export.render_video", side_effect=lambda store, submission, destination: destination.write_bytes(b"combined")):
             result = self.store.export(student)
-        self.assertEqual(Path(result["saved_path"]).parent, source)
+        self.assertEqual(Path(result["saved_path"]).parent, source / "evaluated")
+        self.assertEqual(Path(result["saved_path"]).name, "Student.mp4")
         again = self.import_folder()
         self.assertEqual(again["imported"], 0)
         self.assertEqual(len(again["state"]["submissions"]), 1)
