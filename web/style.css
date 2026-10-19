@@ -11,8 +11,8 @@ dialog{background:var(--panel);color:var(--text);border:1px solid #566459;border
 :root .video-shell{width:100%;min-width:0}.video-shell > video{min-width:0;min-height:0}
 
 #library-edit-dialog .dialog-footer,#clip-dialog .dialog-footer{position:sticky;bottom:0;z-index:1;background:var(--panel);padding:12px 0;border-top:1px solid var(--line)}
-.stage-actions .preview-toggle{min-height:36px;padding:0 8px;color:var(--text);font-size:.82rem;white-space:nowrap}
-.preview-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.stage-actions .preview-toggle{min-height:34px;padding:0 8px;color:var(--text);font-size:.78rem;white-space:nowrap}
+.preview-controls{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}
 .preview-controls .overlay-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .preview-controls .overlay-tools button{font-size:.72rem;min-height:32px;padding:4px 8px}
 .preview-controls .response-title{font-size:.75rem;color:var(--muted);margin-right:4px}
