@@ -266,7 +266,7 @@ function renderPlayer() {
   if (selectedAsset !== item?.asset_id) {
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
-    if (selectedAsset) {video.src = `/media/${selectedAsset}`; video.load();} else {video.removeAttribute('src'); video.load();}
+    if (selectedAsset) {video.src = `/media/${selectedAsset}`; video.load();} else {video.removeAttribute('src'); video.load(); $('video-shell').style.removeProperty('--ar');}
   }
   updateTransport();
   syncTracking();
