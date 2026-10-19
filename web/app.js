@@ -1347,7 +1347,7 @@ $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
   else seek(Number(event.target.value));
 });
-video.addEventListener('loadedmetadata', () => {video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
+video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
 video.addEventListener('seeked', () => {
   if (studentPreviewOn() && previewPlayback && !previewSeeking) {
