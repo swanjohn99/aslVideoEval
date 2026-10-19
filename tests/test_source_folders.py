@@ -379,6 +379,52 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(len(again["state"]["submissions"]), 1)
         self.assertEqual((source / "Student.mp4").read_bytes(), b"student source")
 
+    def test_repeat_video_export_keeps_the_original_name(self):
+        source = self.folder("Class A")
+        (source / "Student One.mp4").write_bytes(b"student source")
+        self.configure(source)
+        student = self.import_folder()["state"]["submissions"][0]["id"]
+        self.add_feedback(student)
+        self.store.ffmpeg = self.store.ffprobe = "ffmpeg"
+        evaluated = source / "evaluated"
+
+        def render(payload):
+            def write(store, submission, destination):
+                destination.write_bytes(payload)
+            return write
+
+        with patch("asl_review.video_export.render_video", side_effect=render(b"first")):
+            first = self.store.export(student)
+        self.assertEqual(first["filename"], "Student One.mp4")
+        self.assertEqual(Path(first["saved_path"]), evaluated / "Student One.mp4")
+        self.assertEqual((evaluated / "Student One.mp4").read_bytes(), b"first")
+        self.assertEqual((source / "Student One.mp4").read_bytes(), b"student source")
+
+        with patch("asl_review.video_export.render_video", side_effect=render(b"second")):
+            second = self.store.export(student)
+        self.assertEqual(second["filename"], "Student One.mp4")
+        self.assertEqual((evaluated / "Student One.mp4").read_bytes(), b"second")
+        self.assertEqual((evaluated / "Student One (1).mp4").read_bytes(), b"first")
+        self.assertEqual(second["export_count"], 2)
+
+        with patch("asl_review.video_export.render_video", side_effect=render(b"third")):
+            third = self.store.export(student)
+        self.assertEqual((evaluated / "Student One.mp4").read_bytes(), b"third")
+        self.assertEqual((evaluated / "Student One (1).mp4").read_bytes(), b"first")
+        self.assertEqual((evaluated / "Student One (2).mp4").read_bytes(), b"second")
+        self.assertEqual(third["export_count"], 3)
+        self.assertEqual(sorted(path.name for path in source.glob("*.mp4")), ["Student One.mp4"])
+
+        def boom(store, submission, destination):
+            raise ReviewError("Combined video export failed. Original videos and feedback remain saved.")
+
+        with patch("asl_review.video_export.render_video", side_effect=boom):
+            self.store.start_export(student)
+            status = self.wait_export(student)
+        self.assertEqual(status["status"], "error")
+        self.assertEqual((evaluated / "Student One.mp4").read_bytes(), b"third")
+        self.assertFalse((evaluated / "Student One (3).mp4").exists())
+
     def test_repeat_export_uses_a_short_counted_name(self):
         student, _ = self.add_upload("A very long student name that should shrink.mp4")
         self.add_feedback(student)
