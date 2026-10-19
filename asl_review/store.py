@@ -962,6 +962,7 @@ class Store:
     def _execute_export(self, job):
         destination = Path(job["saved_path"])
         partial = destination.with_name(destination.stem + ".partial" + destination.suffix)
+        displaced = None
         try:
             partial.unlink(missing_ok=True)
             if job["format"] == "video":
@@ -973,14 +974,24 @@ class Store:
                     package.writestr("README.txt", "Extract this entire ZIP, then open index.html in a modern browser. Keep the media folder beside it.\n")
                     for source, arcname in job["media_files"]:
                         package.write(source, arcname)
+            displaced = displace_existing_export(destination)
+            if displaced:
+                job["renamed_path"] = str(displaced.resolve())
             partial.replace(destination)
         except OSError as error:
             partial.unlink(missing_ok=True)
+            restore_displaced_export(displaced, destination)
             raise ReviewError(f"Could not save the export in {destination.parent}. Check that the folder is connected and writable.") from error
         except Exception:
             partial.unlink(missing_ok=True)
+            restore_displaced_export(displaced, destination)
             raise
-        return self._commit_export(job)
+        try:
+            return self._commit_export(job)
+        except Exception:
+            if not destination.exists():
+                restore_displaced_export(displaced, destination)
+            raise
 
     def _commit_export(self, job):
         destination = Path(job["saved_path"])
