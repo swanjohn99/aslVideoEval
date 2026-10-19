@@ -73,9 +73,8 @@ class VideoExportTests(unittest.TestCase):
 
     def test_composite_pixels_timing_positions_and_original_audio(self):
         result = self.store.export(self.student)
-        self.assertTrue(result['filename'].endswith('.mp4'))
-        self.assertRegex(result['filename'], r'^Composite-tes\[1\]\.mp4$')
-        self.assertLessEqual(len(result['filename']), 20)
+        self.assertEqual(result['filename'], f'{self.original}.mp4')
+        self.assertEqual(Path(result['saved_path']).parent.name, 'evaluated')
         self.assertEqual(result['state']['submissions'][0]['export_count'], 1)
         self.assertEqual(result['state']['submissions'][0]['last_export']['filename'], result['filename'])
         path = self.store.exports / result['url'].rsplit('/', 1)[1]
