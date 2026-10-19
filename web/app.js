@@ -213,13 +213,13 @@ function applyPreferences() {
   $('mode').textContent = state.session.sofa ? 'Desk view' : 'Sofa view';
   requestAnimationFrame(fitSofa);
 }
-function fitSofa() {
+function applyVideoAspect() {
   const shell = $('video-shell');
-  if (!state?.session.sofa || innerWidth < 800 || document.fullscreenElement) {shell.style.maxHeight = ''; return;}
-  const outerHeight = node => {if (!node || node.hidden) return 0; const css = getComputedStyle(node); return node.getBoundingClientRect().height + parseFloat(css.marginTop || 0) + parseFloat(css.marginBottom || 0);};
-  const stageCss = getComputedStyle(document.querySelector('.review-stage'));
-  const chrome = ['.topbar', '.bottom-bar', '.stage-heading', '.preview-controls', '.transport'].reduce((sum, selector) => sum + outerHeight(document.querySelector(selector)), 0);
-  shell.style.maxHeight = `${Math.max(190, innerHeight - chrome - parseFloat(stageCss.paddingTop) - parseFloat(stageCss.paddingBottom) - 12)}px`;
+  if (video.videoWidth > 0 && video.videoHeight > 0) shell.style.setProperty('--ar', String(video.videoWidth / video.videoHeight));
+  else shell.style.removeProperty('--ar');
+}
+function fitSofa() {
+  $('video-shell').style.maxHeight = '';
 }
 function renderAssignments() {
   $('assignment').replaceChildren();
