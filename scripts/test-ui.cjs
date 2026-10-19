@@ -262,9 +262,11 @@ async function waitForServer() {
   const exportToast = await page.locator('#toast').textContent();
   const exportedName = exportToast.match(/(\S+\.mp4) exported/)[1];
   const exportToastPath = exportToast.toLowerCase().replace(/\\/g, '/');
-  assert.ok(exportToastPath.includes(sourceFolder.replace(/\\/g, '/').toLowerCase()), 'Export confirmation shows the source video folder');
-  const exportedPath = path.join(sourceFolder, exportedName);
-  assert.ok(fs.statSync(exportedPath).size > 1000, 'The rendered video is saved in the source video folder');
+  const sourcePath = sourceFolder.replace(/\\/g, '/').toLowerCase();
+  assert.ok(exportToastPath.includes(sourcePath + '/evaluated'), 'Export confirmation shows the evaluated folder');
+  const exportedPath = path.join(sourceFolder, 'evaluated', exportedName);
+  assert.ok(fs.statSync(exportedPath).size > 1000, 'The rendered video is saved in the evaluated folder');
+  assert.equal(path.basename(exportedPath), path.basename(media), 'Exported video keeps the original file name');
   assert.deepEqual(downloads, [], 'Export does not open a download dialog');
   fs.copyFileSync(exportedPath, path.join(run, 'feedback.mp4'));
   const videoProbe = spawnSync('ffprobe', ['-v','error','-show_format','-of','json',path.join(run,'feedback.mp4')], {windowsHide:true});

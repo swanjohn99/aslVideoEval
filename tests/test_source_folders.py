@@ -337,7 +337,8 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(status["status"], "ready")
         self.assertEqual(len(calls), 1)
         self.assertEqual(Path(status["saved_path"]).read_bytes(), b"combined")
-        self.assertEqual(Path(status["saved_path"]).parent, source)
+        self.assertEqual(Path(status["saved_path"]).parent, source / "evaluated")
+        self.assertEqual(Path(status["saved_path"]).name, "Student.mp4")
         self.assertEqual(self.store.read()["state"]["submissions"][0]["status"], "Exported")
         self.assertEqual(list(source.glob("*.partial.*")), [])
 
