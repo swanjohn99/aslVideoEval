@@ -955,7 +955,7 @@ class Store:
             raise ReviewError(f"Could not save the export in {folder}. Check that the folder is connected and writable.") from error
         destination = (folder / filename).resolve()
         return {"submission_id": submission_id, "format": format, "filename": filename, "saved_directory": str(destination.parent),
-                "saved_path": str(destination), "export_id": identifier(), "submission": copy.deepcopy(submission),
+                "saved_path": str(destination), "export_count": count, "export_id": identifier(), "submission": copy.deepcopy(submission),
                 "document": document, "media_files": media_files, "feedback_key": feedback_key(submission["feedback"]),
                 "mark_exported": len(completed) == len(submission["feedback"]), "label": submission["name"][:80]}
 
