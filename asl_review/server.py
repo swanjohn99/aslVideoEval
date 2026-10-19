@@ -138,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             self.serve_file(self.server.store.media_path(route.split("/")[2], tracking=True), head)
         elif re.fullmatch(r"/media/[a-f0-9]{32}(?:/thumb)?", route):
             self.serve_file(self.server.store.media_path(route.split("/")[2], route.endswith("/thumb")), head)
-        elif route.startswith("/exports/") and EXPORT_FILENAME_RE.fullmatch(route[len("/exports/"):]):
+        elif route.startswith("/exports/") and safe_export_name(route[len("/exports/"):]):
             self.serve_file(self.server.store.export_path(route.rsplit("/", 1)[1]), head)
         elif route.startswith("/preview/"):
             payload = self.server.store.preview(route.split("/")[-1]).encode("utf-8")
