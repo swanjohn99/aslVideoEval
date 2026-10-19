@@ -413,6 +413,9 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual((evaluated / "Student One (1).mp4").read_bytes(), b"first")
         self.assertEqual((evaluated / "Student One (2).mp4").read_bytes(), b"second")
         self.assertEqual(third["export_count"], 3)
+        self.assertEqual(self.store.export_path("Student One.mp4").read_bytes(), b"third")
+        self.assertEqual(self.store.export_path("Student One (1).mp4").read_bytes(), b"first")
+        self.assertEqual(self.store.export_path("Student One (2).mp4").read_bytes(), b"second")
         self.assertEqual(sorted(path.name for path in source.glob("*.mp4")), ["Student One.mp4"])
 
         def boom(store, submission, destination):
