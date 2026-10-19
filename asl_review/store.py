@@ -1000,8 +1000,10 @@ class Store:
             state = workspace["state"]
             submission = next((item for item in state["submissions"] if item["id"] == job["submission_id"]), None)
             last_export = {"id": job["export_id"], "time": stamp(), "filename": job["filename"], "path": job["saved_path"]}
-            counted = re.search(r"\[(\d{1,4})\]", job["filename"])
-            export_count = int(counted.group(1)) if counted else 0
+            export_count = job.get("export_count")
+            if not isinstance(export_count, int) or isinstance(export_count, bool):
+                counted = re.search(r"\[(\d{1,4})\]", job["filename"])
+                export_count = int(counted.group(1)) if counted else 0
             status_value = None
             if submission:
                 normalize_state(state)
