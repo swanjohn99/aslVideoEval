@@ -1020,7 +1020,13 @@ class Store:
             else:
                 revision = workspace["revision"]
             with self.connection() as db:
-                db.execute("INSERT INTO export_files VALUES (?, ?)", (job["filename"], job["saved_path"]))
+                renamed = job.get("renamed_path") or ""
+                if renamed:
+                    try:
+                        db.execute("UPDATE export_files SET filename=?, path=? WHERE path=?", (Path(renamed).name, renamed, job["saved_path"]))
+                    except sqlite3.IntegrityError:
+                        pass
+                db.execute("INSERT OR REPLACE INTO export_files VALUES (?, ?)", (job["filename"], job["saved_path"]))
         return {"url": f"/exports/{job['filename']}", "filename": job["filename"], "revision": revision, "state": state,
                 "saved_directory": job["saved_directory"], "saved_path": job["saved_path"], "submission_id": job["submission_id"],
                 "last_export": last_export, "submission_status": status_value, "export_count": export_count}
