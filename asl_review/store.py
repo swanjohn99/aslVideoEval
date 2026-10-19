@@ -39,7 +39,6 @@ def feedback_key(feedback):
     return json.dumps(feedback, sort_keys=True, ensure_ascii=False)
 
 
-EXPORT_FILENAME_RE = re.compile(r"[A-Za-z0-9_-]+(?:\[\d{1,4}\])?\.(?:zip|mp4)\Z")
 EVALUATED_FOLDER = "evaluated"
 
 
