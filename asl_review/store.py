@@ -933,15 +933,22 @@ class Store:
             extension = "mp4" if format == "video" else "zip"
             asset = self.asset(submission["asset_id"])
             folder = self.export_directory(asset, workspace["source_folder"])
-            count = completed_export_count(submission)
-            filename = ""
-            while True:
-                count += 1
+            if format == "video":
+                folder = folder / EVALUATED_FOLDER
+                filename = video_export_filename(asset)
+                count = completed_export_count(submission) + 1
                 if count > 9999:
                     raise ReviewError("Could not choose an export file name.")
-                filename = export_filename(submission["name"], count, extension)
-                if not (folder / filename).exists():
-                    break
+            else:
+                count = completed_export_count(submission)
+                filename = ""
+                while True:
+                    count += 1
+                    if count > 9999:
+                        raise ReviewError("Could not choose an export file name.")
+                    filename = export_filename(submission["name"], count, extension)
+                    if not (folder / filename).exists():
+                        break
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as error:
