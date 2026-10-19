@@ -77,7 +77,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(Path(result['saved_path']).parent.name, 'evaluated')
         self.assertEqual(result['state']['submissions'][0]['export_count'], 1)
         self.assertEqual(result['state']['submissions'][0]['last_export']['filename'], result['filename'])
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertTrue(path.is_file())
         self.assertEqual(path.name, result['filename'])
         exported = self.store.probe(path)
@@ -104,7 +104,7 @@ class VideoExportTests(unittest.TestCase):
         self.state['submissions'][0]['feedback'] = self.state['submissions'][0]['feedback'][:1]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         held = self.pixel(path, 2.5, 120, 60)
         self.assertGreater(held[0], 200, 'The section clip holds until the marked end')
         self.assertLess(held[1], 40)
@@ -123,7 +123,7 @@ class VideoExportTests(unittest.TestCase):
         submission['feedback'] = [section(.2, .8, lime), section(1.6, 2.2, later)]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         student_duration = self.store.probe(self.store.media_path(student))['duration']
         overflow = self.store.probe(self.store.media_path(lime))['duration'] - .6
         self.assertGreater(overflow, .5)
@@ -159,7 +159,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': lime, 'title': 'Response'}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         overflow = self.store.probe(self.store.media_path(lime))['duration'] - 2
         student_duration = self.store.probe(self.store.media_path(student))['duration']
         exported = self.store.probe(path)
@@ -186,7 +186,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': red, 'title': 'Response'}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 7, delta=.15)
         before = self.pixel(path, .2, 80, 60)
         self.assertGreater(before[2], before[0] + 80, 'Export begins two seconds before the student video ends')
@@ -205,7 +205,7 @@ class VideoExportTests(unittest.TestCase):
                                    'note': 'Watch your handshape', 'clips': []}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         quiet = max(self.pixel(path, .2, 80, 100))
         active = max(self.pixel(path, 2, 80, 100))
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
@@ -221,7 +221,7 @@ class VideoExportTests(unittest.TestCase):
         ]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 6, delta=.15)
         self.assertGreater(self.pixel(path, .2, 80, 60)[2], 150, 'Export begins at student time 1 second')
         self.assertGreater(self.pixel(path, 1, 80, 60)[0], 150, 'Student footage continues after the trim')
@@ -234,7 +234,7 @@ class VideoExportTests(unittest.TestCase):
         submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 1, 'purpose': 'Correction', 'category': 'General feedback', 'note': 'Practice', 'clips': []}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 5, delta=.15)
 
     def test_export_starts_two_seconds_before_first_video_feedback(self):
@@ -244,7 +244,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Response'}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 4.5, delta=.15)
         self.assertLess(max(self.pixel(path, 1.8, 120, 60)), 20)
         self.assertGreater(self.pixel(path, 2.2, 120, 60)[0], 200)
@@ -256,7 +256,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Response'}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 3, delta=.15)
         self.assertGreater(self.pixel(path, .7, 120, 60)[0], 200)
         self.assertLess(max(self.pixel(path, 2.8, 120, 60)), 20, 'Student returns to full frame after feedback')
@@ -272,7 +272,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Palm', 'library_id': library_id}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         quiet = max(self.pixel(path, .2, 50, 100))
         active = max(self.pixel(path, 1.3, 50, 100))
         self.assertLess(quiet, 20, 'Clip subtitle should not appear before the clip')
@@ -285,7 +285,7 @@ class VideoExportTests(unittest.TestCase):
         submission['correction'] = {'asset_id': blue, 'title': 'Whole correction'}
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         exported = self.store.probe(path)
         self.assertAlmostEqual(exported['duration'], 1.2, delta=.15)
         self.assertEqual((exported['width'], exported['height']), (120, 90))
@@ -300,7 +300,7 @@ class VideoExportTests(unittest.TestCase):
         submission['correction'] = {'asset_id': blue, 'title': 'Whole correction'}
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         green_duration = self.store.probe(self.store.media_path(self.green))['duration']
         program = 1.5 + green_duration + 2
         exported = self.store.probe(path)
@@ -322,7 +322,7 @@ class VideoExportTests(unittest.TestCase):
         submission['correction'] = {'asset_id': blue, 'title': 'Whole correction'}
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 5.5, delta=.2)
         self.assertGreater(self.pixel(path, 2.2, 120, 60)[0], 200)
         self.assertGreater(self.pixel(path, 5, 80, 60)[2], 200)
@@ -336,7 +336,7 @@ class VideoExportTests(unittest.TestCase):
                                    'clips': [{'id': identifier(), 'asset_id': blue, 'title': 'Response'}]}]
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
-        path = self.store.exports / result['url'].rsplit('/', 1)[1]
+        path = Path(result['saved_path'])
         exported = self.store.probe(path)
         self.assertEqual((exported['width'], exported['height']), (160, 120))
         before = self.pixel(path, .2, 40, 8)
