@@ -590,7 +590,7 @@ class Store:
         return destination
 
     def export_path(self, filename):
-        if not EXPORT_FILENAME_RE.fullmatch(filename):
+        if not safe_export_name(filename):
             raise ReviewError("The exported file could not be found.")
         with self.connection() as db:
             row = db.execute("SELECT path FROM export_files WHERE filename=?", (filename,)).fetchone()

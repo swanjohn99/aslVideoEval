@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from .store import EXPORT_FILENAME_RE, ROOT, Conflict, ReviewError, Store
+from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
 
 
 class Server(ThreadingHTTPServer):
