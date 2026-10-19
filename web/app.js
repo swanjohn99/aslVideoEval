@@ -516,7 +516,7 @@ function hasResponseRange() {
     return false;
   }
   if (markedOut === null) {
-    notify('Mark an end on the original video, or press Add feedback to use this moment.', true);
+    notify('Mark an end on the original video, or press Feedback to use this moment.', true);
     return false;
   }
   if (markedOut < markedIn) {
