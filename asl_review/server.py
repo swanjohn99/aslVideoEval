@@ -128,6 +128,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(self.server.store.read())
         elif route == "/api/health":
             self.json_response({"ok": True, "app": "ASL Review"})
+        elif route == "/api/cleanup":
+            self.json_response(self.server.store.cleanup_plan())
+        elif route.startswith("/evaluated-video/"):
+            self.serve_file(self.server.store.cleaned_video_path(route.rsplit("/", 1)[1]), head)
         elif re.fullmatch(r"/api/tracking/[a-f0-9]{32}", route):
             self.json_response(self.server.store.tracking_status(route.rsplit("/", 1)[1]))
         elif re.fullmatch(r"/api/export/(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})", route):
@@ -231,6 +235,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/delete-library-clip":
                 data = self.body()
                 self.json_response(self.server.store.delete_library_clip(data["id"], data["revision"]))
+            elif route == "/api/cleanup":
+                data = self.body()
+                self.json_response(self.server.store.cleanup_reviews(data["submission_ids"], data["revision"]))
             else:
                 print(f"Unknown endpoint: POST {route}", flush=True)
                 self.json_response({"error": "Unknown endpoint"}, 404)

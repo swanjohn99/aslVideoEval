@@ -288,6 +288,7 @@ class Store:
     def __init__(self, directory, seed=True):
         self.directory = Path(directory).resolve()
         self.media = self.directory / "media"
+        self.library_media = self.directory / "library" / "media"
         self.exports = self.directory / "exports"
         self.deleted = self.directory / "deleted files"
         self.media.mkdir(parents=True, exist_ok=True)
@@ -356,6 +357,152 @@ class Store:
         if not source_folder:
             return self.exports
         return self.source_directory(source_folder)
+
+    def source_data_directory(self, source_folder):
+        source = self.source_directory(str(source_folder), must_exist=True)
+        directory = source / "data"
+        if directory.resolve().parent != source.resolve():
+            raise ReviewError("The source folder's data directory must stay inside that source folder.")
+        directory.mkdir(exist_ok=True)
+        return directory.resolve()
+
+    def asset_media_directory(self, asset_id):
+        # This is the directory for app-owned derivatives, not necessarily the
+        # student's playable video. direct_source assets play source_path instead.
+        # Missing media_directory identifies legacy assets in the shared media root.
+        asset = self.asset(asset_id)
+        return Path(asset.get("media_directory") or self.media).resolve()
+
+    def upload_media_directory(self, kind, source_path=None):
+        if kind == "reference":
+            directory = self.library_media
+        else:
+            workspace = self.read()
+            source_folder = workspace["source_folder"]
+            if kind == "submission" and source_path:
+                source_folder = str(Path(source_path).parent)
+            elif kind == "correction":
+                selected = next((item for item in workspace["state"]["submissions"]
+                                 if item["id"] == workspace["state"]["session"].get("submission_id")), None)
+                if selected:
+                    asset = self.asset(selected["asset_id"])
+                    source_folder = str(Path(asset["source_path"]).parent) if asset.get("source_path") else asset.get("source_folder") or source_folder
+            directory = self.source_data_directory(source_folder) / "media" if source_folder else self.media
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory.resolve()
+
+    def asset_temp_directory(self, asset_id):
+        asset = self.asset(asset_id)
+        folder = str(Path(asset["source_path"]).parent) if asset.get("source_path") else asset.get("source_folder")
+        directory = (self.source_data_directory(folder) if folder else self.asset_media_directory(asset_id).parent) / "temp"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def _relocate_asset(self, asset_id, destination):
+        """Move an asset and its derivatives, restoring them if the move fails."""
+        asset = self.asset(asset_id)
+        source = self.asset_media_directory(asset_id)
+        destination = Path(destination).resolve()
+        if source == destination:
+            return
+        destination.mkdir(parents=True, exist_ok=True)
+        files = self._asset_media_files(asset_id)
+        moved = []
+        try:
+            for path in files:
+                target = destination / path.name
+                if target.exists():
+                    raise ReviewError("A working-media file already exists at the new location.")
+                shutil.move(str(path), str(target))
+                moved.append((path, target))
+            asset["media_directory"] = str(destination)
+            with self.connection() as db:
+                db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(asset), asset_id))
+        except Exception:
+            for original, target in reversed(moved):
+                shutil.move(str(target), str(original))
+            raise
+
+    def migrate_source_media(self, source_folder):
+        """Move legacy app-local working files when their source folder is opened."""
+        if not source_folder:
+            return True
+        with self.lock, self.export_jobs.lock, self.tracking_jobs.lock:
+            if (any(job.get("status") == "running" for job in self.export_jobs.jobs.values())
+                    or any(job.get("status") == "running" for job in self.tracking_jobs.jobs.values())):
+                return False
+            workspace = self.read()
+            source = self.source_directory(source_folder, must_exist=True)
+            asset_map = {asset["id"]: asset for asset in workspace["assets"]}
+            wanted = set()
+            for item in workspace["state"]["submissions"]:
+                asset = asset_map.get(item["asset_id"], {})
+                owner = Path(asset["source_path"]).parent if asset.get("source_path") else Path(asset["source_folder"]) if asset.get("source_folder") else None
+                if owner is None or owner.resolve() != source or item.get("cleaned_at"):
+                    continue
+                wanted.add(item["asset_id"])
+                wanted.update(clip["asset_id"] for section in item.get("feedback", []) for clip in section.get("clips", []))
+                if item.get("correction"):
+                    wanted.add(item["correction"]["asset_id"])
+            pending = list(wanted)
+            while pending:
+                parent = asset_map.get(pending.pop(), {}).get("parent_id")
+                if parent and parent not in wanted:
+                    wanted.add(parent)
+                    pending.append(parent)
+            library_assets = {entry["asset_id"] for entry in workspace["state"]["library"]}
+            for key in library_assets:
+                if key in asset_map and not asset_map[key].get("media_directory"):
+                    self._relocate_asset(key, self.library_media)
+            for key in wanted:
+                asset = asset_map.get(key)
+                if not asset or asset.get("media_directory") or key in library_assets:
+                    continue
+                destination = self.library_media if key in library_assets else self.source_data_directory(source) / "media"
+                self._relocate_asset(key, destination)
+            old_log = source / ERROR_LOG
+            new_log = self.source_data_directory(source) / ERROR_LOG
+            if old_log.is_file() and not new_log.exists():
+                old_log.rename(new_log)
+            self.write_source_records(workspace["state"])
+            return True
+
+    def write_source_records(self, state):
+        """Keep lightweight feedback records alongside each source's working files."""
+        # SQLite remains the authoritative shared index. These atomic JSON records
+        # keep readable feedback with each class folder; they are not an automatic
+        # database restore mechanism. A disconnected folder must not roll back an
+        # otherwise successful SQLite save.
+        workspace_assets = self.read()["assets"]
+        asset_map = {asset["id"]: asset for asset in workspace_assets}
+        groups = {}
+        for item in state["submissions"]:
+            asset = asset_map.get(item["asset_id"], {})
+            folder = str(Path(asset["source_path"]).parent) if asset.get("source_path") else asset.get("source_folder")
+            if folder:
+                groups.setdefault(folder, []).append(item)
+        for folder, submissions in groups.items():
+            temporary = None
+            try:
+                data = self.source_data_directory(folder)
+                assignment_ids = {item["assignment_id"] for item in submissions}
+                asset_ids = {item["asset_id"] for item in submissions}
+                asset_ids.update(clip["asset_id"] for item in submissions for section in item.get("feedback", []) for clip in section.get("clips", []))
+                asset_ids.update(item["correction"]["asset_id"] for item in submissions if item.get("correction"))
+                record = {"assignments": [item for item in state["assignments"] if item["id"] in assignment_ids],
+                          "submissions": submissions, "assets": [asset_map[key] for key in asset_ids if key in asset_map]}
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=data, prefix=".review-", suffix=".tmp", delete=False) as output:
+                    temporary = Path(output.name)
+                    json.dump(record, output, ensure_ascii=False, indent=2)
+                temporary.replace(data / "review.json")
+            except (OSError, ReviewError) as error:
+                print(f"Could not save source-folder records in {folder}: {error}", flush=True)
+            finally:
+                if temporary:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     def export_directory(self, asset, source_folder=""):
         source_path = asset.get("source_path") or ""
@@ -434,7 +581,8 @@ class Store:
             workspace = self.read()
             workspace["state"]["session"]["source_folder"] = source
             self.save(workspace["state"], revision)
-            return self.read()
+            migrated = self.migrate_source_media(source)
+            return {**self.read(), "storage_migration_deferred": migrated is False}
 
     def import_source_folder(self, assignment_id, revision):
         with self.lock:
@@ -463,8 +611,7 @@ class Store:
                     skipped += 1
                     continue
                 try:
-                    with video.open("rb") as stream:
-                        asset = self.upload(stream, video.stat().st_size, video.name, "submission", source_path=source_path)
+                    asset = self.import_student_source(video)
                 except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
                     logged = self.log_load_error(video.name, str(error), source_path=source_path)
                     errors.append(f"Failed to load {video.name}: {error}")
@@ -482,6 +629,13 @@ class Store:
     def log_load_error(self, filename, reason, source_path=None, source_folder=None):
         """Keep the latest failure per file, using atomic replacement under the store lock."""
         folder = Path(source_path).parent if source_path else Path(source_folder) if source_folder else self.media
+        if source_path or source_folder:
+            try:
+                folder = self.source_data_directory(folder)
+            except (OSError, ReviewError) as error:
+                message = f"Could not save the load-error log in {folder}: {error}"
+                print(message, flush=True)
+                return {"log_error": message}
         destination = folder / ERROR_LOG
         temporary = None
         try:
@@ -530,7 +684,8 @@ class Store:
         if not path:
             return {"cancelled": True}
         configured = self.configure_source_folder(path, revision)
-        return {**self.import_source_folder(assignment_id, configured["revision"]), "cancelled": False}
+        return {**self.import_source_folder(assignment_id, configured["revision"]), "cancelled": False,
+                "storage_migration_deferred": configured.get("storage_migration_deferred", False)}
 
     def import_reference(self, path):
         if not isinstance(path, str) or not path.strip():
@@ -598,6 +753,8 @@ class Store:
         for submission in state["submissions"]:
             if not isinstance(submission, dict):
                 continue
+            if submission.get("cleaned_at"):
+                continue
             kept = []
             for item in submission.get("feedback") or []:
                 if not isinstance(item, dict):
@@ -622,12 +779,15 @@ class Store:
             session["feedback_id"] = None
 
     def _asset_media_files(self, asset_id):
+        # Cleanup and relocation are deliberately limited to UUID-owned files in
+        # the derivative directory. Never enumerate source_path here: in-place
+        # imports refer to the student's original, which cleanup must never remove.
         if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
             return []
-        root = self.media.resolve()
+        root = self.asset_media_directory(asset_id)
         found = []
         try:
-            children = list(self.media.iterdir())
+            children = list(root.iterdir())
         except OSError as error:
             raise ReviewError("The saved video could not be moved.") from error
         for child in children:
@@ -640,24 +800,167 @@ class Store:
                 continue
         return found
 
+    def _cleanup_reason(self, submission, state, exports):
+        # Exported status alone is insufficient: feedback or a linked library
+        # caption may have changed since rendering. Only a server-recorded export
+        # fingerprint plus an existing nonempty MP4 authorizes media removal.
+        if submission.get("cleaned_at"):
+            return "Already cleaned up."
+        if submission.get("status") != "Exported":
+            return "Finish and export this review first."
+        saved = exports.get(submission["id"])
+        if not saved or saved[1] != cleanup_key(submission, state["library"]):
+            return "Export this review again to verify its current feedback before cleanup."
+        try:
+            path = Path(saved[0])
+            if path.suffix.lower() != ".mp4" or not path.is_file() or path.stat().st_size == 0:
+                return "The evaluated MP4 is missing or empty."
+        except OSError:
+            return "The evaluated MP4 is unavailable."
+        return ""
+
+    def cleanup_plan(self):
+        with self.lock:
+            workspace = self.read()
+            with self.connection() as db:
+                exports = {key: (path, fingerprint) for key, path, fingerprint in db.execute("SELECT * FROM cleanup_exports")}
+            state = workspace["state"]
+            return {"revision": workspace["revision"], "reviews": [
+                {"id": item["id"], "name": item["name"], "reason": self._cleanup_reason(item, state, exports)}
+                for item in state["submissions"] if not item.get("cleaned_at")]}
+
+    def cleanup_reviews(self, submission_ids, revision):
+        if (not isinstance(submission_ids, list) or not submission_ids
+                or any(not isinstance(key, str) for key in submission_ids)):
+            raise ReviewError("Select completed reviews to clean up.")
+        # Serialize cleanup with new jobs and protect queued/running jobs' inputs.
+        with self.lock, self.export_jobs.lock, self.tracking_jobs.lock:
+            workspace = self.read()
+            if workspace["revision"] != revision:
+                raise Conflict("This workspace changed. Reload the cleanup list before removing media.")
+            if (any(job.get("status") == "running" for job in self.export_jobs.jobs.values())
+                    or any(job.get("status") == "running" for job in self.tracking_jobs.jobs.values())):
+                raise ReviewError("Wait for exports and tracking to finish before cleanup.")
+            state = workspace["state"]
+            with self.connection() as db:
+                exports = {key: (path, fingerprint) for key, path, fingerprint in db.execute("SELECT * FROM cleanup_exports")}
+            wanted = set(submission_ids)
+            selected = [item for item in state["submissions"] if item["id"] in wanted]
+            if len(selected) != len(wanted):
+                raise ReviewError("A selected review could not be found.")
+            for item in selected:
+                reason = self._cleanup_reason(item, state, exports)
+                if reason:
+                    raise ReviewError(f"{item['name']}: {reason}")
+            self.validate(state)
+            subtitles = {entry["id"]: entry.get("description", "").strip() for entry in state["library"]}
+            candidates = set()
+            cleaned_at = stamp()
+            for item in selected:
+                candidates.add(item["asset_id"])
+                for section in item["feedback"]:
+                    clips = section.get("clips", [])
+                    candidates.update(clip["asset_id"] for clip in clips)
+                    clip_text = subtitles.get(clips[-1].get("library_id"), "") if clips else ""
+                    # Preserve both the written note and the clip's displayed caption.
+                    if clip_text:
+                        section["clip_subtitle"] = clip_text
+                    section["note"] = section.get("note", "") or clip_text
+                    section["clips"] = []
+                    section.pop("private_note", None)
+                correction = item.pop("correction", None)
+                if correction:
+                    candidates.add(correction["asset_id"])
+                    item["correction_subtitle"] = correction.get("note", "").strip() or subtitles.get(correction.get("library_id"), "")
+                item["cleaned_at"] = cleaned_at
+                item["position"] = 0
+            protected = {entry["asset_id"] for entry in state["library"]}
+            for item in state["submissions"]:
+                if item.get("cleaned_at"):
+                    continue
+                protected.add(item["asset_id"])
+                protected.update(clip["asset_id"] for section in item.get("feedback", []) for clip in section.get("clips", []))
+                if item.get("correction"):
+                    protected.add(item["correction"]["asset_id"])
+            asset_map = {asset["id"]: asset for asset in workspace["assets"]}
+            # Trimming retains a raw parent recording; reclaim it when unused too.
+            pending = list(candidates)
+            while pending:
+                parent = asset_map.get(pending.pop(), {}).get("parent_id")
+                if parent and parent not in candidates:
+                    candidates.add(parent)
+                    pending.append(parent)
+            candidates -= protected
+            files = [path for key in candidates for path in self._asset_media_files(key)]
+            export_paths = {str(Path(value[0]).resolve()) for value in exports.values()}
+            if any(str(path.resolve()) in export_paths for path in files):
+                raise ReviewError("An evaluated video overlaps working media and cannot be cleaned up.")
+            keep_metadata = {item["asset_id"] for item in state["submissions"]}
+            staging_directories = {}
+            moved = []
+            removed_bytes = 0
+            try:
+                for path in files:
+                    removed_bytes += path.stat().st_size
+                    if path.parent not in staging_directories:
+                        temporary_root = path.parent.parent / "temp"
+                        temporary_root.mkdir(exist_ok=True)
+                        staging_directories[path.parent] = Path(tempfile.mkdtemp(prefix=".cleanup-", dir=temporary_root))
+                    staging = staging_directories[path.parent]
+                    destination = staging / path.name
+                    path.rename(destination)
+                    moved.append((path, destination))
+                # Stage on each media directory's own filesystem so rename stays
+                # atomic even when class folders live on different mounted drives.
+                # Commit text-only records before permanently deleting staged files;
+                # a staging/SQLite failure restores every file to its original path.
+                with self.connection() as db:
+                    updated = db.execute("UPDATE workspace SET state=?, revision=? WHERE id=1 AND revision=?",
+                                         (json.dumps(state, ensure_ascii=False), revision + 1, revision))
+                    if updated.rowcount != 1:
+                        raise Conflict("This workspace changed during cleanup.")
+                    for key in candidates - keep_metadata:
+                        db.execute("DELETE FROM assets WHERE id=?", (key,))
+            except Exception as error:
+                for original, staged in reversed(moved):
+                    staged.rename(original)
+                for staging in staging_directories.values():
+                    staging.rmdir()
+                raise ReviewError("Cleanup could not finish. Working media was restored.") from error
+            try:
+                for staging in staging_directories.values():
+                    shutil.rmtree(staging)
+            except OSError as error:
+                raise ReviewError(f"Review records were cleaned, but temporary media remains in {staging}. Remove that folder to reclaim the space.") from error
+            self.write_source_records(state)
+            return {**self.read(), "cleaned_reviews": len(selected), "removed_files": len(files), "removed_bytes": removed_bytes}
+
+    def cleaned_video_path(self, submission_id):
+        with self.connection() as db:
+            row = db.execute("SELECT path FROM cleanup_exports WHERE submission_id=?", (submission_id,)).fetchone()
+        if not row or not Path(row[0]).is_file():
+            raise ReviewError("The evaluated video is unavailable.")
+        return Path(row[0])
+
     def _move_to_deleted(self, path):
-        self.deleted.mkdir(parents=True, exist_ok=True)
+        deleted = path.parent.parent / "deleted files" if path.parent != self.media else self.deleted
+        deleted.mkdir(parents=True, exist_ok=True)
         name = Path(path.name).name
         if not name or name in (".", ".."):
             raise OSError("The saved video could not be moved.")
-        destination = self.deleted / name
+        destination = deleted / name
         if destination.exists():
             stem, suffix = Path(name).stem, Path(name).suffix
             index = 2
             while True:
-                destination = self.deleted / f"{stem}-{index}{suffix}"
+                destination = deleted / f"{stem}-{index}{suffix}"
                 if not destination.exists():
                     break
                 index += 1
                 if index > 10000:
                     raise OSError("The saved video could not be moved.")
         shutil.move(str(path), str(destination))
-        if destination.resolve().parent != self.deleted.resolve():
+        if destination.resolve().parent != deleted.resolve():
             raise OSError("The saved video could not be moved.")
         return destination
 
@@ -683,21 +986,27 @@ class Store:
         return json.loads(row[0])
 
     def media_path(self, asset_id, thumbnail=False, tracking=False):
+        media = self.asset_media_directory(asset_id)
         if tracking:
             if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
                 raise ReviewError("The tracking video is not ready.")
             self.asset(asset_id)
             name = f"{asset_id}-tracking-points.mp4" if tracking == "points" else f"{asset_id}-tracking.mp4"
-            path = (self.media / name).resolve()
-            if path.parent != self.media.resolve() or not path.is_file():
+            path = (media / name).resolve()
+            if path.parent != media or not path.is_file():
                 raise ReviewError("The points video is not ready." if tracking == "points" else "The tracking video is not ready.")
             return path
         asset = self.asset(asset_id)
+        if not thumbnail and asset.get("direct_source"):
+            source = Path(asset["source_path"])
+            if not source.is_file():
+                raise ReviewError("The source video is unavailable. Reconnect its original folder.")
+            return source
         name = asset.get("thumbnail") if thumbnail else asset["filename"]
         if not name:
             raise ReviewError("A thumbnail is unavailable.")
-        path = (self.media / name).resolve()
-        if path.parent != self.media.resolve() or not path.is_file():
+        path = (media / name).resolve()
+        if path.parent != media or not path.is_file():
             raise ReviewError("The saved video is unavailable.")
         return path
 
@@ -805,7 +1114,10 @@ class Store:
 
     def save(self, state, revision):
         with self.lock:
-            previous = {item["id"]: item for item in self.read()["state"]["submissions"]}
+            workspace = self.read()
+            if workspace["revision"] != revision:
+                raise Conflict("This workspace changed in another window. Reload before editing so saved work is not overwritten.")
+            previous = {item["id"]: item for item in workspace["state"]["submissions"]}
             for item in state.get("submissions", []):
                 old = previous.get(item.get("id"), {})
                 if item.get("cleaned_at") != old.get("cleaned_at"):
@@ -816,11 +1128,19 @@ class Store:
                         raise ReviewError("Cleaned reviews keep read-only timestamps and subtitles.")
             normalize_state(state)
             self.validate(state)
+            media_busy = (any(job.get("status") == "running" for job in self.export_jobs.jobs.values())
+                          or any(job.get("status") == "running" for job in self.tracking_jobs.jobs.values()))
+            if not media_busy:
+                for entry in state["library"]:
+                    asset = self.asset(entry["asset_id"])
+                    if asset.get("media_directory") and Path(asset["media_directory"]) != self.library_media:
+                        self._relocate_asset(asset["id"], self.library_media)
             with self.connection() as db:
                 current = db.execute("SELECT revision FROM workspace WHERE id=1").fetchone()[0]
                 if current != revision:
                     raise Conflict("This workspace changed in another window. Reload before editing so saved work is not overwritten.")
                 db.execute("UPDATE workspace SET state=?, revision=? WHERE id=1", (json.dumps(state, ensure_ascii=False), current + 1))
+            self.write_source_records(state)
         return current + 1
 
     def command(self, arguments, timeout=180):
@@ -851,6 +1171,8 @@ class Store:
         if end is not None:
             args += ["-t", str(end - (start or 0))]
         # ASL playback copies need only video. Do not decode any audio tracks.
+        # Before restoring audio, see README's Apple spatial-audio note:
+        # mapping all audio can fail the whole import on unsupported apple_apac.
         args += ["-map", "0:v:0", "-an"]
         if copy_video:
             args += ["-c:v", "copy"]
@@ -863,13 +1185,14 @@ class Store:
             raise ReviewError("Video conversion failed. The original recording is retained." + (f" {detail}" if detail else ""))
 
     def register(self, path, name, kind="submission", attribution=None, parent=None, source_folder=None, source_path=None):
+        media = path.parent.resolve()
         info = self.probe(path)
         asset_id = path.stem
         original = path.name
         warning = None
         compatible_video = path.suffix.lower() == ".mp4" and info["codec"] == "h264"
         if self.ffmpeg and (not compatible_video or info.get("has_audio")):
-            converted = self.media / f"{asset_id}-play.mp4"
+            converted = media / f"{asset_id}-play.mp4"
             self.encode(path, converted, copy_video=compatible_video)
             path = converted
             info = self.probe(path)
@@ -877,15 +1200,90 @@ class Store:
             warning = "MOV playback depends on its codec. Install FFmpeg to convert unsupported videos."
         thumbnail = None
         if self.ffmpeg:
-            image = self.media / f"{asset_id}.jpg"
+            image = media / f"{asset_id}.jpg"
             result = self.command([self.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(min(1, info["duration"] / 3)), "-i", str(path), "-frames:v", "1", "-vf", "scale=360:-1", str(image)], 30)
             if result.returncode == 0 and image.is_file():
                 thumbnail = image.name
         metadata = {"id": asset_id, "filename": path.name, "original": original, "name": name, "kind": kind, **info, "thumbnail": thumbnail, "created_at": stamp(), "parent_id": parent, "attribution": attribution or {}, "warning": warning}
+        if media != self.media:
+            metadata["media_directory"] = str(media)
         if source_folder:
             metadata["source_folder"] = source_folder
         if source_path:
             metadata["source_path"] = source_path
+        with self.connection() as db:
+            db.execute("INSERT INTO assets VALUES (?, ?)", (asset_id, json.dumps(metadata)))
+        return metadata
+
+    def import_student_source(self, source):
+        """Reference a local student file, preparing MP4/MOV audio in place."""
+        # Folder selection supplies a real server-side path, unlike a browser
+        # upload. Keep a UUID for metadata/derivatives while playback uses that
+        # path directly. MP4/MOV preparation intentionally removes SOURCE audio;
+        # it is not the non-destructive teacher-library conversion in register().
+        source = Path(source).resolve()
+        if not source.is_file() or source.suffix.lower() not in VIDEO_SUFFIXES:
+            raise ReviewError("Choose a supported student video file.")
+        if not 0 < source.stat().st_size <= 1024 * 1024 * 1024:
+            raise ReviewError("Choose a video smaller than 1 GB.")
+        info = self.probe(source)
+        asset_id = identifier()
+        data = self.source_data_directory(source.parent)
+        media = data / "media"
+        media.mkdir(exist_ok=True)
+        playback = source
+        direct = True
+        warning = None
+        needs_preparation = info.get("has_audio") or info.get("codec") != "h264"
+        read_only = any(part.casefold() == EVALUATED_FOLDER for part in source.parent.parts)
+        if read_only:
+            warning = "Evaluated videos are read-only and are used without changing their audio or video."
+        elif self.ffmpeg and self.ffprobe and needs_preparation:
+            temporary_root = data / "temp"
+            temporary_root.mkdir(exist_ok=True)
+            # H.264 is supported in these source containers; keep their names.
+            replace_source = source.suffix.lower() in {".mp4", ".mov", ".m4v"}
+            temporary = temporary_root / (asset_id + (source.suffix.lower() if replace_source else ".mp4"))
+            try:
+                before = source.stat()
+                self.encode(source, temporary, copy_video=info.get("codec") == "h264")
+                prepared = self.probe(temporary)
+                if (not temporary.is_file() or temporary.stat().st_size == 0 or prepared.get("duration", 0) <= 0
+                        or prepared.get("width", 0) < 2 or prepared.get("height", 0) < 2 or prepared.get("has_audio")):
+                    raise ReviewError("The prepared video could not be verified. The source was not replaced.")
+                if replace_source:
+                    # Do not replace a file another program changed while FFmpeg
+                    # was running. The verified temporary shares the source's
+                    # filesystem, so replace is atomic and encoding failures leave
+                    # the original intact. No persistent audio backup is created.
+                    current = source.stat()
+                    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns):
+                        raise ReviewError("The source video changed during preparation. Import it again; it was not replaced.")
+                    shutil.copymode(source, temporary)
+                    temporary.replace(source)
+                else:
+                    # Other containers need one compatible file, without a raw copy.
+                    playback = media / (asset_id + ".mp4")
+                    temporary.replace(playback)
+                    direct = False
+                info = prepared
+            except OSError as error:
+                raise ReviewError("Could not prepare the source video. Close it in other players and check folder permissions; the source was not replaced.") from error
+            finally:
+                temporary.unlink(missing_ok=True)
+        elif needs_preparation and (not self.ffmpeg or not self.ffprobe):
+            warning = "Using the source directly. Install FFmpeg and FFprobe to remove audio and prepare unsupported video codecs."
+        thumbnail = None
+        if self.ffmpeg:
+            image = media / (asset_id + ".jpg")
+            result = self.command([self.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(min(1, info["duration"] / 3)),
+                                   "-i", str(playback), "-frames:v", "1", "-vf", "scale=360:-1", str(image)], 30)
+            if result.returncode == 0 and image.is_file():
+                thumbnail = image.name
+        metadata = {"id": asset_id, "filename": playback.name, "original": source.name, "name": source.name,
+                    "kind": "submission", **info, "thumbnail": thumbnail, "created_at": stamp(), "parent_id": None,
+                    "attribution": {}, "warning": warning, "source_path": str(source), "source_folder": str(source.parent),
+                    "media_directory": str(media), "direct_source": direct}
         with self.connection() as db:
             db.execute("INSERT INTO assets VALUES (?, ?)", (asset_id, json.dumps(metadata)))
         return metadata
@@ -910,7 +1308,7 @@ class Store:
             raise ReviewError("Deleted files cannot be added to the teacher response library.")
         if not 0 < length <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
-        path = self.media / f"{identifier()}{suffix}"
+        path = self.upload_media_directory(kind, source_path) / f"{identifier()}{suffix}"
         with path.open("xb") as output:
             remaining = length
             while remaining:
@@ -930,7 +1328,10 @@ class Store:
         asset = self.asset(asset_id)
         if (asset.get("duration") or 0) > 15 * 60:
             raise ReviewError("Tracking covers videos up to 15 minutes.")
-        return self.tracking_jobs.start(self, asset_id)
+        with self.lock:
+            if any(item.get("cleaned_at") and item["asset_id"] == asset_id for item in self.read()["state"]["submissions"]):
+                raise ReviewError("Working media was cleaned up.")
+            return self.tracking_jobs.start(self, asset_id)
 
     def tracking_status(self, asset_id):
         if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):
@@ -938,12 +1339,13 @@ class Store:
         return self.tracking_jobs.status(self, asset_id)
 
     def trim(self, asset_id, start, end):
-        asset = self.asset(asset_id)
-        if not finite(start) or not finite(end) or end <= start or end > asset["duration"] + .1:
-            raise ReviewError("Choose a valid start and end within the recording.")
-        destination = self.media / f"{identifier()}.mp4"
-        self.encode(self.media_path(asset_id), destination, start, end)
-        return self.register(destination, asset["name"], "correction", asset["attribution"], asset_id)
+        with self.lock:
+            asset = self.asset(asset_id)
+            if not finite(start) or not finite(end) or end <= start or end > asset["duration"] + .1:
+                raise ReviewError("Choose a valid start and end within the recording.")
+            destination = self.asset_media_directory(asset_id) / f"{identifier()}.mp4"
+            self.encode(self.media_path(asset_id), destination, start, end)
+            return self.register(destination, asset["name"], "correction", asset["attribution"], asset_id)
 
     def seed_demos(self):
         manifest = ROOT / "student-assignments" / "manifest.json"
@@ -1066,7 +1468,8 @@ class Store:
 
     def _execute_export(self, job):
         destination = Path(job["saved_path"])
-        partial = destination.with_name(destination.stem + ".partial" + destination.suffix)
+        temporary_root = self.asset_temp_directory(job["submission"]["asset_id"])
+        partial = temporary_root / (job["export_id"] + ".partial" + destination.suffix)
         displaced = None
         try:
             partial.unlink(missing_ok=True)
@@ -1142,7 +1545,8 @@ class Store:
                 "last_export": last_export, "submission_status": status_value, "export_count": export_count}
 
     def export(self, submission_id, format="video"):
-        return self._execute_export(self._prepare_export(submission_id, format))
+        with self.lock:
+            return self._execute_export(self._prepare_export(submission_id, format))
 
     def start_export(self, submission_id, format="video"):
         if format not in ("video", "zip"):
@@ -1151,7 +1555,8 @@ class Store:
             active = self.export_jobs.jobs.get(submission_id)
             if active and active.get("status") == "running":
                 return self.export_jobs.view(active)
-        return self.export_jobs.enqueue(self, self._prepare_export(submission_id, format))
+        with self.lock:
+            return self.export_jobs.enqueue(self, self._prepare_export(submission_id, format))
 
     def export_status(self, submission_id):
         if not isinstance(submission_id, str) or not re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", submission_id):

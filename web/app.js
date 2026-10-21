@@ -40,9 +40,10 @@ const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_fo
 const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
 const evaluatedDisabledControls = new Map();
 const cleanedDisabledControls = new Map();
-const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', 'mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'feedback-start', 'feedback-end', 'feedback-note', 'private-note', 'remove-feedback', 'editor-record', 'editor-library', 'menu-ready', 'menu-export', 'menu-undo']);
+const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', 'mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library', 'menu-ready', 'menu-export', 'menu-undo']);
 function syncCleanedControls() {
   const cleaned = !!submission()?.cleaned_at;
+  for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
   if (!cleaned) {
     for (const [node, disabled] of cleanedDisabledControls) node.disabled = disabled;
     cleanedDisabledControls.clear();
@@ -51,7 +52,7 @@ function syncCleanedControls() {
   for (const id of cleanedControlIds) {
     const node = $(id);
     if (!cleanedDisabledControls.has(node)) cleanedDisabledControls.set(node, node.disabled);
-    node.disabled = true;
+    if (!node.disabled) node.disabled = true;
   }
 }
 
@@ -190,7 +191,7 @@ function applyShortcutLabels() {
   const letter = shortcutLetter('browseVideos');
   const node = $('video-folders');
   node.replaceChildren(document.createTextNode('Browse for video '), element('kbd', '', letter));
-  node.title = `Browse for video (${letter})`;
+  node.title = `Browse for video (${letter}) · use source files directly; audio is permanently removed when preparing MP4/MOV files`;
   node.setAttribute('aria-keyshortcuts', letter);
   labelExportButtons();
 }
@@ -297,12 +298,12 @@ function renderPlayer() {
   $('video-path').textContent = pathLabel;
   $('video-path').title = fullPath;
   $('empty-stage').hidden = !!item;
+  $('cleaned-stage').hidden = !item?.cleaned_at;
+  $('cleaned-video').href = item?.cleaned_at ? '/evaluated-video/' + encodeURIComponent(item.id) : '#';
+  $('cleaned-correction').textContent = item?.correction_subtitle || '';
+  $('cleaned-correction').hidden = !item?.correction_subtitle;
   $('source-note').replaceChildren();
-  if (item?.cleaned_at) {
-    $('source-note').append(document.createTextNode('Working media removed. Timestamps and subtitles are saved below. '));
-    const link = element('a', '', 'Open evaluated video'); link.href = '/evaluated-video/' + encodeURIComponent(item.id); link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
-    if (item.correction_subtitle) $('source-note').append(element('p', '', 'Correction subtitle: ' + item.correction_subtitle));
-  }
+  if (asset?.direct_source && !item?.cleaned_at) $('source-note').append(document.createTextNode('Using the source video directly.'));
   if (asset?.attribution?.source_url) {
     const link = element('a', '', 'Public demo · ' + (asset.attribution.creator || 'source attribution'));
     link.href = asset.attribution.source_url; link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
@@ -447,6 +448,7 @@ function renderEditor() {
     actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)), button(saved ? 'Edit title and tags' : 'Save to library', () => editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id)), button('Remove', () => {remember(); item.clips = []; touch(); dirty(); render();}));
     card.append(actions); $('attached-clips').append(card);
   } else $('attached-clips').append(element('p', 'muted', submission()?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
+  if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls();
   const replace = willReplaceSectionClip();
   $('editor-record').textContent = replace ? 'Replace recording' : 'Record';
@@ -470,6 +472,7 @@ function hideFeedback() {$('feedback-panel').hidden = true; document.querySelect
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
 function position() {return showingCorrection ? Math.max(0, correctionVideo.currentTime || 0) : studentPosition();}
 function seek(seconds) {
+  if (submission()?.cleaned_at) return;
   const duration = activeDuration();
   const target = Math.max(0, Math.min(duration, seconds));
   if (showingCorrection) {correctionVideo.currentTime = target; updateTransport(); return;}
@@ -504,7 +507,7 @@ function updateTransport() {
   $('range-label').textContent = showingCorrection ? `Signed correction · ${range}` : range;
 }
 function playPause() {
-  if (!submission()) return;
+  if (!submission() || submission().cleaned_at) return;
   if (showingCorrection) {
     if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
     else correctionVideo.pause();
@@ -613,7 +616,7 @@ async function browseForVideo() {
     }
     const errors = data.errors || [];
     const message = `${data.imported} video${data.imported === 1 ? '' : 's'} loaded${data.skipped ? ` · ${data.skipped} already loaded` : ''}${errors.length ? '. ' + errors.join(' · ') : '.'}`;
-    notify(message, !!errors.length);
+    notify(message + (data.storage_migration_deferred ? ' Reopen this folder after exports and tracking finish to move older working files.' : ''), !!errors.length);
   });
 }
 async function upload(file, kind) {
@@ -793,7 +796,7 @@ async function deleteLibraryClip(id) {
   });
 }
 async function openCleanup() {
-  await work('Checking evaluated reviews…', async () => {
+  const ready = await work('Checking evaluated reviews…', async () => {
     await saveNow();
     const data = await api('/api/cleanup');
     if (data.revision !== revision) throw new Error('The workspace changed in another window. Reload before cleanup.');
@@ -806,8 +809,9 @@ async function openCleanup() {
     }
     $('cleanup-empty').hidden = data.reviews.some(review => !review.reason);
     $('cleanup-confirm').disabled = true;
+    return true;
   });
-  if ($('cleanup-reviews').childElementCount || !$('cleanup-empty').hidden) openDialog('cleanup-dialog');
+  if (ready) openDialog('cleanup-dialog');
 }
 async function cleanSelectedReviews() {
   const ids = [...$('cleanup-reviews').querySelectorAll('input:checked')].map(input => input.value);

@@ -205,7 +205,7 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(listing["video_count"], 1)
         self.assertEqual([item["name"] for item in listing["videos"]], ["Student.mp4"])
 
-    def test_import_keeps_originals_and_repeated_import_skips_same_assignment(self):
+    def test_import_references_sources_and_repeated_import_skips_same_assignment(self):
         source = self.folder()
         originals = {"Student One.mp4": b"first original", "Student Two.MOV": b"second original"}
         for name, payload in originals.items():
@@ -224,7 +224,8 @@ class SourceFolderTests(unittest.TestCase):
             self.assertEqual(original.parent, source)
             self.assertEqual(original.read_bytes(), originals[original.name])
             managed = self.store.media_path(asset["id"])
-            self.assertNotEqual(managed, original)
+            self.assertEqual(managed, original)
+            self.assertTrue(asset["direct_source"])
             self.assertEqual(managed.read_bytes(), originals[original.name])
         repeated = self.import_folder()
         self.assertEqual(repeated["imported"], 0)
@@ -267,7 +268,7 @@ class SourceFolderTests(unittest.TestCase):
         (source / name).write_bytes(b"")
         self.configure(source)
         self.import_folder()
-        first = json.loads((source / "errors.log").read_text(encoding="utf-8"))
+        first = json.loads((source / "data" / "errors.log").read_text(encoding="utf-8"))
         self.assertEqual(list(first), [name])
         self.assertEqual(first[name]["message"], f"Failed to load {name}")
         self.assertIn("1 GB", first[name]["reason"])
@@ -275,7 +276,7 @@ class SourceFolderTests(unittest.TestCase):
         self.store.ffmpeg = self.store.ffprobe = None
         (source / "Second.mp4").write_bytes(b"")
         self.import_folder()
-        latest = json.loads((source / "errors.log").read_text(encoding="utf-8"))
+        latest = json.loads((source / "data" / "errors.log").read_text(encoding="utf-8"))
         self.assertEqual(set(latest), {name, "Second.mp4"})
         self.assertGreater(latest[name]["timestamp"], first[name]["timestamp"])
         self.assertEqual(latest[name]["reason"], first[name]["reason"])
@@ -298,8 +299,8 @@ class SourceFolderTests(unittest.TestCase):
                     data=json.dumps({"asset_id": asset_id, "reason": reason}).encode(),
                     headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(request) as response:
-                    self.assertEqual(json.load(response)["error_log"], str(source / "errors.log"))
-            log = json.loads((source / "errors.log").read_text())
+                    self.assertEqual(json.load(response)["error_log"], str(source / "data" / "errors.log"))
+            log = json.loads((source / "data" / "errors.log").read_text())
             self.assertEqual(list(log), ["Student.mov"])
             self.assertEqual(log["Student.mov"]["reason"], "Browser error 4")
             self.assertEqual(before, self.store.read())
@@ -312,7 +313,7 @@ class SourceFolderTests(unittest.TestCase):
         source = self.folder()
         (source / "Broken.mov").write_bytes(b"")
         (source / "Student.mp4").write_bytes(b"source")
-        (source / "errors.log").mkdir()
+        (source / "data" / "errors.log").mkdir(parents=True)
         self.configure(source)
         result = self.import_folder()
         self.assertEqual(result["imported"], 1)
@@ -325,7 +326,7 @@ class SourceFolderTests(unittest.TestCase):
         for _ in range(2):
             with self.assertRaises(ReviewError):
                 self.store.upload(io.BytesIO(b""), 0, "Broken.mov", "submission")
-        self.assertEqual(list(json.loads((source / "errors.log").read_text())), ["Broken.mov"])
+        self.assertEqual(list(json.loads((source / "data" / "errors.log").read_text())), ["Broken.mov"])
 
     def test_browser_uploads_record_their_source_folder_without_tagging_teacher_media(self):
         source = self.folder()

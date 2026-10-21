@@ -274,10 +274,10 @@ class TrackingJobs:
         self.running = False
 
     def output_path(self, store, asset_id):
-        return store.media / f"{asset_id}-tracking.mp4"
+        return store.asset_media_directory(asset_id) / f"{asset_id}-tracking.mp4"
 
     def points_path(self, store, asset_id):
-        return store.media / f"{asset_id}-tracking-points.mp4"
+        return store.asset_media_directory(asset_id) / f"{asset_id}-tracking-points.mp4"
 
     def status(self, store, asset_id):
         store.asset(asset_id)

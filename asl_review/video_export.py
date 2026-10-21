@@ -95,7 +95,7 @@ def _render(store, submission, destination, temporary):
         filters.extend(_tail_filters(1 + len(placements), width, height, output_duration, video, correction))
         video = 'final'
     if cues:
-        ass_path = _write_ass(cues, width, height)
+        ass_path = _write_ass(cues, width, height, directory=temporary)
         filters.append(f'[{video}]subtitles={_ass_filter_path(ass_path)}[subbed]')
         video = 'subbed'
     args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters), '-map', f'[{video}]', '-an'])
@@ -402,7 +402,7 @@ def _wrap_long_words(text, width, font_size):
     return re.sub(r'\S+', wrap, text)
 
 
-def _write_ass(cues, width, height):
+def _write_ass(cues, width, height, directory=None):
     margin = max(16, int(height * 0.04))
     font = max(16, int(height * 0.045))
     header = (
@@ -418,7 +418,7 @@ def _write_ass(cues, width, height):
         text = _wrap_long_words(cue['text'], max(1, width - 48 - 4), font)
         lines.append('Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n' % (
             _ass_time(cue['start']), _ass_time(cue['end']), _ass_escape(text)))
-    handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.ass', delete=False, newline='\n')
+    handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.ass', dir=directory, delete=False, newline='\n')
     try:
         handle.write(header + ''.join(lines))
         handle.close()
@@ -455,7 +455,7 @@ def _encode_file(store, media, destination, cues=None):
     ass_path = None
     video_filter = f"scale={media['width']}:{media['height']},setsar=1,format=yuv420p"
     if cues:
-        ass_path = _write_ass(cues, media['width'], media['height'])
+        ass_path = _write_ass(cues, media['width'], media['height'], directory=destination.parent)
         video_filter += f",subtitles={_ass_filter_path(ass_path)}"
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
             '-vf', video_filter, '-map', '0:v:0', '-an']

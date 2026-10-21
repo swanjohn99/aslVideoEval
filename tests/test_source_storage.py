@@ -1,0 +1,146 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from asl_review.store import ReviewError, Store, identifier
+
+
+class SourceStorageTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.first = self.root / "Class A"
+        self.second = self.root / "Class B"
+        self.first.mkdir()
+        self.second.mkdir()
+        self.store = Store(self.root / "app-data", seed=False)
+        self.store.ffmpeg = self.store.ffprobe = None
+        workspace = self.store.read()
+        self.assignment = identifier()
+        workspace["state"]["assignments"] = [{"id": self.assignment, "title": "Practice"}]
+        self.store.save(workspace["state"], workspace["revision"])
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def configure(self, source):
+        self.store.configure_source_folder(str(source), self.store.read()["revision"])
+
+    def upload(self, name="Student.mp4", kind="submission", **extra):
+        return self.store.upload(io.BytesIO(b"media bytes"), 11, name, kind, **extra)
+
+    def attach_student(self, asset):
+        workspace = self.store.read()
+        review_id = identifier()
+        workspace["state"]["submissions"].append({"id": review_id, "assignment_id": self.assignment,
+            "asset_id": asset["id"], "name": "Student", "status": "In progress", "position": 0,
+            "feedback": [{"id": identifier(), "start": 0, "end": 0, "purpose": "Correction",
+                          "category": "General feedback", "note": "Subtitle", "clips": []}]})
+        workspace["state"]["session"]["submission_id"] = review_id
+        self.store.save(workspace["state"], workspace["revision"])
+        return review_id
+
+    def test_uploads_and_feedback_records_live_beside_each_source(self):
+        self.configure(self.first)
+        asset = self.upload()
+        self.attach_student(asset)
+        self.assertEqual(self.store.media_path(asset["id"]).parent, self.first / "data" / "media")
+        record = json.loads((self.first / "data" / "review.json").read_text())
+        self.assertEqual(record["submissions"][0]["feedback"][0]["note"], "Subtitle")
+        self.assertEqual(list(self.store.media.iterdir()), [])
+        self.configure(self.second)
+        other = self.upload("Other.mp4")
+        self.assertEqual(self.store.media_path(other["id"]).parent, self.second / "data" / "media")
+        self.assertTrue(self.store.media_path(asset["id"]).is_file())
+
+    def test_corrections_follow_the_student_and_shared_library_is_promoted(self):
+        self.configure(self.first)
+        student = self.upload()
+        self.attach_student(student)
+        self.configure(self.second)
+        correction = self.upload("Correction.webm", kind="correction")
+        self.assertEqual(self.store.media_path(correction["id"]).parent, self.first / "data" / "media")
+        workspace = self.store.read()
+        workspace["state"]["library"].append({"id": identifier(), "asset_id": correction["id"], "title": "Reusable"})
+        self.store.save(workspace["state"], workspace["revision"])
+        self.assertEqual(self.store.media_path(correction["id"]).parent, self.store.library_media)
+        self.assertFalse((self.first / "data" / "media" / correction["filename"]).exists())
+        reference = self.upload("Reference.mp4", kind="reference")
+        self.assertEqual(self.store.media_path(reference["id"]).parent, self.store.library_media)
+
+    def test_tracking_trims_and_export_temporary_files_stay_with_source(self):
+        self.configure(self.first)
+        student = self.upload()
+        review_id = self.attach_student(student)
+        for method in (self.store.tracking_jobs.output_path, self.store.tracking_jobs.points_path):
+            self.assertEqual(method(self.store, student["id"]).parent, self.first / "data" / "media")
+        with patch.object(self.store, "encode", side_effect=lambda source, dest, *args: dest.write_bytes(b"trimmed")):
+            with self.store.connection() as db:
+                meta = self.store.asset(student["id"])
+                meta["duration"] = 8
+                db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(meta), student["id"]))
+            trimmed = self.store.trim(student["id"], 0, 1)
+        self.assertEqual(self.store.media_path(trimmed["id"]).parent, self.first / "data" / "media")
+        export = self.store.export(review_id, "zip")
+        self.assertEqual(Path(export["saved_path"]).parent, self.first)
+        self.assertTrue((self.first / "data" / "temp").is_dir())
+        self.assertEqual(list((self.first / "data" / "temp").iterdir()), [])
+
+    def test_legacy_working_files_move_when_source_folder_is_opened(self):
+        legacy = self.upload()
+        self.attach_student(legacy)
+        workspace = self.store.read()
+        with self.store.connection() as db:
+            asset = self.store.asset(legacy["id"])
+            asset["source_path"] = str(self.first / "Student.mp4")
+            db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(asset), legacy["id"]))
+        old = self.store.media_path(legacy["id"])
+        (self.store.media / (legacy["id"] + "-tracking.mp4")).write_bytes(b"tracking")
+        self.configure(self.first)
+        self.assertFalse(old.exists())
+        self.assertEqual(self.store.media_path(legacy["id"]).parent, self.first / "data" / "media")
+        self.assertEqual(self.store.media_path(legacy["id"], tracking=True).read_bytes(), b"tracking")
+        self.assertEqual(list(self.store.media.iterdir()), [])
+
+    def test_missing_source_and_failed_moves_keep_media_available(self):
+        legacy = self.upload()
+        original = self.store.media_path(legacy["id"])
+        with patch("asl_review.store.shutil.move", side_effect=OSError("test failure")):
+            with self.assertRaises(OSError):
+                self.store._relocate_asset(legacy["id"], self.first / "data" / "media")
+        self.assertEqual(self.store.media_path(legacy["id"]), original)
+        self.configure(self.first)
+        self.first.rename(self.root / "Disconnected")
+        with self.assertRaises(ReviewError):
+            self.upload()
+        self.assertEqual(list(self.store.media.iterdir()), [original])
+
+    def test_cleanup_removes_source_working_media_and_updates_local_text_record(self):
+        self.configure(self.first)
+        student = self.upload()
+        review_id = self.attach_student(student)
+        self.store.ffmpeg = self.store.ffprobe = "test-tool"
+        with patch("asl_review.video_export.render_video", side_effect=lambda store, review, path: path.write_bytes(b"evaluated")):
+            exported = self.store.export(review_id)
+        result = self.store.cleanup_reviews([review_id], self.store.read()["revision"])
+        self.assertEqual(result["cleaned_reviews"], 1)
+        self.assertEqual(list((self.first / "data" / "media").iterdir()), [])
+        self.assertEqual(list((self.first / "data" / "temp").iterdir()), [])
+        self.assertTrue(Path(exported["saved_path"]).is_file())
+        record = json.loads((self.first / "data" / "review.json").read_text())
+        self.assertTrue(record["submissions"][0]["cleaned_at"])
+        self.assertEqual(record["submissions"][0]["feedback"][0]["note"], "Subtitle")
+        self.assertEqual(list(self.store.media.iterdir()), [])
+
+    def test_browsing_during_an_export_defers_migration_and_keeps_new_uploads_local(self):
+        self.store.export_jobs.jobs["active"] = {"status": "running"}
+        configured = self.store.configure_source_folder(str(self.first), self.store.read()["revision"])
+        self.assertTrue(configured["storage_migration_deferred"])
+        self.assertEqual(self.store.media_path(self.upload()["id"]).parent, self.first / "data" / "media")
+
+
+if __name__ == "__main__":
+    unittest.main()
