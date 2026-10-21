@@ -2,11 +2,27 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from asl_review.store import Store, ReviewError, identifier
+from asl_review.video_export import _pair_layout
+
+
+class PairLayoutTests(unittest.TestCase):
+    def test_lower_resolution_teacher_sets_student_height_without_resizing_teacher(self):
+        self.assertEqual(_pair_layout(1920, 1080, 640, 480), (854, 480, 640, 480))
+
+    def test_lower_resolution_student_stays_native(self):
+        self.assertEqual(_pair_layout(640, 480, 1920, 1080), (640, 480, 1920, 1080))
+
+    def test_equal_pixel_counts_do_not_force_matching_heights(self):
+        self.assertEqual(_pair_layout(960, 720, 1280, 540), (960, 720, 1280, 540))
+
+    def test_odd_teacher_dimensions_are_padded_instead_of_shrunk(self):
+        self.assertEqual(_pair_layout(80, 60, 161, 121), (80, 60, 162, 122))
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'Requires FFmpeg and FFprobe')
@@ -71,8 +87,28 @@ class VideoExportTests(unittest.TestCase):
         self.assertIsNotNone(match, result.stderr.decode(errors='replace'))
         return -120.0 if match.group(1) == '-inf' else float(match.group(1))
 
+    def subtitle_pixels(self, path, time):
+        result = self.store.command([self.store.ffmpeg, '-v', 'error', '-ss', str(time), '-i', str(path),
+                                     '-vf', 'crop=iw:ih/4:0:ih*3/4,format=rgb24',
+                                     '-frames:v', '1', '-f', 'rawvideo', '-'])
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        return sum(min(result.stdout[index:index + 3]) > 180 for index in range(0, len(result.stdout), 3))
+
     def test_composite_pixels_timing_positions_and_original_audio(self):
-        result = self.store.export(self.student)
+        original_path = self.store.media_path(self.original)
+        original_bytes = original_path.read_bytes()
+        with patch.object(self.store, 'command', wraps=self.store.command) as command:
+            result = self.store.export(self.student)
+        preparations = [call.args[0] for call in command.call_args_list
+                        if Path(str(call.args[0][-1])).name == 'student.mp4']
+        self.assertEqual(len(preparations), 1)
+        preparation = preparations[0]
+        self.assertEqual(preparation[preparation.index('-crf') + 1], '26')
+        self.assertFalse(Path(preparation[-1]).parent.exists(), 'Temporary student copy is removed after export')
+        self.assertEqual(original_path.read_bytes(), original_bytes, 'Original student video stays intact')
+        composite = next(call.args[0] for call in command.call_args_list if '-filter_complex' in call.args[0])
+        self.assertEqual(composite[composite.index('-crf') + 1], '20')
+        self.assertIn('[3:v]', composite[composite.index('-filter_complex') + 1])
         self.assertEqual(result['filename'], f'{self.original}.mp4')
         self.assertEqual(Path(result['saved_path']).parent.name, 'evaluated')
         self.assertEqual(result['state']['submissions'][0]['export_count'], 1)
@@ -83,20 +119,20 @@ class VideoExportTests(unittest.TestCase):
         exported = self.store.probe(path)
         green_duration = self.store.probe(self.store.media_path(self.green))['duration']
         self.assertAlmostEqual(exported['duration'], 1.5 + green_duration + 2, delta=.15)
-        self.assertEqual((exported['width'], exported['height']), (160, 120))
-        self.assertLess(max(self.pixel(path, .2, 140, 60)), 15, 'Student fills the frame before a correction')
-        self.assertLess(max(self.pixel(path, .2, 20, 20)), 15, 'Original stays full frame')
-        red = self.pixel(path, .7, 120, 60)
+        self.assertEqual((exported['width'], exported['height']), (320, 120))
+        self.assertLess(max(self.pixel(path, .2, 160, 60)), 15, 'Student fills the frame before a correction')
+        self.assertLess(max(self.pixel(path, .2, 40, 20)), 15, 'Original stays full frame')
+        red = self.pixel(path, .7, 240, 60)
         self.assertGreater(red[0], 200)
         self.assertLess(red[1], 30)
-        self.assertLess(max(self.pixel(path, .7, 20, 20)), 15, 'Original stays on the left half')
-        held = self.pixel(path, 1.2, 120, 60)
+        self.assertLess(max(self.pixel(path, .7, 40, 20)), 15, 'Original stays on the left half')
+        held = self.pixel(path, 1.2, 240, 60)
         self.assertGreater(held[0], 200, 'The one section clip holds until the next section')
         self.assertLess(held[1], 30)
-        self.assertLess(max(self.pixel(path, 1.2, 20, 20)), 15)
-        green = self.pixel(path, 1.6, 120, 60)
+        self.assertLess(max(self.pixel(path, 1.2, 40, 20)), 15)
+        green = self.pixel(path, 1.6, 240, 60)
         self.assertGreater(green[1], 200, 'The next section replaces the earlier clip')
-        self.assertLess(max(self.pixel(path, 2.2, 140, 60)), 15, 'Student fills the frame after the correction ends')
+        self.assertLess(max(self.pixel(path, 2.2, 160, 60)), 15, 'Student fills the frame after the correction ends')
         streams = self.store.command([self.store.ffprobe, '-v', 'error', '-show_streams', '-of', 'json', str(path)])
         self.assertIn('audio', [stream['codec_type'] for stream in json.loads(streams.stdout)['streams']])
 
@@ -105,11 +141,11 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
-        held = self.pixel(path, 2.5, 120, 60)
+        held = self.pixel(path, 2.5, 240, 60)
         self.assertGreater(held[0], 200, 'The section clip holds until the marked end')
         self.assertLess(held[1], 40)
-        self.assertLess(max(self.pixel(path, 2.5, 20, 20)), 15)
-        self.assertLess(max(self.pixel(path, 3.2, 140, 60)), 15, 'Student fills the frame after the held correction')
+        self.assertLess(max(self.pixel(path, 2.5, 40, 20)), 15)
+        self.assertLess(max(self.pixel(path, 3.2, 160, 60)), 15, 'Student fills the frame after the held correction')
 
     def test_long_correction_holds_student_frame_then_resumes(self):
         student = self.two_tone('blue', 1, 'yellow', 2, audio=True)
@@ -128,24 +164,24 @@ class VideoExportTests(unittest.TestCase):
         overflow = self.store.probe(self.store.media_path(lime))['duration'] - .6
         self.assertGreater(overflow, .5)
         exported = self.store.probe(path)
-        self.assertEqual((exported['width'], exported['height']), (160, 120))
+        self.assertEqual((exported['width'], exported['height']), (320, 120))
         self.assertAlmostEqual(exported['duration'], 2.2 + overflow + 2, delta=.15)
-        before = self.pixel(path, .05, 140, 60)
+        before = self.pixel(path, .05, 160, 60)
         self.assertGreater(before[2], before[0] + 80, 'Student fills the frame before the correction')
         held_at = .8 + overflow / 2
-        held = self.pixel(path, held_at, 40, 60)
+        held = self.pixel(path, held_at, 80, 60)
         self.assertGreater(held[2], held[0] + 80, 'Student frame stays on the color from the section end')
         self.assertGreater(held[2], held[1] + 80)
-        correction = self.pixel(path, held_at, 120, 60)
+        correction = self.pixel(path, held_at, 240, 60)
         self.assertGreater(correction[1], correction[0] + 80, 'The rest of the correction plays during the hold')
-        moving = self.pixel(path, .8 + overflow + .35, 40, 60)
+        moving = self.pixel(path, .8 + overflow + .35, 80, 60)
         self.assertGreater(moving[0], 150, 'Student video continues after the hold')
         self.assertGreater(moving[1], 150)
         self.assertLess(moving[2], 80)
-        resumed_student = self.pixel(path, .8 + overflow + .35, 120, 60)
+        resumed_student = self.pixel(path, .8 + overflow + .35, 160, 60)
         self.assertGreater(resumed_student[0], 150, 'Student fills the frame after the correction ends')
         self.assertGreater(resumed_student[1], 150)
-        resumed = self.pixel(path, 1.6 + overflow + .1, 120, 60)
+        resumed = self.pixel(path, 1.6 + overflow + .1, 240, 60)
         self.assertGreater(resumed[0], resumed[1] + 80, 'Later correction starts after the inserted hold')
         self.assertLess(self.volume(path, .8 + overflow / 2, .25), -40, 'Student audio is silent while the frame is held')
         self.assertGreater(self.volume(path, .8 + overflow + .35, .2), -25, 'Student audio resumes with the picture')
@@ -163,15 +199,15 @@ class VideoExportTests(unittest.TestCase):
         overflow = self.store.probe(self.store.media_path(lime))['duration'] - 2
         student_duration = self.store.probe(self.store.media_path(student))['duration']
         exported = self.store.probe(path)
-        self.assertEqual((exported['width'], exported['height']), (160, 120))
+        self.assertEqual((exported['width'], exported['height']), (320, 120))
         self.assertAlmostEqual(exported['duration'], student_duration + overflow + 2, delta=.15)
-        held = self.pixel(path, student_duration + overflow / 2, 40, 60)
+        held = self.pixel(path, student_duration + overflow / 2, 80, 60)
         self.assertGreater(held[0], 150, 'Export holds the student video final frame')
         self.assertGreater(held[1], 150)
-        correction = self.pixel(path, student_duration + overflow / 2, 120, 60)
+        correction = self.pixel(path, student_duration + overflow / 2, 240, 60)
         self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
         self.assertLess(self.volume(path, student_duration + .05, .2), -40)
-        after = self.pixel(path, student_duration + overflow + 1, 80, 60)
+        after = self.pixel(path, student_duration + overflow + 1, 160, 60)
         self.assertGreater(after[0], 150, 'The final student frame continues for two seconds after feedback')
         self.assertGreater(after[1], 150)
         self.assertLess(self.volume(path, student_duration + overflow + .3, .3), -40)
@@ -188,14 +224,14 @@ class VideoExportTests(unittest.TestCase):
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 7, delta=.15)
-        before = self.pixel(path, .2, 80, 60)
+        before = self.pixel(path, .2, 160, 60)
         self.assertGreater(before[2], before[0] + 80, 'Export begins two seconds before the student video ends')
-        during = self.pixel(path, 4.5, 120, 60)
+        during = self.pixel(path, 4.5, 240, 60)
         self.assertGreater(during[0], during[1] + 80, 'The full correction remains visible past the student video end')
-        held = self.pixel(path, 4.5, 40, 60)
+        held = self.pixel(path, 4.5, 80, 60)
         self.assertGreater(held[0], 150)
         self.assertGreater(held[1], 150)
-        after = self.pixel(path, 5.5, 80, 60)
+        after = self.pixel(path, 5.5, 160, 60)
         self.assertGreater(after[0], 150, 'Final student frame remains two seconds after the correction')
         self.assertGreater(after[1], 150)
 
@@ -206,8 +242,8 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
-        quiet = max(self.pixel(path, .2, 80, 100))
-        active = max(self.pixel(path, 2, 80, 100))
+        quiet = self.subtitle_pixels(path, .2)
+        active = self.subtitle_pixels(path, 2)
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
         self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
 
@@ -246,8 +282,8 @@ class VideoExportTests(unittest.TestCase):
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 4.5, delta=.15)
-        self.assertLess(max(self.pixel(path, 1.8, 120, 60)), 20)
-        self.assertGreater(self.pixel(path, 2.2, 120, 60)[0], 200)
+        self.assertLess(max(self.pixel(path, 1.8, 240, 60)), 20)
+        self.assertGreater(self.pixel(path, 2.2, 240, 60)[0], 200)
 
     def test_export_ends_two_seconds_after_early_video_feedback(self):
         submission = self.state['submissions'][0]
@@ -258,8 +294,8 @@ class VideoExportTests(unittest.TestCase):
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 3, delta=.15)
-        self.assertGreater(self.pixel(path, .7, 120, 60)[0], 200)
-        self.assertLess(max(self.pixel(path, 2.8, 120, 60)), 20, 'Student returns to full frame after feedback')
+        self.assertGreater(self.pixel(path, .7, 240, 60)[0], 200)
+        self.assertLess(max(self.pixel(path, 2.8, 240, 60)), 20, 'Student returns to full frame after feedback')
 
     def test_burned_library_subtitle_during_clip(self):
         library_id = identifier()
@@ -273,8 +309,8 @@ class VideoExportTests(unittest.TestCase):
         self.store.save(self.state, self.store.read()['revision'])
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
-        quiet = max(self.pixel(path, .2, 50, 100))
-        active = max(self.pixel(path, 1.3, 50, 100))
+        quiet = self.subtitle_pixels(path, .2)
+        active = self.subtitle_pixels(path, 1.3)
         self.assertLess(quiet, 20, 'Clip subtitle should not appear before the clip')
         self.assertGreater(active, 40, 'Library subtitle should be burned in while the clip is on screen')
 
@@ -304,13 +340,13 @@ class VideoExportTests(unittest.TestCase):
         green_duration = self.store.probe(self.store.media_path(self.green))['duration']
         program = 1.5 + green_duration + 2
         exported = self.store.probe(path)
-        self.assertEqual((exported['width'], exported['height']), (160, 120))
+        self.assertEqual((exported['width'], exported['height']), (320, 120))
         self.assertAlmostEqual(exported['duration'], program + 1, delta=.2)
-        self.assertGreater(self.pixel(path, .7, 120, 60)[0], 200, 'Timestamped correction stays in the review')
+        self.assertGreater(self.pixel(path, .7, 240, 60)[0], 200, 'Timestamped correction stays in the review')
         tail_at = exported['duration'] - .35
-        center = self.pixel(path, tail_at, 80, 60)
+        center = self.pixel(path, tail_at, 160, 60)
         self.assertGreater(center[2], center[0] + 80, 'Untimed correction fills the frame at the end')
-        self.assertLess(max(self.pixel(path, tail_at, 8, 60)), 20, 'A narrower correction is letterboxed')
+        self.assertLess(max(self.pixel(path, tail_at, 16, 60)), 20, 'A narrower correction is letterboxed')
         self.assertGreater(self.volume(path, tail_at - .15, .2), -25, 'Appended correction keeps its audio')
 
     def test_appended_correction_remains_after_trimmed_student_video(self):
@@ -324,10 +360,10 @@ class VideoExportTests(unittest.TestCase):
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
         self.assertAlmostEqual(self.store.probe(path)['duration'], 5.5, delta=.2)
-        self.assertGreater(self.pixel(path, 2.2, 120, 60)[0], 200)
-        self.assertGreater(self.pixel(path, 5, 80, 60)[2], 200)
+        self.assertGreater(self.pixel(path, 2.2, 240, 60)[0], 200)
+        self.assertGreater(self.pixel(path, 5, 160, 60)[2], 200)
 
-    def test_side_by_side_scales_both_axes(self):
+    def test_side_by_side_preserves_native_teacher_dimensions(self):
         student = self.fixture('red', 3, size='160x120')
         blue = self.fixture('blue', 1, size='160x120')
         submission = self.state['submissions'][0]
@@ -338,17 +374,40 @@ class VideoExportTests(unittest.TestCase):
         result = self.store.export(self.student)
         path = Path(result['saved_path'])
         exported = self.store.probe(path)
-        self.assertEqual((exported['width'], exported['height']), (160, 120))
-        before = self.pixel(path, .2, 40, 8)
+        self.assertEqual((exported['width'], exported['height']), (320, 120))
+        before = self.pixel(path, .2, 80, 8)
         self.assertGreater(before[0], 200, 'Student fills the frame before the correction')
-        left = self.pixel(path, 1, 40, 60)
+        left = self.pixel(path, 1, 80, 60)
         self.assertGreater(left[0], 200)
         self.assertLess(max(left[1:]), 40)
-        right = self.pixel(path, 1, 120, 60)
+        right = self.pixel(path, 1, 240, 60)
         self.assertGreater(right[2], 200)
         self.assertLess(max(right[:2]), 40)
-        self.assertLess(max(self.pixel(path, 1, 40, 8)), 20, 'Student half is letterboxed')
-        self.assertLess(max(self.pixel(path, 1, 120, 8)), 20, 'Correction half is letterboxed')
+        self.assertGreater(self.pixel(path, 1, 80, 8)[0], 200, 'Student retains its native height')
+        self.assertGreater(self.pixel(path, 1, 240, 8)[2], 200, 'Teacher retains its native height')
+
+    def test_resolution_rule_in_actual_exports(self):
+        for student_size, teacher_size, expected, left, right, student_top in [
+            ('320x240', '160x90', (280, 90), 60, 200, 0),
+            ('80x120', '320x180', (400, 180), 40, 240, 30),
+        ]:
+            with self.subTest(student=student_size, teacher=teacher_size):
+                student = self.fixture('red', 2, size=student_size)
+                teacher = self.fixture('blue', 1, size=teacher_size)
+                submission = self.state['submissions'][0]
+                submission['asset_id'] = student
+                submission['feedback'] = [{'id': identifier(), 'start': .2, 'end': 1.2,
+                                          'purpose': 'Correction', 'category': 'General feedback', 'note': '',
+                                          'clips': [{'id': identifier(), 'asset_id': teacher, 'title': 'Response'}]}]
+                self.store.save(self.state, self.store.read()['revision'])
+                path = Path(self.store.export(self.student)['saved_path'])
+                info = self.store.probe(path)
+                self.assertEqual((info['width'], info['height']), expected)
+                self.assertGreater(self.pixel(path, .5, left, expected[1] // 2)[0], 200)
+                self.assertGreater(self.pixel(path, .5, right, 4)[2], 200, 'Teacher occupies its full native height')
+                if student_top:
+                    self.assertLess(max(self.pixel(path, .5, left, 4)), 20, 'Smaller student is vertically padded')
+                    self.assertGreater(self.pixel(path, .5, left, student_top + 4)[0], 200)
 
     def test_missing_ffmpeg_leaves_review_and_sources_intact(self):
         before = self.store.read()
@@ -357,6 +416,32 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(self.store.read(), before)
         self.assertTrue(self.store.media_path(self.original).is_file())
         self.assertEqual(list(self.store.exports.glob('*.mp4')), [])
+
+    def test_failed_student_preparation_cleans_temporary_copy_and_preserves_review(self):
+        from asl_review.video_export import render_video
+
+        before = self.store.read()
+        original = self.store.media_path(self.original).read_bytes()
+        destination = Path(self.temporary.name) / 'failed.mp4'
+        temporary_paths = []
+        command = self.store.command
+
+        def fail_preparation(args, *positional, **keywords):
+            if Path(str(args[-1])).name == 'student.mp4':
+                partial = Path(args[-1])
+                partial.write_bytes(b'partial encode')
+                temporary_paths.append(partial)
+                return subprocess.CompletedProcess(args, 1, b'', b'encoding failed')
+            return command(args, *positional, **keywords)
+
+        with patch.object(self.store, 'command', side_effect=fail_preparation):
+            with self.assertRaisesRegex(ReviewError, 'Student video preparation failed'):
+                render_video(self.store, self.state['submissions'][0], destination)
+        self.assertEqual(len(temporary_paths), 1)
+        self.assertFalse(temporary_paths[0].parent.exists())
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.store.read(), before)
+        self.assertEqual(self.store.media_path(self.original).read_bytes(), original)
 
 
 if __name__ == '__main__':

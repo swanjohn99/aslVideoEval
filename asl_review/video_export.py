@@ -7,22 +7,25 @@ from .store import ReviewError
 
 FRAME = 1 / 30
 MIN_TEXT_SUBTITLE = 2.0
+STUDENT_CRF = 26
 
 
 def render_video(store, submission, destination):
     if not store.ffmpeg or not store.ffprobe:
         raise ReviewError('FFmpeg and FFprobe are needed to export a combined video. Install them and restart the app.')
     try:
-        _render(store, submission, destination)
+        with tempfile.TemporaryDirectory(prefix='.asl-export-', dir=destination.parent) as directory:
+            _render(store, submission, destination, Path(directory))
     except Exception:
         destination.unlink(missing_ok=True)
         raise
 
 
-def _render(store, submission, destination):
+def _render(store, submission, destination, temporary):
     source = store.media_path(submission['asset_id'])
     info = store.probe(source)
     width, height = int(info['width']) // 2 * 2, int(info['height']) // 2 * 2
+    student_width, student_height = width, height
     duration = info['duration']
     if width < 2 or height < 2 or duration <= 0:
         raise ReviewError('The student video has no usable dimensions or duration.')
@@ -42,6 +45,14 @@ def _render(store, submission, destination):
                           if (item.get('note') or '').strip() or item.get('clips')), default=0.0)
     export_start = max(0.0, first_feedback - 2.0)
     holds, placements = _schedule(responses, duration)
+    for place in placements:
+        teacher = store.probe(place['path'])
+        place['layout'] = _pair_layout(student_width, student_height, teacher['width'], teacher['height'])
+    if placements:
+        width = max(place['layout'][0] + place['layout'][2] for place in placements)
+        height = max(max(place['layout'][1], place['layout'][3]) for place in placements)
+    if correction:
+        width, height = max(width, correction['width']), max(height, correction['height'])
     feedback_ends = [place['out_start'] + place['visible'] for place in placements]
     feedback_ends.extend(
         _student_output(holds, feedback_note_end(float(item['start']), float(item['end'])))
@@ -58,16 +69,22 @@ def _render(store, submission, destination):
         args.extend(['-i', str(place['path'])])
     if correction:
         args.extend(['-i', str(correction['path'])])
+    # Compress only the student picture before compositing. Keep audio on the
+    # original input, and let teacher clips reach the final encoder directly.
+    student = temporary / 'student.mp4'
+    _encode_student(store, source, student, student_width, student_height, duration)
+    student_index = 1 + len(placements) + bool(correction)
+    args.extend(['-i', str(student)])
     filters = []
     audio_out = None
     if timeline_holds:
         segments = _student_segments(duration, timeline_holds)
-        filters.extend(_timeline_filters(width, height, duration, segments))
+        filters.extend(_timeline_filters(student_width, student_height, duration, segments, student_index))
         if _has_audio(store, source):
             filters.extend(_audio_filters(segments))
             audio_out = '[aout]'
     else:
-        filters.append(f'[0:v]scale={width}:{height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]')
+        filters.append(f'[{student_index}:v]scale={student_width}:{student_height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]')
     video = 'left'
     if placements:
         filters.extend(_pair_filters(width, height, placements))
@@ -111,6 +128,16 @@ def _render(store, submission, destination):
     exported = store.probe(destination)
     if exported['duration'] <= 0:
         raise ReviewError('FFmpeg did not produce a playable export.')
+
+
+def _encode_student(store, source, destination, width, height, duration):
+    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(source),
+            '-map', '0:v:0', '-an', '-vf', f'scale={width}:{height},setsar=1',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(STUDENT_CRF),
+            '-pix_fmt', 'yuv420p', '-threads', '2', str(destination)]
+    result = store.command(args, max(600, duration * 20))
+    if result.returncode:
+        raise ReviewError('Student video preparation failed. Original videos and feedback remain saved.')
 
 
 def _library_subtitles(store):
@@ -226,8 +253,8 @@ def _student_segments(duration, holds):
     return segments
 
 
-def _timeline_filters(width, height, duration, segments):
-    filters = [f'[0:v]scale={width}:{height},setsar=1,fps=30,format=yuv420p,split={len(segments)}'
+def _timeline_filters(width, height, duration, segments, input_index=0):
+    filters = [f'[{input_index}:v]scale={width}:{height},setsar=1,fps=30,format=yuv420p,split={len(segments)}'
                + ''.join(f'[src{index}]' for index in range(len(segments)))]
     for index, segment in enumerate(segments):
         if segment[0] == 'play':
@@ -278,7 +305,7 @@ def _correction_asset(store, submission):
     if info['duration'] <= 0 or not info['width'] or not info['height']:
         raise ReviewError('A correction video has no usable dimensions.')
     return {'path': path, 'duration': float(info['duration']), 'audio': _has_audio(store, path),
-            'width': int(info['width']) // 2 * 2, 'height': int(info['height']) // 2 * 2}
+            'width': (int(info['width']) + 1) // 2 * 2, 'height': (int(info['height']) + 1) // 2 * 2}
 
 
 def feedback_note_end(start, end, planned_end=None):
@@ -437,25 +464,42 @@ def _encode_file(store, media, destination, cues=None):
         raise ReviewError('FFmpeg did not produce a playable export.')
 
 
+def _pair_layout(student_width, student_height, teacher_width, teacher_height):
+    """Keep the teacher native; match heights only when it has fewer pixels."""
+    teacher_pixels = int(teacher_width) * int(teacher_height)
+    teacher_width, teacher_height = (int(teacher_width) + 1) // 2 * 2, (int(teacher_height) + 1) // 2 * 2
+    if teacher_pixels < student_width * student_height:
+        student_width = max(2, round(student_width * teacher_height / student_height / 2) * 2)
+        student_height = teacher_height
+    return student_width, student_height, teacher_width, teacher_height
+
+
+def _fit(width, height):
+    return (f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+            f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p')
+
+
 def _pair_filters(width, height, placements):
     count = len(placements)
-    half = max(2, (width // 2) // 2 * 2)
-    fit = (f'scale={half}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-           f'pad={half}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p')
-    filters = [f'[left]split={count + 1}' + ''.join(f'[p{index}]' for index in range(count)) + '[base0]']
+    filters = [f'[left]split={count + 1}' + ''.join(f'[p{index}]' for index in range(count)) + '[full]',
+               f'[full]{_fit(width, height)}[base0]']
     for index, place in enumerate(placements):
         start, visible = place['out_start'], place['visible']
         end = start + visible
+        sw, sh, tw, th = place['layout']
+        pair_height = max(sh, th)
+        student_fit = f'scale={sw}:{sh},pad={sw}:{pair_height}:0:(oh-ih)/2,setsar=1,fps=30,format=yuv420p'
+        teacher_fit = f'pad={tw}:{pair_height}:0:(oh-ih)/2,setsar=1,fps=30,format=yuv420p'
         filters.append(
             f'[p{index}]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,'
-            f'{fit},'
+            f'{student_fit},'
             f'tpad=stop_mode=clone:stop_duration={visible:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[s{index}]')
         filters.append(
-            f'[{index + 1}:v]{fit},'
+            f'[{index + 1}:v]{teacher_fit},'
             f"tpad=stop_mode=clone:stop_duration={place['pad']:.6f},trim=duration={visible:.6f},setpts=PTS-STARTPTS[c{index}]")
         output = f'base{index + 1}'
         filters.append(
-            f'[s{index}][c{index}]hstack=inputs=2,pad={width}:{height}:(ow-iw)/2:0,setsar=1,'
+            f'[s{index}][c{index}]hstack=inputs=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,'
             f'setpts=PTS-STARTPTS+{start:.6f}/TB[pair{index}]')
         filters.append(f'[base{index}][pair{index}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:'
                        f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[{output}]")

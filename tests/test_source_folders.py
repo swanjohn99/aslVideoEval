@@ -97,6 +97,59 @@ class SourceFolderTests(unittest.TestCase):
         self.assertFalse(cleared["source_folder"])
         self.assertEqual(Path(cleared["output_folder"]), self.store.exports)
 
+    def test_export_indicator_follows_evaluated_files_and_uploaded_renames(self):
+        source = self.folder()
+        (source / "Student One.mov").write_bytes(b"source")
+        self.configure(source)
+        self.import_folder()
+        evaluated = source / "evaluated"
+        evaluated.mkdir()
+
+        def count():
+            return self.store.read()["state"]["submissions"][0]["evaluated_export_count"]
+
+        self.assertEqual(count(), 0)
+        exported = evaluated / "Student One.mp4"
+        exported.write_bytes(b"evaluated")
+        self.assertEqual(count(), 1)
+        uploaded = exported.with_stem("Student One_uploaded")
+        exported.rename(uploaded)
+        self.assertEqual(count(), 1)
+        previous = evaluated / "Student One (1)_uploaded.mp4"
+        previous.write_bytes(b"previous")
+        self.assertEqual(count(), 2)
+        uploaded.unlink()
+        previous.unlink()
+        self.assertEqual(count(), 0)
+
+    def test_export_indicator_ignores_saved_history_and_unrelated_files(self):
+        source = self.folder()
+        self.configure(source)
+        student, _ = self.add_upload("Student.mp4")
+        workspace = self.store.read()
+        submission = workspace["state"]["submissions"][0]
+        submission.update(status="Exported", export_count=9, evaluated_export_count=99,
+                          last_export={"filename": "Student.mp4", "path": str(source / "Student.mp4")})
+        self.store.save(workspace["state"], workspace["revision"])
+        (source / "Student.mp4").write_bytes(b"outside evaluated")
+        evaluated = source / "evaluated"
+        evaluated.mkdir()
+        for name in ["Student Two.mp4", "Student_uploaded_extra.mp4", "Student.partial.mp4", "Student.zip"]:
+            (evaluated / name).write_bytes(b"unrelated")
+        (evaluated / "Student_uploaded.mp4").mkdir()
+        self.assertEqual(self.store.read()["state"]["submissions"][0]["evaluated_export_count"], 0)
+
+    def test_export_indicator_uses_each_videos_original_source_folder(self):
+        source = self.folder()
+        (source / "Student.mp4").write_bytes(b"source")
+        self.configure(source)
+        self.import_folder()
+        evaluated = source / "evaluated"
+        evaluated.mkdir()
+        (evaluated / "Student_uploaded.mp4").write_bytes(b"uploaded")
+        self.configure(self.folder("Another class"))
+        self.assertEqual(self.store.read()["state"]["submissions"][0]["evaluated_export_count"], 1)
+
     def test_invalid_folders_do_not_change_saved_setting(self):
         source = self.folder()
         self.configure(source)

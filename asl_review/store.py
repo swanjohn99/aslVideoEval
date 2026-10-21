@@ -312,6 +312,11 @@ class Store:
             state = json.loads(document)
             assets = [json.loads(row[0]) for row in db.execute("SELECT metadata FROM assets")]
         source_folder = state["session"].get("source_folder", "")
+        asset_map = {asset["id"]: asset for asset in assets}
+        evaluated_files = {}
+        for submission in state["submissions"]:
+            asset = asset_map.get(submission["asset_id"])
+            submission["evaluated_export_count"] = self.evaluated_export_count(asset, source_folder, evaluated_files) if asset else 0
         output_folder = self.output_directory(source_folder)
         return {"revision": revision, "state": state, "assets": assets, "capabilities": {"ffmpeg": bool(self.ffmpeg), "ffprobe": bool(self.ffprobe), "tracking": tracking_installed()}, "categories": CATEGORIES, "purposes": PURPOSES, "source_folder": source_folder, "output_folder": str(output_folder)}
 
@@ -355,6 +360,19 @@ class Store:
                 except OSError:
                     found.add(str(value))
             return found
+
+    def evaluated_export_count(self, asset, source_folder="", files=None):
+        """Derive the export indicator from evaluated videos currently on disk."""
+        files = {} if files is None else files
+        try:
+            folder = self.export_directory(asset, source_folder) / EVALUATED_FOLDER
+            if folder not in files:
+                files[folder] = [path.name for path in folder.iterdir() if path.is_file()]
+            stem = Path(video_export_filename(asset)).stem
+            pattern = re.compile(re.escape(stem) + r"(?: \([1-9]\d*\))?(?:_uploaded)?\.mp4", re.IGNORECASE)
+            return sum(bool(pattern.fullmatch(name)) for name in files[folder])
+        except (OSError, ReviewError):
+            return 0
 
     def browse_folders(self, path=""):
         if not path:

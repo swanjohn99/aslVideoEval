@@ -115,14 +115,7 @@ function shortcutLetter(name) {
   return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
 }
 function exportCount(item) {
-  if (!item) return 0;
-  const stored = Number.isInteger(item.export_count) && item.export_count > 0 ? item.export_count : 0;
-  const filename = String(item.last_export?.filename || '');
-  const match = filename.match(/\[(\d+)\]\.(?:mp4|zip)$/i);
-  const named = match ? Number(match[1]) : 0;
-  const count = Math.max(stored, named);
-  if (count) return count;
-  return filename || item.status === 'Exported' ? 1 : 0;
+  return Number.isInteger(item?.evaluated_export_count) && item.evaluated_export_count > 0 ? item.evaluated_export_count : 0;
 }
 function labelExportButtons() {
   if (!state) return;
@@ -1007,12 +1000,24 @@ function rememberExport(id, data) {
   if (Number.isInteger(data.revision) && data.revision > revision) revision = data.revision;
 }
 async function applyFinishedExport(id, data) {
-  if (savedCount !== editCount) {rememberExport(id, data); render(); return;}
   const fresh = await api('/api/state');
-  if (savedCount !== editCount) {if (Number.isInteger(fresh.revision) && fresh.revision > revision) revision = fresh.revision; rememberExport(id, data); render(); return;}
+  if (savedCount !== editCount) {
+    rememberExport(id, data);
+    applyExportIndicators(fresh);
+    render(); return;
+  }
   state = fresh.state; revision = fresh.revision;
   assets = new Map(fresh.assets.map(asset => [asset.id, asset]));
   render();
+}
+function applyExportIndicators(data) {
+  const counts = new Map(data.state.submissions.map(item => [item.id, item.evaluated_export_count]));
+  for (const item of state.submissions) item.evaluated_export_count = counts.get(item.id) || 0;
+}
+async function refreshExportIndicators() {
+  if (!state) return;
+  try {applyExportIndicators(await api('/api/state')); labelExportButtons();}
+  catch (error) {console.error('Could not refresh evaluated files:', error);}
 }
 async function pollExport(id) {
   try {
@@ -1488,6 +1493,7 @@ document.addEventListener('keydown', event => {
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();});
+window.addEventListener('focus', refreshExportIndicators);
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
