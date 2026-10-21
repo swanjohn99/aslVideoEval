@@ -104,6 +104,12 @@ The folder setting survives restarting the app. In LAN mode these paths belong t
 
 Import failures and student playback failures are saved in `errors.log` beside the source video (or in `data/media/` when no source folder is known). This readable JSON log keeps one entry per file with the latest timestamp, message, and failure reason. Retrying a failed file updates its entry instead of appending duplicates. If the folder cannot be written, Still reports that the log could not be saved. With FFmpeg available, newly imported playback copies and trimmed clips omit all audio tracks for ASL review, avoiding unsupported Apple spatial audio. Compatible H.264 MP4 video is copied without reencoding when removing audio. Originals retain all tracks; existing library copies are unchanged until reimported.
 
+#### Before restoring audio support: Apple spatial audio
+
+On October 21, 2026, imports of `Ashwini Sirur_1559995_218314124.mov` and `Lorelei Hurst_1490785_219164415.mov` failed because their MOV files contained both ordinary AAC audio and an additional Apple Positional Audio Codec track (`apple_apac`). The installed FFmpeg could inspect these files but could not decode `apple_apac`. Mapping every audio track with `-map 0:a?` caused the entire video conversion to fail with `Decoding requested, but no decoder found for: apple_apac`.
+
+The current workaround maps only the video track and disables audio with `-an`; both affected videos passed full conversion and decode checks with this approach. Before reintroducing audio, pay special attention to Apple/iPhone MOV files with spatial audio: inspect individual tracks and the installed FFmpeg's decoder support, select a supported track such as AAC rather than mapping all audio tracks, and keep video import working when audio is unsupported. Test ordinary AAC, AAC plus `apple_apac`, unsupported-audio-only, and silent inputs. Do not assume the first audio track is always supported. Preserve original recordings so their audio remains available for future work.
+
 ### Reusable recordings
 
 While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** attaches the recording and returns to review. Tagged recordings are also saved to the searchable clip shelf. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time.
