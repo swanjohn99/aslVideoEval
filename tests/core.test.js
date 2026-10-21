@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchClips, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, pathUnderVideo} from '../web/core.js';
+import {searchClips, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo} from '../web/core.js';
 
 const entries = [
   {id: 'a', title: 'Question face', tags: ['question'], description: 'Facial marker demonstration', category: 'Facial marker', used_at: 1},
@@ -9,6 +9,14 @@ const entries = [
   {id: 'd', title: 'Question face archived', tags: ['question', 'face'], archived: true},
   {id: 'e', title: '', inbox: true}
 ];
+test('evaluated folders are read-only across platform paths and nested folders', () => {
+  for (const folder of ['/Class videos/evaluated', '/Class videos/evaluated/', 'C:\\Class videos\\Evaluated', '//server/videos/evaluated', '/videos/evaluated/section']) {
+    assert.equal(isEvaluatedFolder(folder), true, folder);
+  }
+  for (const folder of ['', undefined, '/Class videos', '/Class videos/not-evaluated', '/evaluated-videos']) {
+    assert.equal(isEvaluatedFolder(folder), false, folder);
+  }
+});
 test('multiword queries match across metadata and rank exact title ahead of recent clips', () => {
   assert.deepEqual(searchClips(entries, 'QUESTION, FACE').map(entry => entry.id), ['a', 'b']);
   assert.deepEqual(searchClips(entries, 'turn hand').map(entry => entry.id), ['c']);

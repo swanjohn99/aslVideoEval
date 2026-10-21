@@ -101,6 +101,9 @@ function pathParts(value) {
   if (path.startsWith('//')) return ['//', ...parts];
   return path.startsWith('/') ? ['/', ...parts] : parts;
 }
+export function isEvaluatedFolder(folder) {
+  return pathParts(folder).some(part => part.toLowerCase() === 'evaluated');
+}
 function samePath(left, right) {
   if (left.length !== right.length || !left.length) return false;
   const windows = left[0] === '//' || right[0] === '//' || /^[A-Za-z]:/.test(left[0]) || /^[A-Za-z]:/.test(right[0]);

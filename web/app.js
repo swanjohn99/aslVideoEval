@@ -1,4 +1,4 @@
-import {uid, clone, clock, normalize, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
+import {uid, clone, clock, normalize, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {GamepadInput} from './gamepad.js';
 
 const $ = id => document.getElementById(id);
@@ -36,6 +36,38 @@ const submissions = () => state?.submissions.filter(item => item.assignment_id =
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
 const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
+const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_folder);
+const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
+const evaluatedDisabledControls = new Map();
+function allowedInEvaluatedFolder(node) {
+  return evaluatedPlaybackControls.has(node.id) || node.matches('.submission-card');
+}
+function syncEvaluatedControls() {
+  const locked = evaluatedFolderSelected();
+  $('evaluated-warning').hidden = !locked;
+  if (!locked) {
+    for (const [node, disabled] of evaluatedDisabledControls) node.disabled = disabled;
+    evaluatedDisabledControls.clear();
+    return;
+  }
+  for (const node of evaluatedDisabledControls.keys()) if (!node.isConnected) evaluatedDisabledControls.delete(node);
+  for (const node of document.querySelectorAll('button, input, select, textarea')) {
+    if (allowedInEvaluatedFolder(node)) continue;
+    if (!evaluatedDisabledControls.has(node)) evaluatedDisabledControls.set(node, node.disabled);
+    if (!node.disabled) node.disabled = true;
+  }
+}
+// Keep asynchronous status updates and newly rendered controls read-only too.
+new MutationObserver(syncEvaluatedControls).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled']});
+for (const type of ['click', 'input', 'change', 'submit', 'pointerdown']) {
+  document.addEventListener(type, event => {
+    if (!evaluatedFolderSelected()) return;
+    const control = event.target.closest('button, input, select, textarea');
+    if ((control && !allowedInEvaluatedFolder(control)) || event.type === 'submit' || event.target.closest('.teacher-overlay')) {
+      event.preventDefault(); event.stopImmediatePropagation();
+    }
+  }, true);
+}
 function activeDuration() {
   if (showingCorrection) {
     if (Number.isFinite(correctionVideo.duration) && correctionVideo.duration > 0) return correctionVideo.duration;
@@ -151,7 +183,7 @@ function updateHint() {
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
   const browse = shortcutLetter('browseVideos');
   const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
+  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
 function libraryTagList() {
@@ -409,7 +441,7 @@ function alignSubmissionToFolder() {
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   dirty();
 }
-function render() {if (keepOneSectionClip(state)) dirty(); alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint();}
+function render() {syncEvaluatedControls(); if (keepOneSectionClip(state)) dirty(); alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();}
 function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
@@ -1288,6 +1320,7 @@ function renderBindings() {
 function openControls() {renderBindings(); openDialog('controller-dialog');}
 function padDispatch(command, argument) {
   if (busy || !state) return;
+  if (evaluatedFolderSelected() && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (command === 'back') {
     if (currentDialog() === $('recorder-dialog')) cancelRecorder(); else if (currentDialog()) closeDialog(); else hideFeedback(); return;
   }
@@ -1480,7 +1513,7 @@ document.addEventListener('keydown', event => {
   if (busy || !state || event.target.closest('.teacher-overlay')) return;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
   if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); undo(); return;}
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const modal = currentDialog(); if (modal) {
     if (event.key.startsWith('Arrow')) {event.preventDefault(); navigateController({vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0, horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0});}
@@ -1489,6 +1522,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
   if (event.key === ' ' && event.target.closest('button')) return;
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
+  if (evaluatedFolderSelected()) {
+    const playback = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.browseVideos]: browseForVideo};
+    if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
+    return;
+  }
   const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, [keys.exportFeedback]: exportFeedback};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });

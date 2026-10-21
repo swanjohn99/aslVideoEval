@@ -89,6 +89,71 @@ async function waitForServer() {
   assert.equal(workspace.output_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'Exports are saved in the source video folder');
   assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Folder submissions persist after reload');
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
+  async function testEvaluatedFolder() {
+    // Simulate choosing the evaluated subfolder with the native folder picker.
+    await page.waitForSelector('#save-state:has-text("Saved locally")');
+    await page.route('**/api/pick-source-folder', async route => {
+      const request = route.request().postDataJSON();
+      const configured = await (await fetch(url + '/api/source-folder', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path: path.join(sourceFolder, 'evaluated'), revision: request.revision}),
+      })).json();
+      const imported = await (await fetch(url + '/api/import-source', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({assignment_id: request.assignment_id, revision: configured.revision}),
+      })).json();
+      await route.fulfill({json: imported});
+    });
+    await page.locator('#video-folders').click();
+    await page.waitForSelector('#evaluated-warning:not([hidden])');
+    await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('student-video').readyState >= 2);
+    assert.match(await page.locator('#evaluated-warning').textContent(), /Do not edit/);
+    for (const id of ['mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-points', 'new-assignment', 'edit-assignment', 'import', 'menu', 'mode', 'controller-status', 'feedback-note']) {
+      assert.equal(await page.locator('#' + id).isDisabled(), true, id + ' is disabled for evaluated videos');
+    }
+    for (const id of ['play', 'back', 'forward', 'loop', 'fullscreen', 'seek', 'speed', 'previous-student', 'next-student', 'video-folders']) {
+      assert.equal(await page.locator('#' + id).isEnabled(), true, id + ' stays available for playback or changing folders');
+    }
+    await page.locator('#play').click();
+    await page.waitForFunction(() => !document.getElementById('student-video').paused);
+    await page.locator('#play').click();
+    await page.locator('#seek').evaluate(node => {node.value = 1; node.dispatchEvent(new Event('input', {bubbles: true}));});
+    await page.locator('#speed').selectOption('0.5');
+    assert.equal(await page.locator('#student-video').evaluate(video => video.playbackRate), .5);
+    await page.locator('#play').focus();
+    for (const key of ['i', 'o', 'm', 'r', 'f', 'e', 'Control+z', 'Meta+z']) await page.keyboard.press(key);
+    await page.evaluate(() => {window.__testPad = {index: 0, id: 'Test standard controller', mapping: 'standard', axes: [0,0], buttons: Array.from({length: 16}, () => ({pressed: false, value: 0}))};});
+    await page.waitForTimeout(150);
+    for (const index of [2, 3, 4, 5, 9]) {
+      await page.evaluate(index => {window.__testPad.buttons[index] = {pressed: true, value: 1};}, index);
+      await page.waitForTimeout(100);
+      await page.evaluate(index => {window.__testPad.buttons[index] = {pressed: false, value: 0};}, index);
+      await page.waitForTimeout(100);
+    }
+    await page.evaluate(() => {window.__testPad = null;});
+    assert.equal(await page.locator('dialog[open]').count(), 0, 'Editing shortcuts and controller buttons cannot open dialogs');
+    const {state: readOnlyState} = await (await fetch(url + '/api/state')).json();
+    assert.ok(readOnlyState.submissions.filter(item => item.asset_id !== workspace.state.submissions[0].asset_id).every(item => item.feedback.length === 0), 'Evaluated videos gain no feedback from blocked controls');
+    await page.screenshot({path: path.join(run, 'evaluated-read-only.png'), fullPage: true});
+    await page.reload();
+    await page.waitForSelector('#evaluated-warning:not([hidden])');
+    assert.equal(await page.locator('#add-feedback').isDisabled(), true, 'Read-only protection persists after reload');
+    await page.unroute('**/api/pick-source-folder');
+    await page.locator('#video-folders').click();
+    await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('evaluated-warning').hidden);
+    assert.equal(await page.locator('#add-feedback').isEnabled(), true, 'Editing returns after browsing back to the original folder');
+    assert.equal(await page.locator('#new-assignment').isEnabled(), true, 'Other controls are restored after leaving evaluated');
+  }
+  if (process.argv.includes('--evaluated-only')) {
+    fs.mkdirSync(path.join(sourceFolder, 'evaluated'), {recursive: true});
+    fs.copyFileSync(media, path.join(sourceFolder, 'evaluated', path.basename(media)));
+    await testEvaluatedFolder();
+    assert.deepEqual(errors, [], 'No browser script errors');
+    assert.deepEqual(failedApi, [], 'No failed app API requests');
+    console.log('PASS: evaluated-folder warning, disabled editing controls and shortcuts, playback, reload, and switching back to the original folder.');
+    console.log('Screenshots and isolated test data: ' + run);
+    return;
+  }
   assert.equal(await page.locator('#export').isDisabled(), true, 'Export stays off until a note, clip, or untimed correction exists');
   assert.equal(await page.locator('#menu-export').isDisabled(), true, 'Menu export stays off until a note, clip, or untimed correction exists');
   const reviewTime = () => page.locator('#student-video').evaluate(video => video.currentTime);
@@ -409,6 +474,8 @@ async function waitForServer() {
   const {state: draftExportState} = await (await fetch(url + '/api/state')).json();
   assert.equal(draftExportState.submissions[0].feedback.length, 2, 'Export retains the empty draft in the workspace');
   assert.equal(draftExportState.submissions[0].status, 'In progress', 'Draft review remains in progress after export');
+
+  await testEvaluatedFolder();
   assert.deepEqual(errors, [], 'No browser script errors');
   assert.deepEqual(failedApi, [], 'No failed app API requests');
   assert.deepEqual(downloads, [], 'Export does not open a download dialog');
