@@ -57,7 +57,7 @@ def _render(store, submission, destination, temporary):
     feedback_ends.extend(
         _student_output(holds, feedback_note_end(float(item['start']), float(item['end'])))
         for item in submission['feedback'] if (item.get('note') or '').strip() and not item.get('clips'))
-    output_duration = max(feedback_ends, default=duration) + 2.0
+    output_duration = max(feedback_ends, default=duration)
     cues = _build_subtitle_cues(submission, duration, holds, placements, output_duration, correction, subtitles)
     timeline_holds = list(holds)
     tail = output_duration - (duration + sum(hold['duration'] for hold in holds))

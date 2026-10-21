@@ -215,9 +215,10 @@ async function waitForServer() {
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 1, 'Long response continues past marked end');
   assert.equal(await page.locator('#feedback-subtitle').isHidden(), false, 'Feedback text stays with the correction');
   const firstDuration = await overlayVideo.evaluate(video=>video.duration);
-  await seekPreview(2 + firstDuration + .1);
+  await seekPreview(Math.max(4, 2 + firstDuration));
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.teacher-overlay:not([hidden])').count(), 0, 'The section clip ends when its video ends');
+  assert.equal(await mainVideo.evaluate(video => video.paused), true, 'Student playback stops with the final feedback');
   await seekPreview(2.2);
   await mainVideo.evaluate(video => {video.playbackRate = .5;});
   await page.locator('#play').click();

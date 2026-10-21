@@ -75,7 +75,7 @@ export function studentPreviewTimeline(feedback, duration, clipDuration) {
     return {item, start, end, clipLength: response?.clipLength || 0};
   });
   const first = Math.min(...completed.map(item => item.start));
-  return {start: Math.max(0, first - 2), end: Math.max(...items.map(item => item.end)) + 2, holds, items, sourceEnd: duration + shift};
+  return {start: Math.max(0, first - 2), end: Math.max(...items.map(item => item.end)), holds, items, sourceEnd: duration + shift};
 }
 export function previewStudentTime(timeline, time, duration) {
   let shift = 0;
