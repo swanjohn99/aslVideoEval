@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .folder_picker import path_in_deleted_files
+from .folder_picker import DATA_FOLDER_ERROR, path_in_data_directory, path_in_deleted_files
 from .tracking import TrackingJobs, tracking_installed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -536,6 +536,12 @@ class Store:
         except (OSError, ReviewError):
             return 0
 
+    def source_video_directory(self, path, allow_root=False):
+        directory = self.source_directory(path, must_exist=True, allow_root=allow_root)
+        if path_in_data_directory(path) or path_in_data_directory(str(directory)):
+            raise ReviewError(DATA_FOLDER_ERROR)
+        return directory
+
     def browse_folders(self, path=""):
         if not path:
             configured = self.read()["source_folder"]
@@ -545,13 +551,14 @@ class Store:
                     path = configured
             except OSError:
                 pass
-        directory = self.source_directory(path, must_exist=True, allow_root=True)
+        directory = self.source_video_directory(path, allow_root=True)
         try:
             folders, videos = [], []
             for child in directory.iterdir():
                 try:
                     if child.is_dir():
-                        folders.append(child)
+                        if not path_in_data_directory(str(child)):
+                            folders.append(child)
                     elif child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES:
                         videos.append(child)
                 except OSError:
@@ -576,7 +583,7 @@ class Store:
 
     def configure_source_folder(self, path, revision):
         path = text(path, 32768).strip()
-        source = str(self.source_directory(path, must_exist=True)) if path else ""
+        source = str(self.source_video_directory(path)) if path else ""
         with self.lock:
             workspace = self.read()
             workspace["state"]["session"]["source_folder"] = source
@@ -592,7 +599,7 @@ class Store:
             state = workspace["state"]
             if not any(item["id"] == assignment_id for item in state["assignments"]):
                 raise ReviewError("Create or select an assignment before loading source videos.")
-            source = self.source_directory(workspace["source_folder"], must_exist=True)
+            source = self.source_video_directory(workspace["source_folder"])
             try:
                 videos = sorted((child for child in source.iterdir() if child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES), key=lambda child: child.name.casefold())
             except OSError as error:

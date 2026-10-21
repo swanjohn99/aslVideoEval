@@ -173,6 +173,46 @@ class SourceFolderTests(unittest.TestCase):
             self.store.import_source_folder(self.assignment, stale_revision)
         self.assertEqual(self.store.read(), before)
 
+    def test_data_folders_cannot_replace_the_selected_source(self):
+        source = self.folder()
+        self.configure(source)
+        data = source / "data"
+        nested = data / "media"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "Correction.mp4").write_bytes(b"working file")
+        mixed_case = source / "Data"
+        mixed_case.mkdir(exist_ok=True)
+        alias = source / "working-files"
+        try:
+            alias.symlink_to(nested, target_is_directory=True)
+        except OSError:
+            alias = nested
+        before = self.store.read()
+        for folder in (data, nested, mixed_case, alias):
+            with self.subTest(folder=folder):
+                with patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": str(folder)}):
+                    with self.assertRaisesRegex(ReviewError, 'working files'):
+                        self.store.pick_and_import_source_folder(self.assignment, before["revision"])
+                with self.assertRaisesRegex(ReviewError, 'working files'):
+                    self.configure(folder)
+                with self.assertRaisesRegex(ReviewError, 'working files'):
+                    self.store.browse_folders(str(folder))
+                self.assertEqual(self.store.read(), before)
+                self.assertFalse((folder / "data").exists())
+
+    def test_import_rejects_a_previously_saved_data_folder(self):
+        source = self.folder()
+        nested = source / "data" / "media"
+        nested.mkdir(parents=True)
+        (nested / "Correction.mp4").write_bytes(b"working file")
+        workspace = self.store.read()
+        workspace["state"]["session"]["source_folder"] = str(nested)
+        self.store.save(workspace["state"], workspace["revision"])
+        before = self.store.read()
+        with self.assertRaisesRegex(ReviewError, 'working files'):
+            self.import_folder()
+        self.assertEqual(self.store.read(), before)
+
     def test_pick_and_import_uses_native_picker_override(self):
         source = self.folder()
         (source / "Student.mp4").write_bytes(b"source")
@@ -193,6 +233,7 @@ class SourceFolderTests(unittest.TestCase):
         source = self.folder()
         child = source / "Next class"
         child.mkdir()
+        (source / "data" / "media").mkdir(parents=True)
         (source / "Student.mp4").write_bytes(b"source")
         (child / "Nested.mp4").write_bytes(b"nested")
         (source / "notes.txt").write_text("not a video", encoding="utf-8")

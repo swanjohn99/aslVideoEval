@@ -21,6 +21,18 @@ class FolderPickerTests(unittest.TestCase):
         with patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": ""}):
             self.assertIsNone(pick_folder())
 
+    def test_folder_picker_rejects_data_and_nested_working_folders(self):
+        for folder in (ROOT / "data", ROOT / "Data" / "media", ROOT / "data" / "temp"):
+            with self.subTest(folder=folder), patch.dict(os.environ, {"ASL_TEST_SOURCE_FOLDER": str(folder)}):
+                with self.assertRaisesRegex(RuntimeError, 'working files'):
+                    pick_folder()
+
+    def test_native_folder_result_is_checked_before_accepting(self):
+        with patch.dict(os.environ), patch('asl_review.folder_picker._run_picker', return_value=str(ROOT / 'data' / 'media')):
+            os.environ.pop('ASL_TEST_SOURCE_FOLDER', None)
+            with self.assertRaisesRegex(RuntimeError, 'working files'):
+                pick_folder()
+
     def test_reference_file_override_returns_path(self):
         with patch.dict(os.environ, {"ASL_TEST_REFERENCE_FILE": r"C:\Clips\Palm.mp4"}):
             self.assertEqual(pick_file(), r"C:\Clips\Palm.mp4")

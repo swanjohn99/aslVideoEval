@@ -8,6 +8,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PICK_SCRIPT = ROOT / "scripts" / "pick_folder.py"
 DELETED_DIRECTORY = "deleted files"
+DATA_FOLDER_ERROR = "Choose the folder containing the original videos. The data folder and its subfolders contain Still's working files and cannot be selected."
+
+
+def path_in_data_directory(value: str) -> bool:
+    """Reject working folders, including paths that reach them through a symlink."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    path = Path(value).expanduser()
+    if any(part.casefold() == "data" for part in path.parts):
+        return True
+    return any(part.casefold() == "data" for part in path.resolve().parts)
 
 
 def path_in_deleted_files(value: str) -> bool:
@@ -43,12 +54,20 @@ def pick_folder(initial_dir: str | None = None) -> str | None:
     """Open a native folder picker on the computer running Still. Returns None if cancelled."""
     override = os.environ.get("ASL_TEST_SOURCE_FOLDER")
     if override is not None:
-        return override.strip() or None
+        path = override.strip() or None
+        if path and path_in_data_directory(path):
+            raise RuntimeError(DATA_FOLDER_ERROR)
+        return path
     initial = (initial_dir or "").strip()
+    if path_in_data_directory(initial):
+        initial = ""
     command = [sys.executable, str(PICK_SCRIPT)]
     if initial and Path(initial).is_dir():
         command.append(initial)
-    return _run_picker(command, "The folder picker could not open.")
+    path = _run_picker(command, "The folder picker could not open.")
+    if path and path_in_data_directory(path):
+        raise RuntimeError(DATA_FOLDER_ERROR)
+    return path
 
 
 def pick_file(initial_dir: str | None = None) -> str | None:
