@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import html
+import hashlib
 import json
 import math
 import mimetypes
@@ -10,12 +11,14 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
 import uuid
 import zipfile
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .folder_picker import path_in_deleted_files
@@ -39,7 +42,18 @@ def feedback_key(feedback):
     return json.dumps(feedback, sort_keys=True, ensure_ascii=False)
 
 
+def cleanup_key(submission, library):
+    """Identify the saved feedback and subtitle text represented by an export."""
+    used = {clip.get("library_id") for item in submission.get("feedback", []) for clip in item.get("clips", [])}
+    used.add((submission.get("correction") or {}).get("library_id"))
+    payload = {"asset_id": submission["asset_id"], "feedback": submission.get("feedback", []),
+               "correction": submission.get("correction"),
+               "subtitles": {entry["id"]: entry.get("description", "") for entry in library if entry["id"] in used}}
+    return hashlib.sha256(feedback_key(payload).encode("utf-8")).hexdigest()
+
+
 EVALUATED_FOLDER = "evaluated"
+ERROR_LOG = "errors.log"
 
 
 def safe_export_name(filename):
@@ -291,6 +305,7 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, metadata TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS export_files (filename TEXT PRIMARY KEY, path TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS cleanup_exports (submission_id TEXT PRIMARY KEY, path TEXT NOT NULL, fingerprint TEXT NOT NULL)")
             initial = {"assignments": [], "submissions": [], "library": [], "session": {"sofa": True, "scale": 1, "countdown": 3, "submission_id": None, "assignment_id": None, "feedback_id": None, "gamepad": {}, "shortcuts": {}}}
             db.execute("INSERT OR IGNORE INTO workspace VALUES (1, 0, ?)", (json.dumps(initial),))
         if seed:
@@ -451,7 +466,10 @@ class Store:
                     with video.open("rb") as stream:
                         asset = self.upload(stream, video.stat().st_size, video.name, "submission", source_path=source_path)
                 except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
-                    errors.append(f"{video.name}: {error}")
+                    logged = self.log_load_error(video.name, str(error), source_path=source_path)
+                    errors.append(f"Failed to load {video.name}: {error}")
+                    if logged.get("log_error") and logged["log_error"] not in errors:
+                        errors.append(logged["log_error"])
                     continue
                 state["submissions"].append({"id": identifier(), "assignment_id": assignment_id, "asset_id": asset["id"],
                                              "name": video.stem[:200], "status": "Unreviewed", "position": 0, "feedback": []})
@@ -460,6 +478,43 @@ class Store:
             if imported:
                 self.save(state, revision)
             return {**self.read(), "imported": imported, "skipped": skipped, "errors": errors}
+
+    def log_load_error(self, filename, reason, source_path=None, source_folder=None):
+        """Keep the latest failure per file, using atomic replacement under the store lock."""
+        folder = Path(source_path).parent if source_path else Path(source_folder) if source_folder else self.media
+        destination = folder / ERROR_LOG
+        temporary = None
+        try:
+            with self.lock:
+                entries = json.loads(destination.read_text(encoding="utf-8")) if destination.exists() else {}
+                if not isinstance(entries, dict):
+                    raise ValueError("expected a JSON object")
+                name = Path(filename).name
+                entries[name] = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                                 "message": f"Failed to load {name}", "reason": str(reason)}
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, prefix=".errors-", suffix=".tmp", delete=False) as output:
+                    temporary = Path(output.name)
+                    json.dump(entries, output, ensure_ascii=False, indent=2)
+                    output.write("\n")
+                temporary.replace(destination)
+            return {"error_log": str(destination)}
+        except (OSError, ValueError) as error:
+            message = f"Could not update {destination}: {error}"
+            print(message, flush=True)
+            return {"log_error": message}
+        finally:
+            if temporary:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def report_playback_error(self, asset_id, reason):
+        asset = self.asset(asset_id)
+        reason = text(reason, 2000)
+        name = Path(asset["source_path"]).name if asset.get("source_path") else asset["name"]
+        return self.log_load_error(name, reason, source_path=asset.get("source_path"),
+                                   source_folder=asset.get("source_folder"))
 
     def pick_and_import_source_folder(self, assignment_id, revision, initial=""):
         from .folder_picker import pick_folder
@@ -715,7 +770,7 @@ class Store:
                                 or not finite(overlay["x"], 0, 1) or not finite(overlay["y"], 0, 1)
                                 or not finite(overlay["size"], .1, .8)):
                             raise ReviewError("Teacher video position or size is invalid.")
-                if submission["status"] in ("Ready", "Exported"):
+                if submission["status"] in ("Ready", "Exported") and not submission.get("cleaned_at"):
                     if not item.get("note", "").strip() and not clips:
                         raise ReviewError("Finish or remove empty feedback before marking this review ready.")
                     for clip in clips:
@@ -732,7 +787,7 @@ class Store:
                     text(correction["note"])
                 if "library_id" in correction and (not isinstance(correction.get("library_id"), str) or correction["library_id"] not in library_ids):
                     raise ReviewError("A correction recording is unavailable.")
-            if submission["status"] in ("Ready", "Exported"):
+            if submission["status"] in ("Ready", "Exported") and not submission.get("cleaned_at"):
                 self.media_path(submission["asset_id"])
                 if isinstance(correction, dict):
                     self.media_path(correction["asset_id"])
@@ -750,6 +805,15 @@ class Store:
 
     def save(self, state, revision):
         with self.lock:
+            previous = {item["id"]: item for item in self.read()["state"]["submissions"]}
+            for item in state.get("submissions", []):
+                old = previous.get(item.get("id"), {})
+                if item.get("cleaned_at") != old.get("cleaned_at"):
+                    raise ReviewError("Use Clean up to remove working media.")
+                if old.get("cleaned_at"):
+                    mutable = {"position", "evaluated_export_count"}
+                    if {k: v for k, v in item.items() if k not in mutable} != {k: v for k, v in old.items() if k not in mutable}:
+                        raise ReviewError("Cleaned reviews keep read-only timestamps and subtitles.")
             normalize_state(state)
             self.validate(state)
             with self.connection() as db:
@@ -774,9 +838,10 @@ class Store:
             raise ReviewError("This file has no video track.")
         stream = streams[0]
         duration = float(info.get("format", {}).get("duration", 0) or 0)
-        return {"duration": duration, "codec": stream.get("codec_name", ""), "width": stream.get("width", 0), "height": stream.get("height", 0)}
+        return {"duration": duration, "codec": stream.get("codec_name", ""), "width": stream.get("width", 0), "height": stream.get("height", 0),
+                "has_audio": any(stream.get("codec_type") == "audio" for stream in info.get("streams", []))}
 
-    def encode(self, source, destination, start=None, end=None):
+    def encode(self, source, destination, start=None, end=None, copy_video=False):
         if not self.ffmpeg:
             raise ReviewError("FFmpeg is needed for trimming or converting this video. Install it and restart the app.")
         args = [self.ffmpeg, "-nostdin", "-v", "error", "-y"]
@@ -785,19 +850,27 @@ class Store:
         args += ["-i", str(source)]
         if end is not None:
             args += ["-t", str(end - (start or 0))]
-        args += ["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-movflags", "+faststart", "-threads", "2", str(destination)]
+        # ASL playback copies need only video. Do not decode any audio tracks.
+        args += ["-map", "0:v:0", "-an"]
+        if copy_video:
+            args += ["-c:v", "copy"]
+        else:
+            args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
+        args += ["-movflags", "+faststart", "-threads", "2", str(destination)]
         result = self.command(args, 600)
         if result.returncode:
-            raise ReviewError("Video conversion failed. The original recording is retained; try another compatible video.")
+            detail = result.stderr.decode(errors="replace").strip()[-2000:]
+            raise ReviewError("Video conversion failed. The original recording is retained." + (f" {detail}" if detail else ""))
 
     def register(self, path, name, kind="submission", attribution=None, parent=None, source_folder=None, source_path=None):
         info = self.probe(path)
         asset_id = path.stem
         original = path.name
         warning = None
-        if self.ffmpeg and (path.suffix.lower() != ".mp4" or info["codec"] != "h264"):
+        compatible_video = path.suffix.lower() == ".mp4" and info["codec"] == "h264"
+        if self.ffmpeg and (not compatible_video or info.get("has_audio")):
             converted = self.media / f"{asset_id}-play.mp4"
-            self.encode(path, converted)
+            self.encode(path, converted, copy_video=compatible_video)
             path = converted
             info = self.probe(path)
         elif not self.ffmpeg and path.suffix.lower() == ".mov":
@@ -818,6 +891,18 @@ class Store:
         return metadata
 
     def upload(self, stream, length, filename, kind, source_path=None):
+        try:
+            return self._upload(stream, length, filename, kind, source_path)
+        except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
+            # Folder imports also catch errors opening the source, and log there.
+            if not source_path:
+                folder = self.read()["source_folder"] if kind == "submission" else None
+                logged = self.log_load_error(filename, str(error), source_folder=folder)
+                if logged.get("log_error"):
+                    raise ReviewError(f"{error} {logged['log_error']}") from error
+            raise
+
+    def _upload(self, stream, length, filename, kind, source_path=None):
         suffix = Path(filename).suffix.lower()
         if suffix not in VIDEO_SUFFIXES:
             raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
@@ -921,6 +1006,8 @@ class Store:
             submission = next((item for item in state["submissions"] if item["id"] == submission_id), None)
             if not submission:
                 raise ReviewError("Submission not found.")
+            if submission.get("cleaned_at"):
+                raise ReviewError("Working media was cleaned up. Use the saved evaluated video.")
             completed = [item for item in submission["feedback"] if item.get("note", "").strip() or item.get("clips")]
             correction = submission.get("correction") or {}
             has_correction = isinstance(correction, dict) and bool(correction.get("asset_id"))
@@ -974,7 +1061,8 @@ class Store:
         return {"submission_id": submission_id, "format": format, "filename": filename, "saved_directory": str(destination.parent),
                 "saved_path": str(destination), "export_count": count, "export_id": identifier(), "submission": copy.deepcopy(submission),
                 "document": document, "media_files": media_files, "feedback_key": feedback_key(submission["feedback"]),
-                "mark_exported": len(completed) == len(submission["feedback"]), "label": submission["name"][:80]}
+                "mark_exported": len(completed) == len(submission["feedback"]), "label": submission["name"][:80],
+                "cleanup_key": cleanup_key(submission, state["library"])}
 
     def _execute_export(self, job):
         destination = Path(job["saved_path"])
@@ -1044,6 +1132,11 @@ class Store:
                     except sqlite3.IntegrityError:
                         pass
                 db.execute("INSERT OR REPLACE INTO export_files VALUES (?, ?)", (job["filename"], job["saved_path"]))
+                if renamed:
+                    db.execute("UPDATE cleanup_exports SET path=? WHERE path=?", (renamed, job["saved_path"]))
+                if job["format"] == "video" and job.get("cleanup_key"):
+                    db.execute("INSERT OR REPLACE INTO cleanup_exports VALUES (?, ?, ?)",
+                               (job["submission_id"], job["saved_path"], job["cleanup_key"]))
         return {"url": f"/exports/{job['filename']}", "filename": job["filename"], "revision": revision, "state": state,
                 "saved_directory": job["saved_directory"], "saved_path": job["saved_path"], "submission_id": job["submission_id"],
                 "last_export": last_export, "submission_status": status_value, "export_count": export_count}

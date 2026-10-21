@@ -1403,7 +1403,17 @@ video.addEventListener('timeupdate', () => {
   const item = feedback(); if (looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
   updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {submission().position = position(); lastPositionSave = Date.now(); dirty();}
 });
-video.addEventListener('error', () => {if (selectedAsset) notify('This video could not play. Its original is preserved. Check the codec or import it again with FFmpeg available.', true);});
+video.addEventListener('error', async () => {
+  const assetId = selectedAsset, asset = assets.get(assetId);
+  if (!asset || !video.error || video.error.code === 1) return;
+  const reason = `Browser playback error ${video.error.code}: ${video.error.message || 'Video could not play.'}`;
+  const message = `Failed to load ${asset.name}. Its original is preserved.`;
+  notify(message, true);
+  try {
+    const result = await post('/api/playback-error', {asset_id: assetId, reason});
+    if (result.log_error) notify(`${message} ${result.log_error}`, true);
+  } catch (error) {notify(`${message} Could not save the error log: ${error.message}`, true);}
+});
 bindClick('loop', () => {if (!feedback() || feedback().end <= feedback().start) return notify('Select a marked range before looping.'); looping = !looping; if (looping) seek(feedback().start); updateTransport();});
 bindClick('fullscreen', () => {if (document.fullscreenElement) document.exitFullscreen(); else $('video-shell').requestFullscreen().catch(error => notify(error.message, true));});
 bindClick('track-motion', startTracking); bindClick('view-tracking', () => viewTracking(false)); bindClick('view-points', () => viewTracking(true));

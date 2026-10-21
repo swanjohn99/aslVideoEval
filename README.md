@@ -102,6 +102,8 @@ Reviewed videos are saved in an `evaluated` folder next to the source video, wit
 
 The folder setting survives restarting the app. In LAN mode these paths belong to the host computer. Previously imported folder videos keep their own output locations.
 
+Import failures and student playback failures are saved in `errors.log` beside the source video (or in `data/media/` when no source folder is known). This readable JSON log keeps one entry per file with the latest timestamp, message, and failure reason. Retrying a failed file updates its entry instead of appending duplicates. If the folder cannot be written, Still reports that the log could not be saved. With FFmpeg available, newly imported playback copies and trimmed clips omit all audio tracks for ASL review, avoiding unsupported Apple spatial audio. Compatible H.264 MP4 video is copied without reencoding when removing audio. Originals retain all tracks; existing library copies are unchanged until reimported.
+
 ### Reusable recordings
 
 While previewing a recording, add optional comma-separated **Tags** and a **Clip title**. Choosing **Use this clip** attaches the recording and returns to review. Tagged recordings are also saved to the searchable clip shelf. If you leave the title blank, the tags become its title. Search those tags through **Find a saved clip** next time.

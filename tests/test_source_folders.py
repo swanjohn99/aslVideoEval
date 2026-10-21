@@ -261,6 +261,72 @@ class SourceFolderTests(unittest.TestCase):
         self.assertEqual(len(result["state"]["submissions"]), 1)
         self.assertEqual(broken.read_bytes(), b"")
 
+    def test_failed_import_log_updates_in_place_across_restarts(self):
+        source = self.folder()
+        name = "Unreadable – student.mov"
+        (source / name).write_bytes(b"")
+        self.configure(source)
+        self.import_folder()
+        first = json.loads((source / "errors.log").read_text(encoding="utf-8"))
+        self.assertEqual(list(first), [name])
+        self.assertEqual(first[name]["message"], f"Failed to load {name}")
+        self.assertIn("1 GB", first[name]["reason"])
+        self.store = Store(self.store.directory, seed=False)
+        self.store.ffmpeg = self.store.ffprobe = None
+        (source / "Second.mp4").write_bytes(b"")
+        self.import_folder()
+        latest = json.loads((source / "errors.log").read_text(encoding="utf-8"))
+        self.assertEqual(set(latest), {name, "Second.mp4"})
+        self.assertGreater(latest[name]["timestamp"], first[name]["timestamp"])
+        self.assertEqual(latest[name]["reason"], first[name]["reason"])
+
+    def test_playback_log_uses_original_folder_and_does_not_change_workspace(self):
+        source = self.folder()
+        (source / "Student.mov").write_bytes(b"source")
+        self.configure(source)
+        imported = self.import_folder()
+        asset_id = imported["state"]["submissions"][0]["asset_id"]
+        self.configure(self.folder("Another folder"))
+        before = self.store.read()
+        server = Server(("127.0.0.1", 0), self.store)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for reason in ("Browser error 3", "Browser error 4"):
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_port}/api/playback-error",
+                    data=json.dumps({"asset_id": asset_id, "reason": reason}).encode(),
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(request) as response:
+                    self.assertEqual(json.load(response)["error_log"], str(source / "errors.log"))
+            log = json.loads((source / "errors.log").read_text())
+            self.assertEqual(list(log), ["Student.mov"])
+            self.assertEqual(log["Student.mov"]["reason"], "Browser error 4")
+            self.assertEqual(before, self.store.read())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_unwritable_log_is_reported_without_hiding_import_failure(self):
+        source = self.folder()
+        (source / "Broken.mov").write_bytes(b"")
+        (source / "Student.mp4").write_bytes(b"source")
+        (source / "errors.log").mkdir()
+        self.configure(source)
+        result = self.import_folder()
+        self.assertEqual(result["imported"], 1)
+        self.assertTrue(any("Failed to load Broken.mov" in error for error in result["errors"]))
+        self.assertTrue(any("Could not update" in error for error in result["errors"]))
+
+    def test_failed_browser_upload_logs_in_configured_folder(self):
+        source = self.folder()
+        self.configure(source)
+        for _ in range(2):
+            with self.assertRaises(ReviewError):
+                self.store.upload(io.BytesIO(b""), 0, "Broken.mov", "submission")
+        self.assertEqual(list(json.loads((source / "errors.log").read_text())), ["Broken.mov"])
+
     def test_browser_uploads_record_their_source_folder_without_tagging_teacher_media(self):
         source = self.folder()
         self.configure(source)

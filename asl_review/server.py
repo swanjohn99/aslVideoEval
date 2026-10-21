@@ -195,6 +195,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/tracking":
                 data = self.body()
                 self.json_response(self.server.store.start_tracking(data["asset_id"]), 202)
+            elif route == "/api/playback-error":
+                data = self.body()
+                self.json_response(self.server.store.report_playback_error(data["asset_id"], data["reason"]))
             elif route == "/api/trim":
                 data = self.body()
                 self.json_response({"asset": self.server.store.trim(data["asset_id"], data["start"], data["end"])}, 201)
