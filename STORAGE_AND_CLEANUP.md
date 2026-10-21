@@ -25,6 +25,9 @@ change during preparation. Encoding or verification failures leave it intact.
 Silent H.264 files are not rewritten on subsequent imports.
 
 Files under an `evaluated` directory are read-only and bypass source preparation.
+Opening these folders does not create a `data/` subfolder or write feedback
+records there. Playback thumbnails and error logs use the app's shared storage,
+and working-file migration is skipped.
 Other incompatible containers may need one converted MP4 playback file; their raw
 source is not copied into managed storage. Without media tools, source files are
 referenced without preparation. Ordinary browser uploads still need managed

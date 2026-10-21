@@ -56,6 +56,10 @@ EVALUATED_FOLDER = "evaluated"
 ERROR_LOG = "errors.log"
 
 
+def path_in_evaluated_directory(path):
+    return any(part.casefold() == EVALUATED_FOLDER for part in Path(path).parts)
+
+
 def safe_export_name(filename):
     if not isinstance(filename, str) or not filename or filename in {".", ".."}:
         return False
@@ -360,6 +364,10 @@ class Store:
 
     def source_data_directory(self, source_folder):
         source = self.source_directory(str(source_folder), must_exist=True)
+        if path_in_evaluated_directory(source):
+            # Evaluated folders are for playback. Keep any app-owned cache or
+            # error log in the shared workspace instead of creating data there.
+            return self.directory
         directory = source / "data"
         if directory.resolve().parent != source.resolve():
             raise ReviewError("The source folder's data directory must stay inside that source folder.")
@@ -425,7 +433,7 @@ class Store:
 
     def migrate_source_media(self, source_folder):
         """Move legacy app-local working files when their source folder is opened."""
-        if not source_folder:
+        if not source_folder or path_in_evaluated_directory(Path(source_folder).resolve()):
             return True
         with self.lock, self.export_jobs.lock, self.tracking_jobs.lock:
             if (any(job.get("status") == "running" for job in self.export_jobs.jobs.values())
@@ -479,7 +487,7 @@ class Store:
         for item in state["submissions"]:
             asset = asset_map.get(item["asset_id"], {})
             folder = str(Path(asset["source_path"]).parent) if asset.get("source_path") else asset.get("source_folder")
-            if folder:
+            if folder and not path_in_evaluated_directory(Path(folder).resolve()):
                 groups.setdefault(folder, []).append(item)
         for folder, submissions in groups.items():
             temporary = None
@@ -1242,7 +1250,7 @@ class Store:
         direct = True
         warning = None
         needs_preparation = info.get("has_audio") or info.get("codec") != "h264"
-        read_only = any(part.casefold() == EVALUATED_FOLDER for part in source.parent.parts)
+        read_only = path_in_evaluated_directory(source.parent)
         if read_only:
             warning = "Evaluated videos are read-only and are used without changing their audio or video."
         elif self.ffmpeg and self.ffprobe and needs_preparation:

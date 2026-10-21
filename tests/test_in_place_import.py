@@ -75,6 +75,10 @@ class InPlaceImportTests(unittest.TestCase):
         self.assertTrue(asset["direct_source"])
         self.assertTrue(asset["has_audio"])
         self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(self.store.asset_media_directory(asset["id"]), self.store.media)
+        self.assertTrue(asset["thumbnail"])
+        self.assertTrue((self.store.media / asset["thumbnail"]).is_file())
+        self.assertEqual(list(evaluated.iterdir()), [source])
 
     @unittest.skipUnless(media_tool("ffmpeg") and media_tool("ffprobe"), "Requires FFmpeg and FFprobe")
     def test_cleanup_and_export_keep_the_direct_source(self):

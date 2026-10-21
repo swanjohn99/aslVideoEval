@@ -56,6 +56,45 @@ class SourceStorageTests(unittest.TestCase):
         self.assertEqual(self.store.media_path(other["id"]).parent, self.second / "data" / "media")
         self.assertTrue(self.store.media_path(asset["id"]).is_file())
 
+    def test_evaluated_folders_create_no_local_data_when_opened_or_saved(self):
+        for relative in ("evaluated", "EVALUATED/Week 1"):
+            with self.subTest(folder=relative):
+                evaluated = self.first / relative
+                evaluated.mkdir(parents=True)
+                source = evaluated / "Student.mp4"
+                source.write_bytes(b"evaluated video")
+                self.configure(evaluated)
+                imported = self.store.import_source_folder(self.assignment, self.store.read()["revision"])
+                self.assertEqual(imported["imported"], 1)
+                asset = next(asset for asset in imported["assets"] if asset.get("source_path") == str(source))
+                self.assertEqual(self.store.media_path(asset["id"]), source)
+                self.assertEqual(self.store.asset_media_directory(asset["id"]), self.store.media)
+                self.store.save(imported["state"], imported["revision"])
+                self.configure(evaluated)
+                logged = self.store.report_playback_error(asset["id"], "Unsupported playback")
+                self.assertEqual(Path(logged["error_log"]), self.store.directory / "errors.log")
+                self.assertEqual(list(evaluated.iterdir()), [source])
+                self.assertEqual(source.read_bytes(), b"evaluated video")
+        self.assertFalse((self.store.directory / "review.json").exists())
+
+    def test_evaluated_folders_do_not_migrate_existing_working_files(self):
+        legacy = self.upload()
+        self.attach_student(legacy)
+        evaluated = self.first / "evaluated"
+        evaluated.mkdir()
+        old_log = evaluated / "errors.log"
+        old_log.write_text("legacy error")
+        with self.store.connection() as db:
+            asset = self.store.asset(legacy["id"])
+            asset["source_path"] = str(evaluated / "Student.mp4")
+            db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(asset), legacy["id"]))
+        original = self.store.media_path(legacy["id"])
+        with patch.object(self.store, "_relocate_asset") as relocate:
+            self.configure(evaluated)
+        relocate.assert_not_called()
+        self.assertEqual(self.store.media_path(legacy["id"]), original)
+        self.assertEqual(list(evaluated.iterdir()), [old_log])
+
     def test_corrections_follow_the_student_and_shared_library_is_promoted(self):
         self.configure(self.first)
         student = self.upload()
