@@ -248,6 +248,37 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(self.pixel(path, 6.8, 240, 60)[0], 200, 'Full correction plays to the end')
         self.assertLess(self.volume(path, 6.5, .2), -40, 'Student audio does not resume')
 
+    def test_final_feedback_survives_student_video_track_ending_before_audio(self):
+        source = self.store.media / (identifier() + '.mp4')
+        result = self.store.command([
+            self.store.ffmpeg, '-v', 'error', '-y',
+            '-f', 'lavfi', '-i', 'color=c=blue:s=160x120:r=30:d=7.5',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=10',
+            '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-c:a', 'aac', str(source)])
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        student = self.store.register(source, 'Student with longer audio track')['id']
+        red = self.fixture('red', 5)
+        for start, end in [(8, 8), (8, 10), (10, 10)]:
+            with self.subTest(start=start, end=end):
+                submission = self.state['submissions'][0]
+                submission['asset_id'] = student
+                submission['feedback'] = [{
+                    'id': identifier(), 'start': start, 'end': end, 'purpose': 'Correction',
+                    'category': 'General feedback', 'note': '',
+                    'clips': [{'id': identifier(), 'asset_id': red, 'title': 'Response'}]}]
+                self.store.save(self.state, self.store.read()['revision'])
+                path = Path(self.store.export(self.student)['saved_path'])
+                info = self.store.probe(path)
+                self.assertAlmostEqual(info['duration'], 7, delta=.15)
+                for time in (2.2, 4.5, 6.8):
+                    self.assertGreater(self.pixel(path, time, 240, 60)[0], 200,
+                                       'Attached response stays visible through the final frame')
+                    held = self.pixel(path, time, 80, 60)
+                    self.assertGreater(held[2], held[0] + 80,
+                                       'Last available student frame stays beside the response')
+                self.assertLess(self.volume(path, 6.5, .2), -40,
+                                'Student audio stays silent while the final frame is held')
+
     def test_burned_subtitle_on_text_only_feedback(self):
         submission = self.state['submissions'][0]
         submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 1, 'purpose': 'Correction', 'category': 'General feedback',

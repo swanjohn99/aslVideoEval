@@ -131,8 +131,13 @@ def _render(store, submission, destination, temporary):
 
 
 def _encode_student(store, source, destination, width, height, duration):
+    # A browser holds the last picture when audio outlasts the video track.
+    # Preserve that picture through the media duration before sampling holds;
+    # otherwise a late correction can get an empty student stream and disappear.
+    picture = (f'scale={width}:{height},setsar=1,setpts=PTS-STARTPTS,fps=30,'
+               f'tpad=stop_mode=clone:stop_duration={duration:.6f},trim=duration={duration:.6f}')
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(source),
-            '-map', '0:v:0', '-an', '-vf', f'scale={width}:{height},setsar=1',
+            '-map', '0:v:0', '-an', '-vf', picture,
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(STUDENT_CRF),
             '-pix_fmt', 'yuv420p', '-threads', '2', str(destination)]
     result = store.command(args, max(600, duration * 20))
