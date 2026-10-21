@@ -313,6 +313,49 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
         self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
 
+    def test_written_only_feedback_is_visible_until_the_silent_export_ends(self):
+        for start, end in [(0, 0), (1, 1), (.53, 3.45), (3.45, 3.45), (4, 4)]:
+            with self.subTest(start=start, end=end):
+                submission = self.state['submissions'][0]
+                submission['feedback'] = [{
+                    'id': identifier(), 'start': start, 'end': end, 'purpose': 'Correction',
+                    'category': 'General feedback', 'note': 'Watch your handshape', 'clips': []}]
+                self.store.save(self.state, self.store.read()['revision'])
+                path = Path(self.store.export(self.student)['saved_path'])
+                lead_in = max(0, start - 2)
+                expected = max(end, start + 2) - lead_in
+                info = self.store.probe(path)
+                self.assertAlmostEqual(info['duration'], expected, delta=.1)
+                self.assertEqual((info['width'], info['height']), (160, 120))
+                self.assertGreater(self.subtitle_pixels(path, expected - .15), 40,
+                                   'Written feedback remains readable at the last video frames')
+                if start > lead_in:
+                    self.assertLess(self.subtitle_pixels(path, .1), 20,
+                                    'No caption appears during the lead-in')
+                self.assert_video_only(path)
+
+    def test_final_written_feedback_follows_an_earlier_video_response(self):
+        submission = self.state['submissions'][0]
+        submission['feedback'] = [
+            {'id': identifier(), 'start': .53, 'end': .53, 'purpose': 'Correction',
+             'category': 'General feedback', 'note': '',
+             'clips': [{'id': identifier(), 'asset_id': self.red, 'title': 'Response'}]},
+            {'id': identifier(), 'start': 3.45, 'end': 3.45, 'purpose': 'Correction',
+             'category': 'General feedback', 'note': 'Watch your handshape', 'clips': []}]
+        self.store.save(self.state, self.store.read()['revision'])
+        path = Path(self.store.export(self.student)['saved_path'])
+        shift = self.store.probe(self.store.media_path(self.red))['duration']
+        start, end = 3.45 + shift, 5.45 + shift
+        self.assertAlmostEqual(self.store.probe(path)['duration'], end, delta=.1)
+        self.assertGreater(self.pixel(path, .7, 240, 60)[0], 200,
+                           'Earlier video response still plays')
+        self.assertLess(self.subtitle_pixels(path, start - .2), 20,
+                        'Final note waits for the shifted student timestamp')
+        self.assertGreater(self.subtitle_pixels(path, start + .2), 40)
+        self.assertGreater(self.subtitle_pixels(path, end - .15), 40,
+                           'Final note stays visible through its complete display window')
+        self.assert_video_only(path)
+
     def test_export_starts_two_seconds_before_first_written_feedback(self):
         student = self.two_tone('blue', 1.5, 'yellow', 2.5, audio=True)
         submission = self.state['submissions'][0]

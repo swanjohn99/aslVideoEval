@@ -81,6 +81,24 @@ test('student preview starts two seconds before feedback and ends with it', () =
   assert.equal(timeline.end, 5);
   assert.deepEqual(previewStudentTime(timeline, 4.5, 4), {student: 4, holding: true});
 });
+test('written-only preview uses the marked range or two seconds and stops with the note', () => {
+  for (const [start, end] of [[0, 0], [1, 1], [.53, 3.45], [3.45, 3.45], [4, 4]]) {
+    const note = {...makeFeedback(start, end), note: 'Practice'};
+    const timeline = studentPreviewTimeline([note], 4, () => {throw new Error('No response video should be needed');});
+    assert.equal(timeline.start, Math.max(0, start - 2));
+    assert.equal(timeline.end, Math.max(end, start + 2));
+    assert.deepEqual(timeline.holds, []);
+    if (timeline.end > 4) assert.deepEqual(previewStudentTime(timeline, timeline.end - .1, 4), {student: 4, holding: true});
+  }
+});
+test('final written feedback follows an earlier response hold in preview', () => {
+  const response = {...makeFeedback(.53), clips: [{asset_id: 'earlier'}]};
+  const note = {...makeFeedback(3.45), note: 'Practice'};
+  const timeline = studentPreviewTimeline([response, note], 4, () => .5);
+  assert.equal(timeline.items[1].start, 3.95);
+  assert.equal(timeline.end, 5.95);
+  assert.deepEqual(previewStudentTime(timeline, 5.8, 4), {student: 4, holding: true});
+});
 test('student preview pauses the student frame while a long correction finishes', () => {
   const item = {...makeFeedback(2, 4), clips: [{asset_id: 'long'}]};
   const timeline = studentPreviewTimeline([item], 4, () => 3);
