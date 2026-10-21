@@ -8,6 +8,19 @@ Requires Python 3.10 or newer. Review itself needs no Python packages. Finger an
 
 Both launchers prefer a supported Python in the project's `.venv`, then look for Python 3.10 or newer on PATH (including the `py -3` launcher on Windows). Set `ASL_PYTHON` to an executable path to choose an interpreter explicitly. Windows LAN elevation preserves that interpreter and its installed packages. A virtual environment belongs to the machine that created it; create a new `.venv` when moving between Windows and macOS.
 
+On macOS/Linux, `start.sh` also checks `.tools/python/bin/python3`, versioned commands such as `python3.12`, and common Homebrew/python.org installation paths on macOS. This works from Finder even when its PATH points to Apple's Python 3.9. An outdated `.venv` is skipped. Portable Python files in `.tools/` stay local and are excluded from Git.
+
+If a pull raises the Python requirement above your existing environment's version, installing a newer Python does not upgrade `.venv`. Preserve the old environment outside `.venv`, then recreate it with the supported interpreter and reinstall optional tracking packages. For example, with a portable Python already in `.tools/python`:
+
+```sh
+mv .venv .tools/venv-backup
+.tools/python/bin/python3 -m venv .venv
+.venv/bin/python3 -m pip install -r requirements.txt
+sh start.sh
+```
+
+Use an unused backup name if `.tools/venv-backup` already exists; omit the `mv` command when no `.venv` exists.
+
 **Local use (default):** double-click `start.cmd` on Windows, or run `./start.command` on macOS. Local mode listens only on this computer; open **http://127.0.0.1:8765/**. No administrator permission is needed.
 
 On macOS, make the Finder launcher executable once from Terminal in this folder:
