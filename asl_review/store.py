@@ -1022,10 +1022,18 @@ class Store:
             raise ReviewError("A thumbnail is unavailable.")
         path = (media / name).resolve()
         if path.parent != media or not path.is_file():
+            # Older folder imports stored a managed copy. If that working file
+            # was removed, the recorded original can still serve the submission.
+            # Never substitute originals for thumbnails or edited/teacher clips.
+            if (path.parent == media and not thumbnail and asset.get("kind") == "submission" and not asset.get("parent_id")
+                    and asset.get("source_path")):
+                source = Path(asset["source_path"])
+                if source.is_file():
+                    return source
             raise ReviewError("The saved video is unavailable.")
         return path
 
-    def validate(self, state):
+    def validate(self, state, media_review_ids=None):
         if not isinstance(state, dict) or set(state) != {"assignments", "submissions", "library", "session"}:
             raise ReviewError("Workspace structure is invalid.")
         for collection in ("assignments", "submissions", "library"):
@@ -1057,6 +1065,7 @@ class Store:
                     text(tag, 200)
         library_ids = {entry["id"] for entry in state["library"]}
         for submission in state["submissions"]:
+            check_media = media_review_ids is None or submission.get("id") in media_review_ids
             if submission.get("assignment_id") not in assignment_ids or submission.get("asset_id") not in assets:
                 raise ReviewError("A submission references an unavailable assignment or video.")
             text(submission.get("name", ""), 200)
@@ -1097,8 +1106,9 @@ class Store:
                 if submission["status"] in ("Ready", "Exported") and not submission.get("cleaned_at"):
                     if not item.get("note", "").strip() and not clips:
                         raise ReviewError("Finish or remove empty feedback before marking this review ready.")
-                    for clip in clips:
-                        self.media_path(clip["asset_id"])
+                    if check_media:
+                        for clip in clips:
+                            self.media_path(clip["asset_id"])
             correction = submission.get("correction")
             if correction is not None:
                 allowed = {"asset_id", "title", "library_id", "note"}
@@ -1111,7 +1121,7 @@ class Store:
                     text(correction["note"])
                 if "library_id" in correction and (not isinstance(correction.get("library_id"), str) or correction["library_id"] not in library_ids):
                     raise ReviewError("A correction recording is unavailable.")
-            if submission["status"] in ("Ready", "Exported") and not submission.get("cleaned_at"):
+            if check_media and submission["status"] in ("Ready", "Exported") and not submission.get("cleaned_at"):
                 self.media_path(submission["asset_id"])
                 if isinstance(correction, dict):
                     self.media_path(correction["asset_id"])
@@ -1142,7 +1152,15 @@ class Store:
                     if {k: v for k, v in item.items() if k not in mutable} != {k: v for k, v in old.items() if k not in mutable}:
                         raise ReviewError("Cleaned reviews keep read-only timestamps and subtitles.")
             normalize_state(state)
-            self.validate(state)
+            # Folder selection and navigation must not depend on media from an
+            # unrelated, unchanged review still being connected. Check media
+            # whenever the review content or readiness changes; structural
+            # validation still applies to the entire workspace on every save.
+            review_keys = ("asset_id", "status", "feedback", "correction")
+            changed_reviews = {item.get("id") for item in state.get("submissions", [])
+                               if any(item.get(key) != previous.get(item.get("id"), {}).get(key)
+                                      for key in review_keys)}
+            self.validate(state, media_review_ids=changed_reviews)
             media_busy = (any(job.get("status") == "running" for job in self.export_jobs.jobs.values())
                           or any(job.get("status") == "running" for job in self.tracking_jobs.jobs.values()))
             if not media_busy:

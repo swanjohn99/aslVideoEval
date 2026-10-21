@@ -180,6 +180,68 @@ class SourceStorageTests(unittest.TestCase):
         self.assertTrue(configured["storage_migration_deferred"])
         self.assertEqual(self.store.media_path(self.upload()["id"]).parent, self.first / "data" / "media")
 
+    def test_missing_legacy_submission_copy_plays_original_without_changing_it(self):
+        source = self.first / "Student.mp4"
+        source.write_bytes(b"original student video")
+        student = self.upload(source_path=str(source))
+        managed = self.store.media_path(student["id"])
+        self.assertNotEqual(managed, source)
+        managed.unlink()
+        self.assertEqual(self.store.media_path(student["id"]), source)
+        self.assertEqual(source.read_bytes(), b"original student video")
+        with self.assertRaises(ReviewError):
+            self.store.media_path(student["id"], thumbnail=True)
+        source.unlink()
+        with self.assertRaisesRegex(ReviewError, "saved video is unavailable"):
+            self.store.media_path(student["id"])
+
+    def test_missing_teacher_or_trimmed_video_does_not_fall_back_to_original(self):
+        source = self.first / "Original.mp4"
+        source.write_bytes(b"original video")
+        for kind, parent in (("reference", None), ("submission", identifier())):
+            with self.subTest(kind=kind):
+                asset = self.upload(kind=kind, source_path=str(source))
+                managed = self.store.media_path(asset["id"])
+                with self.store.connection() as db:
+                    asset["parent_id"] = parent
+                    db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(asset), asset["id"]))
+                managed.unlink()
+                with self.assertRaisesRegex(ReviewError, "saved video is unavailable"):
+                    self.store.media_path(asset["id"])
+
+    def test_browse_and_import_are_not_blocked_by_an_unchanged_missing_ready_video(self):
+        student = self.upload()
+        review_id = self.attach_student(student)
+        workspace = self.store.read()
+        workspace["state"]["submissions"][0]["status"] = "Ready"
+        self.store.save(workspace["state"], workspace["revision"])
+        self.store.media_path(student["id"]).unlink()
+        source = self.second / "New student.mp4"
+        source.write_bytes(b"new student video")
+        self.configure(self.second)
+        imported = self.store.import_source_folder(self.assignment, self.store.read()["revision"])
+        self.assertEqual(imported["imported"], 1)
+        old = next(item for item in imported["state"]["submissions"] if item["id"] == review_id)
+        self.assertEqual(old["status"], "Ready")
+        self.assertEqual(old["feedback"][0]["note"], "Subtitle")
+        old["position"] = 1
+        self.store.save(imported["state"], imported["revision"])
+        workspace = self.store.read()
+        workspace["state"]["submissions"][0]["feedback"][0]["note"] = "Changed feedback"
+        with self.assertRaisesRegex(ReviewError, "saved video is unavailable"):
+            self.store.save(workspace["state"], workspace["revision"])
+        with self.assertRaises(ReviewError):
+            self.store.validate(self.store.read()["state"])
+
+    def test_marking_review_ready_still_requires_saved_video(self):
+        student = self.upload()
+        self.attach_student(student)
+        self.store.media_path(student["id"]).unlink()
+        workspace = self.store.read()
+        workspace["state"]["submissions"][0]["status"] = "Ready"
+        with self.assertRaisesRegex(ReviewError, "saved video is unavailable"):
+            self.store.save(workspace["state"], workspace["revision"])
+
 
 if __name__ == "__main__":
     unittest.main()
