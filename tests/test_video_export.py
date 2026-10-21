@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -81,11 +80,10 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(len(result.stdout), 3)
         return tuple(result.stdout)
 
-    def volume(self, path, start, length):
-        result = self.store.command([self.store.ffmpeg, '-v', 'info', '-ss', str(start), '-t', str(length), '-i', str(path), '-af', 'volumedetect', '-f', 'null', '-'])
-        match = re.search(r'mean_volume:\s*(-inf|-?\d+(?:\.\d+)?) dB', result.stderr.decode(errors='replace'))
-        self.assertIsNotNone(match, result.stderr.decode(errors='replace'))
-        return -120.0 if match.group(1) == '-inf' else float(match.group(1))
+    def assert_video_only(self, path):
+        result = self.store.command([self.store.ffprobe, '-v', 'error', '-show_streams', '-of', 'json', str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual([stream['codec_type'] for stream in json.loads(result.stdout)['streams']], ['video'])
 
     def subtitle_pixels(self, path, time):
         result = self.store.command([self.store.ffmpeg, '-v', 'error', '-ss', str(time), '-i', str(path),
@@ -94,7 +92,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         return sum(min(result.stdout[index:index + 3]) > 180 for index in range(0, len(result.stdout), 3))
 
-    def test_composite_pixels_timing_positions_and_original_audio(self):
+    def test_composite_pixels_timing_positions_and_no_audio(self):
         original_path = self.store.media_path(self.original)
         original_bytes = original_path.read_bytes()
         with patch.object(self.store, 'command', wraps=self.store.command) as command:
@@ -108,7 +106,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(original_path.read_bytes(), original_bytes, 'Original student video stays intact')
         composite = next(call.args[0] for call in command.call_args_list if '-filter_complex' in call.args[0])
         self.assertEqual(composite[composite.index('-crf') + 1], '20')
-        self.assertIn('[3:v]', composite[composite.index('-filter_complex') + 1])
+        self.assertIn('[0:v]', composite[composite.index('-filter_complex') + 1])
         self.assertEqual(result['filename'], f'{self.original}.mp4')
         self.assertEqual(Path(result['saved_path']).parent.name, 'evaluated')
         self.assertEqual(result['state']['submissions'][0]['export_count'], 1)
@@ -134,8 +132,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(green[1], 200, 'The next section replaces the earlier clip')
         self.assertGreater(self.pixel(path, exported['duration'] - .1, 240, 60)[1], 200,
                            'Export ends with the final correction still visible')
-        streams = self.store.command([self.store.ffprobe, '-v', 'error', '-show_streams', '-of', 'json', str(path)])
-        self.assertIn('audio', [stream['codec_type'] for stream in json.loads(streams.stdout)['streams']])
+        self.assert_video_only(path)
 
     def test_last_frame_holds_until_marked_end(self):
         self.state['submissions'][0]['feedback'] = self.state['submissions'][0]['feedback'][:1]
@@ -184,8 +181,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(resumed_student[1], 150)
         resumed = self.pixel(path, 1.6 + overflow + .1, 240, 60)
         self.assertGreater(resumed[0], resumed[1] + 80, 'Later correction starts after the inserted hold')
-        self.assertLess(self.volume(path, .8 + overflow / 2, .25), -40, 'Student audio is silent while the frame is held')
-        self.assertGreater(self.volume(path, .8 + overflow + .35, .2), -25, 'Student audio resumes with the picture')
+        self.assert_video_only(path)
 
     def test_correction_past_student_end_holds_final_frame(self):
         student = self.two_tone('blue', 3, 'yellow', 1, audio=True)
@@ -207,7 +203,7 @@ class VideoExportTests(unittest.TestCase):
         self.assertGreater(held[1], 150)
         correction = self.pixel(path, student_duration + overflow / 2, 240, 60)
         self.assertGreater(correction[1], correction[0] + 80, 'Correction finishes after the student video')
-        self.assertLess(self.volume(path, student_duration + .05, .2), -40)
+        self.assert_video_only(path)
         self.assertGreater(self.pixel(path, exported['duration'] - .1, 240, 60)[1], 200,
                            'The final correction remains visible until export ends')
 
@@ -246,7 +242,7 @@ class VideoExportTests(unittest.TestCase):
         held = self.pixel(path, 6.8, 80, 60)
         self.assertGreater(held[2], held[0] + 80, 'Student stays at second 8 until export ends')
         self.assertGreater(self.pixel(path, 6.8, 240, 60)[0], 200, 'Full correction plays to the end')
-        self.assertLess(self.volume(path, 6.5, .2), -40, 'Student audio does not resume')
+        self.assert_video_only(path)
 
     def test_final_feedback_survives_student_video_track_ending_before_audio(self):
         source = self.store.media / (identifier() + '.mp4')
@@ -276,8 +272,7 @@ class VideoExportTests(unittest.TestCase):
                     held = self.pixel(path, time, 80, 60)
                     self.assertGreater(held[2], held[0] + 80,
                                        'Last available student frame stays beside the response')
-                self.assertLess(self.volume(path, 6.5, .2), -40,
-                                'Student audio stays silent while the final frame is held')
+                self.assert_video_only(path)
 
     def test_final_response_keeps_moving_at_half_frame_timestamps(self):
         student = self.fixture('blue', 10, audio=True)
@@ -332,10 +327,9 @@ class VideoExportTests(unittest.TestCase):
         self.assertAlmostEqual(self.store.probe(path)['duration'], 4, delta=.15)
         self.assertGreater(self.pixel(path, .2, 80, 60)[2], 150, 'Export begins at student time 1 second')
         self.assertGreater(self.pixel(path, 1, 80, 60)[0], 150, 'Student footage continues after the trim')
-        self.assertGreater(self.volume(path, .2, .2), -25, 'Student audio begins with the trimmed picture')
+        self.assert_video_only(path)
         self.assertGreater(self.pixel(path, 3.8, 80, 60)[0], 150, 'Final student frame stays while the note is visible')
         self.assertGreater(self.subtitle_pixels(path, 3.8), 40, 'Export ends with the final note visible')
-        self.assertLess(self.volume(path, 3.5, .2), -40, 'Audio is silent after the student video ends')
 
     def test_export_start_is_clamped_to_video_start(self):
         submission = self.state['submissions'][0]
@@ -400,7 +394,7 @@ class VideoExportTests(unittest.TestCase):
         pixel = self.pixel(path, .4, 60, 45)
         self.assertGreater(pixel[2], 200)
         self.assertLess(pixel[0], 40)
-        self.assertGreater(self.volume(path, .2, .3), -25)
+        self.assert_video_only(path)
 
     def test_appended_correction_follows_the_review(self):
         blue = self.fixture('blue', 1, audio=True, size='80x120')
@@ -419,7 +413,7 @@ class VideoExportTests(unittest.TestCase):
         center = self.pixel(path, tail_at, 160, 60)
         self.assertGreater(center[2], center[0] + 80, 'Untimed correction fills the frame at the end')
         self.assertLess(max(self.pixel(path, tail_at, 16, 60)), 20, 'A narrower correction is letterboxed')
-        self.assertGreater(self.volume(path, tail_at - .15, .2), -25, 'Appended correction keeps its audio')
+        self.assert_video_only(path)
 
     def test_appended_correction_remains_after_trimmed_student_video(self):
         blue = self.fixture('blue', 1, audio=True)

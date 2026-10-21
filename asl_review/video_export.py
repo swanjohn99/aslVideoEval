@@ -1,4 +1,4 @@
-"""Export one MP4. The student fills the frame except while a timestamped correction is showing."""
+"""Export one silent MP4 with the student and timestamped corrections."""
 import re
 import tempfile
 from pathlib import Path
@@ -64,27 +64,21 @@ def _render(store, submission, destination, temporary):
     if tail > 1e-4:
         timeline_holds.append({'time': duration, 'duration': tail})
     total = output_duration + (correction['duration'] if correction else 0)
-    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(source)]
+    # Compress only the student picture before compositing; teacher clips go
+    # directly to the final encoder. Every exported MP4 is video-only.
+    student = temporary / 'student.mp4'
+    _encode_student(store, source, student, student_width, student_height, duration)
+    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(student)]
     for place in placements:
         args.extend(['-i', str(place['path'])])
     if correction:
         args.extend(['-i', str(correction['path'])])
-    # Compress only the student picture before compositing. Keep audio on the
-    # original input, and let teacher clips reach the final encoder directly.
-    student = temporary / 'student.mp4'
-    _encode_student(store, source, student, student_width, student_height, duration)
-    student_index = 1 + len(placements) + bool(correction)
-    args.extend(['-i', str(student)])
     filters = []
-    audio_out = None
     if timeline_holds:
         segments = _student_segments(duration, timeline_holds)
-        filters.extend(_timeline_filters(student_width, student_height, duration, segments, student_index))
-        if _has_audio(store, source):
-            filters.extend(_audio_filters(segments))
-            audio_out = '[aout]'
+        filters.extend(_timeline_filters(student_width, student_height, duration, segments))
     else:
-        filters.append(f'[{student_index}:v]scale={student_width}:{student_height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]')
+        filters.append(f'[0:v]scale={student_width}:{student_height},setsar=1,fps=30,setpts=PTS-STARTPTS,format=yuv420p[left]')
     video = 'left'
     if placements:
         filters.extend(_pair_filters(width, height, placements))
@@ -93,30 +87,16 @@ def _render(store, submission, destination, temporary):
     if correction:
         filters.extend(_tail_filters(1 + len(placements), width, height, output_duration, video, correction))
         video = 'final'
-        if audio_out:
-            filters.append(f'{audio_out}atrim=duration={output_duration:.6f},asetpts=PTS-STARTPTS[ahead]')
-        else:
-            filters.append(_span_audio('0:a' if _has_audio(store, source) else None, output_duration, '[ahead]'))
-        filters.append(_span_audio(f'{1 + len(placements)}:a' if correction['audio'] else None, correction['duration'], '[atail]'))
-        filters.append('[ahead][atail]concat=n=2:v=0:a=1[afinal]')
-        audio_out = '[afinal]'
     if cues:
         ass_path = _write_ass(cues, width, height)
         filters.append(f'[{video}]subtitles={_ass_filter_path(ass_path)}[subbed]')
         video = 'subbed'
-    maps = ['-map', f'[{video}]']
-    if audio_out:
-        maps.extend(['-map', audio_out])
-    elif not timeline_holds:
-        maps.extend(['-map', '0:a?'])
-    args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters), *maps])
+    args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters), '-map', f'[{video}]', '-an'])
     if export_start:
         args.extend(['-ss', f'{export_start:.6f}'])
     if not correction:
         args.extend(['-t', f'{output_duration - export_start:.6f}'])
     args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p'])
-    if audio_out or not timeline_holds:
-        args.extend(['-c:a', 'aac'])
     args.extend(['-movflags', '+faststart', '-threads', '2', str(destination)])
     try:
         result = store.command(args, max(600, total * 20))
@@ -267,37 +247,14 @@ def _timeline_filters(width, height, duration, segments, input_index=0):
             continue
         at, hold = segment[1], segment[2]
         sample = min(at, max(0.0, duration - FRAME))
-        sample_end = min(duration, sample + FRAME)
-        if sample_end <= sample:
-            sample, sample_end = max(0.0, duration - FRAME), duration
+        # Select a frame by index. Decimal start/end times can round to the
+        # same 30 fps timestamp (e.g. 8.45-8.483333), yielding an empty hold.
+        sample_frame = int(sample / FRAME + 1e-6)
         filters.append(
-            f'[src{index}]trim=start={sample:.6f}:end={sample_end:.6f},setpts=PTS-STARTPTS,'
-            f'tpad=stop_mode=clone:stop_duration={max(0.0, hold - (sample_end - sample)):.6f},'
+            f'[src{index}]trim=start_frame={sample_frame}:end_frame={sample_frame + 1},setpts=PTS-STARTPTS,'
+            f'tpad=stop_mode=clone:stop_duration={max(0.0, hold - FRAME):.6f},'
             f'trim=duration={hold:.6f},setpts=PTS-STARTPTS[v{index}]')
     filters.append(''.join(f'[v{index}]' for index in range(len(segments))) + f'concat=n={len(segments)}:v=1:a=0,format=yuv420p[left]')
-    return filters
-
-
-def _audio_filters(segments):
-    plays = [index for index, segment in enumerate(segments) if segment[0] == 'play']
-    if not plays:
-        filters = []
-    elif len(plays) == 1:
-        filters = ['[0:a]aformat=sample_rates=44100:channel_layouts=stereo[asrc0]']
-    else:
-        filters = [f'[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit={len(plays)}'
-                   + ''.join(f'[asrc{index}]' for index in range(len(plays)))]
-    play_index = 0
-    labels = []
-    for index, segment in enumerate(segments):
-        if segment[0] == 'play':
-            length = segment[2] - segment[1]
-            filters.append(f'[asrc{play_index}]atrim=start={segment[1]:.6f}:end={segment[2]:.6f},asetpts=PTS-STARTPTS,apad=whole_dur={length:.6f}[a{index}]')
-            play_index += 1
-        else:
-            filters.append(f'anullsrc=sample_rate=44100:channel_layout=stereo,atrim=duration={segment[2]:.6f},asetpts=PTS-STARTPTS[a{index}]')
-        labels.append(f'[a{index}]')
-    filters.append(''.join(labels) + f'concat=n={len(segments)}:v=0:a=1[aout]')
     return filters
 
 
@@ -309,7 +266,7 @@ def _correction_asset(store, submission):
     info = store.probe(path)
     if info['duration'] <= 0 or not info['width'] or not info['height']:
         raise ReviewError('A correction video has no usable dimensions.')
-    return {'path': path, 'duration': float(info['duration']), 'audio': _has_audio(store, path),
+    return {'path': path, 'duration': float(info['duration']),
             'width': (int(info['width']) + 1) // 2 * 2, 'height': (int(info['height']) + 1) // 2 * 2}
 
 
@@ -452,9 +409,7 @@ def _encode_file(store, media, destination, cues=None):
         ass_path = _write_ass(cues, media['width'], media['height'])
         video_filter += f",subtitles={_ass_filter_path(ass_path)}"
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(media['path']),
-            '-vf', video_filter, '-map', '0:v:0']
-    if media['audio']:
-        args.extend(['-map', '0:a:0', '-c:a', 'aac'])
+            '-vf', video_filter, '-map', '0:v:0', '-an']
     args.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
                  '-movflags', '+faststart', '-threads', '2', str(destination)])
     try:
@@ -519,15 +474,3 @@ def _tail_filters(input_index, width, height, program_duration, video, correctio
         f"trim=duration={correction['duration']:.6f},setpts=PTS-STARTPTS[tailv]",
         '[program][tailv]concat=n=2:v=1:a=0[final]',
     ]
-
-
-def _span_audio(source, duration, label):
-    if source:
-        return (f'[{source}]aformat=sample_rates=44100:channel_layouts=stereo,atrim=duration={duration:.6f},'
-                f'asetpts=PTS-STARTPTS,apad=whole_dur={duration:.6f}{label}')
-    return f'anullsrc=sample_rate=44100:channel_layout=stereo,atrim=duration={duration:.6f},asetpts=PTS-STARTPTS{label}'
-
-
-def _has_audio(store, path):
-    result = store.command([store.ffprobe, '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', str(path)], 30)
-    return result.returncode == 0 and b'audio' in result.stdout
