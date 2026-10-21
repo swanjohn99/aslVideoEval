@@ -3,12 +3,54 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from asl_review.store import media_tool
-from asl_review.video_export import MIN_TEXT_SUBTITLE, _ass_filter_path, _build_subtitle_cues, _resolve_cues, _schedule, _write_ass, feedback_note_end
+from asl_review.video_export import MIN_TEXT_SUBTITLE, _ass_filter_path, _build_subtitle_cues, _resolve_cues, _schedule, _wrap_long_words, _write_ass, feedback_note_end
+
+
+LONG_WORD = '123ghjjhkkhkhkkjdjflasjflajfklasdjfalkdsjfalskdjflkasjflakejflkwejflwkejflkwefjlkfjlkefjlkwefjlkfjlkefjwlekjwlkrjlwkerw'
 
 
 class SubtitleCueTests(unittest.TestCase):
+    def test_long_word_wrapping_preserves_text_and_explicit_line_breaks(self):
+        text = 'First line\n' + LONG_WORD + '\nLast line'
+        result = _wrap_long_words(text, 352, 32)
+        self.assertTrue(result.startswith('First line\n'))
+        self.assertTrue(result.endswith('\nLast line'))
+        self.assertEqual(result.replace('\n', ''), text.replace('\n', ''))
+        self.assertGreater(result.count('\n'), text.count('\n'))
+
+    def test_wrapping_without_optional_imaging_packages_keeps_combining_characters_together(self):
+        with patch.dict('sys.modules', {'PIL': None}):
+            result = _wrap_long_words('a\u0301' * 30, 100, 32)
+        self.assertEqual(result.replace('\n', ''), 'a\u0301' * 30)
+        self.assertNotIn('\n\u0301', result)
+        self.assertGreater(result.count('\n'), 0)
+
+    @unittest.skipUnless(media_tool('ffmpeg'), 'Requires FFmpeg')
+    def test_long_unspaced_caption_renders_inside_actual_video_width(self):
+        for width in (404, 1280):
+            with self.subTest(width=width):
+                subtitle = _write_ass([{'start': 0, 'end': 1, 'text': LONG_WORD}], width, 720)
+                try:
+                    result = subprocess.run(
+                        [media_tool('ffmpeg'), '-nostdin', '-v', 'error', '-f', 'lavfi',
+                         '-i', f'color=s={width}x720:d=0.1',
+                         '-vf', 'subtitles=' + _ass_filter_path(subtitle),
+                         '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'],
+                        capture_output=True, timeout=20)
+                finally:
+                    subtitle.unlink(missing_ok=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                pixels = [(index % width, index // width)
+                          for index, pixel in enumerate(result.stdout) if pixel > 180]
+                self.assertTrue(pixels, 'Caption is visible')
+                self.assertGreaterEqual(min(x for x, _ in pixels), 24)
+                self.assertLess(max(x for x, _ in pixels), width - 24)
+                self.assertGreater(max(y for _, y in pixels) - min(y for _, y in pixels), 32,
+                                   'The entire long word wraps onto multiple lines')
+
     @unittest.skipUnless(media_tool('ffmpeg'), 'Requires FFmpeg')
     def test_subtitle_filter_handles_special_characters_in_path(self):
         with tempfile.TemporaryDirectory(prefix="Class O'Brien, [1]; ") as directory:

@@ -1,6 +1,7 @@
 """Export one silent MP4 with the student and timestamped corrections."""
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from .store import ReviewError
@@ -360,6 +361,47 @@ def _ass_escape(text):
     return re.sub(r'([\\{}])', r'\\\1', text.replace('\r\n', '\n').replace('\r', '\n')).replace('\n', r'\N')
 
 
+def _wrap_long_words(text, width, font_size):
+    # libass wraps at spaces, but clips a word wider than the picture. Insert
+    # hard breaks only inside oversized words, using the final caption width.
+    # Pillow is optional; without it, a conservative em budget keeps export
+    # independent of Python imaging packages, including on portable installs.
+    try:
+        from PIL import ImageFont
+        font = ImageFont.truetype('Arial.ttf', font_size)
+    except (ImportError, OSError):
+        font = None
+
+    def measure(value):
+        if font is not None:
+            return font.getlength(value)
+        return font_size * sum(0 if unicodedata.combining(char) else
+                               2 if unicodedata.east_asian_width(char) in 'WF' else 1
+                               for char in value)
+
+    def wrap(match):
+        word = match.group()
+        if measure(word) <= width:
+            return word
+        clusters = []
+        for char in word:
+            if clusters and (unicodedata.category(char).startswith('M') or
+                             char == '\u200d' or clusters[-1].endswith('\u200d')):
+                clusters[-1] += char
+            else:
+                clusters.append(char)
+        lines, line = [], ''
+        for cluster in clusters:
+            if line and measure(line + cluster) > width:
+                lines.append(line)
+                line = ''
+            line += cluster
+        lines.append(line)
+        return '\n'.join(lines)
+
+    return re.sub(r'\S+', wrap, text)
+
+
 def _write_ass(cues, width, height):
     margin = max(16, int(height * 0.04))
     font = max(16, int(height * 0.045))
@@ -373,8 +415,9 @@ def _write_ass(cues, width, height):
     ) % (width, height, font, margin)
     lines = []
     for cue in cues:
+        text = _wrap_long_words(cue['text'], max(1, width - 48 - 4), font)
         lines.append('Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n' % (
-            _ass_time(cue['start']), _ass_time(cue['end']), _ass_escape(cue['text'])))
+            _ass_time(cue['start']), _ass_time(cue['end']), _ass_escape(text)))
     handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.ass', delete=False, newline='\n')
     try:
         handle.write(header + ''.join(lines))

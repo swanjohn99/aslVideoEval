@@ -1,1 +1,1 @@
-{"name":"still-asl-review","version":"1.0.0","private":true,"type":"module","scripts":{"test:core":"node --test tests/core.test.js tests/runtime.test.cjs","test:ui":"node scripts/test-ui.cjs"},"devDependencies":{"playwright":"^1.62.1"},"engines":{"node":">=20"}}
+{"name":"still-asl-review","version":"1.0.0","private":true,"type":"module","scripts":{"test:core":"node --test tests/core.test.js tests/runtime.test.cjs","test:ui":"node scripts/test-ui.cjs","test:captions":"node scripts/test-caption-layout.cjs"},"devDependencies":{"playwright":"^1.62.1"},"engines":{"node":">=20"}}

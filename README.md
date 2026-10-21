@@ -88,6 +88,8 @@ Add feedback at a moment (**M**) or mark a section with **I** and **O** on the o
 
 Exports use a temporary H.264 student copy at CRF 26 to reduce student picture detail, while teacher clips go directly into the final CRF 20 encode. For written-only feedback with no attached correction videos, student footage is also reduced to a maximum height of 720 pixels, preserving its aspect ratio with an even width for H.264. Smaller sources are not enlarged. Captions are rendered after this resizing and compression, at the final export resolution, so the text stays clear in the CRF 20 output. Exports with correction videos keep the resolution-aware layout above. If the student's audio track lasts longer than its video track, the last student picture is held through the file's duration so feedback near the end remains visible. Export remains 30 fps and contains no audio track. The extra preparation pass adds export time; its temporary file is removed on success or failure. Original recordings are unchanged.
 
+Long unspaced feedback wraps within the caption width in both preview and exported MP4s, including narrow portrait videos. Exports break oversized words using the final frame width and caption margins; ordinary word wrapping and explicit line breaks are preserved. If Pillow and Arial are available, export uses font measurements to fit more characters per line; otherwise a conservative character-width budget prevents clipping without requiring extra Python packages.
+
 An empty feedback item must be completed or removed before the review is ready. A complete review with no section comments can also be marked ready.
 
 ### Source and output folders
@@ -175,6 +177,7 @@ JavaScript and browser tests on either platform require Node.js 20 or newer:
 npm install
 npx playwright install chromium
 npm run test:core
+npm run test:captions
 npm run test:ui
 ```
 

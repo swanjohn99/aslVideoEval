@@ -20,7 +20,7 @@ body.sofa .preview-controls button{min-height:32px}
 .teacher-overlay{position:absolute;z-index:2;border:1px solid #d5e6ce;overflow:hidden;cursor:move;touch-action:none;background:#000}
 .teacher-overlay video{display:block;width:100%;height:auto;max-height:none;border-radius:0;pointer-events:none;object-fit:contain}
 .teacher-overlay:focus-visible{outline:2px solid var(--warm);outline-offset:-2px}
-.feedback-subtitle{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:min(92%,880px);z-index:4;margin:0;padding:5px 12px;border-radius:6px;background:#000c;color:#fff;text-align:center;font-size:.95rem;line-height:1.35;pointer-events:none;white-space:pre-wrap}
+.feedback-subtitle{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:min(92%,880px);z-index:4;margin:0;padding:5px 12px;border-radius:6px;background:#000c;color:#fff;text-align:center;font-size:.95rem;line-height:1.35;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
 .feedback-subtitle.above-controls{bottom:48px}
 .clip-preview{position:relative}
 .correction-stage{position:relative}
