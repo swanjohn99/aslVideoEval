@@ -279,6 +279,33 @@ class VideoExportTests(unittest.TestCase):
                 self.assertLess(self.volume(path, 6.5, .2), -40,
                                 'Student audio stays silent while the final frame is held')
 
+    def test_final_response_keeps_moving_at_half_frame_timestamps(self):
+        student = self.fixture('blue', 10, audio=True)
+        early = self.fixture('yellow', 1.267767)
+        response = self.two_tone('red', 2, 'lime', 3)
+        for end in (8.45, 9.45):
+            with self.subTest(end=end):
+                submission = self.state['submissions'][0]
+                submission['asset_id'] = student
+                submission['feedback'] = [
+                    {'id': identifier(), 'start': start, 'end': marked_end,
+                     'purpose': 'Correction', 'category': 'General feedback', 'note': '',
+                     'clips': [{'id': identifier(), 'asset_id': asset, 'title': 'Response'}]}
+                    for start, marked_end, asset in [(.53, .53, early), (8.45, end, response)]]
+                self.store.save(self.state, self.store.read()['revision'])
+                path = Path(self.store.export(self.student)['saved_path'])
+                start = 8.45 + self.store.probe(self.store.media_path(early))['duration']
+                info = self.store.probe(path)
+                self.assertAlmostEqual(info['duration'], start + 5, delta=.15)
+                self.assertGreater(self.pixel(path, start + .5, 240, 60)[0], 200,
+                                   'Response begins with its red frames')
+                self.assertGreater(self.pixel(path, start + 3, 240, 60)[1], 200,
+                                   'Response advances to its later green frames')
+                self.assertGreater(self.pixel(path, start + 4.8, 240, 60)[1], 200,
+                                   'Response keeps playing through the export end')
+                held = self.pixel(path, start + 4.8, 80, 60)
+                self.assertGreater(held[2], held[0] + 80)
+
     def test_burned_subtitle_on_text_only_feedback(self):
         submission = self.state['submissions'][0]
         submission['feedback'] = [{'id': identifier(), 'start': 1, 'end': 1, 'purpose': 'Correction', 'category': 'General feedback',
