@@ -8,6 +8,7 @@ from .store import ReviewError
 FRAME = 1 / 30
 MIN_TEXT_SUBTITLE = 2.0
 STUDENT_CRF = 26
+TEXT_ONLY_MAX_HEIGHT = 720
 
 
 def render_video(store, submission, destination):
@@ -41,6 +42,11 @@ def _render(store, submission, destination, temporary):
         cues = _resolve_cues(_single_cue(0, correction['duration'], note, 0), correction['duration'])
         _encode_file(store, correction, destination, cues=cues)
         return
+    if not responses and not correction and height > TEXT_ONLY_MAX_HEIGHT:
+        # Downsize the student picture before compression and subtitle rendering.
+        # Captions are drawn at the export resolution, never scaled down with it.
+        student_width = width = max(2, round(width * TEXT_ONLY_MAX_HEIGHT / height / 2) * 2)
+        student_height = height = TEXT_ONLY_MAX_HEIGHT
     first_feedback = min((float(item['start']) for item in submission['feedback']
                           if (item.get('note') or '').strip() or item.get('clips')), default=0.0)
     export_start = max(0.0, first_feedback - 2.0)

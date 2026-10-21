@@ -313,6 +313,63 @@ class VideoExportTests(unittest.TestCase):
         self.assertLess(quiet, 20, 'Subtitle should not appear before the marked moment')
         self.assertGreater(active, 40, 'Written feedback should be burned in during the note window')
 
+    def test_text_only_export_reduces_picture_to_720_before_rendering_captions(self):
+        for size, expected in [('1920x1080', (1280, 720)), ('1080x1920', (404, 720))]:
+            with self.subTest(size=size):
+                student = self.fixture('black', 1, audio=True, size=size)
+                source = self.store.media_path(student)
+                original = source.read_bytes()
+                submission = self.state['submissions'][0]
+                submission['asset_id'] = student
+                submission['feedback'] = [{
+                    'id': identifier(), 'start': .5, 'end': .5, 'purpose': 'Correction',
+                    'category': 'General feedback', 'note': 'Watch your handshape', 'clips': []}]
+                self.store.save(self.state, self.store.read()['revision'])
+                with patch.object(self.store, 'command', wraps=self.store.command) as command:
+                    path = Path(self.store.export(self.student)['saved_path'])
+                exported = self.store.probe(path)
+                self.assertEqual((exported['width'], exported['height']), expected)
+                self.assertAlmostEqual(exported['duration'], 2.5, delta=.1)
+                self.assertLess(self.subtitle_pixels(path, .1), 20)
+                self.assertGreater(self.subtitle_pixels(path, 2.35), 500,
+                                   'Full-size captions stay visible over the held final student frame')
+                self.assert_video_only(path)
+                self.assertEqual(source.read_bytes(), original, 'Original recording is unchanged')
+                preparation = next(call.args[0] for call in command.call_args_list
+                                   if Path(str(call.args[0][-1])).name == 'student.mp4')
+                picture_filter = preparation[preparation.index('-vf') + 1]
+                self.assertIn(f'scale={expected[0]}:{expected[1]}', picture_filter)
+                self.assertNotIn('subtitles=', picture_filter,
+                                 'Text must bypass the lower-quality student encode')
+                self.assertEqual(preparation[preparation.index('-crf') + 1], '26')
+                composite = next(call.args[0] for call in command.call_args_list
+                                 if '-filter_complex' in call.args[0])
+                graph = composite[composite.index('-filter_complex') + 1]
+                self.assertIn('subtitles=', graph)
+                self.assertNotIn('scale=', graph.split('subtitles=', 1)[1],
+                                 'Captions must not be resized after they are drawn')
+                self.assertEqual(composite[composite.index('-crf') + 1], '20')
+                self.assertFalse(Path(preparation[-1]).parent.exists())
+
+    def test_attached_video_exports_are_not_capped_at_720(self):
+        teacher = self.fixture('blue', .5, size='160x900')
+        for untimed in (False, True):
+            with self.subTest(untimed=untimed):
+                submission = self.state['submissions'][0]
+                submission['feedback'] = [{
+                    'id': identifier(), 'start': 0, 'end': .5, 'purpose': 'Correction',
+                    'category': 'General feedback', 'note': 'Watch your handshape',
+                    'clips': [] if untimed else [
+                        {'id': identifier(), 'asset_id': teacher, 'title': 'Response'}]}]
+                if untimed:
+                    submission['correction'] = {'asset_id': teacher, 'title': 'Whole correction'}
+                self.store.save(self.state, self.store.read()['revision'])
+                path = Path(self.store.export(self.student)['saved_path'])
+                exported = self.store.probe(path)
+                self.assertEqual((exported['width'], exported['height']),
+                                 (160, 900) if untimed else (320, 900))
+                self.assert_video_only(path)
+
     def test_written_only_feedback_is_visible_until_the_silent_export_ends(self):
         for start, end in [(0, 0), (1, 1), (.53, 3.45), (3.45, 3.45), (4, 4)]:
             with self.subTest(start=start, end=end):
