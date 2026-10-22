@@ -66,7 +66,7 @@ known source folder and demo media retain the app-local fallback.
 
 ## Manual cleanup
 
-**Clean up evaluated reviews**, in the library and Menu, lists reviews and their
+**Clean up evaluated reviews**, in the library, lists reviews and their
 eligibility. The instructor explicitly selects reviews and confirms removal.
 Cancellation does not change their files.
 

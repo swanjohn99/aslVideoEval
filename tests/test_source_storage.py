@@ -61,7 +61,9 @@ class SourceStorageTests(unittest.TestCase):
             with self.subTest(folder=relative):
                 evaluated = self.first / relative
                 evaluated.mkdir(parents=True)
-                source = evaluated / "Student.mp4"
+                # Match the canonical path recorded by the importer, including
+                # the existing directory's casing on Windows.
+                source = (evaluated / "Student.mp4").resolve()
                 source.write_bytes(b"evaluated video")
                 self.configure(evaluated)
                 imported = self.store.import_source_folder(self.assignment, self.store.read()["revision"])

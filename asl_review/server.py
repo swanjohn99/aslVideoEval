@@ -10,7 +10,7 @@ import re
 import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
 
@@ -125,7 +125,11 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch_get(self, head=False):
         route = unquote(urlparse(self.path).path)
         if route == "/api/state":
-            self.json_response(self.server.store.read())
+            query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+            self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
+        elif route == "/evaluated-media":
+            query = parse_qs(urlparse(self.path).query)
+            self.serve_file(self.server.store.evaluated_media_path(query.get("path", [""])[0]), head)
         elif route == "/api/health":
             self.json_response({"ok": True, "app": "ASL Review"})
         elif route == "/api/cleanup":
@@ -187,14 +191,16 @@ class Handler(BaseHTTPRequestHandler):
             route = urlparse(self.path).path
             if route == "/api/state":
                 data = self.body()
-                revision = self.server.store.save(data["state"], data["revision"])
+                revision = self.server.store.save(data["state"], data["revision"], preserve_view=data.get("local_view", False))
                 self.json_response({"revision": revision})
             elif route == "/api/assets":
                 filename = unquote(self.headers.get("X-Filename", "recording.webm"))
                 kind = self.headers.get("X-Kind", "submission")
                 if kind not in ("submission", "reference", "correction"):
                     raise ReviewError("Unknown upload kind.")
-                result = self.server.store.upload(self.rfile, int(self.headers.get("Content-Length", 0)), filename, kind)
+                folder = self.headers.get("X-Source-Folder")
+                result = self.server.store.upload(self.rfile, int(self.headers.get("Content-Length", 0)), filename, kind,
+                                                source_folder=unquote(folder) if folder is not None else None)
                 self.json_response({"asset": result}, 201)
             elif route == "/api/tracking":
                 data = self.body()
@@ -209,15 +215,18 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.body()
                 fmt = data.get("format", "video")
                 if fmt == "video":
-                    self.json_response(self.server.store.start_export(data["submission_id"], fmt), 202)
+                    self.json_response(self.server.store.start_export(data["submission_id"], fmt, data.get("source_folder")), 202)
                 else:
-                    self.json_response(self.server.store.export(data["submission_id"], fmt))
+                    self.json_response(self.server.store.export(data["submission_id"], fmt, data.get("source_folder")))
             elif route == "/api/folders":
                 data = self.body()
                 self.json_response(self.server.store.browse_folders(data.get("path", "")))
             elif route == "/api/source-folder":
                 data = self.body()
                 self.json_response(self.server.store.configure_source_folder(data["path"], data["revision"]))
+            elif route == "/api/folder-view":
+                data = self.body()
+                self.json_response(self.server.store.folder_view(data["path"], data.get("assignment_id"), data.get("revision")))
             elif route == "/api/import-source":
                 data = self.body()
                 self.json_response(self.server.store.import_source_folder(data["assignment_id"], data["revision"]))
@@ -226,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ReviewError("Browse for video opens on the computer running Still. Use http://127.0.0.1/ on that machine.")
                 data = self.body()
                 self.json_response(self.server.store.pick_and_import_source_folder(
-                    data["assignment_id"], data["revision"], data.get("initial", "")))
+                    data.get("assignment_id"), data.get("revision"), data.get("initial", ""), data.get("local_view", False)))
             elif route == "/api/pick-reference":
                 if not self.client_is_localhost():
                     raise ReviewError("Import clip opens on the computer running Still. Use http://127.0.0.1/ on that machine.")

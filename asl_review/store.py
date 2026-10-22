@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATEGORIES = ["General feedback", "Handshape", "Orientation", "Location", "Movement", "Facial marker", "Grammar", "Use of space", "Sentence meaning", "Fluency"]
 PURPOSES = ["Correction", "Practice suggestion", "Question", "Strength"]
 VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi"}
+VIEW_SESSION_KEYS = ("source_folder", "assignment_id", "submission_id", "feedback_id", "marked_in", "marked_out")
 
 
 class ReviewError(ValueError):
@@ -311,7 +312,7 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS export_files (filename TEXT PRIMARY KEY, path TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS cleanup_exports (submission_id TEXT PRIMARY KEY, path TEXT NOT NULL, fingerprint TEXT NOT NULL)")
-            initial = {"assignments": [], "submissions": [], "library": [], "session": {"sofa": True, "scale": 1, "countdown": 3, "submission_id": None, "assignment_id": None, "feedback_id": None, "gamepad": {}, "shortcuts": {}}}
+            initial = {"assignments": [], "submissions": [], "library": [], "session": {"scale": 1, "countdown": 3, "submission_id": None, "assignment_id": None, "feedback_id": None, "gamepad": {}, "shortcuts": {}}}
             db.execute("INSERT OR IGNORE INTO workspace VALUES (1, 0, ?)", (json.dumps(initial),))
         if seed:
             self.seed_demos()
@@ -326,12 +327,12 @@ class Store:
         finally:
             db.close()
 
-    def read(self):
+    def read(self, source_folder=None):
         with self.lock, self.connection() as db:
             revision, document = db.execute("SELECT revision, state FROM workspace WHERE id=1").fetchone()
             state = json.loads(document)
             assets = [json.loads(row[0]) for row in db.execute("SELECT metadata FROM assets")]
-        source_folder = state["session"].get("source_folder", "")
+        source_folder = state["session"].get("source_folder", "") if source_folder is None else source_folder
         asset_map = {asset["id"]: asset for asset in assets}
         evaluated_files = {}
         for submission in state["submissions"]:
@@ -381,15 +382,16 @@ class Store:
         asset = self.asset(asset_id)
         return Path(asset.get("media_directory") or self.media).resolve()
 
-    def upload_media_directory(self, kind, source_path=None):
+    def upload_media_directory(self, kind, source_path=None, source_folder=None):
         if kind == "reference":
             directory = self.library_media
         else:
             workspace = self.read()
-            source_folder = workspace["source_folder"]
+            local_folder = source_folder is not None
+            source_folder = workspace["source_folder"] if source_folder is None else source_folder
             if kind == "submission" and source_path:
                 source_folder = str(Path(source_path).parent)
-            elif kind == "correction":
+            elif kind == "correction" and not local_folder:
                 selected = next((item for item in workspace["state"]["submissions"]
                                  if item["id"] == workspace["state"]["session"].get("submission_id")), None)
                 if selected:
@@ -599,7 +601,7 @@ class Store:
             migrated = self.migrate_source_media(source)
             return {**self.read(), "storage_migration_deferred": migrated is False}
 
-    def import_source_folder(self, assignment_id, revision):
+    def import_source_folder(self, assignment_id, revision, source_folder=None):
         with self.lock:
             workspace = self.read()
             if workspace["revision"] != revision:
@@ -607,7 +609,7 @@ class Store:
             state = workspace["state"]
             if not any(item["id"] == assignment_id for item in state["assignments"]):
                 raise ReviewError("Create or select an assignment before loading source videos.")
-            source = self.source_video_directory(workspace["source_folder"])
+            source = self.source_video_directory(workspace["source_folder"] if source_folder is None else source_folder)
             try:
                 videos = sorted((child for child in source.iterdir() if child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES), key=lambda child: child.name.casefold())
             except OSError as error:
@@ -640,6 +642,64 @@ class Store:
             if imported:
                 self.save(state, revision)
             return {**self.read(), "imported": imported, "skipped": skipped, "errors": errors}
+
+    def folder_view(self, path, assignment_id=None, revision=None):
+        """Open a window's folder without changing shared navigation settings."""
+        source = self.source_video_directory(path)
+        if path_in_evaluated_directory(source):
+            workspace = self.read()
+            assignment_id = hashlib.sha256(str(source).encode()).hexdigest()[:32]
+            assets, submissions = [], []
+            try:
+                for child in sorted(source.iterdir(), key=lambda entry: entry.name.casefold()):
+                    if not child.is_file() or child.suffix.lower() not in VIDEO_SUFFIXES or ".partial." in child.name:
+                        continue
+                    resolved = self.evaluated_media_path(str(child))
+                    info = resolved.stat()
+                    if not info.st_size:
+                        continue
+                    asset_id = hashlib.sha256(str(resolved).encode()).hexdigest()[:32]
+                    assets.append({"id": asset_id, "name": child.name, "source_path": str(resolved),
+                                   "source_folder": str(source), "duration": 0, "kind": "submission",
+                                   "evaluated_version": f"{info.st_mtime_ns}-{info.st_size}"})
+                    submissions.append({"id": asset_id, "asset_id": asset_id, "assignment_id": assignment_id,
+                                        "name": child.stem, "status": "Exported", "position": 0, "feedback": []})
+            except OSError as error:
+                raise ReviewError("The evaluated folder is unavailable. Check that it is connected.") from error
+            workspace["state"]["assignments"] = [{"id": assignment_id, "title": "Evaluated videos"}]
+            workspace["state"]["submissions"] = submissions
+            workspace["assets"] = assets
+            workspace.update(imported=len(submissions), skipped=0, errors=[], read_only_folder=True)
+        else:
+            with self.lock:
+                workspace = self.read()
+                if revision is not None and workspace["revision"] != revision:
+                    raise Conflict("This workspace changed in another window. Reload before importing videos.")
+                if not any(item["id"] == assignment_id for item in workspace["state"]["assignments"]):
+                    assignment_id = next((item["id"] for item in workspace["state"]["assignments"] if not item.get("demo")), None)
+                if not assignment_id:
+                    assignment_id = identifier()
+                    workspace["state"]["assignments"].append({"id": assignment_id, "title": "My ASL class", "instructions": "", "target": ""})
+                    self.save(workspace["state"], workspace["revision"])
+                    workspace = self.read()
+                workspace = self.import_source_folder(assignment_id, workspace["revision"], str(source))
+                migrated = self.migrate_source_media(str(source))
+                workspace.update(self.read(source_folder=str(source)))
+                workspace["storage_migration_deferred"] = migrated is False
+        workspace["source_folder"] = str(source)
+        workspace["output_folder"] = str(source)
+        workspace["state"]["session"].update(source_folder=str(source), assignment_id=assignment_id,
+                                             submission_id=None, feedback_id=None, marked_in=None, marked_out=None)
+        return workspace
+
+    def evaluated_media_path(self, path):
+        source = Path(text(path, 32768)).resolve()
+        self.source_video_directory(str(source.parent))
+        if not path_in_evaluated_directory(source.parent) or source.suffix.lower() not in VIDEO_SUFFIXES or ".partial." in source.name:
+            raise ReviewError("Choose a video in an evaluated folder.")
+        if not source.is_file():
+            raise ReviewError("The evaluated video is unavailable.")
+        return source
 
     def log_load_error(self, filename, reason, source_path=None, source_folder=None):
         """Keep the latest failure per file, using atomic replacement under the store lock."""
@@ -685,11 +745,11 @@ class Store:
         return self.log_load_error(name, reason, source_path=asset.get("source_path"),
                                    source_folder=asset.get("source_folder"))
 
-    def pick_and_import_source_folder(self, assignment_id, revision, initial=""):
+    def pick_and_import_source_folder(self, assignment_id, revision, initial="", local_view=False):
         from .folder_picker import pick_folder
 
         workspace = self.read()
-        if workspace["revision"] != revision:
+        if not local_view and workspace["revision"] != revision:
             raise Conflict("This workspace changed in another window. Reload before importing videos.")
         initial_path = (initial or workspace.get("source_folder") or "").strip()
         try:
@@ -698,6 +758,8 @@ class Store:
             raise ReviewError(str(error)) from error
         if not path:
             return {"cancelled": True}
+        if local_view:
+            return {**self.folder_view(path, assignment_id, revision), "cancelled": False}
         configured = self.configure_source_folder(path, revision)
         return {**self.import_source_folder(assignment_id, configured["revision"]), "cancelled": False,
                 "storage_migration_deferred": configured.get("storage_migration_deferred", False)}
@@ -1137,11 +1199,17 @@ class Store:
         if source_folder:
             self.source_directory(source_folder)
 
-    def save(self, state, revision):
+    def save(self, state, revision, preserve_view=False):
         with self.lock:
             workspace = self.read()
             if workspace["revision"] != revision:
                 raise Conflict("This workspace changed in another window. Reload before editing so saved work is not overwritten.")
+            if preserve_view:
+                state = copy.deepcopy(state)
+                for key in VIEW_SESSION_KEYS:
+                    state["session"].pop(key, None)
+                    if key in workspace["state"]["session"]:
+                        state["session"][key] = workspace["state"]["session"][key]
             previous = {item["id"]: item for item in workspace["state"]["submissions"]}
             for item in state.get("submissions", []):
                 old = previous.get(item.get("id"), {})
@@ -1321,19 +1389,19 @@ class Store:
             db.execute("INSERT INTO assets VALUES (?, ?)", (asset_id, json.dumps(metadata)))
         return metadata
 
-    def upload(self, stream, length, filename, kind, source_path=None):
+    def upload(self, stream, length, filename, kind, source_path=None, source_folder=None):
         try:
-            return self._upload(stream, length, filename, kind, source_path)
+            return self._upload(stream, length, filename, kind, source_path, source_folder)
         except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
             # Folder imports also catch errors opening the source, and log there.
             if not source_path:
-                folder = self.read()["source_folder"] if kind == "submission" else None
+                folder = (self.read()["source_folder"] if source_folder is None else source_folder) if kind == "submission" else None
                 logged = self.log_load_error(filename, str(error), source_folder=folder)
                 if logged.get("log_error"):
                     raise ReviewError(f"{error} {logged['log_error']}") from error
             raise
 
-    def _upload(self, stream, length, filename, kind, source_path=None):
+    def _upload(self, stream, length, filename, kind, source_path=None, source_folder=None):
         suffix = Path(filename).suffix.lower()
         if suffix not in VIDEO_SUFFIXES:
             raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
@@ -1341,7 +1409,7 @@ class Store:
             raise ReviewError("Deleted files cannot be added to the teacher response library.")
         if not 0 < length <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
-        path = self.upload_media_directory(kind, source_path) / f"{identifier()}{suffix}"
+        path = self.upload_media_directory(kind, source_path, source_folder) / f"{identifier()}{suffix}"
         with path.open("xb") as output:
             remaining = length
             while remaining:
@@ -1350,7 +1418,7 @@ class Store:
                     raise ReviewError("Video upload was interrupted. Retry with the original file.")
                 output.write(block)
                 remaining -= len(block)
-        source_folder = self.read()["source_folder"] if kind == "submission" else None
+        source_folder = (self.read()["source_folder"] if source_folder is None else source_folder) if kind == "submission" else None
         return self.register(path, Path(filename).name[:200], kind, source_folder=source_folder, source_path=source_path)
 
     def start_tracking(self, asset_id):
@@ -1430,7 +1498,7 @@ class Store:
         if changed:
             self.save(state, workspace["revision"])
 
-    def _prepare_export(self, submission_id, format="video"):
+    def _prepare_export(self, submission_id, format="video", source_folder=None):
         if format not in ("video", "zip"):
             raise ReviewError("Unknown export format.")
         if format == "video" and (not self.ffmpeg or not self.ffprobe):
@@ -1471,7 +1539,7 @@ class Store:
             document = template.replace("__FEEDBACK_DATA__", json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026"))
             extension = "mp4" if format == "video" else "zip"
             asset = self.asset(submission["asset_id"])
-            folder = self.export_directory(asset, workspace["source_folder"])
+            folder = self.export_directory(asset, workspace["source_folder"] if source_folder is None else source_folder)
             if format == "video":
                 folder = folder / EVALUATED_FOLDER
                 filename = video_export_filename(asset)
@@ -1577,11 +1645,11 @@ class Store:
                 "saved_directory": job["saved_directory"], "saved_path": job["saved_path"], "submission_id": job["submission_id"],
                 "last_export": last_export, "submission_status": status_value, "export_count": export_count}
 
-    def export(self, submission_id, format="video"):
+    def export(self, submission_id, format="video", source_folder=None):
         with self.lock:
-            return self._execute_export(self._prepare_export(submission_id, format))
+            return self._execute_export(self._prepare_export(submission_id, format, source_folder))
 
-    def start_export(self, submission_id, format="video"):
+    def start_export(self, submission_id, format="video", source_folder=None):
         if format not in ("video", "zip"):
             raise ReviewError("Unknown export format.")
         with self.export_jobs.lock:
@@ -1589,7 +1657,7 @@ class Store:
             if active and active.get("status") == "running":
                 return self.export_jobs.view(active)
         with self.lock:
-            return self.export_jobs.enqueue(self, self._prepare_export(submission_id, format))
+            return self.export_jobs.enqueue(self, self._prepare_export(submission_id, format, source_folder))
 
     def export_status(self, submission_id):
         if not isinstance(submission_id, str) or not re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", submission_id):

@@ -65,7 +65,7 @@ Remote HTTP does not provide a secure browser context: webcam recording and some
 
 **macOS:** run `./start.command` (or double-click it after the one-time permission step). **Linux:** run `sh start.sh`.
 
-In laptop-only mode, open **http://127.0.0.1:8765/** in Chrome, Edge, or a modern browser. Keep the server terminal open. Connect the laptop to the television through HDMI; screen mirroring is the simplest setup. The interface starts in sofa mode; **Desk view** reveals the queue and detailed editing layout.
+In laptop-only mode, open **http://127.0.0.1:8765/** in Chrome, Edge, or a modern browser. Keep the server terminal open. Connect the laptop to the television through HDMI; screen mirroring is the simplest setup.
 
 If the local port is busy, use `.\start.cmd --port 8766` on Windows or `sh start.sh --port 8766` on macOS/Linux. Both launchers accept `--lan --port 8766`, `--data PATH`, and `--no-demos`. Open the matching URL. Stop the server with Ctrl+C. Direct launch defaults to loopback; only explicit LAN mode listens on the network. Windows LAN mode refuses an occupied port before changing its firewall rule.
 
@@ -94,6 +94,8 @@ An empty feedback item must be completed or removed before the review is ready. 
 
 ### Source and output folders
 
+Each browser window keeps its own selected folder, video, and playback position, including across reloads. You can edit originals in one window and browse their `evaluated` folder in another. Evaluated folders are read-only views: they do not import videos into the shared workspace or change its revision. Their video lists refresh every two seconds while visible and when you return to the window. New exports and renamed older versions appear automatically. Reviews and the reusable library remain shared; simultaneous edits in two editing windows still use save-conflict protection.
+
 **Browse for video** (`B`) is in the top bar. Still opens the system folder picker on the computer running the app. Choose a folder and confirm; supported videos directly inside that folder load into the current assignment. The `data` working folder and all folders inside it cannot be selected; choose the parent folder containing the original videos. Subfolders are not scanned. Choosing the same folder again skips videos already imported into that assignment. Student videos are referenced directly, without copying them into the media folder. With FFmpeg and FFprobe available, MP4/MOV/M4V files that need preparation are replaced in place with verified silent H.264 video, keeping the same filename. Removing audio permanently changes that source file. Compatible H.264 video is remuxed without reencoding. A temporary file under the source folder’s `data/temp/` is verified before replacing the source; preparation failures leave the source intact. Other incompatible containers need one converted playback MP4 under `data/media/`, without a second raw copy. Browser file uploads still require a managed copy because the browser does not expose their original path. Use http://127.0.0.1/ on the host computer for Browse for video; LAN browsers cannot open the host folder picker.
 
 Windows uses its native file dialog; macOS uses its native chooser through the built-in `osascript` command and does not need Tkinter. Linux uses Tkinter.
@@ -118,7 +120,7 @@ For a recording without tags, open the feedback panel and choose **Save to libra
 
 Import prerecorded reference clips from the shelf. Favorites and recent use provide fast recall. Editing metadata does not change student notes. Replacing a library video creates a new version; existing feedback retains its original attachment. Archiving hides a clip from normal search and preserves earlier feedback. Deleting a clip moves its video into the shared library’s `deleted files` folder, removes it from the shelf, and removes it from student feedback. On this computer, Import clip will not open a folder named `deleted files`, and a video from that folder cannot be added to the shelf.
 
-Choose **Clean up evaluated reviews** in the teacher response library or Menu to reclaim working storage after exporting. Select the reviews to clean up, then confirm. Cleanup verifies that each evaluated MP4 still exists and matches the saved feedback. Reviews with drafts, changed feedback, missing exports, or active export/tracking jobs cannot be cleaned. Older exports made before cleanup verification was added must be exported again first.
+Choose **Clean up evaluated reviews** in the teacher response library to reclaim working storage after exporting. Select the reviews to clean up, then confirm. Cleanup verifies that each evaluated MP4 still exists and matches the saved feedback. Reviews with drafts, changed feedback, missing exports, or active export/tracking jobs cannot be cleaned. Older exports made before cleanup verification was added must be exported again first.
 
 Cleanup permanently removes the selected reviews’ managed student video copies, personal correction recordings (including unused raw parents), thumbnails, and tracking videos. It keeps the evaluated MP4, feedback timestamps, written subtitles, and captions copied from linked library clips. Reusable library clips, media needed by other reviews, and original files outside managed storage are preserved. Cleaned reviews become read-only, with an **Open evaluated video** link; their timestamp buttons still show the saved text. Private instructor notes are removed. Cleanup cannot be undone, and it does not empty the separate `deleted files` folder.
 
@@ -142,7 +144,7 @@ Left/Right pauses and steps the video by 0.1 seconds; Shift+Left/Right steps by 
 
 ### Controller and sofa setup
 
-Connect a gamepad and press a button with the app focused. A neutral controller is required before commands are accepted. The default mapping uses the standard physical arrangement: lower face button for play/select, right for back, left for feedback actions, upper for the shelf, shoulders for start/end marking, triggers for seeking, direction pad/stick for navigation, and Menu for review controls.
+Connect a gamepad and press a button with the app focused. A neutral controller is required before commands are accepted. The default mapping uses the standard physical arrangement: lower face button for play/select, right for back, left for feedback actions, upper for the shelf, shoulders for start/end marking, triggers for seeking, direction pad/stick for navigation, and Menu for server status.
 
 **Controller setup** shows the detected device and lets you remap buttons or select Xbox/PlayStation/physical-position hints. The app ignores resting stick movement and does not turn a held button into a second action when a dialog changes. Controller commands are suspended while the page is unfocused; camera recording is preserved if the controller disconnects. Keyboard and visible controls remain available.
 

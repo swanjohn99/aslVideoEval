@@ -1,4 +1,4 @@
-import {uid, clone, clock, normalize, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, searchClips, isFinished, canExport, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
+import {uid, clone, clock, normalize, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, searchClips, canExport, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {GamepadInput} from './gamepad.js';
 
 const $ = id => document.getElementById(id);
@@ -18,7 +18,7 @@ function savedLibraryView() {
   catch {return 'small';}
 }
 let libraryView = savedLibraryView();
-let editAssignmentId = null, referenceReplace = null, libraryClipId = null;
+let referenceReplace = null, libraryClipId = null;
 let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
 let padFocused = false;
 let previewOverlays = [], previewKey = '', previewWaiting = false, previewRaf = 0;
@@ -29,6 +29,29 @@ const trackingWait = new Set();
 const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 let recorderMode = 'submission';
+const viewKeys = ['source_folder', 'assignment_id', 'submission_id', 'feedback_id', 'marked_in', 'marked_out'];
+const windowViewKey = 'still-window-view';
+let localPositions = {}, windowSession = null, evaluatedRefresh = null, evaluatedLoading = false;
+let sourceRefresh = null, sourceLoading = false;
+function storedWindowView() {
+  try {return JSON.parse(sessionStorage.getItem(windowViewKey) || 'null');} catch {return null;}
+}
+function viewChanged() {
+  if (!state) return;
+  const session = Object.fromEntries(viewKeys.map(key => [key, state.session[key]]));
+  windowSession = session;
+  try {sessionStorage.setItem(windowViewKey, JSON.stringify({session, positions: localPositions}));} catch {}
+}
+function rememberPosition() {
+  const item = submission();
+  if (item) {item.position = position(); localPositions[item.id] = item.position;}
+  viewChanged();
+}
+function restoreWindowView(view = windowSession ? {session: windowSession, positions: localPositions} : storedWindowView()) {
+  if (view?.session) Object.assign(state.session, view.session);
+  localPositions = view?.positions || localPositions;
+  for (const item of state.submissions) if (Number.isFinite(localPositions[item.id])) item.position = localPositions[item.id];
+}
 
 const currentAssignment = () => state?.assignments.find(item => item.id === state.session.assignment_id);
 const visibleSubmission = item => visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
@@ -40,7 +63,7 @@ const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_fo
 const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
 const evaluatedDisabledControls = new Map();
 const cleanedDisabledControls = new Map();
-const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', 'mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library', 'menu-ready', 'menu-export', 'menu-undo']);
+const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', 'mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library']);
 function syncCleanedControls() {
   const cleaned = !!submission()?.cleaned_at;
   for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
@@ -57,7 +80,7 @@ function syncCleanedControls() {
 }
 
 function allowedInEvaluatedFolder(node) {
-  return evaluatedPlaybackControls.has(node.id) || node.matches('.submission-card');
+  return evaluatedPlaybackControls.has(node.id) || node.matches('.video-list-card') || !!node.closest('#video-path') || node.id === 'server' || !!node.closest('#server-dialog');
 }
 function syncEvaluatedControls() {
   syncCleanedControls();
@@ -94,7 +117,7 @@ function activeDuration() {
   return Number.isFinite(video.duration) ? video.duration : assets.get(submission()?.asset_id)?.duration || 0;
 }
 const now = () => Date.now() / 1000;
-const padNames = {confirm: 'Play / select', back: 'Back / cancel', feedback: 'Feedback actions', library: 'Clip shelf', markIn: 'Mark start', markOut: 'Mark end', rewind: 'Seek backward', forward: 'Seek forward', menu: 'Review menu'};
+const padNames = {confirm: 'Play / select', back: 'Back / cancel', feedback: 'Feedback actions', library: 'Clip shelf', markIn: 'Mark start', markOut: 'Mark end', rewind: 'Seek backward', forward: 'Seek forward', menu: 'Server status'};
 
 function element(tag, className, value) {
   const node = document.createElement(tag);
@@ -117,11 +140,17 @@ async function api(path, options = {}) {
   return data;
 }
 const post = (path, data) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+const readWorkspace = () => {
+  const folder = state?.session.source_folder ?? storedWindowView()?.session?.source_folder;
+  return api('/api/state' + (folder === undefined ? '' : '?source_folder=' + encodeURIComponent(folder)));
+};
 function remember() {history.push(clone(state)); if (history.length > 30) history.shift();}
 function touch(item = submission()) {
   if (item && ['Unreviewed', 'Ready', 'Exported'].includes(item.status)) item.status = 'In progress';
 }
 function dirty() {
+  viewChanged();
+  if (evaluatedFolderSelected()) return;
   editCount++; $('save-state').textContent = 'Saving…'; $('save-state').classList.remove('failed');
   clearTimeout(saveTimer); saveTimer = setTimeout(() => saveNow().catch(error => notify(error.message, true)), 650);
 }
@@ -131,11 +160,11 @@ async function saveNow() {
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
   const count = editCount, snapshot = clone(state);
-  saving = post('/api/state', {state: snapshot, revision}).then(result => {
+  saving = post('/api/state', {state: snapshot, revision, local_view: true}).then(result => {
     revision = result.revision; savedCount = count;
     $('save-state').textContent = savedCount === editCount ? 'Saved locally' : 'Saving…';
     $('save-state').classList.remove('failed');
-  }).catch(error => {$('save-state').textContent = 'Save failed · retry in Menu'; $('save-state').classList.add('failed'); throw error;}).finally(() => {saving = null;});
+  }).catch(error => {$('save-state').textContent = 'Save failed · changes pending'; $('save-state').classList.add('failed'); throw error;}).finally(() => {saving = null;});
   await saving;
   if (savedCount < editCount) return saveNow();
 }
@@ -175,7 +204,7 @@ function labelExportButtons() {
   const count = exportCount(item);
   const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}` : 'Export feedback';
   const letter = shortcutLetter('exportFeedback');
-  for (const id of ['export', 'menu-export']) {
+  for (const id of ['export']) {
     const node = $(id);
     node.disabled = !exportable || exporting;
     node.classList.toggle('primary', !count);
@@ -201,7 +230,7 @@ function updateHint() {
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
   const browse = shortcutLetter('browseVideos');
   const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Controls` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
+  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Server` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
 function libraryTagList() {
@@ -251,9 +280,7 @@ function chosenLibraryTags() {
   return [...new Map([...checked, ...typed].map(tag => [tag.toLowerCase(), tag])).values()];
 }
 function applyPreferences() {
-  document.body.classList.toggle('sofa', state.session.sofa);
   document.documentElement.style.setProperty('--scale', state.session.scale || 1);
-  $('mode').textContent = state.session.sofa ? 'Desk view' : 'Sofa view';
   requestAnimationFrame(fitSofa);
 }
 function applyVideoAspect() {
@@ -264,27 +291,97 @@ function applyVideoAspect() {
 function fitSofa() {
   $('video-shell').style.maxHeight = '';
 }
-function renderAssignments() {
-  $('assignment').replaceChildren();
-  for (const assignment of state.assignments) {const option = element('option', '', assignment.title); option.value = assignment.id; $('assignment').append(option);}
-  $('assignment').value = state.session.assignment_id || '';
-  if (!state.assignments.length) {const option = element('option', '', 'Create an assignment'); $('assignment').append(option);}
-  $('assignment-instructions').textContent = currentAssignment()?.instructions || 'Create an assignment and import your submissions.';
+function videoListCard(item, index) {
+  const card = button('', () => selectSubmission(item.id), `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
+  card.setAttribute('aria-pressed', String(submission()?.id === item.id));
+  const asset = assets.get(item.asset_id);
+  const thumbnail = element('img');
+  thumbnail.alt = '';
+  if (!item.cleaned_at && !evaluatedFolderSelected()) thumbnail.src = `/media/${item.asset_id}/thumb`;
+  thumbnail.loading = 'lazy';
+  thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
+  const details = element('span', 'video-list-details');
+  details.append(element('span', 'video-list-name', item.name),
+    element('span', 'video-list-meta', `${clock(asset?.duration)} · ${item.cleaned_at ? 'Cleaned up' : item.status}`));
+  card.append(element('span', 'video-list-count', String(index + 1)), thumbnail, details);
+  return card;
 }
-function renderQueue() {
-  const list = $('submission-list'); list.replaceChildren();
-  for (const item of submissions()) {
-    const card = button('', () => selectSubmission(item.id), `submission-card${submission()?.id === item.id ? ' selected' : ''}`);
-    card.setAttribute('aria-pressed', String(submission()?.id === item.id));
-    const asset = assets.get(item.asset_id);
-    const thumbnail = element('img'); thumbnail.alt = ''; if (!item.cleaned_at) thumbnail.src = `/media/${item.asset_id}/thumb`; thumbnail.loading = 'lazy';
-    thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
-    const detail = element('span'); detail.append(element('span', 'submission-name', item.name), element('span', 'submission-meta', `${clock(asset?.duration)} · ${item.cleaned_at ? 'Cleaned up' : item.status}`));
-    card.append(thumbnail, detail); list.append(card);
-  }
-  if (!submissions().length) list.append(element('p', 'muted', state.session.source_folder ? 'No videos from the selected folder are loaded for this assignment.' : 'Your imported videos will appear here.'));
+function updateProgressLabel() {
   const complete = submissions().filter(item => ['Ready', 'Exported'].includes(item.status)).length;
   $('review-progress').textContent = submissions().length ? `${complete} of ${submissions().length} reviews ready · your pace` : 'Manual review · your pace';
+}
+function renderProgress() {
+  const list = $('video-list');
+  list.replaceChildren(...submissions().map(videoListCard));
+  if (!submissions().length) list.append(element('p', 'muted', 'No videos in this folder.'));
+  updateProgressLabel();
+}
+const folderChoices = new Map();
+let pathRenderToken = 0;
+function videoPathParts() {
+  const folder = state?.session.source_folder || '';
+  const match = folder.match(/^(.*?[\\/]video)[\\/](.+)$/i);
+  if (!match) return null;
+  const separator = match[1].includes('\\') ? '\\' : '/';
+  return {root: match[1], separator, names: match[2].split(/[\\/]/).filter(Boolean)};
+}
+async function folderChildren(path) {
+  if (!folderChoices.has(path)) folderChoices.set(path, post('/api/folders', {path}).catch(error => {folderChoices.delete(path); throw error;}));
+  return (await folderChoices.get(path)).folders;
+}
+async function renderVideoPath() {
+  const box = $('video-path');
+  const token = ++pathRenderToken;
+  const path = videoPathParts();
+  if (!path) {
+    box.textContent = pathUnderVideo(assets.get(submission()?.asset_id)?.source_path || '') || state?.session.source_folder || '';
+    return;
+  }
+  box.replaceChildren();
+  let parent = path.root;
+  for (const [index, name] of path.names.entries()) {
+    if (index) box.append(element('span', 'path-separator', '/'));
+    const select = element('select', 'path-choice');
+    select.setAttribute('aria-label', `Folder level ${index + 1}`);
+    select.title = `Choose a sibling of ${name}`;
+    const current = element('option', '', name);
+    current.value = parent + path.separator + name;
+    select.append(current);
+    select.value = current.value;
+    const selectedParent = parent;
+    select.addEventListener('change', () => openPathChoice(select.value));
+    box.append(select);
+    folderChildren(selectedParent).then(children => {
+      if (token !== pathRenderToken || !select.isConnected) return;
+      select.replaceChildren();
+      for (const child of children) {
+        const option = element('option', '', child.name);
+        option.value = child.path;
+        select.append(option);
+      }
+      if (![...select.options].some(option => option.value === current.value)) select.append(current);
+      select.value = current.value;
+    }).catch(error => console.error('Could not list sibling folders:', error));
+    parent = current.value;
+  }
+}
+async function openPathChoice(chosen) {
+  if (chosen === state.session.source_folder) return;
+  await work('Opening folder…', async () => {
+    await saveNow();
+    let path = chosen;
+    const visited = new Set();
+    while (!visited.has(path)) {
+      visited.add(path);
+      const listing = await post('/api/folders', {path});
+      if (!listing.folders.length) break;
+      path = listing.folders[0].path;
+    }
+    const data = await post('/api/folder-view', {path, assignment_id: currentAssignment()?.id, revision: evaluatedFolderSelected() ? null : revision});
+    rememberPosition();
+    acceptFolderWorkspace(data);
+  });
+  renderVideoPath();
 }
 function renderPlayer() {
   const item = submission(), asset = assets.get(item?.asset_id);
@@ -293,10 +390,7 @@ function renderPlayer() {
   $('student-title').title = name;
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
-  const fullPath = asset?.source_path || asset?.source_folder || folderPaths.source || '';
-  const pathLabel = pathUnderVideo(fullPath);
-  $('video-path').textContent = pathLabel;
-  $('video-path').title = fullPath;
+  renderVideoPath();
   $('empty-stage').hidden = !!item;
   $('cleaned-stage').hidden = !item?.cleaned_at;
   $('cleaned-video').href = item?.cleaned_at ? '/evaluated-video/' + encodeURIComponent(item.id) : '#';
@@ -314,7 +408,10 @@ function renderPlayer() {
   if (selectedAsset !== item?.asset_id) {
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
-    if (selectedAsset && !item.cleaned_at) {video.src = `/media/${selectedAsset}`; video.load();} else {video.removeAttribute('src'); video.load(); $('video-shell').style.removeProperty('--ar');}
+    if (selectedAsset && !item.cleaned_at) {
+      video.src = asset?.evaluated_version ? `/evaluated-media?path=${encodeURIComponent(asset.source_path)}&v=${encodeURIComponent(asset.evaluated_version)}` : `/media/${selectedAsset}`;
+      video.load();
+    } else {video.removeAttribute('src'); video.load(); $('video-shell').style.removeProperty('--ar');}
   }
   updateTransport();
   syncTracking();
@@ -322,7 +419,7 @@ function renderPlayer() {
   syncCorrectionControl();
 }
 function syncTracking() {
-  const assetId = submission()?.cleaned_at ? null : submission()?.asset_id || null;
+  const assetId = submission()?.cleaned_at || evaluatedFolderSelected() ? null : submission()?.asset_id || null;
   if (assetId === trackingAsset) return;
   trackingAsset = assetId;
   clearTimeout(trackingTimer);
@@ -460,13 +557,15 @@ function alignSubmissionToFolder() {
   const next = submissions()[0]?.id || null;
   if (state.session.submission_id === next) return;
   const previous = state.submissions.find(item => item.id === state.session.submission_id);
-  if (previous && selectedAsset === previous.asset_id && video.readyState >= 1) previous.position = Math.max(0, video.currentTime || 0);
+  if (previous && selectedAsset === previous.asset_id && video.readyState >= 1) {
+    previous.position = Math.max(0, video.currentTime || 0); localPositions[previous.id] = previous.position;
+  }
   state.session.submission_id = next;
   state.session.feedback_id = submissions()[0]?.feedback?.[0]?.id || null;
   selectedAsset = null; markedIn = markedOut = null; looping = false;
-  dirty();
+  viewChanged();
 }
-function render() {syncEvaluatedControls(); if (keepOneSectionClip(state)) dirty(); alignSubmissionToFolder(); applyPreferences(); renderAssignments(); renderQueue(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();}
+function render() {syncEvaluatedControls(); if (keepOneSectionClip(state)) dirty(); alignSubmissionToFolder(); applyPreferences(); renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();}
 function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
@@ -480,7 +579,7 @@ function seek(seconds) {
     const timeline = previewTimeline();
     if (timeline) {setPreviewTime(target + timeline.holds.filter(hold => hold.at < target - 1e-4).reduce((sum, hold) => sum + hold.duration, 0), timeline); return;}
   }
-  video.currentTime = target; if (submission()) {submission().position = video.currentTime; dirty();} updateTransport();
+  video.currentTime = target; rememberPosition(); updateTransport();
 }
 function stepVideo(delta) {
   if (!submission()) return;
@@ -524,20 +623,20 @@ function playPause() {
 }
 function selectSubmission(id) {
   hideCorrection(); video.pause();
-  if (submission()) submission().position = position();
+  rememberPosition();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
   state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
   state.session.marked_in = state.session.marked_out = null;
-  $('break-overlay').hidden = true; selectedAsset = null; render(); dirty();
+  selectedAsset = null; render(); viewChanged();
 }
 function nextStudent(direction) {const list = submissions(); if (!list.length) return; const index = list.findIndex(item => item.id === submission()?.id); selectSubmission(list[(index + direction + list.length) % list.length].id);}
-function selectFeedback(id) {state.session.feedback_id = id; if (feedback()) {seek(feedback().start); showFeedback(); renderSections(); renderEditor(); dirty();}}
+function selectFeedback(id) {state.session.feedback_id = id; if (feedback()) {seek(feedback().start); showFeedback(); renderSections(); renderEditor(); viewChanged();}}
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
 function mark(which) {
   if (!submission() || submission().cleaned_at) return;
   const at = studentPosition();
   if (which === 'in') {markedIn = at; markedOut = null;} else {markedOut = at; if (markedIn === null) markedIn = markedOut;}
-  state.session.marked_in = markedIn; state.session.marked_out = markedOut; dirty(); updateTransport();
+  state.session.marked_in = markedIn; state.session.marked_out = markedOut; viewChanged(); updateTransport();
   notify(which === 'in' ? 'Section start marked' : 'Section end marked');
 }
 function addFeedback() {
@@ -578,34 +677,24 @@ function hasResponseRange() {
 }
 function willReplaceSectionClip() {return !!feedback()?.clips?.length;}
 function undo() {if (submission()?.cleaned_at) return; if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
-function newAssignment(edit = false) {
-  editAssignmentId = edit ? currentAssignment()?.id : null; const item = edit ? currentAssignment() : null;
-  $('assignment-dialog-title').textContent = edit ? 'Assignment details' : 'New assignment';
-  $('assignment-title').value = item?.title || ''; $('instructions').value = item?.instructions || ''; $('target').value = item?.target || '';
-  openDialog('assignment-dialog', 'assignment-title');
-}
 function updateFolderPaths(data) {
-  folderPaths.source = data.source_folder ?? state.session.source_folder ?? '';
-  if (data.output_folder !== undefined) folderPaths.output = data.output_folder || '';
+  folderPaths.source = state.session.source_folder || '';
+  folderPaths.output = folderPaths.source || data.output_folder || '';
 }
 function acceptFolderWorkspace(data) {
   state = data.state; revision = data.revision;
   assets = new Map(data.assets.map(asset => [asset.id, asset]));
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data); selectedAsset = null;
+  for (const item of state.submissions) if (Number.isFinite(localPositions[item.id])) item.position = localPositions[item.id];
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
-  render();
+  render(); viewChanged(); scheduleEvaluatedRefresh(); scheduleSourceRefresh();
 }
 async function browseForVideo() {
   await work('Choose a video folder…', async () => {
-    if (!currentAssignment()) {
-      remember(); const id = uid();
-      state.assignments.push({id, title: 'My ASL class', instructions: '', target: ''});
-      state.session.assignment_id = id; dirty();
-    }
     await saveNow();
     const data = await post('/api/pick-source-folder', {
-      assignment_id: state.session.assignment_id, revision,
+      assignment_id: state.session.assignment_id, revision: evaluatedFolderSelected() ? null : revision, local_view: true,
       initial: folderPaths.source || state.session.source_folder || '',
     });
     if (data.cancelled) return;
@@ -620,7 +709,7 @@ async function browseForVideo() {
   });
 }
 async function upload(file, kind) {
-  const result = await api('/api/assets', {method: 'POST', headers: {'X-Filename': encodeURIComponent(file.name || `correction.${file.type.includes('mp4') ? 'mp4' : 'webm'}`), 'X-Kind': kind}, body: file});
+  const result = await api('/api/assets', {method: 'POST', headers: {'X-Filename': encodeURIComponent(file.name || `correction.${file.type.includes('mp4') ? 'mp4' : 'webm'}`), 'X-Kind': kind, 'X-Source-Folder': encodeURIComponent(state.session.source_folder || '')}, body: file});
   assets.set(result.asset.id, result.asset); if (result.asset.warning) notify(result.asset.warning, true); return result.asset;
 }
 async function importSubmissions(files) {
@@ -761,6 +850,7 @@ function beginReferenceImport(replaceId = null) {
 function applyWorkspace(data) {
   const assetId = selectedAsset;
   state = data.state; revision = data.revision;
+  restoreWindowView();
   assets = new Map(data.assets.map(item => [item.id, item]));
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data);
@@ -1069,15 +1159,6 @@ function playCorrection() {
   updateTransport();
   correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
 }
-async function markReady() {
-  if (!submission() || submission().cleaned_at) return;
-  if (!isFinished(submission())) {notify('Add a note or clip to each feedback item, or remove empty items first.', true); return;}
-  await work('Saving your completed review…', async () => {
-    await saveNow(); remember(); const item = submission(), previous = item.status; item.status = 'Ready'; dirty();
-    try {await saveNow();} catch (error) {item.status = previous; throw error;}
-    render(); notify('Review ready. You can preview or export the student feedback.');
-  });
-}
 function stopExportWatch(id) {
   const timer = exportJobs.get(id);
   if (timer) clearTimeout(timer);
@@ -1089,16 +1170,19 @@ function rememberExport(id, data) {
   if (data.last_export) local.last_export = data.last_export;
   if (Number.isInteger(data.export_count)) local.export_count = data.export_count;
   if (data.submission_status && local.status !== 'In progress') local.status = data.submission_status;
-  if (Number.isInteger(data.revision) && data.revision > revision) revision = data.revision;
+  // A newer revision may include another window's edits. Keep conflict
+  // protection until the entire local snapshot can be refreshed safely.
 }
 async function applyFinishedExport(id, data) {
-  const fresh = await api('/api/state');
+  if (evaluatedFolderSelected()) {await refreshEvaluatedFolder(); return;}
+  const fresh = await readWorkspace();
   if (savedCount !== editCount) {
     rememberExport(id, data);
     applyExportIndicators(fresh);
     render(); return;
   }
   state = fresh.state; revision = fresh.revision;
+  restoreWindowView();
   assets = new Map(fresh.assets.map(asset => [asset.id, asset]));
   render();
 }
@@ -1108,8 +1192,64 @@ function applyExportIndicators(data) {
 }
 async function refreshExportIndicators() {
   if (!state) return;
-  try {applyExportIndicators(await api('/api/state')); labelExportButtons();}
+  try {applyExportIndicators(await readWorkspace()); labelExportButtons();}
   catch (error) {console.error('Could not refresh evaluated files:', error);}
+}
+function scheduleEvaluatedRefresh() {
+  clearTimeout(evaluatedRefresh);
+  if (evaluatedFolderSelected()) evaluatedRefresh = setTimeout(refreshEvaluatedFolder, 2000);
+}
+function scheduleSourceRefresh() {
+  clearTimeout(sourceRefresh);
+  if (state?.session.source_folder && !evaluatedFolderSelected()) sourceRefresh = setTimeout(refreshSourceFolder, 10000);
+}
+async function refreshSourceFolder() {
+  clearTimeout(sourceRefresh);
+  if (!state?.session.source_folder || evaluatedFolderSelected()) return;
+  if (sourceLoading || document.hidden || busy || saving || savedCount !== editCount) {scheduleSourceRefresh(); return;}
+  const path = state.session.source_folder;
+  const assignmentId = state.session.assignment_id;
+  const startingEditCount = editCount;
+  const startingRevision = revision;
+  try {
+    sourceLoading = true;
+    const data = await post('/api/folder-view', {path, assignment_id: assignmentId, revision: startingRevision});
+    if (busy || path !== state.session.source_folder || assignmentId !== state.session.assignment_id || startingEditCount !== editCount) return;
+    revision = data.revision;
+    const known = new Set(state.submissions.map(item => item.id));
+    const added = data.state.submissions.filter(item => !known.has(item.id));
+    if (!added.length) return;
+    state.submissions.push(...added);
+    assets = new Map(data.assets.map(asset => [asset.id, asset]));
+    const list = $('video-list');
+    list.querySelector('p.muted')?.remove();
+    for (const item of added.filter(item => item.assignment_id === assignmentId && visibleSubmission(item))) list.append(videoListCard(item));
+    updateProgressLabel();
+  } catch (error) {console.error('Could not refresh source folder:', error);}
+  finally {sourceLoading = false; scheduleSourceRefresh();}
+}
+async function refreshEvaluatedFolder() {
+  clearTimeout(evaluatedRefresh);
+  if (!evaluatedFolderSelected()) return;
+  if (evaluatedLoading) {scheduleEvaluatedRefresh(); return;}
+  const path = state.session.source_folder;
+  try {
+    if (document.hidden || busy) return;
+    evaluatedLoading = true;
+    const data = await post('/api/folder-view', {path});
+    if (busy || state.session.source_folder !== path) return;
+    const oldVersions = JSON.stringify([...assets.values()].map(asset => [asset.id, asset.evaluated_version]));
+    const newVersions = JSON.stringify(data.assets.map(asset => [asset.id, asset.evaluated_version]));
+    if (oldVersions === newVersions) return;
+    const currentVersion = assets.get(selectedAsset)?.evaluated_version;
+    rememberPosition();
+    state.submissions = data.state.submissions;
+    assets = new Map(data.assets.map(asset => [asset.id, asset]));
+    for (const item of state.submissions) item.position = localPositions[item.id] || 0;
+    if (currentVersion !== assets.get(selectedAsset)?.evaluated_version) selectedAsset = null;
+    render(); viewChanged();
+  } catch (error) {console.error('Could not refresh evaluated folder:', error);}
+  finally {evaluatedLoading = false; scheduleEvaluatedRefresh();}
 }
 async function pollExport(id) {
   try {
@@ -1134,7 +1274,7 @@ async function exportFeedback() {
   renderPlayer();
   try {
     await saveNow();
-    const result = await post('/api/export', {submission_id: item.id});
+    const result = await post('/api/export', {submission_id: item.id, source_folder: state.session.source_folder || ''});
     notify(`Export started. Saving in ${result.saved_directory}.`);
     pollExport(item.id);
   } catch (error) {stopExportWatch(item.id); renderPlayer(); notify(error.message, true);}
@@ -1385,7 +1525,7 @@ function padDispatch(command, argument) {
   if (command === 'back') {
     if (currentDialog() === $('recorder-dialog')) cancelRecorder(); else if (currentDialog()) closeDialog(); else hideFeedback(); return;
   }
-  if (command === 'menu') {if (['recording', 'countdown'].includes(rec.phase)) return notify('Finish recording before opening the menu.'); openDialog('menu-dialog'); return;}
+  if (command === 'menu') {if (['recording', 'countdown'].includes(rec.phase)) return notify('Finish recording before checking the server.'); openServer(); return;}
   const modal = currentDialog();
   if (command === 'confirm') {
     if (modal === $('recorder-dialog')) {
@@ -1418,18 +1558,34 @@ function navigateController({vertical, horizontal}) {
   padFocused = true;
 }
 function bindClick(id, callback) {$(id).addEventListener('click', callback);}
-function closeMenuThen(callback) {return () => {closeDialog($('menu-dialog')); callback();};}
+async function openServer() {
+  $('server-address').textContent = location.origin;
+  $('server-status').textContent = 'Checking connection…';
+  openDialog('server-dialog');
+  try {
+    const health = await api('/api/health', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    $('server-status').textContent = health.ok ? 'Server is running.' : 'Server is unavailable.';
+  } catch {
+    $('server-status').textContent = 'Could not connect to the server.';
+  }
+}
 
 async function boot() {
   try {
-    const data = await api('/api/state'); state = data.state; revision = data.revision; capabilities = data.capabilities; updateFolderPaths(data);
+    const data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; updateFolderPaths(data);
+    restoreWindowView();
     assets = new Map(data.assets.map(asset => [asset.id, asset]));
+    if (evaluatedFolderSelected()) {
+      const view = await post('/api/folder-view', {path: state.session.source_folder});
+      state = view.state; assets = new Map(view.assets.map(asset => [asset.id, asset])); restoreWindowView();
+    }
+    updateFolderPaths(data);
     state.session.gamepad ||= {}; state.session.shortcuts ||= {};
     if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
     if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
-    render(); $('save-state').textContent = 'Saved locally';
+    render(); viewChanged(); scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
     // Optional standard controller support. Actual hardware is validated by the instructor.
-    new GamepadInput({dispatch: padDispatch, bindings: () => state.session.gamepad, modal: () => !!currentDialog() || !$('break-overlay').hidden, capture: fresh => {
+    new GamepadInput({dispatch: padDispatch, bindings: () => state.session.gamepad, modal: () => !!currentDialog(), capture: fresh => {
       if (!bindCapture) return false; const index = fresh.findIndex(Boolean);
       if (index >= 0) {const prior = state.session.gamepad[bindCapture] ?? DEFAULT_PAD[bindCapture]; const occupied = Object.keys(DEFAULT_PAD).find(key => key !== bindCapture && (state.session.gamepad[key] ?? DEFAULT_PAD[key]) === index); if (occupied) state.session.gamepad[occupied] = prior; state.session.gamepad[bindCapture] = index; bindCapture = null; dirty(); renderBindings(); notify('Controller mapping saved.');} return true;
     }, status: (pad, disconnected) => {
@@ -1447,7 +1603,7 @@ $('seek').addEventListener('input', event => {
   else seek(Number(event.target.value));
 });
 video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
-video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) {submission().position = position(); dirty();}});
+video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) rememberPosition();});
 video.addEventListener('seeked', () => {
   if (studentPreviewOn() && previewPlayback && !previewSeeking) {
     const timeline = previewTimeline();
@@ -1462,7 +1618,7 @@ video.addEventListener('waiting', () => {previewWaiting = true; syncStudentPrevi
 video.addEventListener('playing', () => {previewWaiting = false; syncStudentPreview(true);});
 video.addEventListener('timeupdate', () => {
   const item = feedback(); if (looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
-  updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {submission().position = position(); lastPositionSave = Date.now(); dirty();}
+  updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {rememberPosition(); lastPositionSave = Date.now();}
 });
 video.addEventListener('error', async () => {
   const assetId = selectedAsset, asset = assets.get(assetId);
@@ -1470,6 +1626,7 @@ video.addEventListener('error', async () => {
   const reason = `Browser playback error ${video.error.code}: ${video.error.message || 'Video could not play.'}`;
   const message = `Failed to load ${asset.name}. Its original is preserved.`;
   notify(message, true);
+  if (evaluatedFolderSelected()) return;
   try {
     const result = await post('/api/playback-error', {asset_id: assetId, reason});
     if (result.log_error) notify(`${message} ${result.log_error}`, true);
@@ -1492,21 +1649,13 @@ $('speed').addEventListener('change', event => {
 });
 bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out')); bindClick('add-feedback', addFeedback);
 bindClick('previous-student', () => nextStudent(-1)); bindClick('next-student', () => nextStudent(1));
-bindClick('new-assignment', () => newAssignment()); bindClick('edit-assignment', () => newAssignment(true));
-$('assignment').addEventListener('change', event => {state.session.assignment_id = event.target.value; const item = submissions()[0]; state.session.submission_id = null; if (item) selectSubmission(item.id); else {selectedAsset = null; render(); dirty();}});
-$('assignment-form').addEventListener('submit', event => {
-  event.preventDefault(); remember(); const values = {title: $('assignment-title').value.trim(), instructions: $('instructions').value, target: $('target').value}; if (!values.title) return;
-  if (editAssignmentId) Object.assign(state.assignments.find(item => item.id === editAssignmentId), values);
-  else {const id = uid(); state.assignments.push({id, ...values}); state.session.assignment_id = id; state.session.submission_id = state.session.feedback_id = null;}
-  closeDialog($('assignment-dialog')); dirty(); render();
-});
-for (const id of ['import', 'empty-import']) bindClick(id, () => $('video-import').click());
+bindClick('empty-import', () => $('video-import').click());
 bindClick('video-folders', browseForVideo);
 $('video-import').addEventListener('change', event => {if (event.target.files.length) importSubmissions(event.target.files); event.target.value = '';});
 bindClick('close-feedback', hideFeedback);
 for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_note']]) {
   $(id).addEventListener('focus', () => {if (state) remember();});
-  $(id).addEventListener('input', event => {if (!feedback()) return; feedback()[key] = event.target.value; touch(); dirty(); renderQueue(); renderSections(); renderPlayer();});
+  $(id).addEventListener('input', event => {if (!feedback()) return; feedback()[key] = event.target.value; touch(); dirty(); renderProgress(); renderSections(); renderPlayer();});
 }
 $('record-note').addEventListener('input', syncRecordSubtitle);
 for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {if (!feedback()) return; const start = Number($('feedback-start').value), end = Number($('feedback-end').value); if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {notify('Choose a range within the student video.', true); renderEditor(); return;} remember(); Object.assign(feedback(), {start, end}); touch(); dirty(); renderSections(); updateTransport();});
@@ -1526,7 +1675,6 @@ document.querySelectorAll('[data-library-view]').forEach(node => node.addEventLi
   renderLibrary();
 }));
 bindClick('library-cleanup', openCleanup);
-bindClick('menu-cleanup', closeMenuThen(openCleanup));
 bindClick('cleanup-confirm', cleanSelectedReviews);
 bindClick('library-import', () => beginReferenceImport());
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
@@ -1564,22 +1712,8 @@ $('recorded-video').addEventListener('playing', () => {
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
 bindClick('export', exportFeedback);
 $('student-preview').addEventListener('change', () => syncStudentPreview(true));
-bindClick('mode', () => {state.session.sofa = !state.session.sofa; dirty(); applyPreferences();});
-bindClick('menu', () => openDialog('menu-dialog')); bindClick('controller-status', openControls);
-bindClick('menu-queue', closeMenuThen(() => {
-  $('queue-dialog-list').replaceChildren();
-  for (const item of submissions()) $('queue-dialog-list').append(button(item.name + ' · ' + item.status, () => {selectSubmission(item.id); closeDialog($('queue-dialog'));}, 'submission-card'));
-  openDialog('queue-dialog');
-}));
-bindClick('menu-previous', closeMenuThen(() => nextStudent(-1))); bindClick('menu-next', closeMenuThen(() => nextStudent(1)));
-bindClick('menu-save', closeMenuThen(() => saveNow().then(() => notify('All review changes saved.')).catch(error => notify(error.message, true))));
-bindClick('menu-new', closeMenuThen(() => newAssignment())); bindClick('menu-import', closeMenuThen(() => $('video-import').click()));
-bindClick('menu-loop', closeMenuThen(() => $('loop').click())); bindClick('menu-slow', closeMenuThen(() => {$('speed').selectedIndex = ($('speed').selectedIndex + 1) % $('speed').options.length; $('speed').dispatchEvent(new Event('change'));}));
-bindClick('menu-undo', closeMenuThen(undo)); bindClick('menu-scale', closeMenuThen(() => {state.session.scale = state.session.scale >= 1.5 ? 1 : +(state.session.scale + .1).toFixed(1); dirty(); applyPreferences();}));
-bindClick('menu-sofa', closeMenuThen(() => $('mode').click())); bindClick('menu-controller', closeMenuThen(openControls)); bindClick('menu-ready', closeMenuThen(markReady));
-bindClick('menu-export', closeMenuThen(exportFeedback));
-bindClick('menu-break', closeMenuThen(async () => {try {await saveNow(); hideCorrection(); video.pause(); $('break-overlay').hidden = false; $('resume').focus();} catch (error) {notify(error.message, true);}}));
-bindClick('resume', () => {$('break-overlay').hidden = true; $('play').focus();});
+bindClick('server', openServer); bindClick('controller-status', openControls);
+
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
@@ -1605,10 +1739,10 @@ document.addEventListener('keydown', event => {
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();});
-window.addEventListener('focus', refreshExportIndicators);
+window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}});
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
-document.addEventListener('visibilitychange', () => {if (document.hidden) {video.pause(); correctionVideo.pause();}});
+document.addEventListener('visibilitychange', () => {if (document.hidden) {video.pause(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
 window.addEventListener('beforeunload', event => {if (savedCount < editCount || rec.blob || ['recording', 'countdown'].includes(rec.phase)) {event.preventDefault(); event.returnValue = '';}});
 boot();

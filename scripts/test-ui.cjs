@@ -71,36 +71,50 @@ async function waitForServer() {
   const failedApi = [];
   page.on('response', response => {if (response.url().includes('/api/') && response.status() >= 400) failedApi.push(response.status() + ' ' + response.url());});
   await page.goto(url); await page.waitForSelector('#save-state:has-text("Saved locally")');
-  await page.locator('#new-assignment').evaluate(node => node.click());
-  await page.locator('#assignment-title').fill('Browser test · ASL sentence practice');
-  await page.locator('#instructions').fill('Review this public demonstration as a manual interface test.');
-  await page.locator('#assignment-form button[type=submit]').click();
+  assert.equal(await page.locator('#submission-panel, #assignment-dialog, #menu, #menu-dialog').count(), 0, 'Assignment panel and review menu are removed');
+  assert.equal(await page.locator('#server').textContent(), 'Server');
+  assert.equal(await page.locator('#server').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(39, 133, 71)', 'Server button is green');
+  await page.locator('#server').click();
+  await page.waitForSelector('#server-status:has-text("Server is running.")');
+  assert.equal(await page.locator('#server-address').textContent(), url);
+  await page.locator('#server-dialog [data-close]').click();
+  assert.equal(await page.locator('#mode').count(), 0, 'Sofa/desk view toggle is removed');
+  assert.equal(await page.locator('.workspace').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 2, 'Video list stays beside the player');
+  await page.screenshot({path: path.join(run, 'review-layout.png'), fullPage: true});
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Mobile layout has no horizontal overflow');
+  assert.equal(await page.locator('#video-list-panel').evaluate(node => node.getBoundingClientRect().right <= document.querySelector('.review-stage').getBoundingClientRect().left), true, 'Video list stays left of the player on mobile');
+  await page.locator('#server').click();
+  await page.waitForSelector('#server-status:has-text("Server is running.")');
+  await page.screenshot({path: path.join(run, 'mobile-server.png'), fullPage: true});
+  await page.locator('#server-dialog [data-close]').click();
+  await page.setViewportSize({width: 1440, height: 1000});
+  await page.waitForSelector('#save-state:has-text("Saved locally")');
   await page.locator('#video-folders').click();
-  await page.waitForFunction(() => document.getElementById('busy').hidden && document.querySelectorAll('#submission-list .submission-card').length === 1, null, {timeout: 90000});
-  assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Browse for video loads folder videos into the assignment');
+  await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('review-progress').textContent.includes('of 1 reviews'), null, {timeout: 90000});
+  assert.match(await page.locator('#review-progress').textContent(), /of 1 reviews/, 'Browse for video loads folder videos');
+  assert.equal(await page.locator('#video-list .video-list-card').count(), 1, 'Video details appear in the list');
+  assert.equal(await page.locator('#video-list-panel').evaluate(node => getComputedStyle(node).overflowY), 'auto', 'Video list scrolls independently');
   await page.locator('#video-folders').click();
-  await page.waitForFunction(() => document.getElementById('busy').hidden && document.querySelectorAll('#submission-list .submission-card').length === 1, null, {timeout: 90000});
+  await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('review-progress').textContent.includes('of 1 reviews'), null, {timeout: 90000});
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
   assert.equal(await page.locator('#student-title').textContent(), path.basename(media, path.extname(media)), 'The first folder submission is selected for review immediately');
   await page.reload();
   await page.waitForSelector('#save-state:has-text("Saved locally")');
   const workspace = await (await fetch(url + '/api/state')).json();
-  assert.equal(workspace.source_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'The source folder setting persists after reload');
-  assert.equal(workspace.output_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'Exports are saved in the source video folder');
-  assert.equal(await page.locator('#submission-list .submission-card').count(), 1, 'Folder submissions persist after reload');
+  const workingView = await page.evaluate(() => JSON.parse(sessionStorage.getItem('still-window-view')));
+  assert.equal(workingView.session.source_folder.replace(/\\/g, '/').toLowerCase(), sourceFolder.replace(/\\/g, '/').toLowerCase(), 'The window source folder persists after reload');
+  assert.equal(workspace.source_folder, '', 'Browsing does not change shared folder preferences');
+  assert.match(await page.locator('#review-progress').textContent(), /of 1 reviews/, 'Folder submissions persist after reload');
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
   async function testEvaluatedFolder() {
     // Simulate choosing the evaluated subfolder with the native folder picker.
     await page.waitForSelector('#save-state:has-text("Saved locally")');
     await page.route('**/api/pick-source-folder', async route => {
       const request = route.request().postDataJSON();
-      const configured = await (await fetch(url + '/api/source-folder', {
+      const imported = await (await fetch(url + '/api/folder-view', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({path: path.join(sourceFolder, 'evaluated'), revision: request.revision}),
-      })).json();
-      const imported = await (await fetch(url + '/api/import-source', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({assignment_id: request.assignment_id, revision: configured.revision}),
+        body: JSON.stringify({path: path.join(sourceFolder, 'evaluated'), assignment_id: request.assignment_id}),
       })).json();
       await route.fulfill({json: imported});
     });
@@ -108,12 +122,15 @@ async function waitForServer() {
     await page.waitForSelector('#evaluated-warning:not([hidden])');
     await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('student-video').readyState >= 2);
     assert.match(await page.locator('#evaluated-warning').textContent(), /Do not edit/);
-    for (const id of ['mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-points', 'new-assignment', 'edit-assignment', 'import', 'menu', 'mode', 'controller-status', 'feedback-note']) {
+    for (const id of ['mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-points', 'controller-status', 'feedback-note']) {
       assert.equal(await page.locator('#' + id).isDisabled(), true, id + ' is disabled for evaluated videos');
     }
     for (const id of ['play', 'back', 'forward', 'loop', 'fullscreen', 'seek', 'speed', 'previous-student', 'next-student', 'video-folders']) {
       assert.equal(await page.locator('#' + id).isEnabled(), true, id + ' stays available for playback or changing folders');
     }
+    await page.locator('#server').click();
+    await page.waitForSelector('#server-status:has-text("Server is running.")');
+    await page.locator('#server-dialog [data-close]').click();
     await page.locator('#play').click();
     await page.waitForFunction(() => !document.getElementById('student-video').paused);
     await page.locator('#play').click();
@@ -138,11 +155,41 @@ async function waitForServer() {
     await page.reload();
     await page.waitForSelector('#evaluated-warning:not([hidden])');
     assert.equal(await page.locator('#add-feedback').isDisabled(), true, 'Read-only protection persists after reload');
+    if (process.argv.includes('--evaluated-only')) {
+      const editor = await context.newPage();
+      editor.on('pageerror', error => errors.push(error.message));
+      editor.on('response', response => {if (response.url().includes('/api/') && response.status() >= 400) failedApi.push(response.status() + ' ' + response.url());});
+      await editor.addInitScript(view => sessionStorage.setItem('still-window-view', JSON.stringify(view)), workingView);
+      await editor.goto(url);
+      await editor.waitForFunction(() => document.getElementById('student-video').readyState >= 2);
+      await editor.locator('#add-feedback').click();
+      await editor.locator('#feedback-note').fill('Saved while another window watches evaluated videos.');
+      await editor.waitForSelector('#save-state:has-text("Saved locally")');
+      const saved = await (await fetch(url + '/api/state')).json();
+      const initialCount = Number((await page.locator('#review-progress').textContent()).match(/of (\d+) reviews/)[1]);
+      const selectedTitle = await page.locator('#student-title').textContent();
+      await page.bringToFront();
+      fs.copyFileSync(media, path.join(sourceFolder, 'evaluated', 'Newly evaluated.mp4'));
+      await page.waitForFunction(count => document.getElementById('review-progress').textContent.includes(`of ${count + 1} reviews`), initialCount);
+      assert.equal(await page.locator('#student-title').textContent(), selectedTitle, 'New arrivals preserve the selected video');
+      assert.equal((await (await fetch(url + '/api/state')).json()).revision, saved.revision, 'Watching and refreshing never changes the shared revision');
+      await page.locator('#next-student').click();
+      await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2);
+      await page.reload();
+      await page.waitForSelector('#student-title:has-text("Newly evaluated")');
+      await editor.bringToFront();
+      await editor.locator('#feedback-note').fill('A second edit still saves without a viewer conflict.');
+      await editor.waitForSelector('#save-state:has-text("Saved locally")');
+      assert.equal(await editor.locator('#evaluated-warning').isHidden(), true, 'The editing window retains its working folder');
+      assert.equal(await page.locator('#add-feedback').isDisabled(), true, 'The evaluated window remains read-only');
+      assert.ok((await (await fetch(url + '/api/state')).json()).state.submissions[0].feedback[0].note.includes('second edit'));
+      await editor.close();
+      await page.bringToFront();
+    }
     await page.unroute('**/api/pick-source-folder');
     await page.locator('#video-folders').click();
     await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('evaluated-warning').hidden);
     assert.equal(await page.locator('#add-feedback').isEnabled(), true, 'Editing returns after browsing back to the original folder');
-    assert.equal(await page.locator('#new-assignment').isEnabled(), true, 'Other controls are restored after leaving evaluated');
   }
   if (process.argv.includes('--evaluated-only')) {
     fs.mkdirSync(path.join(sourceFolder, 'evaluated'), {recursive: true});
@@ -155,7 +202,6 @@ async function waitForServer() {
     return;
   }
   assert.equal(await page.locator('#export').isDisabled(), true, 'Export stays off until a note, clip, or untimed correction exists');
-  assert.equal(await page.locator('#menu-export').isDisabled(), true, 'Menu export stays off until a note, clip, or untimed correction exists');
   const reviewTime = () => page.locator('#student-video').evaluate(video => video.currentTime);
   await page.locator('#student-video').evaluate(video => {video.pause();video.currentTime=2;});
   await page.locator('#forward').click();
@@ -222,7 +268,7 @@ async function waitForServer() {
   assert.equal(recordedState.submissions[0].feedback[0].clips[0].library_id, recordedState.library[0].id);
   await page.locator('#attached-clips .attached-clip button').filter({hasText: 'Edit title and tags'}).click();
   assert.equal(await page.locator('#library-tags').inputValue(), '');
-  assert.deepEqual(await page.locator('#library-tag-checks input:checked').evaluateAll(nodes => nodes.map(node => node.value)), ['QUESTION', 'face', 'practice']);
+  assert.deepEqual(await page.locator('#library-tag-checks input:checked').evaluateAll(nodes => nodes.map(node => node.value).sort()), ['QUESTION', 'face', 'practice']);
   assert.equal(await page.locator('#library-title').inputValue(), 'QUESTION, face, practice');
   await page.locator('#library-title').fill('Question facial marker demonstration');
   await page.locator('#library-tags').fill('question, face, practice');
@@ -243,9 +289,6 @@ async function waitForServer() {
   await page.locator('.library-card button').filter({hasText: "Replace this section's clip"}).click();
   assert.equal(await page.locator('#library-dialog[open]').count(), 0, 'Replacing a saved clip returns to the correction section');
   assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section keeps one clip');
-  await page.locator('#menu').click();
-  await page.locator('#menu-ready').click();
-  await page.waitForSelector('#student-status:has-text("Ready")');
   await page.waitForFunction(() => document.getElementById('save-state').textContent === 'Saved locally');
   await page.locator('#student-preview').click();
   await page.locator('.teacher-overlay video').first().evaluate(video => video.readyState >= 1 || new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once: true})));
@@ -445,9 +488,7 @@ async function waitForServer() {
   await page.waitForFunction(() => !document.getElementById('library-dialog').open);
   await page.evaluate(() => {window.__testPad = null;});
   await page.locator('#close-feedback').click();
-  await page.screenshot({path: path.join(run, 'sofa-review.png'), fullPage: true});
-  await page.locator('#mode').click();
-  await page.screenshot({path: path.join(run, 'desk-review.png'), fullPage: true});
+  await page.screenshot({path: path.join(run, 'review.png'), fullPage: true});
   await page.setViewportSize({width: 390,height: 844});
   await page.screenshot({path: path.join(run, 'mobile-review.png'), fullPage: true});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), 'No horizontal overflow at phone width');

@@ -66,7 +66,7 @@ These are product decisions for the initial version, to confirm during the pilot
 ## 4. End-to-end instructor workflow
 
 1. **Create or open an assignment.** Enter a title, instructions, and the intended sentence or meaning when applicable. Multiple acceptable responses can be recorded in the assignment notes.
-2. **Prepare the session at the laptop.** Import submissions, confirm student labels, connect the display and input device, and check the camera preview and recording permissions. Enter sofa review mode. No external account connection is required.
+2. **Prepare the session at the laptop.** Import submissions, confirm student labels, connect the display and input device, and check the camera preview and recording permissions. No external account connection is required.
 3. **Watch and mark.** Play the original submission, slow it down when useful, and mark a point or a start/end range. Replay the surrounding context or loop the selected range.
 4. **Give feedback from the sofa.** Choose either **Record correction** or **Find saved clip**. For a new recording, start the countdown, put down the controller or keyboard, sign the correction, then stop and preview it. For reuse, browse favorites, recently used clips, or categories with the controller, or type a short search on the wireless keyboard. Add an optional written explanation and category.
 5. **Check the correction.** Preview the recorded or reused clip and its connection to the student section. Accept, replace, retake, or remove it.
@@ -96,7 +96,7 @@ Feedback is also available for successful signing. An instructor can label a com
 
 The teacher can collapse the submission list and feedback panel to enlarge the video. Opening the recording or library view must preserve the selected section and playback position. The instructor should not need to open separate camera, file-management, or media-player applications during a normal review.
 
-The laptop workspace and sofa layout use the same review state. Switching layouts must not duplicate or discard comments. Library metadata entry, bulk organization, and export preparation can be done in the laptop workspace; they are not mandatory interruptions between student reviews.
+The review layout uses the same review state for laptop and television use. Library metadata entry, bulk organization, and export preparation can be done in the laptop workspace; they are not mandatory interruptions between student reviews.
 
 ### Playback and section controls
 
@@ -269,7 +269,7 @@ For example, a teacher who has tagged an explanation with **question** and **fac
 
 ### FR-10: Sofa review and input-device behavior
 
-- Provide an explicit sofa review mode and retain its text-size, layout, and input-profile preferences between sessions.
+- Keep the review interface readable from a sofa and on a laptop, with input-profile preferences retained between sessions.
 - Complete playback, section marking, loop/speed changes, saved-clip browsing, correction recording, clip preview/attachment, undo, and student navigation using a keyboard or supported controller without a mouse.
 - Allow a review to be marked ready from the sofa after its feedback is saved. Titles, tags, and written notes must not be mandatory when accepted signed clips provide the feedback.
 - Keep controller menu focus visibly highlighted. Selecting an item must be distinct from previewing or attaching it.
