@@ -300,10 +300,19 @@ function videoListCard(item, index) {
   if (!item.cleaned_at && !evaluatedFolderSelected()) thumbnail.src = `/media/${item.asset_id}/thumb`;
   thumbnail.loading = 'lazy';
   thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
+  const preview = element('span', 'video-list-preview');
+  preview.append(thumbnail,
+    element('span', 'video-list-meta', clock(asset?.duration)));
+  const status = element('span', `video-list-status${item.status === 'Exported' ? ' exported' : ''}`, item.cleaned_at ? 'Cleaned up' : item.status);
+  preview.append(status);
+  if (item.status !== 'Unreviewed' && item.status !== 'Exported') {
+    preview.append(element('span', 'video-list-export-warning', 'Not exported'));
+  }
   const details = element('span', 'video-list-details');
-  details.append(element('span', 'video-list-name', item.name),
-    element('span', 'video-list-meta', `${clock(asset?.duration)} · ${item.cleaned_at ? 'Cleaned up' : item.status}`));
-  card.append(element('span', 'video-list-count', String(index + 1)), thumbnail, details);
+  const name = element('span', 'video-list-name', item.name.length > 20 ? `${item.name.slice(0, 19)}…` : item.name);
+  name.title = item.name;
+  details.append(name);
+  card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   return card;
 }
 function updateProgressLabel() {
