@@ -221,6 +221,11 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/folders":
                 data = self.body()
                 self.json_response(self.server.store.browse_folders(data.get("path", "")))
+            elif route == "/api/open-source-folder":
+                if not self.client_is_localhost():
+                    raise ReviewError("Open folder is available on the computer running Still.")
+                data = self.body()
+                self.json_response(self.server.store.open_source_folder(data["path"]))
             elif route == "/api/source-folder":
                 data = self.body()
                 self.json_response(self.server.store.configure_source_folder(data["path"], data["revision"]))

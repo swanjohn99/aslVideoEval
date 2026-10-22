@@ -292,9 +292,21 @@ function fitSofa() {
   $('video-shell').style.maxHeight = '';
 }
 function videoListCard(item, index) {
-  const card = button('', () => selectSubmission(item.id), `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
-  card.setAttribute('aria-pressed', String(submission()?.id === item.id));
   const asset = assets.get(item.asset_id);
+  let commentUrl = '';
+  try {
+    const url = new URL(asset?.comment || '');
+    if (url.protocol === 'http:' || url.protocol === 'https:') commentUrl = url.href;
+  } catch {}
+  const card = commentUrl ? element('a', `video-list-card${submission()?.id === item.id ? ' selected' : ''}`) : button('', () => selectSubmission(item.id), `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
+  if (commentUrl) {
+    card.href = commentUrl;
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
+    card.setAttribute('aria-label', `${item.name} · open linked URL`);
+  } else {
+    card.setAttribute('aria-pressed', String(submission()?.id === item.id));
+  }
   const thumbnail = element('img');
   thumbnail.alt = '';
   if (!item.cleaned_at && !evaluatedFolderSelected()) thumbnail.src = `/media/${item.asset_id}/thumb`;
@@ -321,7 +333,8 @@ function updateProgressLabel() {
 }
 function renderProgress() {
   const list = $('video-list');
-  list.replaceChildren(...submissions().map(videoListCard));
+  const videos = [...submissions()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
+  list.replaceChildren(...videos.map(videoListCard));
   if (!submissions().length) list.append(element('p', 'muted', 'No videos in this folder.'));
   updateProgressLabel();
 }
@@ -344,6 +357,7 @@ async function renderVideoPath() {
   const path = videoPathParts();
   if (!path) {
     box.textContent = pathUnderVideo(assets.get(submission()?.asset_id)?.source_path || '') || state?.session.source_folder || '';
+    if (state?.session.source_folder) box.append(openFolderButton());
     return;
   }
   box.replaceChildren();
@@ -363,7 +377,7 @@ async function renderVideoPath() {
     folderChildren(selectedParent).then(children => {
       if (token !== pathRenderToken || !select.isConnected) return;
       select.replaceChildren();
-      for (const child of children) {
+      for (const child of children.filter(child => child.name.toLowerCase() !== 'evaluated')) {
         const option = element('option', '', child.name);
         option.value = child.path;
         select.append(option);
@@ -373,9 +387,20 @@ async function renderVideoPath() {
     }).catch(error => console.error('Could not list sibling folders:', error));
     parent = current.value;
   }
+  box.append(openFolderButton());
+}
+function openFolderButton() {
+  const control = button('Open folder', async () => {
+    try {await post('/api/open-source-folder', {path: state.session.source_folder});}
+    catch (error) {notify(error.message, true);}
+  }, 'path-open');
+  control.title = 'Open this folder in Finder or File Explorer';
+  control.setAttribute('aria-label', 'Open current video folder in the file manager');
+  return control;
 }
 async function openPathChoice(chosen) {
   if (chosen === state.session.source_folder) return;
+  if (isEvaluatedFolder(chosen)) return;
   await work('Opening folder…', async () => {
     await saveNow();
     let path = chosen;
@@ -383,7 +408,7 @@ async function openPathChoice(chosen) {
     while (!visited.has(path)) {
       visited.add(path);
       const listing = await post('/api/folders', {path});
-      if (!listing.folders.length) break;
+      if (!listing.folders.length || listing.folders[0].name.toLowerCase() === 'evaluated') break;
       path = listing.folders[0].path;
     }
     const data = await post('/api/folder-view', {path, assignment_id: currentAssignment()?.id, revision: evaluatedFolderSelected() ? null : revision});

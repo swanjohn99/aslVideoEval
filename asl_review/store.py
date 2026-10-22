@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -551,6 +552,19 @@ class Store:
         if path_in_data_directory(path) or path_in_data_directory(str(directory)):
             raise ReviewError(DATA_FOLDER_ERROR)
         return directory
+
+    def open_source_folder(self, path):
+        directory = self.source_video_directory(path)
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(directory))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.Popen(["xdg-open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            raise ReviewError("Could not open this folder in the file manager.") from error
+        return {"opened": True}
 
     def browse_folders(self, path=""):
         if not path:
@@ -1259,8 +1273,12 @@ class Store:
             raise ReviewError("This file has no video track.")
         stream = streams[0]
         duration = float(info.get("format", {}).get("duration", 0) or 0)
+        format_info = info.get("format", {})
+        tags = format_info.get("tags", {})
+        comment = next((value for key, value in tags.items() if key.casefold() == "comment"), "") if isinstance(tags, dict) else ""
         return {"duration": duration, "codec": stream.get("codec_name", ""), "width": stream.get("width", 0), "height": stream.get("height", 0),
-                "has_audio": any(stream.get("codec_type") == "audio" for stream in info.get("streams", []))}
+                "has_audio": any(stream.get("codec_type") == "audio" for stream in info.get("streams", [])),
+                "comment": comment if isinstance(comment, str) else ""}
 
     def encode(self, source, destination, start=None, end=None, copy_video=False):
         if not self.ffmpeg:
@@ -1328,6 +1346,7 @@ class Store:
         if not 0 < source.stat().st_size <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
         info = self.probe(source)
+        source_comment = info.get("comment", "")
         asset_id = identifier()
         data = self.source_data_directory(source.parent)
         media = data / "media"
@@ -1374,6 +1393,7 @@ class Store:
                 temporary.unlink(missing_ok=True)
         elif needs_preparation and (not self.ffmpeg or not self.ffprobe):
             warning = "Using the source directly. Install FFmpeg and FFprobe to remove audio and prepare unsupported video codecs."
+        info["comment"] = source_comment
         thumbnail = None
         if self.ffmpeg:
             image = media / (asset_id + ".jpg")

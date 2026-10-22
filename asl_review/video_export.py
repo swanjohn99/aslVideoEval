@@ -24,6 +24,62 @@ def render_video(store, submission, destination):
 
 
 def _render(store, submission, destination, temporary):
+    """Render feedback independently so nearby responses cannot interrupt each other."""
+    feedback = sorted((item for item in submission['feedback']
+                       if (item.get('note') or '').strip() or item.get('clips')),
+                      key=lambda item: item['start'])
+    if not feedback or (_correction_asset(store, submission) and not any(item.get('clips') for item in feedback)):
+        return _render_section(store, submission, destination, temporary)
+    sections = []
+    prepared = {}  # Reuse student preparation across sections with matching dimensions.
+    for index, item in enumerate(feedback):
+        folder = temporary / f'section-{index}'
+        folder.mkdir()
+        path = folder / 'section.mp4'
+        _render_section(store, {**submission, 'feedback': [item], 'correction': None}, path, folder, prepared)
+        sections.append(path)
+    if submission.get('correction'):
+        folder = temporary / 'correction'
+        folder.mkdir()
+        path = folder / 'section.mp4'
+        _render_section(store, {**submission, 'feedback': []}, path, folder, prepared)
+        sections.append(path)
+    infos = [store.probe(path) for path in sections]
+    width = max(int(info['width']) for info in infos)
+    height = max(int(info['height']) for info in infos)
+    args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y']
+    filters = []
+    for index, path in enumerate(sections):
+        args.extend(['-i', str(path)])
+        filters.append(f'[{index}:v]pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,setpts=PTS-STARTPTS[s{index}]')
+    filters.append(''.join(f'[s{index}]' for index in range(len(sections))) +
+                   f'concat=n={len(sections)}:v=1:a=0[out]')
+    timestamp_cues, cursor = [], 0.0
+    for item, info in zip(feedback, infos):
+        timestamp_cues.append({'start': cursor, 'end': cursor + info['duration'],
+                               'text': _feedback_timestamp(item), 'timestamp': True})
+        cursor += info['duration']
+    ass_path = _write_ass(timestamp_cues, width, height, directory=temporary)
+    filters.append(f'[out]subtitles={_ass_filter_path(ass_path)}[stamped]')
+    args.extend(['-filter_complex_threads', '1', '-filter_complex', ';'.join(filters),
+                 '-map', '[stamped]', '-an', '-c:v', 'libx264', '-preset', 'veryfast',
+                 '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+                 '-threads', '2', str(destination)])
+    if store.command(args, max(600, sum(info['duration'] for info in infos) * 20)).returncode:
+        raise ReviewError('Combined video export failed. Original videos and feedback remain saved.')
+    if store.probe(destination)['duration'] <= 0:
+        raise ReviewError('FFmpeg did not produce a playable export.')
+
+
+def _feedback_timestamp(item):
+    def stamp(value):
+        minutes, seconds = divmod(max(0, int(float(value))), 60)
+        return f'{minutes}:{seconds:02d}'
+    start, end = float(item['start']), float(item['end'])
+    return f'{stamp(start)} – {stamp(end)}' if end > start else stamp(start)
+
+
+def _render_section(store, submission, destination, temporary, prepared=None):
     source = store.media_path(submission['asset_id'])
     info = store.probe(source)
     width, height = int(info['width']) // 2 * 2, int(info['height']) // 2 * 2
@@ -50,7 +106,7 @@ def _render(store, submission, destination, temporary):
         student_height = height = TEXT_ONLY_MAX_HEIGHT
     first_feedback = min((float(item['start']) for item in submission['feedback']
                           if (item.get('note') or '').strip() or item.get('clips')), default=0.0)
-    export_start = max(0.0, first_feedback - 2.0)
+    export_start = max(0.0, first_feedback - 3.0)
     holds, placements = _schedule(responses, duration)
     for place in placements:
         teacher = store.probe(place['path'])
@@ -71,10 +127,15 @@ def _render(store, submission, destination, temporary):
     if tail > 1e-4:
         timeline_holds.append({'time': duration, 'duration': tail})
     total = output_duration + (correction['duration'] if correction else 0)
-    # Compress only the student picture before compositing; teacher clips go
-    # directly to the final encoder. Every exported MP4 is video-only.
-    student = temporary / 'student.mp4'
-    _encode_student(store, source, student, student_width, student_height, duration)
+    # Compress only the student picture before compositing each section.
+    # Every exported MP4 is video-only.
+    prepared = {} if prepared is None else prepared
+    key = (student_width, student_height)
+    student = prepared.get(key)
+    if student is None:
+        student = temporary / 'student.mp4'
+        _encode_student(store, source, student, student_width, student_height, duration)
+        prepared[key] = student
     args = [store.ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', str(student)]
     for place in placements:
         args.extend(['-i', str(place['path'])])
@@ -417,7 +478,8 @@ def _write_ass(cues, width, height, directory=None):
     for cue in cues:
         text = _wrap_long_words(cue['text'], max(1, width - 48 - 4), font)
         lines.append('Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n' % (
-            _ass_time(cue['start']), _ass_time(cue['end']), _ass_escape(text)))
+            _ass_time(cue['start']), _ass_time(cue['end']),
+            (r'{\an7\pos(12,12)}' if cue.get('timestamp') else '') + _ass_escape(text)))
     handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.ass', dir=directory, delete=False, newline='\n')
     try:
         handle.write(header + ''.join(lines))

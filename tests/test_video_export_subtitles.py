@@ -6,13 +6,28 @@ import unittest
 from unittest.mock import patch
 
 from asl_review.store import media_tool
-from asl_review.video_export import MIN_TEXT_SUBTITLE, _ass_filter_path, _build_subtitle_cues, _resolve_cues, _schedule, _wrap_long_words, _write_ass, feedback_note_end
+from asl_review.video_export import MIN_TEXT_SUBTITLE, _feedback_timestamp, _ass_filter_path, _build_subtitle_cues, _resolve_cues, _schedule, _wrap_long_words, _write_ass, feedback_note_end
 
 
 LONG_WORD = '123ghjjhkkhkhkkjdjflasjflajfklasdjfalkdsjfalskdjflkasjflakejflkwejflwkejflkwefjlkfjlkefjlkwefjlkfjlkefjwlekjwlkrjlwkerw'
 
 
 class SubtitleCueTests(unittest.TestCase):
+    def test_feedback_timestamps_use_minutes_and_seconds(self):
+        self.assertEqual(_feedback_timestamp({'start': 65.9, 'end': 65.9}), '1:05')
+        self.assertEqual(_feedback_timestamp({'start': 65, 'end': 132}), '1:05 \u2013 2:12')
+        self.assertEqual(_feedback_timestamp({'start': 3601, 'end': 3601}), '60:01')
+
+    def test_timestamp_uses_top_left_while_subtitle_keeps_default_position(self):
+        path = _write_ass([{'start': 0, 'end': 3, 'text': '1:05', 'timestamp': True},
+                           {'start': 1, 'end': 3, 'text': 'Practice slowly'}], 640, 480)
+        try:
+            content = path.read_text(encoding='utf-8')
+            self.assertIn(r'{\an7\pos(12,12)}1:05', content)
+            self.assertIn(',,Practice slowly', content)
+        finally:
+            path.unlink(missing_ok=True)
+
     def test_long_word_wrapping_preserves_text_and_explicit_line_breaks(self):
         text = 'First line\n' + LONG_WORD + '\nLast line'
         result = _wrap_long_words(text, 352, 32)
