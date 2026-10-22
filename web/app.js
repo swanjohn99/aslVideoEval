@@ -305,7 +305,7 @@ function videoListCard(item, index) {
     element('span', 'video-list-meta', clock(asset?.duration)));
   const status = element('span', `video-list-status${item.status === 'Exported' ? ' exported' : ''}`, item.cleaned_at ? 'Cleaned up' : item.status);
   preview.append(status);
-  if (item.status !== 'Unreviewed' && item.status !== 'Exported') {
+  if (item.status !== 'Unreviewed' && !exportCount(item)) {
     preview.append(element('span', 'video-list-export-warning', 'Not exported'));
   }
   const details = element('span', 'video-list-details');
@@ -1197,11 +1197,17 @@ async function applyFinishedExport(id, data) {
 }
 function applyExportIndicators(data) {
   const counts = new Map(data.state.submissions.map(item => [item.id, item.evaluated_export_count]));
-  for (const item of state.submissions) item.evaluated_export_count = counts.get(item.id) || 0;
+  let changed = false;
+  for (const item of state.submissions) {
+    const count = counts.get(item.id) || 0;
+    if (item.evaluated_export_count !== count) changed = true;
+    item.evaluated_export_count = count;
+  }
+  return changed;
 }
 async function refreshExportIndicators() {
   if (!state) return;
-  try {applyExportIndicators(await readWorkspace()); labelExportButtons();}
+  try {if (applyExportIndicators(await readWorkspace())) renderProgress(); labelExportButtons();}
   catch (error) {console.error('Could not refresh evaluated files:', error);}
 }
 function scheduleEvaluatedRefresh() {
