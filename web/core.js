@@ -45,47 +45,43 @@ export function feedbackNoteEnd(start, end, plannedEnd) {
   const marked = end > start ? end : start;
   return Math.max(plannedEnd ?? marked, start + 2);
 }
+export function feedbackTimestamp(item) {
+  const stamp = value => {
+    const seconds = Math.max(0, Math.floor(value));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  return item.end > item.start ? `${stamp(item.start)} – ${stamp(item.end)}` : stamp(item.start);
+}
 export function studentPreviewTimeline(feedback, duration, clipDuration) {
-  const completed = (feedback || []).filter(item => (item.note || '').trim() || item.clips?.length);
+  const completed = (feedback || []).filter(item => (item.note || '').trim() || item.clips?.length).sort((a, b) => a.start - b.start);
   if (!completed.length) return null;
-  const responses = completed.filter(item => item.clips?.length).sort((a, b) => a.start - b.start);
-  const holds = [];
-  const responseWindows = new Map();
-  for (let index = 0; index < responses.length; index++) {
-    const item = responses[index];
-    const clip = item.clips.at(-1);
-    const clipLength = Math.max(0, clipDuration(clip));
-    const sectionEnd = Math.min(item.end, duration);
-    const next = responses[index + 1]?.start;
-    const interrupted = next !== undefined && next < sectionEnd - 1e-4;
-    const windowEnd = Math.max(item.start, interrupted ? Math.min(next, sectionEnd) : sectionEnd);
-    const window = windowEnd - item.start;
-    const start = item.start + holds.reduce((sum, hold) => sum + (hold.at <= item.start ? hold.duration : 0), 0);
-    const visible = interrupted ? window : Math.max(window, clipLength);
-    responseWindows.set(item, {start, end: start + visible, clipLength});
-    const overflow = interrupted ? 0 : Math.max(0, clipLength - window);
-    if (overflow >= 1 / 30) holds.push({at: windowEnd, duration: overflow});
-  }
-  let shift = 0;
-  for (const hold of holds) {hold.start = hold.at + shift; hold.end = hold.start + hold.duration; shift += hold.duration;}
+  let cursor = 0;
+  // Export renders each section independently, including repeated context for
+  // nearby feedback. Use the same output clock instead of playing the gaps.
   const items = completed.map(item => {
-    const response = responseWindows.get(item);
-    const start = response?.start ?? item.start + holds.reduce((sum, hold) => sum + (hold.at <= item.start ? hold.duration : 0), 0);
-    const end = response?.end ?? feedbackNoteEnd(item.start, item.end) + holds.reduce((sum, hold) => sum + (hold.at <= feedbackNoteEnd(item.start, item.end) ? hold.duration : 0), 0);
-    return {item, start, end, clipLength: response?.clipLength || 0};
+    const sourceStart = Math.max(0, item.start - 3);
+    const clipLength = item.clips?.length ? Math.max(0, clipDuration(item.clips.at(-1))) : 0;
+    const sourceEnd = Math.min(duration, item.clips?.length ? item.end : feedbackNoteEnd(item.start, item.end));
+    const visible = item.clips?.length ? Math.max(sourceEnd - item.start, clipLength) : feedbackNoteEnd(item.start, item.end) - item.start;
+    const sectionStart = cursor, start = sectionStart + item.start - sourceStart;
+    const end = start + visible;
+    cursor = end;
+    return {item, sectionStart, start, end, sourceStart, sourceEnd, clipLength};
   });
-  const first = Math.min(...completed.map(item => item.start));
-  return {start: Math.max(0, first - 2), end: Math.max(...items.map(item => item.end)), holds, items, sourceEnd: duration + shift};
+  return {start: 0, end: cursor, items};
+}
+export function previewSectionAt(timeline, time) {
+  return timeline.items.find(row => time < row.end) || timeline.items.at(-1);
 }
 export function previewStudentTime(timeline, time, duration) {
-  let shift = 0;
-  for (const hold of timeline.holds) {
-    if (time < hold.start) break;
-    if (time < hold.end) return {student: hold.at, holding: true};
-    shift += hold.duration;
-  }
-  const student = Math.min(duration, Math.max(0, time - shift));
-  return {student, holding: time - shift >= duration};
+  const section = previewSectionAt(timeline, time);
+  const source = section.sourceStart + Math.max(0, time - section.sectionStart);
+  const end = Math.min(duration, section.sourceEnd);
+  return {student: Math.min(source, end), holding: source >= end};
+}
+export function previewOutputTime(timeline, student, current, feedbackId) {
+  const section = timeline.items.find(row => row.item.id === feedbackId) || previewSectionAt(timeline, current);
+  return section.sectionStart + Math.max(0, Math.min(student, section.sourceEnd) - section.sourceStart);
 }
 export function isFinished(submission) {
   return submission.feedback.every(item => item.note.trim() || item.clips.length);

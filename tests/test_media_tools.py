@@ -49,7 +49,9 @@ class MediaToolTests(unittest.TestCase):
                 executable.write_bytes(b'portable tool')
                 executable.chmod(0o755)
                 with self.subTest(name=name), patch.object(store, 'ROOT', root), patch.dict(os.environ, {'PATH': ''}):
-                    self.assertEqual(store.media_tool(name), str(executable))
+                    found = store.media_tool(name)
+                    self.assertIsNotNone(found)
+                    self.assertEqual(os.path.normcase(found), os.path.normcase(str(executable)))
 
     def test_system_installation_takes_precedence(self):
         with patch.object(store.shutil, 'which', return_value='/system/ffmpeg') as which:

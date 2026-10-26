@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {loadPlaywright, browserOptions} = require('./dev-runtime.cjs');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'test-results', 'caption-layout');
-const longWord = '123ghjjhkkhkhkkjdjflasjflajfklasdjfalkdsjfalskdjflkasjflakejflkwejflwkejflkwefjlkfjlkefjlkwefjlkfjlkefjwlekjwlkrjlwkerw';
+const longWord = '123ghjjhkkhkhkkjdjflasjflajfklasdjfalkdsjfalskdjflkasjflakejflkwejflwkejflkwefjlkfjlkefjlkwefjlkfjlkefjwlekjwlkrjlwkerw'.repeat(3);
 
 (async () => {
   fs.mkdirSync(output, {recursive: true});

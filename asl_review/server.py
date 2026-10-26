@@ -214,6 +214,14 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/trim":
                 data = self.body()
                 self.json_response({"asset": self.server.store.trim(data["asset_id"], data["start"], data["end"])}, 201)
+            elif route == "/api/export/rendered":
+                if self.headers.get("Content-Type") != "video/mp4":
+                    raise ReviewError("A rendered MP4 video is required.")
+                query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                self.json_response(self.server.store.save_rendered_export(
+                    self.rfile, int(self.headers.get("Content-Length", 0)),
+                    query.get("submission_id", [""])[0], int(self.headers.get("X-Revision", -1)),
+                    query.get("source_folder", [None])[0]))
             elif route == "/api/export":
                 data = self.body()
                 fmt = data.get("format", "video")

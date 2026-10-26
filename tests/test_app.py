@@ -95,13 +95,14 @@ class WorkstationTests(unittest.TestCase):
         self.state["library"] = [seeded, teacher, manual]
         self.state["submissions"][0]["feedback"][0]["clips"] = [{"asset_id": self.original, "title": "Existing attachment", "library_id": seeded["id"]}]
         self.save()
+        before = self.store.read()["state"]["submissions"]
         with patch("asl_review.store.ROOT", root):
             self.store.seed_demos()
             migrated = self.store.read()
             self.store.seed_demos()
         self.assertEqual(migrated, self.store.read())
         self.assertEqual(migrated["state"]["library"], [teacher, manual])
-        self.assertEqual(migrated["state"]["submissions"], self.state["submissions"])
+        self.assertEqual(migrated["state"]["submissions"], before)
         self.assertTrue(self.store.media_path(self.original).is_file())
 
     def test_stale_revision_cannot_overwrite_newer_work(self):

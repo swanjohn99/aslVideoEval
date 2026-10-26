@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchClips, makeFeedback, feedbackNoteEnd, studentPreviewTimeline, previewStudentTime, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo} from '../web/core.js';
+import {searchClips, makeFeedback, feedbackNoteEnd, feedbackTimestamp, studentPreviewTimeline, previewStudentTime, previewOutputTime, keepOneSectionClip, isFinished, canExport, videoInSelectedFolder, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo} from '../web/core.js';
 
 const entries = [
   {id: 'a', title: 'Question face', tags: ['question'], description: 'Facial marker demonstration', category: 'Facial marker', used_at: 1},
@@ -88,29 +88,38 @@ test('feedback text stays up for at least two seconds', () => {
   assert.equal(feedbackNoteEnd(1, 1.2, 8), 8);
   assert.equal(feedbackNoteEnd(1, 1.2, 1.5), 3);
 });
-test('student preview starts two seconds before feedback and ends with it', () => {
-  const note = {...makeFeedback(3), note: 'Practice'};
-  const timeline = studentPreviewTimeline([{...makeFeedback(.2)}, note], 4, () => 0);
-  assert.equal(timeline.start, 1);
+test('preview timestamps match export minutes, seconds, and ranges', () => {
+  assert.equal(feedbackTimestamp(makeFeedback(65.9)), '1:05');
+  assert.equal(feedbackTimestamp(makeFeedback(65, 132)), '1:05 – 2:12');
+  assert.equal(feedbackTimestamp(makeFeedback(3601)), '60:01');
+  assert.equal(feedbackTimestamp(makeFeedback(0)), '0:00');
+});
+
+test('student preview starts three seconds before completed feedback and ends with it', () => {
+  const note = {...makeFeedback(8), note: 'Practice'};
+  const timeline = studentPreviewTimeline([{...makeFeedback(.2)}, note], 20, () => 0);
+  assert.equal(timeline.start, 0);
   assert.equal(timeline.end, 5);
-  assert.deepEqual(previewStudentTime(timeline, 4.5, 4), {student: 4, holding: true});
+  assert.deepEqual(previewStudentTime(timeline, 0, 20), {student: 5, holding: false});
+  assert.deepEqual(previewStudentTime(timeline, 4.5, 20), {student: 9.5, holding: false});
+  assert.equal(studentPreviewTimeline([makeFeedback(1)], 20, () => 0), null);
 });
 test('written-only preview uses the marked range or two seconds and stops with the note', () => {
   for (const [start, end] of [[0, 0], [1, 1], [.53, 3.45], [3.45, 3.45], [4, 4]]) {
     const note = {...makeFeedback(start, end), note: 'Practice'};
     const timeline = studentPreviewTimeline([note], 4, () => {throw new Error('No response video should be needed');});
-    assert.equal(timeline.start, Math.max(0, start - 2));
-    assert.equal(timeline.end, Math.max(end, start + 2));
-    assert.deepEqual(timeline.holds, []);
-    if (timeline.end > 4) assert.deepEqual(previewStudentTime(timeline, timeline.end - .1, 4), {student: 4, holding: true});
+    const sourceStart = Math.max(0, start - 3);
+    assert.equal(timeline.start, 0);
+    assert.equal(timeline.end, Math.max(end, start + 2) - sourceStart);
+    if (start + 2 > 4) assert.deepEqual(previewStudentTime(timeline, timeline.end - .1, 4), {student: 4, holding: true});
   }
 });
 test('final written feedback follows an earlier response hold in preview', () => {
   const response = {...makeFeedback(.53), clips: [{asset_id: 'earlier'}]};
   const note = {...makeFeedback(3.45), note: 'Practice'};
   const timeline = studentPreviewTimeline([response, note], 4, () => .5);
-  assert.equal(timeline.items[1].start, 3.95);
-  assert.equal(timeline.end, 5.95);
+  assert.equal(timeline.items[1].start, 4.03);
+  assert.equal(timeline.end, 6.03);
   assert.deepEqual(previewStudentTime(timeline, 5.8, 4), {student: 4, holding: true});
 });
 test('student preview pauses the student frame while a long correction finishes', () => {
@@ -121,33 +130,56 @@ test('student preview pauses the student frame while a long correction finishes'
   assert.equal(timeline.end, 5);
   assert.deepEqual(previewStudentTime(timeline, 4.5, 4), {student: 4, holding: true});
 });
-test('point feedback at the student end plays the full clip after the final two seconds', () => {
+test('point feedback at the student end plays the full clip after the final three seconds', () => {
   const item = {...makeFeedback(4), clips: [{asset_id: 'end'}]};
   const timeline = studentPreviewTimeline([item], 4, () => 3);
-  assert.equal(timeline.start, 2);
-  assert.equal(timeline.items[0].start, 4);
-  assert.equal(timeline.items[0].end, 7);
-  assert.equal(timeline.end, 7);
+  assert.equal(timeline.start, 0);
+  assert.equal(timeline.items[0].start, 3);
+  assert.equal(timeline.items[0].end, 6);
+  assert.equal(timeline.end, 6);
   assert.deepEqual(previewStudentTime(timeline, 5.5, 4), {student: 4, holding: true});
 });
-test('student preview resumes the student video after a response hold', () => {
+test('student preview replays nearby context after a response hold', () => {
   const first = {...makeFeedback(.2, .8), clips: [{asset_id: 'long'}]};
   const second = {...makeFeedback(1.6, 2.2), clips: [{asset_id: 'short'}]};
   const timeline = studentPreviewTimeline([first, second], 3, clip => clip.asset_id === 'long' ? 2 : .5);
-  assert.ok(Math.abs(timeline.holds[0].duration - 1.4) < 1e-6);
   assert.deepEqual(previewStudentTime(timeline, 1.5, 3), {student: .8, holding: true});
-  assert.ok(Math.abs(previewStudentTime(timeline, 2.5, 3).student - 1.1) < 1e-6);
-  assert.ok(Math.abs(timeline.items[1].start - 3) < 1e-6);
-  assert.ok(Math.abs(timeline.end - 3.6) < 1e-6);
+  assert.ok(Math.abs(previewStudentTime(timeline, 2.5, 3).student - .3) < 1e-6);
+  assert.ok(Math.abs(timeline.items[1].start - 3.8) < 1e-6);
+  assert.ok(Math.abs(timeline.end - 4.4) < 1e-6);
 });
 
 test('final point feedback stops before the remaining student footage', () => {
   const item = {...makeFeedback(8), clips: [{asset_id: 'last'}]};
   const timeline = studentPreviewTimeline([item], 10, () => 5);
-  assert.equal(timeline.start, 6);
+  assert.equal(timeline.start, 0);
+  assert.equal(timeline.end, 8);
+  assert.deepEqual(previewStudentTime(timeline, 7.9, 10), {student: 8, holding: true});
+  assert.deepEqual(previewStudentTime(timeline, timeline.end, 10), {student: 8, holding: true});
+});
+
+test('preview skips gaps and tail footage in timestamp order like export', () => {
+  const early = {...makeFeedback(8), note: 'First'};
+  const late = {...makeFeedback(30), note: 'Second'};
+  const timeline = studentPreviewTimeline([late, makeFeedback(12), early], 60, () => 0);
+  assert.deepEqual(timeline.items.map(row => row.item), [early, late]);
+  assert.equal(timeline.end, 10);
+  assert.deepEqual(previewStudentTime(timeline, 5, 60), {student: 27, holding: false});
+  assert.deepEqual(previewStudentTime(timeline, 10, 60), {student: 32, holding: true});
+  assert.equal(previewOutputTime(timeline, 30, 0, late.id), 8);
+});
+
+test('overlapping feedback gets full independent responses and repeated context', () => {
+  const first = {...makeFeedback(8, 12), clips: [{asset_id: 'long'}]};
+  const second = {...makeFeedback(9, 10), clips: [{asset_id: 'short'}]};
+  const timeline = studentPreviewTimeline([first, second], 20, clip => clip.asset_id === 'long' ? 6 : .5);
+  assert.equal(timeline.items[0].end - timeline.items[0].start, 6);
+  assert.equal(timeline.items[1].start, 12);
   assert.equal(timeline.end, 13);
-  assert.deepEqual(previewStudentTime(timeline, 12.9, 10), {student: 8, holding: true});
-  assert.deepEqual(previewStudentTime(timeline, timeline.end, 10), {student: 8, holding: false});
+  assert.deepEqual(previewStudentTime(timeline, 8.5, 20), {student: 12, holding: true});
+  assert.deepEqual(previewStudentTime(timeline, 9, 20), {student: 6, holding: false});
+  assert.equal(previewOutputTime(timeline, 8, 10), 11, 'Native seeks use the current repeated section');
+  assert.equal(previewOutputTime(timeline, 8, 10, first.id), 3, 'Feedback selection identifies its own section');
 });
 test('a feedback section keeps only its latest clip', () => {
   const item = makeFeedback(1, 2);

@@ -1,1 +1,25 @@
-{"name":"still-asl-review","version":"1.0.0","private":true,"type":"module","scripts":{"test:core":"node --test tests/core.test.js tests/runtime.test.cjs","test:ui":"node scripts/test-ui.cjs","test:captions":"node scripts/test-caption-layout.cjs","test:cleanup":"node scripts/test-cleanup.cjs","test:inplace":"node scripts/test-in-place.cjs"},"devDependencies":{"playwright":"^1.62.1"},"engines":{"node":">=20"}}
+{
+  "name": "still-asl-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:core": "node --test tests/core.test.js tests/runtime.test.cjs tests/video-composition.test.js",
+    "test:ui": "node scripts/test-ui.cjs",
+    "test:preview": "node scripts/test-student-preview.cjs",
+    "test:captions": "node scripts/test-caption-layout.cjs",
+    "test:cleanup": "node scripts/test-cleanup.cjs",
+    "test:inplace": "node scripts/test-in-place.cjs",
+    "build:video": "node scripts/build-video-vendor.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "^1.62.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "mediabunny": "1.62.1"
+  }
+}

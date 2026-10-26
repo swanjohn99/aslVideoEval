@@ -1,0 +1,14 @@
+# Project instructions
+
+These instructions apply only to this repository and its subdirectories.
+
+## Commit and push completed code changes
+
+- After finishing a requested code change, review the final diff and run the relevant checks. Once the change is complete and checks pass, commit and push it before sending the final response. This is standing authorization; do not ask again unless the user overrides this rule or an actual permission restriction requires approval.
+- Use a meaningful commit subject and a detailed commit body explaining what changed, why it changed, the resulting behavior, and the checks run with their results. Include material limitations or checks that could not run. Do not use generic messages such as `auto: save Codex changes`.
+- Include earlier uncommitted project changes when committing, even when they predate or are unrelated to the current task. The user explicitly prioritizes keeping the repository in sync with its remote. Review the full diff and staged changes, and include all pending project source, test, configuration, and documentation changes, including appropriate new files and deletions. Continue to respect ignore rules and exclude secrets, credentials, and generated or local data that should not be versioned.
+- Describe earlier changes in the detailed commit body as accurately as the available diff permits. If their original intent is unknown, say so briefly; uncertainty about their original intent is not a reason to leave them uncommitted. Do not discard or overwrite earlier work.
+- Push to the current branch's configured upstream, including any earlier commits on that branch that have not yet been pushed. If no upstream exists, use the existing project remote and the current branch name. Do not change remotes, push a detached HEAD, force-push, rewrite history, or bypass failing checks to satisfy this rule.
+- Use the repository's existing commit identity without changing global Git configuration. Do not rely on a completion hook to create the commit: create the detailed commit explicitly before ending the task.
+- If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
+- In the final response, briefly report the completed change, validation, commit hash, and push outcome.

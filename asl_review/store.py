@@ -1621,10 +1621,10 @@ class Store:
         if changed:
             self.save(state, workspace["revision"])
 
-    def _prepare_export(self, submission_id, format="video", source_folder=None):
+    def _prepare_export(self, submission_id, format="video", source_folder=None, browser_rendered=False):
         if format not in ("video", "zip"):
             raise ReviewError("Unknown export format.")
-        if format == "video" and (not self.ffmpeg or not self.ffprobe):
+        if format == "video" and not browser_rendered and (not self.ffmpeg or not self.ffprobe):
             raise ReviewError("FFmpeg and FFprobe are needed to export a combined video. Install them and restart the app.")
         with self.lock:
             workspace = self.read()
@@ -1689,6 +1689,43 @@ class Store:
                 "document": document, "media_files": media_files, "feedback_key": feedback_key(submission["feedback"]),
                 "mark_exported": len(completed) == len(submission["feedback"]), "label": submission["name"][:80],
                 "cleanup_key": cleanup_key(submission, state["library"])}
+
+    def save_rendered_export(self, stream, length, submission_id, revision, source_folder=None):
+        """Save an already rendered browser MP4; no media tools are invoked."""
+        from .rendered_export import receive_mp4
+        if not 0 < length <= 2 * 1024 ** 3:
+            raise ReviewError("Rendered video size must be between 1 byte and 2 GB.")
+        with self.lock:
+            if self.read()["revision"] != revision:
+                raise Conflict("Feedback changed while rendering. Export again to use the latest saved review.")
+            job = self._prepare_export(submission_id, source_folder=source_folder, browser_rendered=True)
+        partial = self.asset_temp_directory(job["submission"]["asset_id"]) / (job["export_id"] + ".browser.mp4")
+        displaced = None
+        destination = Path(job["saved_path"])
+        try:
+            receive_mp4(stream, length, partial)
+            with self.lock, self.export_jobs.lock:
+                if self.read()["revision"] != revision:
+                    raise Conflict("Feedback changed while rendering. Export again to use the latest saved review.")
+                if any(row.get("status") == "running" for row in self.export_jobs.jobs.values()):
+                    raise ReviewError("Wait for the active export to finish before saving this video.")
+                displaced = displace_existing_export(destination)
+                if displaced:
+                    job["renamed_path"] = str(displaced.resolve())
+                partial.replace(destination)
+                try:
+                    return self._commit_export(job)
+                except Exception:
+                    destination.unlink(missing_ok=True)
+                    raise
+        except OSError as error:
+            restore_displaced_export(displaced, destination)
+            raise ReviewError(f"Could not save the export in {destination.parent}. Check that the folder is connected and writable.") from error
+        except Exception:
+            restore_displaced_export(displaced, destination)
+            raise
+        finally:
+            partial.unlink(missing_ok=True)
 
     def _execute_export(self, job):
         destination = Path(job["saved_path"])
