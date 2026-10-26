@@ -119,6 +119,7 @@ export function videoInSelectedFolder(asset, folder) {
   return samePath(tagged, selected);
 }
 export function visibleInSelectedFolder(submission, asset, folder, assignmentDemo = false) {
+  if (asset?.source_missing && !submission?.cleaned_at) return false;
   if (String(folder || '')) return videoInSelectedFolder(asset, folder);
   return !!(submission?.demo || assignmentDemo) || videoInSelectedFolder(asset, '');
 }
@@ -130,5 +131,5 @@ export function pathUnderVideo(fullPath) {
   if (relative.length > 1 && /\.(mp4|mov|webm|mkv|m4v|avi)$/i.test(relative.at(-1))) relative.pop();
   return relative.join(' / ');
 }
-export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, markIn: 4, markOut: 5, rewind: 6, forward: 7, menu: 9};
-export const DEFAULT_KEYS = {markIn: 'i', markOut: 'o', feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', browseVideos: 'b', exportFeedback: 'e'};
+export const DEFAULT_PAD = {confirm: 0, back: 1, feedback: 2, library: 3, /* markIn: 4, markOut: 5, */ rewind: 6, forward: 7, menu: 9};
+export const DEFAULT_KEYS = {/* markIn: 'i', markOut: 'o', */ feedback: 'm', record: 'r', library: 'f', previous: 'p', next: 'n', browseVideos: 'b', exportFeedback: 'e'};

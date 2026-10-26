@@ -65,6 +65,12 @@ test('a selected folder hides demo videos stored outside it', () => {
   assert.equal(visibleInSelectedFolder({}, inside, '', true), true);
   assert.equal(visibleInSelectedFolder({}, inside, '', false), false);
 });
+test('missing source videos disappear while cleaned reviews remain available', () => {
+  const asset = {source_path: '/class/Student.mp4', source_missing: true};
+  assert.equal(visibleInSelectedFolder({}, asset, '/class'), false);
+  assert.equal(visibleInSelectedFolder({cleaned_at: 1}, asset, '/class'), true);
+  assert.equal(visibleInSelectedFolder({}, {...asset, source_missing: false}, '/class'), true);
+});
 test('header path keeps only the hierarchy under the video folder', () => {
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu'), 'learn.vccs.edu');
   assert.equal(pathUnderVideo('C:\\Users\\borai\\Downloads\\LMS\\video\\learn.vccs.edu\\ASL\\unit\\clip.mp4'), 'learn.vccs.edu / ASL / unit');

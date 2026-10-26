@@ -44,7 +44,7 @@ async function waitForServer() {
     assert.equal(fixture.status, 0, 'Create isolated test media: ' + fixture.stderr?.toString());
     console.log('Using explicitly labeled synthetic test media; this is not a downloaded ASL demo.');
   }
-  const sourceFolder = path.join(run, 'Class videos');
+  const sourceFolder = path.join(run, 'video', 'Class videos');
   fs.mkdirSync(sourceFolder, {recursive: true});
   fs.copyFileSync(media, path.join(sourceFolder, path.basename(media)));
   server = spawn(python.command, [...python.args, path.join(root, 'app.py'), '--port', '0', '--data', path.join(run, 'data'), '--no-demos'], {
@@ -107,6 +107,35 @@ async function waitForServer() {
   assert.equal(workspace.source_folder, '', 'Browsing does not change shared folder preferences');
   assert.match(await page.locator('#review-progress').textContent(), /of 1 reviews/, 'Folder submissions persist after reload');
   await page.waitForFunction(() => document.getElementById('student-video').readyState >= 2, null, {timeout: 90000});
+  // External exports must show up without relying on this workspace's saved status.
+  const evaluated = path.join(sourceFolder, 'evaluated');
+  fs.mkdirSync(evaluated, {recursive: true});
+  const evaluatedFile = path.join(evaluated, path.basename(media, path.extname(media)) + '_uploaded.mp4');
+  const exportedBadge = page.locator('#video-list .video-list-status.exported');
+  fs.copyFileSync(media, evaluatedFile);
+  await page.reload();
+  await page.waitForSelector('#save-state:has-text("Saved locally")');
+  await exportedBadge.waitFor();
+  assert.equal(await exportedBadge.textContent(), 'Exported', 'Reload detects existing uploaded exports for unreviewed videos');
+  fs.unlinkSync(evaluatedFile);
+  await exportedBadge.waitFor({state: 'hidden', timeout: 20000});
+  assert.equal(await page.locator('#video-list .video-list-status').textContent(), 'Unreviewed', 'Polling notices removed exports without changing review status');
+  fs.copyFileSync(media, evaluatedFile);
+  await page.locator('#video-folders').click();
+  await exportedBadge.waitFor();
+  fs.unlinkSync(evaluatedFile);
+  await page.locator('#video-path .path-choice').last().dispatchEvent('change');
+  await exportedBadge.waitFor({state: 'hidden'});
+  assert.equal(await page.locator('#video-list .video-list-status').textContent(), 'Unreviewed', 'Reopening the current breadcrumb rescans export files');
+  const addedSource = path.join(sourceFolder, 'Added while page closed.mp4');
+  fs.copyFileSync(media, addedSource);
+  await page.reload();
+  await page.waitForSelector('#save-state:has-text("Saved locally")');
+  assert.equal(await page.locator('#video-list .video-list-card').count(), 2, 'Reload immediately scans for new source videos');
+  fs.unlinkSync(addedSource);
+  await page.reload();
+  await page.waitForSelector('#save-state:has-text("Saved locally")');
+  assert.equal(await page.locator('#video-list .video-list-card').count(), 1);
   async function testEvaluatedFolder() {
     // Simulate choosing the evaluated subfolder with the native folder picker.
     await page.waitForSelector('#save-state:has-text("Saved locally")');
@@ -122,7 +151,7 @@ async function waitForServer() {
     await page.waitForSelector('#evaluated-warning:not([hidden])');
     await page.waitForFunction(() => document.getElementById('busy').hidden && document.getElementById('student-video').readyState >= 2);
     assert.match(await page.locator('#evaluated-warning').textContent(), /Do not edit/);
-    for (const id of ['mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-points', 'controller-status', 'feedback-note']) {
+    for (const id of ['add-feedback', 'export', 'track-motion', 'view-points', 'controller-status', 'feedback-note']) {
       assert.equal(await page.locator('#' + id).isDisabled(), true, id + ' is disabled for evaluated videos');
     }
     for (const id of ['play', 'back', 'forward', 'loop', 'fullscreen', 'seek', 'speed', 'previous-student', 'next-student', 'video-folders']) {
@@ -228,12 +257,14 @@ async function waitForServer() {
   await page.locator('#library-dialog [data-close]').click();
   await page.waitForFunction(() => !document.getElementById('library-dialog').open);
   await page.locator('#student-video').evaluate(video => {video.pause(); video.currentTime = 2;});
-  await page.locator('#mark-in').click();
+  assert.equal(await page.locator('#mark-in, #mark-out').count(), 0, 'Mark range buttons are temporarily disabled');
+  await page.keyboard.press('i');
+  await page.keyboard.press('o');
   await page.keyboard.press('r');
-  assert.equal(await page.locator('#recorder-dialog[open]').count(), 0, 'Start alone is insufficient');
-  await page.locator('#student-video').evaluate(video => {video.currentTime = 4;});
-  await page.locator('#mark-out').click();
+  assert.equal(await page.locator('#recorder-dialog[open]').count(), 0, 'Disabled mark shortcuts cannot create a range');
   await page.locator('#add-feedback').click();
+  await page.locator('#feedback-end').fill('4');
+  await page.locator('#feedback-end').dispatchEvent('change');
   await page.locator('#feedback-note').fill('Practice this phrase with the attached signed example.');
   const noteTime = await reviewTime();
   await page.keyboard.press('ArrowLeft');
@@ -438,12 +469,11 @@ async function waitForServer() {
   assert.equal(await page.locator('#attached-clips .attached-clip').count(), 1, 'A section still has one clip after reload');
   assert.equal(await page.locator('#feedback-note').inputValue(), 'A fake-camera test recording, not instructional ASL.', 'Replacing the section clip preserves its saved subtitle after reload');
 
-  // Adding a marked range creates a new section before recording its response.
+  // Create a section and set its range through the feedback time fields.
   await page.locator('#student-video').evaluate(video => {video.currentTime = 5;});
-  await page.locator('#mark-in').click();
-  await page.locator('#student-video').evaluate(video => {video.currentTime = 6;});
-  await page.locator('#mark-out').click();
   await page.locator('#add-feedback').click();
+  await page.locator('#feedback-end').fill('6');
+  await page.locator('#feedback-end').dispatchEvent('change');
   await page.locator('#editor-record').click();
   assert.equal(await page.locator('#record-tags').inputValue(), '', 'A new recording starts with fresh tags');
   assert.ok(Number(await page.locator('#feedback-start').inputValue()) >= 4.9);

@@ -24,6 +24,7 @@ let padFocused = false;
 let previewOverlays = [], previewKey = '', previewWaiting = false, previewRaf = 0;
 let previewPlayback = null, previewSeeking = false;
 let folderPaths = {source: '', output: ''};
+let notSubmitted = [];
 let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
 const trackingWait = new Set();
 const exportJobs = new Map();
@@ -63,7 +64,7 @@ const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_fo
 const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
 const evaluatedDisabledControls = new Map();
 const cleanedDisabledControls = new Map();
-const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', 'mark-in', 'mark-out', 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library']);
+const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', /* 'mark-in', 'mark-out', */ 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library']);
 function syncCleanedControls() {
   const cleaned = !!submission()?.cleaned_at;
   for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
@@ -117,7 +118,7 @@ function activeDuration() {
   return Number.isFinite(video.duration) ? video.duration : assets.get(submission()?.asset_id)?.duration || 0;
 }
 const now = () => Date.now() / 1000;
-const padNames = {confirm: 'Play / select', back: 'Back / cancel', feedback: 'Feedback actions', library: 'Clip shelf', markIn: 'Mark start', markOut: 'Mark end', rewind: 'Seek backward', forward: 'Seek forward', menu: 'Server status'};
+const padNames = {confirm: 'Play / select', back: 'Back / cancel', feedback: 'Feedback actions', library: 'Clip shelf', /* markIn: 'Mark start', markOut: 'Mark end', */ rewind: 'Seek backward', forward: 'Seek forward', menu: 'Server status'};
 
 function element(tag, className, value) {
   const node = document.createElement(tag);
@@ -230,7 +231,7 @@ function updateHint() {
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
   const browse = shortcutLetter('browseVideos');
   const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Shoulders Mark · Menu Server` : `Space Play/pause · [ / ] Previous / next video · I/O Mark · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
+  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · [ / ] Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
 function libraryTagList() {
@@ -298,13 +299,20 @@ function videoListCard(item, index) {
     const url = new URL(asset?.comment || '');
     if (url.protocol === 'http:' || url.protocol === 'https:') commentUrl = url.href;
   } catch {}
-  const card = commentUrl ? element('a', `video-list-card${submission()?.id === item.id ? ' selected' : ''}`) : button('', () => selectSubmission(item.id), `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
+  const card = element(commentUrl ? 'a' : 'button', `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
+  card.addEventListener('click', event => {
+    if (commentUrl && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+    event.preventDefault();
+    selectSubmission(item.id);
+  });
   if (commentUrl) {
     card.href = commentUrl;
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
-    card.setAttribute('aria-label', `${item.name} · open linked URL`);
+    card.title = `${item.name} · Ctrl-click or right-click to open linked URL`;
+    if (submission()?.id === item.id) card.setAttribute('aria-current', 'true');
   } else {
+    card.type = 'button';
     card.setAttribute('aria-pressed', String(submission()?.id === item.id));
   }
   const thumbnail = element('img');
@@ -315,9 +323,11 @@ function videoListCard(item, index) {
   const preview = element('span', 'video-list-preview');
   preview.append(thumbnail,
     element('span', 'video-list-meta', clock(asset?.duration)));
-  const status = element('span', `video-list-status${item.status === 'Exported' ? ' exported' : ''}`, item.cleaned_at ? 'Cleaned up' : item.status);
+  const exported = exportCount(item) > 0 || evaluatedFolderSelected();
+  const statusLabel = exported ? 'Exported' : item.status === 'Exported' ? 'Not exported' : item.status;
+  const status = element('span', `video-list-status${exported ? ' exported' : ''}`, item.cleaned_at ? 'Cleaned up' : statusLabel);
   preview.append(status);
-  if (item.status !== 'Unreviewed' && !exportCount(item)) {
+  if (item.status !== 'Unreviewed' && !exported && statusLabel !== 'Not exported') {
     preview.append(element('span', 'video-list-export-warning', 'Not exported'));
   }
   const details = element('span', 'video-list-details');
@@ -333,10 +343,23 @@ function updateProgressLabel() {
 }
 function renderProgress() {
   const list = $('video-list');
-  const videos = [...submissions()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
-  list.replaceChildren(...videos.map(videoListCard));
-  if (!submissions().length) list.append(element('p', 'muted', 'No videos in this folder.'));
+  const submittedNames = new Set(submissions().map(item => normalize(item.name)));
+  const missing = currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
+  const videos = [...submissions(), ...missing.map(item => ({...item, notSubmitted: true}))]
+    .sort((a, b) => Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
+      || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
+  list.replaceChildren(...videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index) : videoListCard(item, index)));
+  if (!videos.length) list.append(element('p', 'muted', 'No videos in this folder.'));
   updateProgressLabel();
+}
+function notSubmittedCard(item, index) {
+  const card = element('div', 'video-list-card');
+  const details = element('span', 'video-list-details');
+  const name = element('span', 'video-list-name', item.name);
+  name.title = item.name;
+  details.append(name, element('span', 'video-list-status', 'Not Submitted'));
+  card.append(element('span', 'video-list-count', String(index + 1)), details);
+  return card;
 }
 const folderChoices = new Map();
 let pathRenderToken = 0;
@@ -399,13 +422,12 @@ function openFolderButton() {
   return control;
 }
 async function openPathChoice(chosen) {
-  if (chosen === state.session.source_folder) return;
   if (isEvaluatedFolder(chosen)) return;
   await work('Opening folder…', async () => {
     await saveNow();
     let path = chosen;
     const visited = new Set();
-    while (!visited.has(path)) {
+    while (chosen !== state.session.source_folder && !visited.has(path)) {
       visited.add(path);
       const listing = await post('/api/folders', {path});
       if (!listing.folders.length || listing.folders[0].name.toLowerCase() === 'evaluated') break;
@@ -437,7 +459,7 @@ function renderPlayer() {
     link.href = asset.attribution.source_url; link.target = '_blank'; link.rel = 'noopener'; $('source-note').append(link);
   }
   const enabled = !!item && !item.cleaned_at;
-  for (const id of ['play', 'mark-in', 'mark-out', 'add-feedback', 'student-preview']) $(id).disabled = !enabled;
+  for (const id of ['play', /* 'mark-in', 'mark-out', */ 'add-feedback', 'student-preview']) $(id).disabled = !enabled;
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
@@ -714,6 +736,7 @@ function undo() {if (submission()?.cleaned_at) return; if (!history.length) retu
 function updateFolderPaths(data) {
   folderPaths.source = state.session.source_folder || '';
   folderPaths.output = folderPaths.source || data.output_folder || '';
+  notSubmitted = data.not_submitted || [];
 }
 function acceptFolderWorkspace(data) {
   state = data.state; revision = data.revision;
@@ -1232,7 +1255,13 @@ function applyExportIndicators(data) {
 }
 async function refreshExportIndicators() {
   if (!state) return;
-  try {if (applyExportIndicators(await readWorkspace())) renderProgress(); labelExportButtons();}
+  const path = state.session.source_folder;
+  try {
+    const data = await readWorkspace();
+    if (path !== state.session.source_folder) return;
+    if (applyExportIndicators(data)) renderProgress();
+    labelExportButtons();
+  }
   catch (error) {console.error('Could not refresh evaluated files:', error);}
 }
 function scheduleEvaluatedRefresh() {
@@ -1258,14 +1287,28 @@ async function refreshSourceFolder() {
     revision = data.revision;
     const known = new Set(state.submissions.map(item => item.id));
     const added = data.state.submissions.filter(item => !known.has(item.id));
-    if (!added.length) return;
+    const missing = data.not_submitted || [];
+    const availabilityChanged = data.assets.some(asset => !!asset.source_missing !== !!assets.get(asset.id)?.source_missing);
+    const exportsChanged = applyExportIndicators(data);
+    if (!added.length && !availabilityChanged && !exportsChanged && JSON.stringify(missing) === JSON.stringify(notSubmitted)) return;
     state.submissions.push(...added);
     assets = new Map(data.assets.map(asset => [asset.id, asset]));
-    const list = $('video-list');
-    list.querySelector('p.muted')?.remove();
-    for (const item of added.filter(item => item.assignment_id === assignmentId && visibleSubmission(item))) list.append(videoListCard(item));
-    updateProgressLabel();
-  } catch (error) {console.error('Could not refresh source folder:', error);}
+    notSubmitted = missing;
+    render();
+  } catch (error) {
+    // Empty folders stop importing once their optional log is removed.
+    // Refresh the roster separately so old informational tiles still disappear.
+    try {
+      const data = await readWorkspace();
+      if (!busy && path === state.session.source_folder && assignmentId === state.session.assignment_id) {
+        assets = new Map(data.assets.map(asset => [asset.id, asset]));
+        notSubmitted = data.not_submitted || [];
+        applyExportIndicators(data);
+        render();
+      }
+    } catch {}
+    console.error('Could not refresh source folder:', error);
+  }
   finally {sourceLoading = false; scheduleSourceRefresh();}
 }
 async function refreshEvaluatedFolder() {
@@ -1581,8 +1624,9 @@ function padDispatch(command, argument) {
   if (modal) return;
   if (command === 'feedback') {addFeedback(); showFeedback(); $('editor-record').focus();}
   if (command === 'library') openLibrary(false, 'section');
-  if (command === 'markIn') mark('in');
-  if (command === 'markOut') mark('out');
+  // Mark range controller shortcuts temporarily disabled.
+  // if (command === 'markIn') mark('in');
+  // if (command === 'markOut') mark('out');
   if (command === 'seek') seek(position() + argument);
 }
 function navigateController({vertical, horizontal}) {
@@ -1612,12 +1656,15 @@ async function openServer() {
 
 async function boot() {
   try {
-    const data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; updateFolderPaths(data);
+    let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities;
     restoreWindowView();
     assets = new Map(data.assets.map(asset => [asset.id, asset]));
-    if (evaluatedFolderSelected()) {
-      const view = await post('/api/folder-view', {path: state.session.source_folder});
-      state = view.state; assets = new Map(view.assets.map(asset => [asset.id, asset])); restoreWindowView();
+    if (state.session.source_folder) {
+      try {
+        data = await post('/api/folder-view', {path: state.session.source_folder, assignment_id: state.session.assignment_id, revision});
+        state = data.state; revision = data.revision;
+        assets = new Map(data.assets.map(asset => [asset.id, asset])); restoreWindowView();
+      } catch (error) {console.error('Could not refresh folder on reload:', error);}
     }
     updateFolderPaths(data);
     state.session.gamepad ||= {}; state.session.shortcuts ||= {};
@@ -1687,7 +1734,9 @@ $('speed').addEventListener('change', event => {
   video.playbackRate = rate;
   correctionVideo.playbackRate = rate;
 });
-bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out')); bindClick('add-feedback', addFeedback);
+// Mark range buttons temporarily disabled.
+// bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
+bindClick('add-feedback', addFeedback);
 bindClick('previous-student', () => nextStudent(-1)); bindClick('next-student', () => nextStudent(1));
 bindClick('empty-import', () => $('video-import').click());
 bindClick('video-folders', browseForVideo);
@@ -1775,7 +1824,7 @@ document.addEventListener('keydown', event => {
     if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
     return;
   }
-  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, [keys.exportFeedback]: exportFeedback};
+  const handlers = {'[': () => nextStudent(-1), ']': () => nextStudent(1), ' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, [keys.exportFeedback]: exportFeedback};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {video.pause(); correctionVideo.pause();});

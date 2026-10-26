@@ -75,6 +75,8 @@ For a portable installation, place both executables in `.tools/bin/` inside this
 
 ## Everyday review
 
+When an assignment folder contains `data/student_submission_log.json` from the LMS downloader, the video list also shows student names with **Not Submitted** for log entries with `hasAttachments: false`. These informational tiles have no playback or review actions and do not count toward reviews ready. The list refreshes as the folder's log changes; no log means no extra tiles. Students with attachments whose downloads failed are not marked Not Submitted. With no source folder selected, Still checks its own data directory for the same optional log.
+
 1. Create an assignment and import student videos.
 2. Watch at your preferred speed. Use **I** and **O** to mark a range, or **M** to add feedback at a point. Overlapping feedback sections are allowed.
 3. Use **Record a correction**. Allow camera access, check your face/hands/signing space, start the countdown, and put the controller down. Stop, preview the take, optionally trim its start/end, and choose **Use this clip**. The **▶** beside it plays that correction full frame in the main video window; press **▶** again, press Escape, or let it finish to return to the student video.
@@ -124,6 +126,8 @@ Choose **Clean up evaluated reviews** in the teacher response library to reclaim
 
 Cleanup permanently removes the selected reviews’ managed student video copies, personal correction recordings (including unused raw parents), thumbnails, and tracking videos. It keeps the evaluated MP4, feedback timestamps, written subtitles, and captions copied from linked library clips. Reusable library clips, media needed by other reviews, and original files outside managed storage are preserved. Cleaned reviews become read-only, with an **Open evaluated video** link; their timestamp buttons still show the saved text. Private instructor notes are removed. Cleanup cannot be undone, and it does not empty the separate `deleted files` folder.
 
+<!-- Mark start / end shortcuts temporarily disabled: I / O. -->
+
 ### Controls
 
 | Action | Keyboard |
@@ -131,7 +135,6 @@ Cleanup permanently removes the selected reviews’ managed student video copies
 | Play / pause | Space |
 | Fine seek (0.1 seconds; not exact frame stepping) | Left / Right |
 | Seek one second | Shift+Left / Shift+Right |
-| Mark start / end | I / O |
 | Add feedback | M |
 | Recorder / library | R / F |
 | Previous / next feedback | P / N |
@@ -164,7 +167,7 @@ See [STORAGE_AND_CLEANUP.md](STORAGE_AND_CLEANUP.md) for the detailed storage co
 
 Working files are kept with each source video folder:
 
-- `<source>/data/media/`: personal correction recordings, thumbnails, tracking videos, browser-uploaded submissions, and compatible playback files only when the source container requires conversion. Folder-imported MP4/MOV student videos are used directly.
+- `<source>/data/media/`: personal correction recordings, sidebar thumbnails, tracking videos, browser-uploaded submissions, and compatible playback files only when the source container requires conversion. Folder-imported MP4/MOV student videos are used directly. Opening an assignment folder also moves its older working media and thumbnails out of application storage, including assets with an explicitly saved application-storage path.
 - `<source>/data/temp/`: partial exports, caption files, and temporary renders; completed jobs remove their temporary files.
 - `<source>/data/review.json`: assignment details, feedback timestamps, subtitles, and asset locations for that source folder. Cleanup updates this record with the retained text.
 - `<source>/data/errors.log`: the latest load/playback error for each file.

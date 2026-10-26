@@ -146,6 +146,35 @@ class SourceStorageTests(unittest.TestCase):
         self.assertEqual(self.store.media_path(legacy["id"], tracking=True).read_bytes(), b"tracking")
         self.assertEqual(list(self.store.media.iterdir()), [])
 
+    def test_explicit_app_storage_thumbnails_move_to_assignment_data(self):
+        source = self.first / "Student.mp4"
+        source.write_bytes(b"original student video")
+        legacy = self.upload()
+        self.attach_student(legacy)
+        original = self.store.media_path(legacy["id"])
+        thumbnail = self.store.media / (legacy["id"] + ".jpg")
+        thumbnail.write_bytes(b"sidebar thumbnail")
+        with self.store.connection() as db:
+            asset = self.store.asset(legacy["id"])
+            asset.update(source_path=str(source), source_folder=str(self.first),
+                         direct_source=True, filename=source.name, thumbnail=thumbnail.name,
+                         media_directory=str(self.store.media))
+            db.execute("UPDATE assets SET metadata=? WHERE id=?", (json.dumps(asset), legacy["id"]))
+        original.unlink()
+
+        self.configure(self.first)
+
+        local = self.first / "data" / "media" / thumbnail.name
+        self.assertEqual(self.store.media_path(legacy["id"], thumbnail=True), local)
+        self.assertEqual(local.read_bytes(), b"sidebar thumbnail")
+        self.assertFalse(thumbnail.exists())
+        self.assertEqual(self.store.media_path(legacy["id"]), source)
+        self.assertEqual(source.read_bytes(), b"original student video")
+        self.configure(self.second)
+        self.assertEqual(self.store.media_path(legacy["id"], thumbnail=True), local)
+        self.configure(self.first)
+        self.assertEqual(self.store.media_path(legacy["id"], thumbnail=True), local)
+
     def test_missing_source_and_failed_moves_keep_media_available(self):
         legacy = self.upload()
         original = self.store.media_path(legacy["id"])

@@ -45,6 +45,102 @@ class SourceFolderTests(unittest.TestCase):
     def configure(self, path):
         return self.store.configure_source_folder(str(path), self.store.read()["revision"])
 
+    def test_deleted_source_is_hidden_without_losing_review_and_recovers_when_restored(self):
+        source = self.folder()
+        video = source / "Student.mp4"
+        video.write_bytes(b"student source")
+        self.configure(source)
+        imported = self.import_folder()
+        student = imported["state"]["submissions"][0]
+        self.add_feedback(student["id"])
+        before = self.store.read()
+        video.unlink()
+        missing = self.store.read()
+        asset = next(asset for asset in missing["assets"] if asset["id"] == student["asset_id"])
+        self.assertTrue(asset["source_missing"])
+        self.assertEqual(missing["state"], before["state"])
+        self.assertEqual(missing["revision"], before["revision"])
+        video.write_bytes(b"student source")
+        restored = self.import_folder()
+        self.assertEqual(restored["imported"], 0)
+        self.assertFalse(next(asset for asset in restored["assets"] if asset["id"] == student["asset_id"])["source_missing"])
+        self.assertEqual(restored["state"]["submissions"], before["state"]["submissions"])
+
+    def test_optional_submission_log_is_scoped_to_the_current_folder(self):
+        source = self.folder()
+        self.assertEqual(self.store.read(source_folder=str(source))["not_submitted"], [])
+        data = source / "data"
+        data.mkdir()
+        log = data / "student_submission_log.json"
+        log.write_text(json.dumps({
+            "https://learn.vccs.edu|805064|20117591|1": {
+                "studentId": "1", "studentName": "Student Missing", "hasAttachments": False,
+                "downloaded": False, "files": [],
+            },
+            "2": {"studentId": "2", "studentName": "Student Submitted", "hasAttachments": True, "downloaded": True},
+            "3": {"studentId": "3", "studentName": "Download Failed", "hasAttachments": True, "downloaded": False},
+        }), encoding="utf-8")
+        expected = [{"id": "1", "name": "Student Missing", "status": "Not Submitted"}]
+        workspace = self.store.folder_view(str(source), self.assignment)
+        self.assertEqual(workspace["not_submitted"], expected)
+        self.assertEqual(workspace["state"]["submissions"], [])
+        self.assertEqual(self.store.read(source_folder=str(self.folder("Other class")))["not_submitted"], [])
+        evaluated = source / "evaluated"
+        evaluated.mkdir()
+        self.assertEqual(self.store.read(source_folder=str(evaluated))["not_submitted"], [])
+        log.unlink()
+        self.assertEqual(self.store.read(source_folder=str(source))["not_submitted"], [])
+
+    def test_submission_log_refreshes_without_persisting_placeholder_reviews(self):
+        log = self.store.directory / "student_submission_log.json"
+        entry = {"studentId": "1", "studentName": "Student Missing", "hasAttachments": False, "downloaded": False}
+        log.write_text(json.dumps({"1": entry, "duplicate": entry, "invalid": None, "blank": {"hasAttachments": False}}), encoding="utf-8-sig")
+        workspace = self.store.read()
+        self.assertEqual(len(workspace["not_submitted"]), 1)
+        self.store.save(workspace["state"], workspace["revision"])
+        self.assertEqual(self.store.read()["state"]["submissions"], [])
+        entry["hasAttachments"] = True
+        log.write_text(json.dumps({"1": entry}), encoding="utf-8")
+        self.assertEqual(self.store.read()["not_submitted"], [])
+
+    def test_local_video_overrides_stale_no_attachments_log_by_student_id(self):
+        source = self.folder()
+        data = source / "data"
+        data.mkdir()
+        log = data / "student_submission_log.json"
+        log.write_text(json.dumps({
+            "1462420": {"studentId": "1462420", "studentName": "Frances Stec", "hasAttachments": False, "downloaded": False},
+            "99": {"studentId": "99", "studentName": "Frances Stec", "hasAttachments": False, "downloaded": False},
+        }), encoding="utf-8")
+        video = source / "Frances Stec_1462420_Sx6YpwMrkG-JxNAK_HrsmA.mp4"
+        video.write_bytes(b"video")
+        expected = [{"id": "99", "name": "Frances Stec", "status": "Not Submitted"}]
+        self.assertEqual(self.store.read(source_folder=str(source))["not_submitted"], expected)
+        video.unlink()
+        self.assertEqual(len(self.store.read(source_folder=str(source))["not_submitted"]), 2)
+        for filename in ["Frances Stec_1462420_clip.partial.mp4", "Frances Stec_1462420_clip.txt"]:
+            (source / filename).write_bytes(b"incomplete or unsupported")
+        evaluated = source / "evaluated"
+        evaluated.mkdir()
+        (evaluated / video.name).write_bytes(b"export")
+        self.assertEqual(len(self.store.read(source_folder=str(source))["not_submitted"]), 2)
+
+    def test_plain_video_name_overrides_stale_submission_log(self):
+        source = self.folder()
+        (source / "data").mkdir()
+        (source / "data" / "student_submission_log.json").write_text(json.dumps({
+            "1": {"studentId": "1", "studentName": "Frances Stec", "hasAttachments": False},
+        }), encoding="utf-8")
+        (source / "frances stec.MOV").write_bytes(b"video")
+        self.assertEqual(self.store.read(source_folder=str(source))["not_submitted"], [])
+
+    def test_invalid_external_submission_log_does_not_block_workspace(self):
+        log = self.store.directory / "student_submission_log.json"
+        for contents in ["{", "null", "[]", '{"student": "invalid"}']:
+            with self.subTest(contents=contents):
+                log.write_text(contents, encoding="utf-8")
+                self.assertEqual(self.store.read()["not_submitted"], [])
+
     def import_folder(self, assignment=None):
         return self.store.import_source_folder(assignment or self.assignment, self.store.read()["revision"])
 

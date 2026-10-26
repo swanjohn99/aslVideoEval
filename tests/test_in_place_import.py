@@ -38,6 +38,9 @@ class InPlaceImportTests(unittest.TestCase):
                 video_hash = self.video_hash(source)
                 asset = self.store.import_student_source(source)
                 self.assertEqual(self.store.media_path(asset["id"]), source)
+                self.assertEqual(self.store.media_path(asset["id"], thumbnail=True).parent,
+                                 self.source / "data" / "media")
+                self.assertEqual(list(self.store.media.iterdir()), [])
                 self.assertNotEqual(source.read_bytes(), original)
                 self.assertFalse(self.store.probe(source)["has_audio"])
                 self.assertEqual(self.video_hash(source), video_hash)

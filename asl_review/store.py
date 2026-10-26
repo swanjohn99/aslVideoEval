@@ -335,12 +335,62 @@ class Store:
             assets = [json.loads(row[0]) for row in db.execute("SELECT metadata FROM assets")]
         source_folder = state["session"].get("source_folder", "") if source_folder is None else source_folder
         asset_map = {asset["id"]: asset for asset in assets}
+        for asset in assets:
+            if asset.get("source_path") and asset.get("kind") == "submission":
+                asset["source_missing"] = not Path(asset["source_path"]).is_file()
         evaluated_files = {}
         for submission in state["submissions"]:
             asset = asset_map.get(submission["asset_id"])
             submission["evaluated_export_count"] = self.evaluated_export_count(asset, source_folder, evaluated_files) if asset else 0
         output_folder = self.output_directory(source_folder)
-        return {"revision": revision, "state": state, "assets": assets, "capabilities": {"ffmpeg": bool(self.ffmpeg), "ffprobe": bool(self.ffprobe), "tracking": tracking_installed()}, "categories": CATEGORIES, "purposes": PURPOSES, "source_folder": source_folder, "output_folder": str(output_folder)}
+        return {"revision": revision, "state": state, "assets": assets, "not_submitted": self.not_submitted_students(source_folder), "capabilities": {"ffmpeg": bool(self.ffmpeg), "ffprobe": bool(self.ffprobe), "tracking": tracking_installed()}, "categories": CATEGORIES, "purposes": PURPOSES, "source_folder": source_folder, "output_folder": str(output_folder)}
+
+    def not_submitted_students(self, source_folder):
+        """Read the downloader's optional roster without creating review records."""
+        if source_folder and path_in_evaluated_directory(Path(source_folder)):
+            return []
+        directory = Path(source_folder) / "data" if source_folder else self.directory
+        try:
+            log = json.loads((directory / "student_submission_log.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            # A missing, incomplete, or invalid external log must not block reviews.
+            return []
+        if not isinstance(log, dict):
+            return []
+        # Embedded/LTI videos can arrive after the downloader wrote its roster.
+        # A local video takes precedence over that stale no-attachments flag.
+        submitted_ids = set()
+        submitted_names = set()
+        try:
+            source = Path(source_folder) if source_folder else directory
+            for video in source.iterdir():
+                if not video.is_file() or video.suffix.lower() not in VIDEO_SUFFIXES or ".partial." in video.name:
+                    continue
+                match = re.fullmatch(r".+?_(\d+)_.+", video.stem)
+                if match:
+                    submitted_ids.add(match.group(1))
+                else:
+                    submitted_names.add(video.stem.strip().casefold())
+        except OSError:
+            pass
+        students = []
+        seen = set()
+        for key, entry in log.items():
+            if not isinstance(entry, dict) or entry.get("hasAttachments") is not False:
+                continue
+            if entry.get("downloaded") is True:
+                continue
+            name = entry.get("studentName")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            student_id = str(entry.get("studentId") or key)
+            if student_id in submitted_ids or name.strip().casefold() in submitted_names:
+                continue
+            if student_id in seen:
+                continue
+            seen.add(student_id)
+            students.append({"id": student_id, "name": name.strip(), "status": "Not Submitted"})
+        return students
 
     def source_directory(self, value, must_exist=False, allow_root=False):
         value = text(value, 32768).strip()
@@ -467,7 +517,7 @@ class Store:
                     self._relocate_asset(key, self.library_media)
             for key in wanted:
                 asset = asset_map.get(key)
-                if not asset or asset.get("media_directory") or key in library_assets:
+                if not asset or key in library_assets or self.asset_media_directory(key) != self.media.resolve():
                     continue
                 destination = self.library_media if key in library_assets else self.source_data_directory(source) / "media"
                 self._relocate_asset(key, destination)
@@ -628,7 +678,7 @@ class Store:
                 videos = sorted((child for child in source.iterdir() if child.is_file() and child.suffix.lower() in VIDEO_SUFFIXES), key=lambda child: child.name.casefold())
             except OSError as error:
                 raise ReviewError("The source folder cannot be read. Check its permissions.") from error
-            if not videos:
+            if not videos and not self.not_submitted_students(str(source)):
                 raise ReviewError("No supported videos were found directly inside this source folder.")
             asset_paths = {asset["id"]: asset.get("source_path") for asset in workspace["assets"]}
             known = {asset_paths.get(item["asset_id"]) for item in state["submissions"] if item["assignment_id"] == assignment_id}
