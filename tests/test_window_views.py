@@ -35,6 +35,7 @@ class WindowViewTests(unittest.TestCase):
         video = self.evaluated / "Student.mp4"
         video.write_bytes(b"first evaluated video")
         first = self.store.folder_view(str(self.evaluated))
+        self.assertFalse(first["state"]["submissions"][0]["evaluated_uploaded"])
         (self.evaluated / "unfinished.partial.mp4").write_bytes(b"partial")
         (self.evaluated / "empty.mp4").touch()
         video.rename(self.evaluated / "Student (1).mp4")
@@ -44,6 +45,11 @@ class WindowViewTests(unittest.TestCase):
         replacement = next(asset for asset in second["assets"] if asset["name"] == "Student.mp4")
         self.assertEqual(first["assets"][0]["id"], replacement["id"])
         self.assertNotEqual(first["assets"][0]["evaluated_version"], replacement["evaluated_version"])
+        video.rename(self.evaluated / "Student_uploaded.mp4")
+        uploaded = self.store.folder_view(str(self.evaluated))
+        statuses = {item["name"]: item["evaluated_uploaded"] for item in uploaded["state"]["submissions"]}
+        self.assertEqual(statuses, {"Student (1)": False, "Student_uploaded": True})
+        video = self.evaluated / "Student_uploaded.mp4"
         self.assertEqual(self.store.read(), before)
         self.assertFalse((self.evaluated / "data").exists())
         self.assertEqual(video.read_bytes(), b"replacement evaluated video")

@@ -342,6 +342,7 @@ class Store:
         for submission in state["submissions"]:
             asset = asset_map.get(submission["asset_id"])
             submission["evaluated_export_count"] = self.evaluated_export_count(asset, source_folder, evaluated_files) if asset else 0
+            submission["evaluated_uploaded"] = bool(asset and self.evaluated_export_count(asset, source_folder, evaluated_files, uploaded_only=True))
         output_folder = self.output_directory(source_folder)
         return {"revision": revision, "state": state, "assets": assets, "not_submitted": self.not_submitted_students(source_folder), "capabilities": {"ffmpeg": bool(self.ffmpeg), "ffprobe": bool(self.ffprobe), "tracking": tracking_installed()}, "categories": CATEGORIES, "purposes": PURPOSES, "source_folder": source_folder, "output_folder": str(output_folder)}
 
@@ -584,7 +585,7 @@ class Store:
                     found.add(str(value))
             return found
 
-    def evaluated_export_count(self, asset, source_folder="", files=None):
+    def evaluated_export_count(self, asset, source_folder="", files=None, uploaded_only=False):
         """Derive the export indicator from evaluated videos currently on disk."""
         files = {} if files is None else files
         try:
@@ -593,7 +594,8 @@ class Store:
                 files[folder] = [path.name for path in folder.iterdir() if path.is_file()]
             stem = Path(video_export_filename(asset)).stem
             pattern = re.compile(re.escape(stem) + r"(?: \([1-9]\d*\))?(?:_uploaded)?\.mp4", re.IGNORECASE)
-            return sum(bool(pattern.fullmatch(name)) for name in files[folder])
+            return sum(bool(pattern.fullmatch(name)) and (not uploaded_only or Path(name).stem.lower().endswith("_uploaded"))
+                       for name in files[folder])
         except (OSError, ReviewError):
             return 0
 
@@ -727,7 +729,8 @@ class Store:
                                    "source_folder": str(source), "duration": 0, "kind": "submission",
                                    "evaluated_version": f"{info.st_mtime_ns}-{info.st_size}"})
                     submissions.append({"id": asset_id, "asset_id": asset_id, "assignment_id": assignment_id,
-                                        "name": child.stem, "status": "Exported", "position": 0, "feedback": []})
+                                        "name": child.stem, "status": "Exported", "position": 0, "feedback": [],
+                                        "evaluated_uploaded": child.stem.lower().endswith("_uploaded")})
             except OSError as error:
                 raise ReviewError("The evaluated folder is unavailable. Check that it is connected.") from error
             workspace["state"]["assignments"] = [{"id": assignment_id, "title": "Evaluated videos"}]
@@ -764,6 +767,49 @@ class Store:
         if not source.is_file():
             raise ReviewError("The evaluated video is unavailable.")
         return source
+
+    def evaluated_thumbnail_path(self, path):
+        source = self.evaluated_media_path(path)
+        evaluated = next(parent for parent in source.parents if parent.name.lower() == EVALUATED_FOLDER)
+        media = self.source_data_directory(evaluated.parent) / "media"
+        # Imported originals use asset IDs for thumbnails. Share that cache
+        # with their numbered exports and the downloader's _uploaded renames.
+        with self.connection() as db:
+            originals = [json.loads(row[0]) for row in db.execute("SELECT metadata FROM assets")]
+        for asset in originals:
+            folder = str(Path(asset["source_path"]).parent) if asset.get("source_path") else asset.get("source_folder")
+            if asset.get("kind") != "submission" or not folder or Path(folder).resolve() != evaluated.parent:
+                continue
+            stem = Path(video_export_filename(asset)).stem
+            if not re.fullmatch(re.escape(stem) + r"(?: \([1-9]\d*\))?(?:_uploaded)?\.mp4", source.name, re.IGNORECASE):
+                continue
+            image = (media / (asset.get("thumbnail") or f"{asset['id']}.jpg")).resolve()
+            if image.parent == media.resolve():
+                return self.ensure_thumbnail(source, image, asset.get("duration", 0))
+        info = source.stat()
+        key = hashlib.sha256(f"{source}:{info.st_mtime_ns}:{info.st_size}".encode()).hexdigest()
+        return self.ensure_thumbnail(source, media / f"{key}.jpg")
+
+    def ensure_thumbnail(self, source, image, duration=0):
+        """Reuse a cached image, or atomically generate a missing derivative."""
+        with self.lock:
+            if image.is_file() and image.stat().st_size:
+                return image
+            if not self.ffmpeg:
+                raise ReviewError("Install FFmpeg to generate video thumbnails.")
+            image.parent.mkdir(parents=True, exist_ok=True)
+            temporary = image.with_name(f"{image.stem}-{identifier()}.jpg")
+            try:
+                result = self.command([self.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(min(1, duration / 3)),
+                                       "-i", str(source), "-frames:v", "1", "-vf", "scale=360:-1", str(temporary)], 30)
+                if result.returncode or not temporary.is_file() or not temporary.stat().st_size:
+                    raise ReviewError("The video thumbnail could not be generated.")
+                temporary.replace(image)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ReviewError("The video thumbnail could not be generated.") from error
+            finally:
+                temporary.unlink(missing_ok=True)
+            return image
 
     def log_load_error(self, filename, reason, source_path=None, source_folder=None):
         """Keep the latest failure per file, using atomic replacement under the store lock."""
@@ -1138,6 +1184,13 @@ class Store:
                 raise ReviewError("The points video is not ready." if tracking == "points" else "The tracking video is not ready.")
             return path
         asset = self.asset(asset_id)
+        if thumbnail:
+            image = (media / (asset.get("thumbnail") or f"{asset_id}.jpg")).resolve()
+            if image.parent != media:
+                raise ReviewError("A thumbnail is unavailable.")
+            if image.is_file() and image.stat().st_size:
+                return image
+            return self.ensure_thumbnail(self.media_path(asset_id), image, asset.get("duration", 0))
         if not thumbnail and asset.get("direct_source"):
             source = Path(asset["source_path"])
             if not source.is_file():
@@ -1280,7 +1333,7 @@ class Store:
                 if item.get("cleaned_at") != old.get("cleaned_at"):
                     raise ReviewError("Use Clean up to remove working media.")
                 if old.get("cleaned_at"):
-                    mutable = {"position", "evaluated_export_count"}
+                    mutable = {"position", "evaluated_export_count", "evaluated_uploaded"}
                     if {k: v for k, v in item.items() if k not in mutable} != {k: v for k, v in old.items() if k not in mutable}:
                         raise ReviewError("Cleaned reviews keep read-only timestamps and subtitles.")
             normalize_state(state)

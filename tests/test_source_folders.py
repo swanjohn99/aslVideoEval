@@ -204,19 +204,26 @@ class SourceFolderTests(unittest.TestCase):
         def count():
             return self.store.read()["state"]["submissions"][0]["evaluated_export_count"]
 
+        def uploaded_status():
+            return self.store.read()["state"]["submissions"][0]["evaluated_uploaded"]
+
         self.assertEqual(count(), 0)
+        self.assertFalse(uploaded_status())
         exported = evaluated / "Student One.mp4"
         exported.write_bytes(b"evaluated")
         self.assertEqual(count(), 1)
+        self.assertFalse(uploaded_status())
         uploaded = exported.with_stem("Student One_uploaded")
         exported.rename(uploaded)
         self.assertEqual(count(), 1)
+        self.assertTrue(uploaded_status())
         previous = evaluated / "Student One (1)_uploaded.mp4"
         previous.write_bytes(b"previous")
         self.assertEqual(count(), 2)
         uploaded.unlink()
         previous.unlink()
         self.assertEqual(count(), 0)
+        self.assertFalse(uploaded_status())
 
     def test_export_indicator_ignores_saved_history_and_unrelated_files(self):
         source = self.folder()

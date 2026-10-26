@@ -317,15 +317,17 @@ function videoListCard(item, index) {
   }
   const thumbnail = element('img');
   thumbnail.alt = '';
-  if (!item.cleaned_at && !evaluatedFolderSelected()) thumbnail.src = `/media/${item.asset_id}/thumb`;
+  if (!item.cleaned_at) thumbnail.src = evaluatedFolderSelected()
+    ? `/evaluated-thumbnail?path=${encodeURIComponent(asset.source_path)}&v=${encodeURIComponent(asset.evaluated_version)}`
+    : `/media/${item.asset_id}/thumb`;
   thumbnail.loading = 'lazy';
   thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
   const preview = element('span', 'video-list-preview');
   preview.append(thumbnail,
     element('span', 'video-list-meta', clock(asset?.duration)));
   const exported = exportCount(item) > 0 || evaluatedFolderSelected();
-  const statusLabel = exported ? 'Exported' : item.status === 'Exported' ? 'Not exported' : item.status;
-  const status = element('span', `video-list-status${exported ? ' exported' : ''}`, item.cleaned_at ? 'Cleaned up' : statusLabel);
+  const statusLabel = item.evaluated_uploaded ? 'Uploaded' : exported ? 'Exported' : item.status === 'Exported' ? 'Not exported' : item.status;
+  const status = element('span', `video-list-status${exported ? ' exported' : ''}`, item.cleaned_at && !item.evaluated_uploaded ? 'Cleaned up' : statusLabel);
   preview.append(status);
   if (item.status !== 'Unreviewed' && !exported && statusLabel !== 'Not exported') {
     preview.append(element('span', 'video-list-export-warning', 'Not exported'));
@@ -1244,12 +1246,14 @@ async function applyFinishedExport(id, data) {
   render();
 }
 function applyExportIndicators(data) {
-  const counts = new Map(data.state.submissions.map(item => [item.id, item.evaluated_export_count]));
+  const indicators = new Map(data.state.submissions.map(item => [item.id, item]));
   let changed = false;
   for (const item of state.submissions) {
-    const count = counts.get(item.id) || 0;
-    if (item.evaluated_export_count !== count) changed = true;
+    const count = indicators.get(item.id)?.evaluated_export_count || 0;
+    const uploaded = !!indicators.get(item.id)?.evaluated_uploaded;
+    if (item.evaluated_export_count !== count || !!item.evaluated_uploaded !== uploaded) changed = true;
     item.evaluated_export_count = count;
+    item.evaluated_uploaded = uploaded;
   }
   return changed;
 }

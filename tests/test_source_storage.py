@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -174,6 +175,97 @@ class SourceStorageTests(unittest.TestCase):
         self.assertEqual(self.store.media_path(legacy["id"], thumbnail=True), local)
         self.configure(self.first)
         self.assertEqual(self.store.media_path(legacy["id"], thumbnail=True), local)
+
+    def test_missing_thumbnails_are_generated_and_cached_in_source_data(self):
+        source = self.first / "Student.mp4"
+        source.write_bytes(b"source video")
+        asset = self.store.import_student_source(source)
+        image = self.first / "data" / "media" / f"{asset['id']}.jpg"
+
+        def generate(args, timeout):
+            self.assertEqual(Path(args[args.index("-i") + 1]), source)
+            self.assertEqual(Path(args[-1]).parent, image.parent)
+            Path(args[-1]).write_bytes(b"thumbnail")
+            return subprocess.CompletedProcess(args, 0)
+
+        self.store.ffmpeg = "ffmpeg"
+        with patch.object(self.store, "command", side_effect=generate) as command:
+            self.assertEqual(self.store.media_path(asset["id"], thumbnail=True), image)
+            self.assertEqual(image.read_bytes(), b"thumbnail")
+            self.store.media_path(asset["id"], thumbnail=True)
+            self.assertEqual(command.call_count, 1)
+            image.unlink()
+            self.store.media_path(asset["id"], thumbnail=True)
+            self.assertEqual(command.call_count, 2)
+            image.write_bytes(b"")
+            self.store.media_path(asset["id"], thumbnail=True)
+            self.assertEqual(command.call_count, 3)
+        self.assertEqual(source.read_bytes(), b"source video")
+
+    def test_failed_thumbnail_generation_leaves_no_partial_cache(self):
+        self.configure(self.first)
+        asset = self.upload()
+        self.store.ffmpeg = "ffmpeg"
+
+        def fail(args, timeout):
+            Path(args[-1]).write_bytes(b"partial image")
+            return subprocess.CompletedProcess(args, 1)
+
+        with patch.object(self.store, "command", side_effect=fail):
+            with self.assertRaisesRegex(ReviewError, "could not be generated"):
+                self.store.media_path(asset["id"], thumbnail=True)
+        self.assertEqual(list((self.first / "data" / "media").glob("*.jpg")), [])
+
+    def test_evaluated_thumbnails_use_class_data_and_refresh_after_replacement(self):
+        evaluated = self.first / "evaluated"
+        evaluated.mkdir()
+        source = evaluated / "Student_uploaded.mp4"
+        source.write_bytes(b"evaluated video")
+        self.store.ffmpeg = "ffmpeg"
+
+        def generate(args, timeout):
+            Path(args[-1]).write_bytes(b"thumbnail")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(self.store, "command", side_effect=generate) as command:
+            image = self.store.evaluated_thumbnail_path(str(source))
+            self.assertEqual(image.parent, self.first / "data" / "media")
+            self.assertEqual(self.store.evaluated_thumbnail_path(str(source)), image)
+            self.assertEqual(command.call_count, 1)
+            source.write_bytes(b"replacement evaluated video")
+            self.assertNotEqual(self.store.evaluated_thumbnail_path(str(source)), image)
+            self.assertEqual(command.call_count, 2)
+        self.assertEqual(list(evaluated.iterdir()), [source])
+        with self.assertRaises(ReviewError):
+            self.store.evaluated_thumbnail_path(str(self.first / "outside.mp4"))
+
+    def test_evaluated_view_reuses_original_thumbnail_from_parent_data(self):
+        original = self.first / "Student.mov"
+        original.write_bytes(b"original")
+        asset = self.store.import_student_source(original)
+        media = self.first / "data" / "media"
+        image = media / f"{asset['id']}.jpg"
+        image.write_bytes(b"existing thumbnail")
+        evaluated = self.first / "evaluated"
+        evaluated.mkdir()
+        source = evaluated / "Student (1)_uploaded.mp4"
+        source.write_bytes(b"evaluated video")
+        with patch.object(self.store, "command") as command:
+            self.assertEqual(self.store.evaluated_thumbnail_path(str(source)), image)
+            command.assert_not_called()
+        self.assertEqual(image.read_bytes(), b"existing thumbnail")
+        image.unlink()
+        original.unlink()
+        self.store.ffmpeg = "ffmpeg"
+
+        def generate(args, timeout):
+            self.assertEqual(Path(args[args.index("-i") + 1]), source)
+            Path(args[-1]).write_bytes(b"regenerated thumbnail")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(self.store, "command", side_effect=generate):
+            self.assertEqual(self.store.evaluated_thumbnail_path(str(source)), image)
+        self.assertEqual(image.read_bytes(), b"regenerated thumbnail")
 
     def test_missing_source_and_failed_moves_keep_media_available(self):
         legacy = self.upload()

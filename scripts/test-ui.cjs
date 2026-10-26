@@ -116,7 +116,12 @@ async function waitForServer() {
   await page.reload();
   await page.waitForSelector('#save-state:has-text("Saved locally")');
   await exportedBadge.waitFor();
-  assert.equal(await exportedBadge.textContent(), 'Exported', 'Reload detects existing uploaded exports for unreviewed videos');
+  assert.equal(await exportedBadge.textContent(), 'Uploaded', 'Reload detects existing uploaded exports for unreviewed videos');
+  const plainExport = path.join(evaluated, path.basename(media, path.extname(media)) + '.mp4');
+  fs.renameSync(evaluatedFile, plainExport);
+  await page.waitForFunction(() => document.querySelector('#video-list .video-list-status')?.textContent === 'Exported', null, {timeout: 20000});
+  fs.renameSync(plainExport, evaluatedFile);
+  await page.waitForFunction(() => document.querySelector('#video-list .video-list-status')?.textContent === 'Uploaded', null, {timeout: 20000});
   fs.unlinkSync(evaluatedFile);
   await exportedBadge.waitFor({state: 'hidden', timeout: 20000});
   assert.equal(await page.locator('#video-list .video-list-status').textContent(), 'Unreviewed', 'Polling notices removed exports without changing review status');

@@ -130,6 +130,9 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/evaluated-media":
             query = parse_qs(urlparse(self.path).query)
             self.serve_file(self.server.store.evaluated_media_path(query.get("path", [""])[0]), head)
+        elif route == "/evaluated-thumbnail":
+            query = parse_qs(urlparse(self.path).query)
+            self.serve_file(self.server.store.evaluated_thumbnail_path(query.get("path", [""])[0]), head)
         elif route == "/api/health":
             self.json_response({"ok": True, "app": "ASL Review"})
         elif route == "/api/cleanup":
