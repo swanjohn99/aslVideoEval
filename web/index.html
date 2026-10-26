@@ -23,7 +23,6 @@
       <p id="evaluated-warning" class="evaluated-warning" role="alert" hidden>Already evaluated videos are read-only. Do not edit videos in the evaluated folder. New evaluated videos appear automatically. Browse to the original video folder to make changes.</p>
       <div class="video-fit"><div id="video-shell" class="video-shell">
         <video id="student-video" playsinline preload="metadata" aria-label="Original submission video"></video>
-        <video id="rendered-video" playsinline preload="metadata" aria-label="Rendered student feedback" hidden></video>
         <video id="correction-video" playsinline preload="metadata" aria-label="Signed correction" hidden></video>
         <p id="correction-subtitle" class="feedback-subtitle" hidden></p>
         <p id="feedback-subtitle" class="feedback-subtitle" hidden></p>
@@ -32,7 +31,7 @@
         <div id="cleaned-stage" class="empty-stage" hidden><h2>Working media cleaned up</h2><p>Your timestamps and subtitle text are saved.<br>Select a timestamp below to read the feedback.</p><a id="cleaned-video" target="_blank" rel="noopener">Open evaluated video</a><p id="cleaned-correction" hidden></p></div>
       </div></div>
       <div id="preview-controls" class="preview-controls" hidden></div>
-      <div id="render-status" class="render-status" role="status" hidden><span id="render-message">Preparing video…</span><progress id="render-progress" max="1" value="0" aria-label="Video rendering progress"></progress><button id="cancel-render" class="small">Cancel rendering</button></div>
+      <div id="render-status" class="render-status" role="status" hidden><span id="render-message">Preparing final export…</span><progress id="render-progress" max="1" value="0" aria-label="Export rendering progress"></progress><button id="cancel-render" class="small">Cancel export</button></div>
       <div class="transport">
         <div class="timeline-label"><span id="time">00:00</span><span id="range-label" class="range-label">Choose a moment worth revisiting</span><span id="duration">00:00</span></div>
         <label class="sr-only" for="seek">Playback position</label><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><div id="timeline-markers" class="timeline-markers" aria-label="Feedback sections"></div>

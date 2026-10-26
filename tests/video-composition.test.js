@@ -18,7 +18,7 @@ test('composition repeats context, preserves full overlapping responses, skips d
   assert.equal(plan.frames, 630);
   assert.equal(plan.sections[0].timestamp, '0:08 – 0:10');
 });
-test('clip subtitles take precedence; cache keys include visible changes and exclude private notes', () => {
+test('export snapshots include visible captions and exclude private notes', () => {
   const item = submission([row(8, 10, 'Written note', [clip])]);
   const snapshot = videoComposition(item, assets, [{id: 'saved', description: 'Clip subtitle'}]);
   assert.equal(compositionPlan(snapshot).sections[0].caption, 'Clip subtitle');

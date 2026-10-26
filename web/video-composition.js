@@ -3,8 +3,8 @@ import {studentPreviewTimeline, feedbackTimestamp} from './core.js';
 export const FRAME_RATE = 30;
 const even = value => Math.max(2, Math.round(value / 2) * 2);
 
-// This public snapshot is also the cache key: private notes and playback position
-// never enter the renderer, but every visible caption and media change does.
+// Capture the saved final form for one export. Private notes and playback
+// position never enter the renderer; visible captions and media do.
 export function videoComposition(submission, assets, library) {
   const media = id => {
     const asset = assets.get(id);
@@ -41,7 +41,7 @@ export function compositionPlan(composition) {
   const width = Math.max(...sections.map(row => row.width), tail ? even(tail.media.width) : 2);
   const height = Math.max(...sections.map(row => row.height), tail ? even(tail.media.height) : 2);
   // Each independent section has a whole number of frames. The same rounded
-  // boundaries drive both the rendered file and feedback-button seeking.
+  // boundaries determine the final MP4 duration independently of live preview.
   let frames = 0;
   for (const row of sections) {
     const length = row.end - row.sectionStart, context = row.start - row.sectionStart;
