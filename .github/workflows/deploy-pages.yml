@@ -33,10 +33,10 @@ jobs:
           rsync -a --delete web/ pages/aslvideoeval/
           cp web/hosted.html pages/aslvideoeval/index.html
           cd pages
-          if git diff --quiet -- aslvideoeval/; then
+          git add -- aslvideoeval/
+          if git diff --cached --quiet -- aslvideoeval/; then
             echo 'The published Still files are unchanged.'
             exit 0
           fi
-          git add -- aslvideoeval/
           git -c user.name=swanjohn99 -c user.email=bora.india@gmail.com commit -m 'Publish Still hosted site'
           git push origin HEAD:main
