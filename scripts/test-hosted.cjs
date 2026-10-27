@@ -11,7 +11,7 @@ fs.mkdirSync(path.dirname(fixture), {recursive: true});
 const ffmpeg = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=160x120:r=30:d=2', '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', fixture], {encoding: 'utf8'});
 if (ffmpeg.status !== 0) throw new Error(ffmpeg.stderr || 'FFmpeg fixture generation failed.');
 const source = fs.readFileSync(fixture).toString('base64');
-let catalog = {schema_version: 1, revision: 0, entries: [], assets: []};
+let catalog = {schema_version: 1, revision: 0, library: [], assets: []};
 const remoteMedia = new Map();
 const requests = [];
 const mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.mjs': 'text/javascript'};
@@ -91,7 +91,8 @@ const server = http.createServer((req, res) => {
       window.__MemDir = MemDir; window.__MemFile = MemFile;
       window.__root = new MemDir('Classes'); window.__root.children.set('Week 1', new MemDir('Week 1')); window.__root.children.set('Week 2', new MemDir('Week 2'));
       window.__root.children.set('data', new MemDir('data')); window.__root.children.set('deleted files', new MemDir('deleted files'));
-      window.showDirectoryPicker = async () => window.__root;
+      window.__library = new MemDir('Reusable library');
+      window.showDirectoryPicker = async options => options?.id === 'still-library' ? window.__library : window.__root;
       window.__encoder = window.VideoEncoder; window.VideoEncoder = undefined;
       window.__workers = 0; const NativeWorker = window.Worker;
       window.Worker = class extends NativeWorker {
@@ -162,15 +163,17 @@ const server = http.createServer((req, res) => {
     await page.locator('#library-subtitle').fill('Pinned reusable caption');
     await page.locator('#library-save').click();
     await page.locator('#library-edit-dialog').waitFor({state: 'hidden'});
-    assert.equal(remoteMedia.size, 1);
-    assert.equal(catalog.entries[0].title, 'Reusable handshape');
+    assert.equal(remoteMedia.size, 0);
+    const localCatalog = await page.evaluate(async () => JSON.parse(await (await window.__library.children.get('catalog.json').getFile()).text()));
+    assert.equal(localCatalog.library[0].title, 'Reusable handshape');
+    assert.ok(await page.evaluate(filename => window.__library.children.get('media').children.has(filename), localCatalog.assets[0].filename));
     await page.locator('#attach-section').click();
     await page.getByRole('button', {name: 'Attach to feedback'}).click();
     await page.locator('#close-feedback').click();
     await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved in folder');
     const pinned = await page.evaluate(async () => JSON.parse(await (await window.__root.children.get('Week 1').children.get('data').children.get('still-reviews.json').getFile()).text()).reviews[0].feedback[0].clips[0]);
     assert.equal(pinned.subtitle, 'Pinned reusable caption');
-    assert.equal(pinned.asset_id, catalog.entries[0].asset_id);
+    assert.equal(pinned.asset_id, localCatalog.library[0].asset_id);
     await page.locator('#export').click();
     await page.locator('#export-progress').waitFor({state: 'visible'});
     await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved in folder' && document.querySelector('#export-progress').hidden);
@@ -225,10 +228,8 @@ const server = http.createServer((req, res) => {
     assert.equal((await page.locator('#breadcrumbs').innerText()).replace(/\s/g, ''), 'Moved/Week1');
     await page.locator('#feedback-list button').first().click();
     assert.equal(await page.locator('#note').inputValue(), 'Conflicting edit stays open');
-    const sent = requests.map(request => request.path + request.body + JSON.stringify(request.headers)).join('\n');
-    assert.ok(!sent.includes('Student.mp4') && !sent.includes('Hold your handshape.') && !sent.includes('Root.mp4'));
-    assert.ok(requests.filter(request => request.method === 'POST').every(request => request.headers.origin === `http://127.0.0.1:${server.address().port}`));
+    assert.deepEqual(requests, [], 'the browser must not call the hosted API for the library or its media');
     assert.deepEqual(errors, []);
-    console.log('Hosted browser: navigation, private trim, live preview, local and library renders, versioned/cancelled exports, recovery, conflicts, and network isolation passed.');
+    console.log('Hosted browser: navigation, private trim, live preview, local library files, local and library renders, versioned/cancelled exports, recovery, conflicts, and API isolation passed.');
   } finally {await browser.close(); await new Promise(resolve => server.close(resolve));}
 })().catch(error => {console.error(error); server.close(); process.exitCode = 1;});

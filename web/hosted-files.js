@@ -26,7 +26,7 @@ async function setting(key, value) {
 }
 
 export class LocalFolders {
-  constructor() {this.root = null; this.path = []; this.folder = null; this.document = null; this.revision = 0; this.files = new Map();}
+  constructor() {this.root = null; this.path = []; this.folder = null; this.document = null; this.revision = 0; this.files = new Map(); this.library = null;}
   async restore() {
     this.root = await setting('root') || null;
     this.path = await setting('path') || [];
@@ -46,6 +46,90 @@ export class LocalFolders {
     this.path = [];
     await setting('root', this.root);
     await setting('path', this.path);
+  }
+  async restoreLibrary() {
+    this.library = null;
+    if (this.root) {
+      try {
+        const data = await this.root.getDirectoryHandle('data');
+        const directory = await data.getDirectoryHandle('library');
+        await directory.getFileHandle('catalog.json');
+        this.library = directory;
+        return true;
+      } catch (error) {if (error.name !== 'NotFoundError') throw error;}
+    }
+    this.library = await setting('library') || null;
+    return !!this.library;
+  }
+  async chooseLibrary() {
+    if (!this.library) await this.restoreLibrary();
+    if (this.library) {
+      if ((await this.library.queryPermission({mode: 'readwrite'})) === 'granted' ||
+          (await this.library.requestPermission({mode: 'readwrite'})) === 'granted') return this.library;
+    }
+    if (!window.showDirectoryPicker) throw new Error('Choose a reusable library folder in current desktop Chrome or Edge over HTTPS.');
+    const directory = await window.showDirectoryPicker({id: 'still-library', mode: 'readwrite'});
+    if ((await directory.queryPermission({mode: 'readwrite'})) !== 'granted' &&
+        (await directory.requestPermission({mode: 'readwrite'})) !== 'granted') throw new Error('Read/write library permission is required.');
+    let catalogHandle;
+    try {catalogHandle = await directory.getFileHandle('catalog.json');}
+    catch (error) {if (error.name !== 'NotFoundError') throw error; catalogHandle = await directory.getFileHandle('catalog.json', {create: true});}
+    await directory.getDirectoryHandle('media', {create: true});
+    if (!(await catalogHandle.getFile()).size) {
+      const writer = await catalogHandle.createWritable({keepExistingData: false});
+      await writer.write(JSON.stringify({schema_version: 1, revision: 0, library: [], assets: []}, null, 2));
+      await writer.close();
+    }
+    this.library = directory;
+    await setting('library', directory);
+    return directory;
+  }
+  async readLibraryCatalog() {
+    if (!this.library) return {schema_version: 1, revision: 0, library: [], assets: []};
+    const handle = await this.library.getFileHandle('catalog.json');
+    const file = await handle.getFile();
+    if (!file.size) return {schema_version: 1, revision: 0, library: [], assets: []};
+    const catalog = JSON.parse(await file.text());
+    if (catalog.schema_version !== 1 || !Array.isArray(catalog.library) || !Array.isArray(catalog.assets) ||
+        (catalog.revision !== undefined && !Number.isInteger(catalog.revision))) throw new Error('Unsupported or damaged catalog.json. The file was not changed.');
+    catalog.revision ??= 0;
+    return catalog;
+  }
+  async writeLibraryMedia(file, metadata = {}) {
+    const directory = await this.chooseLibrary();
+    const id = newId().replaceAll('-', '');
+    const extension = file.name.match(/\.[^.]+$/)?.[0]?.toLowerCase() || '.webm';
+    const filename = `${id}${extension}`;
+    const media = await directory.getDirectoryHandle('media');
+    const handle = await media.getFileHandle(filename, {create: true});
+    const writer = await handle.createWritable({keepExistingData: false});
+    try {await writer.write(file); await writer.close();}
+    catch (error) {await writer.abort().catch(() => {}); throw error;}
+    return {id, filename, kind: 'correction', ...metadata};
+  }
+  async saveLibraryCatalog(catalog) {
+    const directory = await this.chooseLibrary();
+    const save = async () => {
+      const current = await this.readLibraryCatalog();
+      if (current.revision !== catalog.revision) throw new Error('The reusable library changed in another window. Reload it before saving again.');
+      const next = {...catalog, revision: current.revision + 1};
+      let handle;
+      try {handle = await directory.getFileHandle('catalog.json');}
+      catch (error) {if (error.name !== 'NotFoundError') throw error; handle = await directory.getFileHandle('catalog.json', {create: true});}
+      const writer = await handle.createWritable({keepExistingData: false});
+      try {
+        if ((await this.readLibraryCatalog()).revision !== current.revision) throw new Error('The reusable library changed in another window. Reload it before saving again.');
+        await writer.write(JSON.stringify(next, null, 2)); await writer.close();
+      } catch (error) {await writer.abort().catch(() => {}); throw error;}
+      return next;
+    };
+    const key = 'still-library-' + (directory.name || 'library');
+    return navigator.locks ? navigator.locks.request(key, save) : save();
+  }
+  async libraryFileFor(asset) {
+    const directory = await this.chooseLibrary();
+    const media = await directory.getDirectoryHandle('media');
+    return (await (await media.getFileHandle(asset.filename)).getFile());
   }
   async reconnect() {
     if (!this.root) return this.activate(await this.choose());

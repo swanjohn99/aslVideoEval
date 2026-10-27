@@ -5,7 +5,7 @@ import {LocalFolders, newId} from './hosted-files.js';
 
 const $ = id => document.getElementById(id);
 const folders = new LocalFolders();
-let catalog = {revision: 0, entries: [], assets: []};
+let catalog = {revision: 0, library: [], assets: []};
 let selected = null, selectedFeedback = null, evaluated = false, urls = new Map(), saveTimer;
 let editCount = 0, savedCount = 0, saving = null, opening = 0, exporting = null;
 let pendingDraft = null;
@@ -21,39 +21,30 @@ const allowed = /\.(mp4|m4v|mov|webm|mkv)$/i;
 const token = () => newId().replaceAll('-', '');
 const review = () => folders.document?.reviews.find(item => item.id === selected);
 const clipAsset = id => folders.document?.assets.find(item => item.id === id) || catalog.assets.find(item => item.id === id);
-const entryFor = id => catalog.entries.find(item => item.id === id);
+const entryFor = id => catalog.library.find(item => item.id === id);
 const effectiveDuration = asset => Math.max(0, (asset?.trim_end || asset?.duration || 0) - (asset?.trim_start || 0));
 const localAsset = id => folders.document?.assets.find(item => item.id === id);
 const toast = (message, error = false) => {const box = $('toast'); box.textContent = message; box.classList.toggle('error', error); box.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => box.hidden = true, error ? 9000 : 4500);};
 const displayName = filename => filename.replace(/\.[^.]+$/, '');
-async function request(path, options = {}) {
-  const response = await fetch(path, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'The library request failed.');
-  return result;
-}
-const send = (path, data) => request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
-async function loadCatalog() {catalog = await request('/api/hosted/library'); renderLibrary();}
-async function saveCatalog() {
-  catalog = await send('/api/hosted/library', {revision: catalog.revision, entries: catalog.entries});
+async function loadCatalog() {
+  await folders.restoreLibrary();
+  try {catalog = await folders.readLibraryCatalog();}
+  catch (error) {
+    if (!['NotAllowedError', 'SecurityError'].includes(error.name)) throw error;
+    catalog = {schema_version: 1, revision: 0, library: [], assets: []};
+  }
   renderLibrary();
 }
-async function uploadLibrary(file, metadata = {}, assetId = null) {
-  const result = await request('/api/hosted/media', {method: 'POST', headers: {
-    'X-Filename': encodeURIComponent(file.name), 'X-Asset-Id': assetId || token(), 'X-Metadata': encodeURIComponent(JSON.stringify(metadata)),
-  }, body: file});
-  // Upload advances the server revision. Reload all entries before editing the
-  // catalog so a stale window cannot replace somebody else's shelf changes.
-  catalog = await request('/api/hosted/library');
-  return result.asset;
+async function saveCatalog() {
+  catalog = await folders.saveLibraryCatalog(catalog);
+  renderLibrary();
 }
 function releaseUrls() {for (const url of urls.values()) URL.revokeObjectURL(url); urls.clear();}
 async function mediaUrl(asset) {
-  if (asset?.kind === 'student' || asset?.kind === 'private') {
-    if (!urls.has(asset.id)) urls.set(asset.id, URL.createObjectURL(await folders.fileFor(asset)));
+  if (asset?.kind === 'student' || asset?.kind === 'private' || asset?.filename) {
+    if (!urls.has(asset.id)) urls.set(asset.id, URL.createObjectURL(asset.kind === 'student' || asset.kind === 'private' ? await folders.fileFor(asset) : await folders.libraryFileFor(asset)));
     return urls.get(asset.id);
   }
-  if (asset) return '/api/hosted/media/' + asset.id;
   throw new Error('The attached recording is unavailable.');
 }
 function ensureStudentAsset(item) {
@@ -112,6 +103,7 @@ async function openFolder(path = [], descend = false) {
   pausePreview(); releaseUrls(); selected = null; selectedFeedback = null;
   const result = await folders.open(path, descend);
   if (order !== opening) return;
+  await loadCatalog().catch(showError);
   evaluated = result.evaluated;
   $('back-review').hidden = !evaluated; $('evaluated').hidden = evaluated;
   $('preview').checked = false; $('preview').disabled = evaluated;
@@ -343,10 +335,14 @@ async function useRecording() {
   review().status = 'In progress'; dirty(); await saveNow(); closeRecorder(); toast('Recording saved privately in this folder.');
 }
 function closeRecorder() {stopRecorder(); stopCamera(); $('take').pause(); $('take').removeAttribute('src'); $('take').load(); if ($('recorder-dialog').open) $('recorder-dialog').close();}
-function openLibrary(target) {libraryTarget = target; renderLibrary(); $('library-dialog').showModal();}
+async function openLibrary(target) {
+  libraryTarget = target;
+  try {await folders.chooseLibrary(); await loadCatalog(); renderLibrary(); $('library-dialog').showModal();}
+  catch (error) {showError(error);}
+}
 function renderLibrary() {
   const list = $('library-list'); list.replaceChildren();
-  for (const entry of searchClips(catalog.entries, $('library-search').value, 'all')) {
+  for (const entry of searchClips(catalog.library, $('library-search').value, 'all')) {
     const row = document.createElement('div'); row.className = 'library-row';
     const title = document.createElement('strong'); title.textContent = `${entry.title || 'Untitled'}${entry.archived ? ' · Archived' : ''}`;
     const detail = document.createElement('p'); detail.textContent = `${entry.description || ''} ${(entry.tags || []).join(', ')}`;
@@ -359,18 +355,19 @@ function renderLibrary() {
     const archive = document.createElement('button'); archive.textContent = entry.archived ? 'Restore' : 'Archive'; archive.onclick = () => mutateEntry(entry, {archived: !entry.archived}); row.append(archive);
     const remove = document.createElement('button'); remove.textContent = 'Remove from shelf'; remove.onclick = async () => {
       if (!confirm('Remove this entry from the shelf? Existing reviews keep their pinned recording and subtitle.')) return;
-      const previous = catalog.entries; catalog.entries = catalog.entries.filter(item => item.id !== entry.id);
-      try {await saveCatalog();} catch (error) {catalog.entries = previous; showError(error);}
+      const previous = catalog.library; catalog.library = catalog.library.filter(item => item.id !== entry.id);
+      try {await saveCatalog();} catch (error) {catalog.library = previous; showError(error);}
     }; row.append(remove); list.append(row);
   }
-  if (!catalog.entries.length) list.textContent = 'No reusable clips yet.';
+  if (!catalog.library.length) list.textContent = 'No reusable clips yet.';
 }
-function previewLibrary(entry) {
+async function previewLibrary(entry) {
   const asset = clipAsset(entry.asset_id), player = $('library-preview-video');
   if (!asset) return toast('This library recording is unavailable.', true);
   $('library-preview-title').textContent = entry.title || 'Clip preview';
   $('library-preview-caption').textContent = entry.description || '';
-  player.src = '/api/hosted/media/' + asset.id;
+  try {player.src = await mediaUrl(asset);}
+  catch (error) {return showError(error);}
   player.dataset.trimStart = String(asset.trim_start || 0);
   player.dataset.trimEnd = String(asset.trim_end || asset.duration || 0);
   player.onloadedmetadata = () => {player.currentTime = Number(player.dataset.trimStart) || 0;};
@@ -396,26 +393,29 @@ function openLibraryEdit(file = null, assetId = null, entryId = null) {
 }
 async function commitLibraryEdit() {
   let assetId = libraryAsset;
+  await folders.chooseLibrary();
+  const title = $('library-title').value.trim(); if (!title) throw new Error('Enter a clip title.');
+  const description = $('library-subtitle').value.trim(), tags = $('library-tags').value.split(',').map(tag => tag.trim()).filter(Boolean);
+  let newAsset = null;
   if (libraryFile) {
     const metadata = await probe(libraryFile);
-    const asset = await uploadLibrary(libraryFile, metadata); assetId = asset.id; libraryFile = null; libraryAsset = assetId;
+    newAsset = await folders.writeLibraryMedia(libraryFile, metadata); assetId = newAsset.id; libraryFile = null; libraryAsset = assetId;
   } else if (localAsset(assetId)) {
     const asset = localAsset(assetId);
     const file = await folders.fileFor(asset);
-    const remote = await uploadLibrary(file, {duration: asset.duration, width: asset.width, height: asset.height, trim_start: asset.trim_start || 0, trim_end: asset.trim_end || asset.duration});
-    assetId = remote.id; libraryAsset = assetId;
+    newAsset = await folders.writeLibraryMedia(file, {duration: asset.duration, width: asset.width, height: asset.height, trim_start: asset.trim_start || 0, trim_end: asset.trim_end || asset.duration});
+    assetId = newAsset.id; libraryAsset = assetId;
   }
   if (!assetId) throw new Error('Choose a recording first.');
-  catalog = await request('/api/hosted/library');
+  catalog = await folders.readLibraryCatalog();
+  if (newAsset) catalog.assets.push(newAsset);
   const existing = entryFor(libraryEditId);
-  const title = $('library-title').value.trim(); if (!title) throw new Error('Enter a clip title.');
-  const description = $('library-subtitle').value.trim(), tags = $('library-tags').value.split(',').map(tag => tag.trim()).filter(Boolean);
-  const previous = structuredClone(catalog.entries);
+  const previous = structuredClone(catalog.library);
   if (existing) {Object.assign(existing, {asset_id: assetId, title, description, tags, version: (existing.version || 1) + (existing.asset_id === assetId ? 0 : 1)});}
-  else catalog.entries.push({id: newId(), asset_id: assetId, title, description, tags, aliases: [], category: 'General feedback', favorite: false, archived: false, inbox: false, version: 1});
-  try {await saveCatalog();} catch (error) {catalog.entries = previous; throw error;}
+  else catalog.library.push({id: newId(), asset_id: assetId, title, description, tags, aliases: [], category: 'General feedback', favorite: false, archived: false, inbox: false, version: 1});
+  try {await saveCatalog();} catch (error) {catalog.library = previous; throw error;}
   $('library-edit-dialog').close();
-  toast('Saved to the private reusable library.');
+  toast('Saved to the reusable library on this computer.');
 }
 async function exportReview() {
   const item = review(); if (!item || exporting || !canExport(item)) return;
@@ -425,10 +425,10 @@ async function exportReview() {
   const media = new Map();
   for (const id of ids) {
     const asset = clipAsset(id); if (!asset) throw new Error('An attached recording is missing.');
-    media.set(id, asset.kind === 'student' || asset.kind === 'private' ? {file: await folders.fileFor(asset)} : {url: '/api/hosted/media/' + id});
+    media.set(id, asset.kind === 'student' || asset.kind === 'private' ? {file: await folders.fileFor(asset)} : {file: await folders.libraryFileFor(asset)});
   }
   const assets = new Map([...ids].map(id => [id, clipAsset(id)]));
-  const composition = videoComposition(snapshot, assets, catalog.entries, id => media.get(id));
+  const composition = videoComposition(snapshot, assets, catalog.library, id => media.get(id));
   const controller = new AbortController(); exporting = controller;
   $('cancel-export').hidden = false; $('export-progress').hidden = false; $('export').disabled = true;
   $('progress').value = 0; $('progress-label').textContent = 'Rendering final MP4…';
@@ -505,8 +505,8 @@ $('export').onclick = () => exportReview().catch(showError);
 $('cancel-export').onclick = () => exporting?.abort();
 window.addEventListener('beforeunload', event => {if (editCount !== savedCount) {event.preventDefault(); event.returnValue = '';}});
 
+try {await loadCatalog();} catch (error) {showError(error);}
 try {
-  await loadCatalog();
   if (await folders.restore()) await openFolder(folders.path);
   else if (folders.root) {$('reconnect').hidden = false; $('save-state').textContent = 'Reconnect folder';}
 } catch (error) {showError(error);}
