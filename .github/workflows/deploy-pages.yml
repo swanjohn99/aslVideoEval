@@ -20,7 +20,7 @@ jobs:
       - name: Check out Still
         uses: actions/checkout@v4
 
-      - name: Copy web app and publish the hosted entry point
+      - name: Copy shared studio and select browser storage
         env:
           GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
         shell: bash
@@ -31,7 +31,7 @@ jobs:
           git clone --depth 1 https://github.com/swanjohn99/swanjohn99.github.io.git pages
           mkdir -p pages/aslvideoeval
           rsync -a --delete web/ pages/aslvideoeval/
-          cp web/hosted.html pages/aslvideoeval/index.html
+          printf "export const mode = 'browser';\n" > pages/aslvideoeval/runtime-config.js
           cd pages
           git add -- aslvideoeval/
           if git diff --cached --quiet -- aslvideoeval/; then
