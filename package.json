@@ -7,6 +7,7 @@
     "test:core": "node --test tests/core.test.js tests/runtime.test.cjs tests/video-composition.test.js",
     "test:ui": "node scripts/test-ui.cjs",
     "test:preview": "node scripts/test-student-preview.cjs",
+    "test:hosted": "node scripts/test-hosted.cjs",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "test:cleanup": "node scripts/test-cleanup.cjs",
     "test:inplace": "node scripts/test-in-place.cjs",

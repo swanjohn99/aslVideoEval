@@ -1,6 +1,6 @@
 # Still — ASL review studio
 
-A local, fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). No remote service, account, or dedicated GPU is required.
+A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The original local mode needs no remote service or account. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
 
 ## Start
 

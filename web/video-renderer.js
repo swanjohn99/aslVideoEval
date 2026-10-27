@@ -21,7 +21,7 @@ export function renderVideo(composition, {signal, onProgress = () => {}} = {}) {
     // Workers resolve media URLs against their own URL, rather than the page.
     const snapshot = structuredClone(composition);
     for (const media of [snapshot.student, ...snapshot.feedback.flatMap(row => row.clips.map(clip => clip.media)), snapshot.correction?.media].filter(Boolean)) {
-      media.url = new URL(media.url, location.href).href;
+      if (media.url) media.url = new URL(media.url, location.href).href;
     }
     worker.postMessage(snapshot);
   });

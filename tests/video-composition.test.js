@@ -9,6 +9,17 @@ const assets = new Map([
 const row = (start, end, note = '', clips = []) => ({id: String(start), start, end, note, clips, private_note: 'PRIVATE'});
 const submission = feedback => ({id: 'review', asset_id: 'student', feedback});
 const clip = {asset_id: 'teacher', library_id: 'saved'};
+test('local file media and pinned subtitles retain non-destructive trim ranges', () => {
+  const trimmed = new Map(assets);
+  trimmed.set('teacher', {duration: 5, trim_start: 1, trim_end: 3, width: 640, height: 480});
+  const file = new Blob(['clip']);
+  const item = submission([row(8, 8, '', [{...clip, subtitle: 'Pinned historical subtitle'}])]);
+  const snapshot = videoComposition(item, trimmed, [{id: 'saved', description: 'New subtitle'}], id => id === 'teacher' ? {file} : {url: '/student'});
+  assert.equal(snapshot.feedback[0].clips[0].media.duration, 2);
+  assert.equal(snapshot.feedback[0].clips[0].media.trimStart, 1);
+  assert.equal(snapshot.feedback[0].clips[0].subtitle, 'Pinned historical subtitle');
+  assert.equal(snapshot.feedback[0].clips[0].media.file, file);
+});
 test('composition repeats context, preserves full overlapping responses, skips drafts and holds at source end', () => {
   const composition = videoComposition(submission([row(30, 30, 'Later'), row(8, 10, '', [clip]), row(9, 11, 'Nearby'), row(60, 60, 'Last'), row(20, 20)]), assets, []);
   const plan = compositionPlan(composition);

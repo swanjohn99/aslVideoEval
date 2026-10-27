@@ -13,14 +13,17 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
+from .hosted_library import HostedLibrary
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, password=None):
+    def __init__(self, address, store, password=None, hosted=False, public_origin=None):
         self.store = store
         self.password = password
+        self.hosted = hosted
+        self.public_origin = public_origin
         super().__init__(address, Handler)
 
 
@@ -64,7 +67,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def same_origin(self):
         origin = self.headers.get("Origin")
-        if origin and origin != "http://" + self.headers.get("Host", ""):
+        expected = self.server.public_origin if self.server.hosted else "http://" + self.headers.get("Host", "")
+        if (self.server.hosted and not origin) or (origin and origin != expected):
             raise ReviewError("Only this local app can modify the workspace.")
 
     def client_is_localhost(self):
@@ -124,6 +128,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch_get(self, head=False):
         route = unquote(urlparse(self.path).path)
+        if self.server.hosted:
+            if route == "/api/health":
+                self.json_response({"ok": True, "mode": "hosted"})
+            elif route == "/api/hosted/library":
+                self.json_response(self.server.store.read())
+            elif re.fullmatch(r"/api/hosted/media/[a-f0-9]{32}", route):
+                self.serve_file(self.server.store.media_path(route.rsplit("/", 1)[1]), head)
+            elif route.startswith("/api/") or route.startswith(("/media/", "/exports/", "/preview/", "/evaluated-")):
+                self.json_response({"error": "Unavailable in hosted mode"}, 404)
+            else:
+                web = (ROOT / "web").resolve()
+                path = (web / ("hosted.html" if route == "/" else route.lstrip("/"))).resolve()
+                if web not in path.parents:
+                    self.json_response({"error": "File not found"}, 404)
+                else:
+                    self.serve_file(path, head)
+            return
         if route == "/api/state":
             query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
             self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
@@ -192,6 +213,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.same_origin()
             route = urlparse(self.path).path
+            if self.server.hosted:
+                if route == "/api/hosted/library":
+                    self.json_response(self.server.store.save(self.body()))
+                elif route == "/api/hosted/media":
+                    filename = unquote(self.headers.get("X-Filename", "clip.webm"))
+                    asset_id = self.headers.get("X-Asset-Id") or None
+                    metadata = json.loads(unquote(self.headers.get("X-Metadata", "{}")))
+                    self.json_response(self.server.store.upload(self.rfile, int(self.headers.get("Content-Length", 0)), filename, asset_id, metadata), 201)
+                else:
+                    self.json_response({"error": "Unavailable in hosted mode"}, 404)
+                return
             if route == "/api/state":
                 data = self.body()
                 revision = self.server.store.save(data["state"], data["revision"], preserve_view=data.get("local_view", False))
@@ -281,7 +313,26 @@ def main():
     parser.add_argument("--lan", action="store_true", help="Listen on the LAN; requires ASL_LAN_PASSWORD")
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--no-demos", action="store_true")
+    parser.add_argument("--hosted", action="store_true", help="Serve the browser-only local-folder app and private remote library")
+    parser.add_argument("--public-origin", help="Exact external HTTPS origin, such as https://review.example.org")
     options = parser.parse_args()
+    if options.hosted:
+        origin = options.public_origin or ""
+        if not (re.fullmatch(r"https://[^/]+", origin) or re.fullmatch(r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?", origin)):
+            parser.error("Hosted mode requires --public-origin https://hostname (loopback HTTP is allowed for local testing).")
+        password = os.environ.get("ASL_HOSTED_PASSWORD")
+        if not password:
+            parser.error("Hosted mode requires ASL_HOSTED_PASSWORD.")
+        store = HostedLibrary(options.data / "hosted-library")
+        server = Server(("127.0.0.1", options.port), store, password, hosted=True, public_origin=options.public_origin)
+        print(f"Hosted ASL Review listening on port {server.server_port}; publish it only behind HTTPS at {options.public_origin}.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopping.", flush=True)
+        finally:
+            server.server_close()
+        return
     password = os.environ.get('ASL_LAN_PASSWORD') if options.lan else None
     if options.lan and not password:
         parser.error('LAN mode requires an access code. Run your platform launcher with --lan (start.cmd on Windows, start.command or start.sh on macOS).')
@@ -299,3 +350,7 @@ def main():
         print("\nStopping.", flush=True)
     finally:
         server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,4 @@
-import {Input, ALL_FORMATS, UrlSource, CanvasSink, Output, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo} from './vendor/mediabunny.mjs';
+import {Input, ALL_FORMATS, UrlSource, BlobSource, CanvasSink, Output, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo} from './vendor/mediabunny.mjs';
 import {compositionPlan, drawCaption, FRAME_RATE} from './video-composition.js';
 
 self.onmessage = async ({data: composition}) => {
@@ -9,13 +9,14 @@ self.onmessage = async ({data: composition}) => {
     // end before audio. The latter holds its final picture through the file end.
     const open = async media => {
       if (inputs.has(media.id)) {const entry = inputs.get(media.id); Object.assign(media, entry.metadata); return entry;}
-      const input = new Input({formats: ALL_FORMATS, source: new UrlSource(media.url, {maxCacheSize: 16 * 1024 * 1024})});
+      const input = new Input({formats: ALL_FORMATS, source: media.file ? new BlobSource(media.file) : new UrlSource(media.url, {maxCacheSize: 16 * 1024 * 1024})});
       const entry = {input}; inputs.set(media.id, entry);
       const track = await input.getPrimaryVideoTrack();
       if (!track || !await track.canDecode()) throw new Error('This browser cannot decode one of the review videos. Use Chrome or Edge with support for the source codec.');
       Object.assign(entry, {sink: new CanvasSink(track, {poolSize: 2}), first: await track.getFirstTimestamp(), end: await track.computeDuration()});
       media.width = await track.getDisplayWidth(); media.height = await track.getDisplayHeight();
-      media.duration = Math.max(media.duration || 0, await input.computeDuration());
+      const sourceDuration = Math.max(media.sourceDuration || 0, await input.computeDuration());
+      media.duration = media.trimEnd ? Math.max(0, Math.min(media.trimEnd, sourceDuration) - (media.trimStart || 0)) : sourceDuration;
       entry.metadata = {width: media.width, height: media.height, duration: media.duration};
       return entry;
     };
@@ -43,7 +44,7 @@ self.onmessage = async ({data: composition}) => {
       for (let index = 0; index < row.frames; index++) {
         const elapsed = index / FRAME_RATE;
         const time = teacher ? Math.max(0, elapsed - (row.start - row.sectionStart)) : Math.min(row.sourceStart + elapsed, row.sourceEnd);
-        yield Math.max(entry.first, Math.min(time, entry.end - .000001));
+        yield Math.max(entry.first, Math.min(time + (media.trimStart || 0), entry.end - .000001));
       }
     }
     for (const row of plan.sections) {
@@ -73,7 +74,7 @@ self.onmessage = async ({data: composition}) => {
     }
     if (plan.tail) {
       const media = plan.tail.media, entry = inputs.get(media.id);
-      function* times() {for (let index = 0; index < plan.tailFrames; index++) yield Math.max(entry.first, Math.min(index / FRAME_RATE, entry.end - .000001));}
+      function* times() {for (let index = 0; index < plan.tailFrames; index++) yield Math.max(entry.first, Math.min(index / FRAME_RATE + (media.trimStart || 0), entry.end - .000001));}
       for await (const picture of entry.sink.canvasesAtTimestamps(times())) {
         if (!picture) throw new Error('The final correction could not be decoded.');
         context.fillStyle = '#000'; context.fillRect(0, 0, width, height);

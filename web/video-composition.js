@@ -5,11 +5,14 @@ const even = value => Math.max(2, Math.round(value / 2) * 2);
 
 // Capture the saved final form for one export. Private notes and playback
 // position never enter the renderer; visible captions and media do.
-export function videoComposition(submission, assets, library) {
+export function videoComposition(submission, assets, library, resolveMedia = id => ({url: `/media/${id}`})) {
   const media = id => {
     const asset = assets.get(id);
     if (!asset) throw new Error('A video needed for this review is unavailable.');
-    return {id, url: `/media/${id}`, duration: asset.duration, width: asset.width, height: asset.height};
+    const trimStart = Number(asset.trim_start) || 0;
+    const trimEnd = Number(asset.trim_end) || Number(asset.duration) || 0;
+    return {id, ...resolveMedia(id), duration: Math.max(0, trimEnd - trimStart),
+      sourceDuration: asset.duration, trimStart, trimEnd, width: asset.width, height: asset.height};
   };
   const subtitle = id => (library.find(entry => entry.id === id)?.description || '').trim();
   return {
@@ -18,10 +21,10 @@ export function videoComposition(submission, assets, library) {
     feedback: submission.feedback.filter(item => item.note?.trim() || item.clips?.length).map(item => {
       const clip = item.clips?.at(-1);
       return {id: item.id, start: item.start, end: item.end, note: (item.note || '').trim(),
-        clips: clip ? [{asset_id: clip.asset_id, media: media(clip.asset_id), subtitle: subtitle(clip.library_id)}] : []};
+        clips: clip ? [{asset_id: clip.asset_id, media: media(clip.asset_id), subtitle: clip.subtitle ?? subtitle(clip.library_id)}] : []};
     }),
     correction: submission.correction?.asset_id ? {media: media(submission.correction.asset_id),
-      subtitle: (submission.correction.note || '').trim() || subtitle(submission.correction.library_id)} : null,
+      subtitle: (submission.correction.note || '').trim() || submission.correction.subtitle || subtitle(submission.correction.library_id)} : null,
   };
 }
 
