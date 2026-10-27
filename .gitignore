@@ -14,3 +14,5 @@ student-assignments/*.mov
 student-assignments/*.webm
 student-assignments/*.part
 test-results/
+.env
+deploy/*.env

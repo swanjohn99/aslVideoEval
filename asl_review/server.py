@@ -314,6 +314,8 @@ def main():
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--no-demos", action="store_true")
     parser.add_argument("--hosted", action="store_true", help="Serve the browser-only local-folder app and private remote library")
+    parser.add_argument("--hosted-bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1",
+                        help="Hosted listener address; use 0.0.0.0 only inside a private container network")
     parser.add_argument("--public-origin", help="Exact external HTTPS origin, such as https://review.example.org")
     options = parser.parse_args()
     if options.hosted:
@@ -324,7 +326,7 @@ def main():
         if not password:
             parser.error("Hosted mode requires ASL_HOSTED_PASSWORD.")
         store = HostedLibrary(options.data / "hosted-library")
-        server = Server(("127.0.0.1", options.port), store, password, hosted=True, public_origin=options.public_origin)
+        server = Server((options.hosted_bind, options.port), store, password, hosted=True, public_origin=options.public_origin)
         print(f"Hosted ASL Review listening on port {server.server_port}; publish it only behind HTTPS at {options.public_origin}.", flush=True)
         try:
             server.serve_forever()
@@ -333,6 +335,8 @@ def main():
         finally:
             server.server_close()
         return
+    if options.hosted_bind != "127.0.0.1":
+        parser.error("--hosted-bind is only available with --hosted.")
     password = os.environ.get('ASL_LAN_PASSWORD') if options.lan else None
     if options.lan and not password:
         parser.error('LAN mode requires an access code. Run your platform launcher with --lan (start.cmd on Windows, start.command or start.sh on macOS).')

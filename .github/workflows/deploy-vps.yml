@@ -1,0 +1,64 @@
+name: Deploy hosted site to VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: still-vps-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # The first push can land before the VPS and repository variables are configured.
+    if: ${{ vars.VPS_HOST != '' && vars.VPS_USER != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VPS_HOST: ${{ vars.VPS_HOST }}
+      VPS_USER: ${{ vars.VPS_USER }}
+      VPS_PORT: ${{ vars.VPS_PORT }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Prepare pinned SSH connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${VPS_SSH_KEY:?Add the VPS_SSH_KEY repository secret}"
+          : "${VPS_SSH_KNOWN_HOSTS:?Add the VPS_SSH_KNOWN_HOSTS repository secret}"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" | sed 's/\r$//' > "$HOME/.ssh/still_actions"
+          chmod 600 "$HOME/.ssh/still_actions"
+          ssh-keygen -y -f "$HOME/.ssh/still_actions" > /dev/null
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Fast-forward VPS checkout and restart containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -i "$HOME/.ssh/still_actions" -p "${VPS_PORT:-22}" \
+            "$VPS_USER@$VPS_HOST" bash -se -- "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          revision="$1"
+          cd /opt/still/app
+          test "$(git branch --show-current)" = main
+          if [ -n "$(git status --porcelain)" ]; then
+            echo 'VPS checkout has local changes; refusing to overwrite them.' >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          git cat-file -e "${revision}^{commit}"
+          git merge --ff-only "$revision"
+          test "$(git rev-parse HEAD)" = "$revision"
+          test -f /opt/still/still.env
+          docker compose --env-file /opt/still/still.env config --quiet
+          docker compose --env-file /opt/still/still.env up -d --build --wait --wait-timeout 120
+          docker compose --env-file /opt/still/still.env ps
+          REMOTE

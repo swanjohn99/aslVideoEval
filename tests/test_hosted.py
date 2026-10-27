@@ -1,15 +1,18 @@
 import base64
 import io
 import json
+import os
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from asl_review.hosted_library import HostedLibrary
-from asl_review.server import Server
+from asl_review.server import Server, main
 from asl_review.store import Conflict, ReviewError
 
 
@@ -81,6 +84,7 @@ class HostedRoutesTests(HostedLibraryTests):
     def test_only_library_routes_and_static_site_are_available(self):
         self.assertEqual(self.call("/", auth=False)[0], 401)
         self.assertIn(b"hosted.js", self.call("/")[1])
+        self.assertEqual(json.loads(self.call("/api/health")[1])["mode"], "hosted")
         self.assertEqual(self.call("/api/hosted/library")[0], 200)
         for path in ("/api/state", "/api/folders", "/api/export", "/media/" + "a" * 32):
             self.assertEqual(self.call(path)[0], 404)
@@ -100,6 +104,25 @@ class HostedRoutesTests(HostedLibraryTests):
         self.assertEqual(payload, body[2:8])
         self.assertEqual(headers["Content-Range"], f"bytes 2-7/{len(body)}")
         self.assertEqual(self.call("/api/hosted/media/" + "c" * 32, auth=False)[0], 401)
+
+
+class HostedBindTests(unittest.TestCase):
+    def test_hosted_bind_defaults_to_loopback_and_can_use_container_network(self):
+        test_root = Path(__file__).resolve().parents[1] / "test-results"
+        test_root.mkdir(exist_ok=True)
+        for bind_args, expected_host in (([], "127.0.0.1"), (["--hosted-bind", "0.0.0.0"], "0.0.0.0")):
+            with self.subTest(expected_host=expected_host), tempfile.TemporaryDirectory(dir=test_root) as data, \
+                 patch.dict(os.environ, {"ASL_HOSTED_PASSWORD": "test-password"}), \
+                 patch.object(sys, "argv", ["server", "--hosted", "--public-origin", "https://review.example.org", "--data", data, *bind_args]), \
+                 patch("asl_review.server.Server") as server:
+                main()
+                self.assertEqual(server.call_args.args[0], (expected_host, 8765))
+
+    def test_hosted_bind_rejected_without_hosted_mode(self):
+        with patch.object(sys, "argv", ["server", "--hosted-bind", "0.0.0.0"]):
+            with self.assertRaises(SystemExit) as error:
+                main()
+        self.assertEqual(error.exception.code, 2)
 
 
 if __name__ == "__main__":
