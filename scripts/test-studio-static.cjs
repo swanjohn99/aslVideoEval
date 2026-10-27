@@ -47,7 +47,7 @@ const server = http.createServer((req, res) => {
       indexedDB.open = () => response({transaction: () => ({objectStore: () => ({get: key => response(settings.get(key)), put: (value, key) => {settings.set(key, value); return response(key);}})}), close: () => {}});
       class MemFile {
         constructor(name, bytes) {this.kind = 'file'; this.name = name; this.bytes = bytes;}
-        async getFile() {return new File([this.bytes], this.name, {type: this.name.endsWith('.mp4') ? 'video/mp4' : 'application/json'});}
+        async getFile() {if (window.__root?.permission === 'denied') throw new DOMException('Access denied', 'NotAllowedError'); return new File([this.bytes], this.name, {type: this.name.endsWith('.mp4') ? 'video/mp4' : 'application/json'});}
         async createWritable() {
           let contents;
           return {write: async value => {contents = value instanceof Blob ? new Uint8Array(await value.arrayBuffer()) : new TextEncoder().encode(value);}, close: async () => {this.bytes = contents;}, abort: async () => {}};
@@ -55,17 +55,27 @@ const server = http.createServer((req, res) => {
       }
       class MemDir {
         constructor(name) {this.kind = 'directory'; this.name = name; this.children = new Map();}
-        async *values() {yield* this.children.values();}
+        allowed() {return (this.permission || 'granted') === 'granted' && (window.__root?.permission || 'granted') === 'granted';}
+        requireAccess() {if (!this.allowed()) throw new DOMException('Access denied', 'NotAllowedError');}
+        async *values() {this.requireAccess(); yield* this.children.values();}
         async getDirectoryHandle(name, {create = false} = {}) {
+          this.requireAccess();
           if (!this.children.has(name) && create) this.children.set(name, new MemDir(name));
           const child = this.children.get(name); if (child?.kind !== 'directory') throw new DOMException('Missing', 'NotFoundError'); return child;
         }
         async getFileHandle(name, {create = false} = {}) {
+          this.requireAccess();
           if (!this.children.has(name) && create) this.children.set(name, new MemFile(name, new Uint8Array()));
           const child = this.children.get(name); if (child?.kind !== 'file') throw new DOMException('Missing', 'NotFoundError'); return child;
         }
         async queryPermission() {return this.permission || 'granted';}
-        async requestPermission() {return this.permission || 'granted';}
+        async requestPermission() {
+          window.__permissionRequests = (window.__permissionRequests || 0) + 1;
+          window.__storedPathAtRequest = settings.get('path');
+          if (window.__denyPermissionRequest) return 'denied';
+          if (this.permission === 'prompt') this.permission = 'granted';
+          return this.permission || 'granted';
+        }
       }
       const media = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
       const json = value => new TextEncoder().encode(JSON.stringify(value));
@@ -77,12 +87,24 @@ const server = http.createServer((req, res) => {
       library.children.set('catalog.json', new MemFile('catalog.json', json({schema_version: 1, revision: 2, library: [{id: 'entry-one', asset_id: 'library-one', title: 'Saved response', description: 'Current caption', tags: ['practice'], version: 1}], assets: [{id: 'library-one', kind: 'correction', filename: 'library-one.mp4', duration: 2, width: 160, height: 120}]})));
       mediaDir.children.set('library-one.mp4', new MemFile('library-one.mp4', media));
       library.children.set('media', mediaDir);
+      window.__library = library;
       week.children.set('data', data); window.__root.children.set('Week 1', week);
       const rootData = new MemDir('data'); rootData.children.set('library', library); window.__root.children.set('data', rootData);
       window.__root.children.set('Week 2', new MemDir('Week 2'));
-      window.showDirectoryPicker = async () => {
+      const restoreState = JSON.parse(sessionStorage.getItem('__testRestoreState') || 'null');
+      if (restoreState) {
+        window.__root.permission = restoreState.rootPermission;
+        settings.set('root', window.__root);
+        settings.set('path', ['Week 1']);
+        if (restoreState.libraryPermission) {
+          library.permission = restoreState.libraryPermission;
+          settings.set('libraryOverride', true);
+          settings.set('library', library);
+        }
+      }
+      window.showDirectoryPicker = async options => {
         if (window.__cancelPicker) throw new DOMException('Picker cancelled', 'AbortError');
-        return window.__root;
+        return options?.id === 'still-library' ? window.__library : window.__root;
       };
       window.__MemFile = MemFile;
     }, {base64});
@@ -109,10 +131,37 @@ const server = http.createServer((req, res) => {
     assert.equal(saved.reviews[0].feedback[0].clips[0].subtitle, 'Pinned caption');
     assert.ok(saved.reviews.some(row => row.feedback.some(item => item.note === 'New shared-studio note')));
     await page.evaluate(document => sessionStorage.setItem('__testSavedReview', JSON.stringify(document)), saved);
+    await page.evaluate(() => sessionStorage.setItem('__testRestoreState', JSON.stringify({rootPermission: 'denied'})));
     await page.reload();
-    await page.locator('#video-folders').click();
+    await page.waitForFunction(() => !document.querySelector('#reconnect-folder').hidden);
+    assert.equal(await page.locator('#save-state').innerText(), 'Saved locally');
+    await page.evaluate(() => {window.__root.permission = 'prompt'; window.__denyPermissionRequest = true;});
+    await page.locator('#reconnect-folder').click();
+    await page.waitForFunction(() => window.__permissionRequests === 1 && document.querySelector('#toast').textContent.includes('Folder access was denied'));
+    assert.equal(await page.locator('#reconnect-folder').isVisible(), true);
+    await page.evaluate(() => {window.__denyPermissionRequest = false;});
+    await page.locator('#reconnect-folder').click();
+    await page.waitForFunction(() => window.__permissionRequests === 2);
+    assert.deepEqual(await page.evaluate(() => window.__storedPathAtRequest), ['Week 1']);
     await page.getByRole('heading', {name: 'Student'}).waitFor();
     assert.ok((await page.evaluate(async () => JSON.parse(await (await window.__root.children.get('Week 1').children.get('data').children.get('still-reviews.json').getFile()).text()))).reviews[0].feedback.some(item => item.note === 'New shared-studio note'));
+    await page.evaluate(() => sessionStorage.setItem('__testRestoreState', JSON.stringify({rootPermission: 'prompt'})));
+    await page.reload();
+    await page.waitForFunction(() => !document.querySelector('#reconnect-folder').hidden);
+    assert.equal(await page.evaluate(() => window.__permissionRequests || 0), 0);
+    await page.locator('#reconnect-folder').click();
+    await page.getByRole('heading', {name: 'Student'}).waitFor();
+    await page.evaluate(() => sessionStorage.setItem('__testRestoreState', JSON.stringify({rootPermission: 'granted', libraryPermission: 'denied'})));
+    await page.reload();
+    await page.getByRole('heading', {name: 'Student'}).waitFor();
+    assert.equal(await page.locator('#library-results .library-card').count(), 0);
+    await page.evaluate(() => {window.__library.permission = 'prompt';});
+    await page.locator('#library-setup').evaluate(button => button.click());
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Reusable library folder connected.'));
+    await page.locator('#editor-library').evaluate(button => button.click());
+    assert.equal(await page.locator('#library-results .library-card').count(), 1);
+    await page.locator('#library-dialog [data-close]').click();
+    await page.evaluate(() => sessionStorage.removeItem('__testRestoreState'));
     await page.evaluate(() => {window.__root.permission = 'denied';});
     await page.locator('#video-path').getByRole('button', {name: 'Classes'}).click();
     await page.waitForFunction(() => !document.querySelector('#reconnect-folder').hidden);
