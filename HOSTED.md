@@ -27,9 +27,9 @@ Student preview reads local files. **Export final MP4** passes local `File` obje
 
 ## Publish setup
 
-The workflow at `.github/workflows/deploy-pages.yml` runs on pushes to `main` and can also be started with **Actions → Publish Still to GitHub Pages → Run workflow**. It checks out this repository, clones `swanjohn99/swanjohn99.github.io` over SSH, replaces only `still/` with the contents of `web/`, copies `hosted.html` to `still/index.html`, and pushes a commit only if those files changed. No `data/`, library, or video files are published. The public repository root and other folders are untouched.
+The workflow at `.github/workflows/deploy-pages.yml` runs on pushes to `main` and can also be started with **Actions → Publish Still to GitHub Pages → Run workflow**. It checks out this repository, clones `swanjohn99/swanjohn99.github.io` over HTTPS using a fine-grained token, replaces only `still/` with the contents of `web/`, copies `hosted.html` to `still/index.html`, and pushes a commit only if those files changed. No `data/`, library, or video files are published. The public repository root and other folders are untouched.
 
-For the one-time setup, create a dedicated SSH deploy key, add its public half to `swanjohn99/swanjohn99.github.io` with write access, and store the private half as the `PAGES_DEPLOY_KEY` Actions secret in this repository. The workflow pins GitHub's published Ed25519 host key before using SSH. GitHub Pages must already serve `swanjohn99.github.io` with its existing `www.hudsongetaways.com` CNAME.
+For the one-time setup, create a fine-grained personal access token for only `swanjohn99/swanjohn99.github.io`, with **Contents: Read and write**. Add the token in this repository under **Settings → Secrets and variables → Actions** as `PAGES_DEPLOY_TOKEN`. Keep the token in the Actions secret; do not commit it or paste it into chat. GitHub Pages must already serve `swanjohn99.github.io` with its existing `www.hudsongetaways.com` CNAME.
 
 ## Checks
 

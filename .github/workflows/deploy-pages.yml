@@ -20,29 +20,15 @@ jobs:
       - name: Check out Still
         uses: actions/checkout@v4
 
-      - name: Verify GitHub and configure the Pages deploy key
-        env:
-          PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${PAGES_DEPLOY_KEY:?Add the PAGES_DEPLOY_KEY repository secret}"
-          install -m 700 -d "$HOME/.ssh"
-          printf '%s\n' "$PAGES_DEPLOY_KEY" | sed 's/\r$//' > "$HOME/.ssh/pages_deploy"
-          chmod 600 "$HOME/.ssh/pages_deploy"
-          ssh-keygen -y -f "$HOME/.ssh/pages_deploy" > /dev/null
-          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
-          fingerprint="$(ssh-keygen -lf "$HOME/.ssh/known_hosts" -E sha256 | awk '{print $2}')"
-          test "$fingerprint" = 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU'
-          printf '%s\n' 'Host github.com' '  IdentityFile ~/.ssh/pages_deploy' '  IdentitiesOnly yes' '  StrictHostKeyChecking yes' >> "$HOME/.ssh/config"
-          chmod 600 "$HOME/.ssh/config"
-
       - name: Copy web app and publish the hosted entry point
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 git@github.com:swanjohn99/swanjohn99.github.io.git pages
+          : "${GH_TOKEN:?Add the PAGES_DEPLOY_TOKEN repository secret}"
+          gh auth setup-git --hostname github.com
+          git clone --depth 1 https://github.com/swanjohn99/swanjohn99.github.io.git pages
           mkdir -p pages/still
           rsync -a --delete web/ pages/still/
           cp web/hosted.html pages/still/index.html
