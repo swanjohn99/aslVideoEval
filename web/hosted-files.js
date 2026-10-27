@@ -49,6 +49,10 @@ export class LocalFolders {
   }
   async restoreLibrary() {
     this.library = null;
+    if (await setting('libraryOverride')) {
+      this.library = await setting('library') || null;
+      if (this.library) return true;
+    }
     if (this.root) {
       try {
         const data = await this.root.getDirectoryHandle('data');
@@ -67,6 +71,9 @@ export class LocalFolders {
       if ((await this.library.queryPermission({mode: 'readwrite'})) === 'granted' ||
           (await this.library.requestPermission({mode: 'readwrite'})) === 'granted') return this.library;
     }
+    return this.selectLibrary();
+  }
+  async selectLibrary() {
     if (!window.showDirectoryPicker) throw new Error('Choose a reusable library folder in current desktop Chrome or Edge over HTTPS.');
     const directory = await window.showDirectoryPicker({id: 'still-library', mode: 'readwrite'});
     if ((await directory.queryPermission({mode: 'readwrite'})) !== 'granted' &&
@@ -82,6 +89,7 @@ export class LocalFolders {
     }
     this.library = directory;
     await setting('library', directory);
+    await setting('libraryOverride', true);
     return directory;
   }
   async readLibraryCatalog() {

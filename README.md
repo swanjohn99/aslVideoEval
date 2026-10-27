@@ -151,7 +151,7 @@ Left/Right pauses and steps the video by 0.1 seconds; Shift+Left/Right steps by 
 
 Connect a gamepad and press a button with the app focused. A neutral controller is required before commands are accepted. The default mapping uses the standard physical arrangement: lower face button for play/select, right for back, left for feedback actions, upper for the shelf, shoulders for start/end marking, triggers for seeking, direction pad/stick for navigation, and Menu for server status.
 
-**Controller setup** shows the detected device and lets you remap buttons or select Xbox/PlayStation/physical-position hints. The app ignores resting stick movement and does not turn a held button into a second action when a dialog changes. Controller commands are suspended while the page is unfocused; camera recording is preserved if the controller disconnects. Keyboard and visible controls remain available.
+**Setup** shows the detected device and lets you remap buttons or select Xbox/PlayStation/physical-position hints. The app ignores resting stick movement and does not turn a held button into a second action when a dialog changes. Controller commands are suspended while the page is unfocused; camera recording is preserved if the controller disconnects. Keyboard and visible controls remain available.
 
 The software mapping can be tested with simulated input; your actual controller/OS/browser combination still requires a physical test. Pairing and camera permission are ordinary OS/browser actions. No controller hardware is assumed to have been connected during development.
 

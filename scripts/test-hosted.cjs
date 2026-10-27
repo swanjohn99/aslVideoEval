@@ -120,6 +120,11 @@ const server = http.createServer((req, res) => {
     const saved = await page.evaluate(async () => JSON.parse(await (await window.__root.children.get('Week 1').children.get('data').children.get('still-reviews.json').getFile()).text()));
     assert.equal(saved.reviews[0].feedback[0].note, 'Hold your handshape.');
     assert.equal(saved.reviews[0].filename, 'Student.mp4');
+    await page.locator('#library-setup').click();
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Reusable library folder is set to Reusable library.'));
+    const initializedLibrary = await page.evaluate(async () => JSON.parse(await (await window.__library.children.get('catalog.json').getFile()).text()));
+    assert.deepEqual(initializedLibrary.library, []);
+    assert.equal(await page.evaluate(() => window.__library.children.get('media').kind), 'directory');
     await page.locator('#feedback-list button').first().click();
     await page.locator('#record-section').click();
     await page.waitForFunction(() => !!document.querySelector('#camera').srcObject);

@@ -1727,7 +1727,7 @@ async function boot() {
       if (!bindCapture) return false; const index = fresh.findIndex(Boolean);
       if (index >= 0) {const prior = state.session.gamepad[bindCapture] ?? DEFAULT_PAD[bindCapture]; const occupied = Object.keys(DEFAULT_PAD).find(key => key !== bindCapture && (state.session.gamepad[key] ?? DEFAULT_PAD[key]) === index); if (occupied) state.session.gamepad[occupied] = prior; state.session.gamepad[bindCapture] = index; bindCapture = null; dirty(); renderBindings(); notify('Controller mapping saved.');} return true;
     }, status: (pad, disconnected) => {
-      detectedPad = pad; $('controller-status').textContent = pad ? 'Controller connected' : 'Controller setup';
+      detectedPad = pad; $('controller-status').textContent = pad ? 'Controller connected' : 'Setup';
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
     }});

@@ -340,6 +340,13 @@ async function openLibrary(target) {
   try {await folders.chooseLibrary(); await loadCatalog(); renderLibrary(); $('library-dialog').showModal();}
   catch (error) {showError(error);}
 }
+async function setupLibraryFolder() {
+  try {
+    const directory = await folders.selectLibrary();
+    await loadCatalog();
+    toast(`Reusable library folder is set to ${directory.name}.`);
+  } catch (error) {showError(error);}
+}
 function renderLibrary() {
   const list = $('library-list'); list.replaceChildren();
   for (const entry of searchClips(catalog.library, $('library-search').value, 'all')) {
@@ -487,6 +494,7 @@ $('record-retake').onclick = async () => {takeBlob = null; $('take').pause(); UR
 $('use-recording').onclick = () => useRecording().catch(showError);
 $('close-recorder').onclick = closeRecorder;
 $('library-open').onclick = () => openLibrary('section'); $('close-library').onclick = () => $('library-dialog').close();
+$('library-setup').onclick = setupLibraryFolder;
 $('library-search').oninput = renderLibrary;
 $('library-import').onchange = event => {const file = event.target.files[0]; if (!file) return; if (!allowed.test(file.name)) return toast('Choose a video file.', true); openLibraryEdit(file); event.target.value = '';};
 $('library-replace').onchange = event => {const file = event.target.files[0], id = replacementEntryId; replacementEntryId = null; event.target.value = ''; if (file && allowed.test(file.name)) openLibraryEdit(file, null, id); else if (file) toast('Choose a video file.', true);};
