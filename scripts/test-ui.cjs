@@ -47,7 +47,7 @@ async function waitForServer() {
   const sourceFolder = path.join(run, 'video', 'Class videos');
   fs.mkdirSync(sourceFolder, {recursive: true});
   fs.copyFileSync(media, path.join(sourceFolder, path.basename(media)));
-  server = spawn(python.command, [...python.args, path.join(root, 'app.py'), '--port', '0', '--data', path.join(run, 'data'), '--no-demos'], {
+  server = spawn(python.command, [...python.args, path.join(root, 'app.py'), '--port', '0', '--data', path.join(run, 'data'), '--no-demos', '--no-accounts'], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: {...process.env, ASL_TEST_SOURCE_FOLDER: sourceFolder},
   });

@@ -8,22 +8,26 @@ import os
 import mimetypes
 import re
 import shutil
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
 from .hosted_library import HostedLibrary
+from .lms import LMS
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, password=None, hosted=False, public_origin=None):
+    def __init__(self, address, store, password=None, hosted=False, public_origin=None, accounts=False):
         self.store = store
         self.password = password
         self.hosted = hosted
         self.public_origin = public_origin
+        self.accounts = accounts
+        self.lms = LMS(store) if accounts and not hosted else None
         super().__init__(address, Handler)
 
 
@@ -42,6 +46,49 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         return False
+
+    def session_token(self):
+        try:
+            return SimpleCookie(self.headers.get("Cookie", ""))["still_session"].value
+        except KeyError:
+            return None
+
+    def actor(self):
+        return self.server.lms.session_user(self.session_token()) if self.server.lms else None
+
+    def set_session(self, token):
+        self.send_header("Set-Cookie", f"still_session={token}; Path=/; HttpOnly; SameSite=Strict")
+
+    def clear_session(self):
+        self.send_header("Set-Cookie", "still_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+
+    def redirect(self, location):
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def local_authorized(self):
+        if not self.server.lms:
+            return True
+        route = urlparse(self.path).path
+        public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
+                  "/lms.html", "/lms.js", "/lms.css", "/login", "/setup"}
+        if route in public:
+            return True
+        actor = self.actor()
+        if not actor:
+            if self.command in ("GET", "HEAD") and not route.startswith("/api/") and not route.startswith("/media/"):
+                self.redirect("/setup" if self.server.lms.setup_required() else "/login")
+            else:
+                self.json_response({"error": "Sign in is required."}, 401)
+            return False
+        if actor["must_change_password"] and route not in {"/api/auth/status", "/api/auth/logout", "/api/auth/change-password",
+                                                            "/lms.html", "/lms.js", "/lms.css", "/login"}:
+            self.json_response({"error": "Change your temporary password before continuing."}, 403)
+            return False
+        return True
 
     def log_message(self, message, *args):
         if not (args and str(args[0]).startswith("/media/")):
@@ -64,6 +111,15 @@ class Handler(BaseHTTPRequestHandler):
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ReviewError("A JSON request is required.")
         return json.loads(self.rfile.read(length))
+
+    def teacher_result(self, actor, result):
+        if not self.server.lms or not isinstance(result, dict) or "state" not in result:
+            return result
+        filtered = self.server.lms.filter_teacher_workspace(actor, result)
+        for key, value in result.items():
+            if key not in {"state", "assets", "revision"}:
+                filtered[key] = value
+        return filtered
 
     def same_origin(self):
         origin = self.headers.get("Origin")
@@ -145,34 +201,94 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.serve_file(path, head)
             return
+        actor = self.actor()
+        if self.server.lms:
+            if route == "/api/auth/status":
+                self.json_response({"setup_required": self.server.lms.setup_required(),
+                                    "user": self.server.lms.public_user(actor) if actor else None})
+                return
+            if route == "/api/lms/dashboard":
+                self.json_response(self.server.lms.dashboard(actor))
+                return
+            if route.startswith("/student-feedback/"):
+                submission_id = route.rsplit("/", 1)[1]
+                self.server.lms.student_submission(actor, submission_id, published=True)
+                payload = self.server.store.preview(submission_id).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if not head:
+                    self.wfile.write(payload)
+                return
+            if route in ("/login", "/setup", "/admin", "/teacher", "/student"):
+                self.serve_file(ROOT / "web" / "lms.html", head)
+                return
+            if route == "/":
+                if not actor:
+                    self.redirect("/setup" if self.server.lms.setup_required() else "/login")
+                    return
+                if actor["role"] != "teacher":
+                    self.redirect("/" + actor["role"])
+                    return
+            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms.css"):
+                raise PermissionError("You do not have access to the teacher studio.")
+            media_match = re.fullmatch(r"/media/([a-f0-9]{32})(?:/(?:thumb|tracking|tracking-points))?", route)
+            if media_match and not self.server.lms.can_access_asset(actor, media_match.group(1)):
+                raise PermissionError("You do not have access to this video.")
         if route == "/api/state":
             query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
-            self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
+            if self.server.lms:
+                self.server.lms.require(actor, "teacher")
+                self.json_response(self.server.lms.teacher_workspace(actor, query.get("source_folder", [None])[0]))
+            else:
+                self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
         elif route == "/evaluated-media":
             query = parse_qs(urlparse(self.path).query)
+            if self.server.lms and not self.server.lms.can_access_evaluated_path(actor, query.get("path", [""])[0]):
+                raise PermissionError("You do not have access to this video.")
             self.serve_file(self.server.store.evaluated_media_path(query.get("path", [""])[0]), head)
         elif route == "/evaluated-thumbnail":
             query = parse_qs(urlparse(self.path).query)
+            if self.server.lms and not self.server.lms.can_access_evaluated_path(actor, query.get("path", [""])[0]):
+                raise PermissionError("You do not have access to this video.")
             self.serve_file(self.server.store.evaluated_thumbnail_path(query.get("path", [""])[0]), head)
         elif route == "/api/health":
             self.json_response({"ok": True, "app": "ASL Review"})
         elif route == "/api/cleanup":
-            self.json_response(self.server.store.cleanup_plan())
+            result = self.server.store.cleanup_plan()
+            if self.server.lms:
+                allowed = {item["id"] for item in self.server.lms.teacher_workspace(actor)["state"]["submissions"]}
+                result["reviews"] = [item for item in result["reviews"] if item["id"] in allowed]
+            self.json_response(result)
         elif route.startswith("/evaluated-video/"):
+            if self.server.lms:
+                self.server.lms.require_teacher_submission(actor, route.rsplit("/", 1)[1])
             self.serve_file(self.server.store.cleaned_video_path(route.rsplit("/", 1)[1]), head)
         elif re.fullmatch(r"/api/tracking/[a-f0-9]{32}", route):
+            if self.server.lms and not self.server.lms.can_access_asset(actor, route.rsplit("/", 1)[1]):
+                raise PermissionError("You do not have access to this video.")
             self.json_response(self.server.store.tracking_status(route.rsplit("/", 1)[1]))
         elif re.fullmatch(r"/api/export/(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})", route):
+            if self.server.lms:
+                self.server.lms.require_teacher_submission(actor, route.rsplit("/", 1)[1])
             self.json_response(self.server.store.export_status(route.rsplit("/", 1)[1]))
         elif re.fullmatch(r"/media/[a-f0-9]{32}/tracking-points", route):
             self.serve_file(self.server.store.media_path(route.split("/")[2], tracking="points"), head)
         elif re.fullmatch(r"/media/[a-f0-9]{32}/tracking", route):
             self.serve_file(self.server.store.media_path(route.split("/")[2], tracking=True), head)
         elif re.fullmatch(r"/media/[a-f0-9]{32}(?:/thumb)?", route):
+            if self.server.lms and not self.server.lms.can_access_asset(actor, route.split("/")[2]):
+                raise PermissionError("You do not have access to this video.")
             self.serve_file(self.server.store.media_path(route.split("/")[2], route.endswith("/thumb")), head)
         elif route.startswith("/exports/") and safe_export_name(route[len("/exports/"):]):
+            if self.server.lms and not self.server.lms.can_access_export(actor, route[len("/exports/"):]):
+                raise PermissionError("You do not have access to this export.")
             self.serve_file(self.server.store.export_path(route.rsplit("/", 1)[1]), head)
         elif route.startswith("/preview/"):
+            if self.server.lms:
+                self.server.lms.require_teacher_submission(actor, route.rsplit("/", 1)[1])
             payload = self.server.store.preview(route.split("/")[-1]).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -192,23 +308,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return
+        if not self.local_authorized():
+            return
         try:
             self.dispatch_get()
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except PermissionError as error:
+            self.json_response({"error": str(error)}, 403)
         except (ReviewError, FileNotFoundError) as error:
             self.json_response({"error": str(error)}, 404)
 
     def do_HEAD(self):
         if not self.authorized():
             return
+        if not self.local_authorized():
+            return
         try:
             self.dispatch_get(True)
+        except PermissionError as error:
+            self.json_response({"error": str(error)}, 403)
         except ReviewError as error:
             self.json_response({"error": str(error)}, 404)
 
     def do_POST(self):
         if not self.authorized():
+            return
+        if not self.local_authorized():
             return
         try:
             self.same_origin()
@@ -224,9 +350,62 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.json_response({"error": "Unavailable in hosted mode"}, 404)
                 return
+            actor = self.actor()
+            if self.server.lms and route == "/api/auth/setup":
+                result = self.server.lms.setup_admin(**self.body())
+                payload = json.dumps({"user": result["user"]}).encode("utf-8")
+                self.send_response(201)
+                self.set_session(result["token"])
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers(); self.wfile.write(payload)
+                return
+            if self.server.lms and route == "/api/auth/login":
+                result = self.server.lms.login(**self.body())
+                payload = json.dumps({"user": result["user"]}).encode("utf-8")
+                self.send_response(200)
+                self.set_session(result["token"])
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers(); self.wfile.write(payload)
+                return
+            if self.server.lms and route == "/api/auth/logout":
+                self.server.lms.logout(self.session_token())
+                self.send_response(204); self.clear_session(); self.send_header("Content-Length", "0"); self.end_headers()
+                return
+            if self.server.lms and route == "/api/auth/change-password":
+                data = self.body(); self.server.lms.change_password(actor, data.get("current_password"), data.get("password"))
+                self.json_response({"ok": True})
+                return
+            if self.server.lms and route.startswith("/api/admin/"):
+                data = self.body()
+                if route == "/api/admin/users": result = self.server.lms.create_user(actor, data)
+                elif route == "/api/admin/reset-password": result = self.server.lms.reset_password(actor, data.get("user_id"), data.get("password")) or {"ok": True}
+                elif route == "/api/admin/roster": result = self.server.lms.roster_csv(actor, data.get("csv"), data.get("temporary_password"))
+                else: raise ReviewError("Unknown admin action.")
+                self.json_response(result, 201 if route == "/api/admin/users" else 200); return
+            if self.server.lms and route.startswith("/api/teacher/"):
+                data = self.body()
+                if route == "/api/teacher/classes": result = {"id": self.server.lms.create_class(actor, data.get("name"))}
+                elif route == "/api/teacher/units": result = {"id": self.server.lms.create_unit(actor, data.get("class_id"), data.get("title"))}
+                elif route == "/api/teacher/assignments": result = {"id": self.server.lms.create_assignment(actor, data.get("unit_id"), data.get("title"), data.get("instructions", ""), data.get("target", ""))}
+                elif route == "/api/teacher/enroll": result = self.server.lms.enroll(actor, data.get("class_id"), data.get("student_ids")) or {"ok": True}
+                elif route == "/api/teacher/publish": result = self.server.lms.publish(actor, data.get("submission_id")) or {"ok": True}
+                else: raise ReviewError("Unknown teacher action.")
+                self.json_response(result, 201 if route in ("/api/teacher/classes", "/api/teacher/units", "/api/teacher/assignments") else 200); return
+            if self.server.lms and route == "/api/student/submit":
+                assignment_id = self.headers.get("X-Assignment-Id", "")
+                filename = unquote(self.headers.get("X-Filename", "submission.mp4"))
+                result = self.server.lms.submit_video(actor, assignment_id, self.rfile, int(self.headers.get("Content-Length", 0)), filename)
+                self.json_response(result, 201); return
             if route == "/api/state":
                 data = self.body()
-                revision = self.server.store.save(data["state"], data["revision"], preserve_view=data.get("local_view", False))
+                if self.server.lms:
+                    revision = self.server.lms.save_teacher_workspace(actor, data["state"], data["revision"], preserve_view=data.get("local_view", False))
+                else:
+                    revision = self.server.store.save(data["state"], data["revision"], preserve_view=data.get("local_view", False))
                 self.json_response({"revision": revision})
             elif route == "/api/assets":
                 filename = unquote(self.headers.get("X-Filename", "recording.webm"))
@@ -236,31 +415,49 @@ class Handler(BaseHTTPRequestHandler):
                 folder = self.headers.get("X-Source-Folder")
                 result = self.server.store.upload(self.rfile, int(self.headers.get("Content-Length", 0)), filename, kind,
                                                 source_folder=unquote(folder) if folder is not None else None)
+                if self.server.lms:
+                    self.server.lms.claim_asset(actor, result["id"])
                 self.json_response({"asset": result}, 201)
             elif route == "/api/tracking":
                 data = self.body()
+                if self.server.lms and not self.server.lms.can_access_asset(actor, data["asset_id"]):
+                    raise PermissionError("You do not have access to this video.")
                 self.json_response(self.server.store.start_tracking(data["asset_id"]), 202)
             elif route == "/api/playback-error":
                 data = self.body()
+                if self.server.lms and not self.server.lms.can_access_asset(actor, data["asset_id"]):
+                    raise PermissionError("You do not have access to this video.")
                 self.json_response(self.server.store.report_playback_error(data["asset_id"], data["reason"]))
             elif route == "/api/trim":
                 data = self.body()
+                if self.server.lms and not self.server.lms.can_access_asset(actor, data["asset_id"]):
+                    raise PermissionError("You do not have access to this video.")
                 self.json_response({"asset": self.server.store.trim(data["asset_id"], data["start"], data["end"])}, 201)
             elif route == "/api/export/rendered":
                 if self.headers.get("Content-Type") != "video/mp4":
                     raise ReviewError("A rendered MP4 video is required.")
                 query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
-                self.json_response(self.server.store.save_rendered_export(
+                if self.server.lms:
+                    self.server.lms.require_teacher_submission(actor, query.get("submission_id", [""])[0])
+                result = self.server.store.save_rendered_export(
                     self.rfile, int(self.headers.get("Content-Length", 0)),
                     query.get("submission_id", [""])[0], int(self.headers.get("X-Revision", -1)),
-                    query.get("source_folder", [None])[0]))
+                    query.get("source_folder", [None])[0])
+                if self.server.lms:
+                    self.server.lms.claim_export(actor, result)
+                self.json_response(result)
             elif route == "/api/export":
                 data = self.body()
+                if self.server.lms:
+                    self.server.lms.require_teacher_submission(actor, data["submission_id"])
                 fmt = data.get("format", "video")
                 if fmt == "video":
                     self.json_response(self.server.store.start_export(data["submission_id"], fmt, data.get("source_folder")), 202)
                 else:
-                    self.json_response(self.server.store.export(data["submission_id"], fmt, data.get("source_folder")))
+                    result = self.server.store.export(data["submission_id"], fmt, data.get("source_folder"))
+                    if self.server.lms:
+                        self.server.lms.claim_export(actor, result)
+                    self.json_response(result)
             elif route == "/api/folders":
                 data = self.body()
                 self.json_response(self.server.store.browse_folders(data.get("path", "")))
@@ -271,19 +468,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(self.server.store.open_source_folder(data["path"]))
             elif route == "/api/source-folder":
                 data = self.body()
-                self.json_response(self.server.store.configure_source_folder(data["path"], data["revision"]))
+                self.json_response(self.teacher_result(actor, self.server.store.configure_source_folder(data["path"], data["revision"])))
             elif route == "/api/folder-view":
                 data = self.body()
-                self.json_response(self.server.store.folder_view(data["path"], data.get("assignment_id"), data.get("revision")))
+                if self.server.lms:
+                    self.server.lms.require_teacher_assignment(actor, data.get("assignment_id"))
+                self.json_response(self.teacher_result(actor, self.server.store.folder_view(data["path"], data.get("assignment_id"), data.get("revision"))))
             elif route == "/api/import-source":
                 data = self.body()
-                self.json_response(self.server.store.import_source_folder(data["assignment_id"], data["revision"]))
+                if self.server.lms:
+                    self.server.lms.require_teacher_assignment(actor, data.get("assignment_id"))
+                self.json_response(self.teacher_result(actor, self.server.store.import_source_folder(data["assignment_id"], data["revision"])))
             elif route == "/api/pick-source-folder":
                 if not self.client_is_localhost():
                     raise ReviewError("Browse for video opens on the computer running Still. Use http://127.0.0.1/ on that machine.")
                 data = self.body()
-                self.json_response(self.server.store.pick_and_import_source_folder(
-                    data.get("assignment_id"), data.get("revision"), data.get("initial", ""), data.get("local_view", False)))
+                if self.server.lms:
+                    self.server.lms.require_teacher_assignment(actor, data.get("assignment_id"))
+                self.json_response(self.teacher_result(actor, self.server.store.pick_and_import_source_folder(
+                    data.get("assignment_id"), data.get("revision"), data.get("initial", ""), data.get("local_view", False))))
             elif route == "/api/pick-reference":
                 if not self.client_is_localhost():
                     raise ReviewError("Import clip opens on the computer running Still. Use http://127.0.0.1/ on that machine.")
@@ -294,12 +497,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(self.server.store.delete_library_clip(data["id"], data["revision"]))
             elif route == "/api/cleanup":
                 data = self.body()
+                if self.server.lms:
+                    for submission_id in data.get("submission_ids", []):
+                        self.server.lms.require_teacher_submission(actor, submission_id)
                 self.json_response(self.server.store.cleanup_reviews(data["submission_ids"], data["revision"]))
             else:
                 print(f"Unknown endpoint: POST {route}", flush=True)
                 self.json_response({"error": "Unknown endpoint"}, 404)
         except Conflict as error:
             self.json_response({"error": str(error)}, 409)
+        except PermissionError as error:
+            self.json_response({"error": str(error)}, 403)
         except (ReviewError, KeyError, TypeError, ValueError) as error:
             self.json_response({"error": str(error)}, 400)
         except Exception as error:
@@ -313,6 +521,7 @@ def main():
     parser.add_argument("--lan", action="store_true", help="Listen on the LAN; requires ASL_LAN_PASSWORD")
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--no-demos", action="store_true")
+    parser.add_argument("--no-accounts", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--hosted", action="store_true", help="Serve the browser-only local-folder app and private remote library")
     parser.add_argument("--hosted-bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1",
                         help="Hosted listener address; use 0.0.0.0 only inside a private container network")
@@ -342,7 +551,7 @@ def main():
         parser.error('LAN mode requires an access code. Run your platform launcher with --lan (start.cmd on Windows, start.command or start.sh on macOS).')
     store = Store(options.data, seed=not options.no_demos)
     try:
-        server = Server(("0.0.0.0" if options.lan else "127.0.0.1", options.port), store, password)
+        server = Server(("0.0.0.0" if options.lan else "127.0.0.1", options.port), store, password, accounts=not options.no_accounts)
     except OSError as error:
         parser.exit(1, f"Cannot start on port {options.port}: {error}\nTry --port 8766.\n")
     from .tracking import tracking_installed

@@ -1,6 +1,14 @@
 # Still — ASL review studio
 
-A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The original local mode needs no remote service or account. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
+A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The local Python app uses school-managed accounts without an external identity service. The static Pages studio keeps its browser-selected-folder workflow. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
+
+## School accounts and classes
+
+The local Python app now starts with a one-time school administrator setup. The administrator creates local teacher and student accounts individually or imports a CSV roster with `username`, `display_name`, and `role` columns. New accounts receive temporary passwords and must change them when they first sign in. Administrators can reset passwords without an email service.
+
+Teachers use **Classes** to organize work as **Class → Unit → Assignment**, enroll students from the local roster, and open an assignment in the review studio. Students sign in to see only their enrolled classes. Their uploaded videos are kept under the app's local `data/media/` directory. A replacement is committed only after the complete new video is saved; it then removes the prior submission and draft feedback. Teachers mark a review ready and explicitly publish it before the student can view feedback.
+
+On an existing workspace, the first teacher account receives an **Imported class → Existing assignments** hierarchy. Existing review records and media paths are retained. The static GitHub Pages studio remains a local-folder teacher tool and does not provide school accounts. Cloudflare R2 is not used in this release.
 
 ## Start
 

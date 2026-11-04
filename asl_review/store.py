@@ -1533,14 +1533,18 @@ class Store:
         if not 0 < length <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
         path = self.upload_media_directory(kind, source_path, source_folder) / f"{identifier()}{suffix}"
-        with path.open("xb") as output:
-            remaining = length
-            while remaining:
-                block = stream.read(min(1024 * 1024, remaining))
-                if not block:
-                    raise ReviewError("Video upload was interrupted. Retry with the original file.")
-                output.write(block)
-                remaining -= len(block)
+        try:
+            with path.open("xb") as output:
+                remaining = length
+                while remaining:
+                    block = stream.read(min(1024 * 1024, remaining))
+                    if not block:
+                        raise ReviewError("Video upload was interrupted. Retry with the original file.")
+                    output.write(block)
+                    remaining -= len(block)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
         source_folder = (self.read()["source_folder"] if source_folder is None else source_folder) if kind == "submission" else None
         return self.register(path, Path(filename).name[:200], kind, source_folder=source_folder, source_path=source_path)
 
