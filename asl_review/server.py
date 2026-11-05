@@ -19,7 +19,8 @@ from .lms import LMS
 from .r2 import R2Storage, upload_assignment_video
 
 LMS_PORTAL_ASSETS = frozenset({
-    "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js", "/lms.css",
+    "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js",
+    "/video-interface.css", "/lms.css",
 })
 
 

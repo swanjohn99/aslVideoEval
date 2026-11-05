@@ -210,6 +210,7 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(payload)["setup_required"])
         self.assertEqual(self.call("/video-interface.js")[0], 200)
+        self.assertEqual(self.call("/video-interface.css")[0], 200)
         self.assertEqual(self.call("/api/state")[0], 401)
         status, _, headers = self.call("/api/auth/setup", "POST", {"username": "admin", "display_name": "Admin", "password": "admin-password"})
         self.assertEqual(status, 201)
@@ -232,10 +233,12 @@ class LMSRouteTests(unittest.TestCase):
         student = lms.session_user(token)
         cookie = "still_session=" + token
         self.assertEqual(self.call("/video-interface.js", cookie=cookie)[0], 200)
+        self.assertEqual(self.call("/video-interface.css", cookie=cookie)[0], 200)
         lms.change_password(student, "student-password", "student-new-password")
         status, payload, _ = self.call("/video-interface.js", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertIn(b"configureVideoInterface", payload)
+        self.assertEqual(self.call("/video-interface.css", cookie=cookie)[0], 200)
 
     def test_r2_route_uploads_both_kinds_and_rejects_unauthorized_requests(self):
         import io
