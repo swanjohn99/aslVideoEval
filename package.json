@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/video-composition.test.js",
+    "test:r2": "node scripts/test-r2.cjs",
     "test:ui": "node scripts/test-ui.cjs",
     "test:preview": "node scripts/test-student-preview.cjs",
     "test:hosted": "node scripts/test-studio-static.cjs",
