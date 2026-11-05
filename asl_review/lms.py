@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -398,8 +399,8 @@ class LMS:
                     for row in db.execute("SELECT assignment_id FROM lms_assignments WHERE unit_id=? ORDER BY position", (unit["id"],)):
                         if row[0] in titles:
                             submission = submissions.get(row[0])
-                            entries.append({**titles[row[0]], "submission": ({"id": submission["id"], "status": submission["status"],
-                                "published": bool(submission.get("published"))} if submission else None)})
+                            entries.append({**titles[row[0]], "submission": ({"id": submission["id"], "asset_id": submission["asset_id"], "status": submission["status"],
+                                "published": bool(submission.get("published")), "locked": bool(submission.get("submission_locked"))} if submission else None)})
                     unit["assignments"] = entries
             return {"user": self.public_user(actor), "classes": classes}
 
@@ -407,13 +408,24 @@ class LMS:
         self.require(actor, "student")
         if assignment_id not in self.assignment_ids(actor):
             raise PermissionError("You do not have access to this assignment.")
-        asset = self.store.upload(stream, length, filename, "submission", source_folder="")
+        existing = next((item for item in self.store.read()["state"]["submissions"]
+                         if item["assignment_id"] == assignment_id and item.get("student_id") == actor["id"]), None)
+        if existing and existing.get("submission_locked"):
+            raise ReviewError("This assignment is closed for video submissions.")
+        extension = Path(str(filename or "")).suffix.lower()
+        if not re.fullmatch(r"\.[a-z0-9]{1,10}", extension):
+            extension = ".mp4"
+        stem = f"{actor['display_name']}-{actor['username']}"
+        stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .") or "student"
+        asset = self.store.upload(stream, length, stem + extension, "submission", source_folder="")
         old_assets = set()
         try:
             with self.store.lock:
                 workspace = self.store.read()
                 state = workspace["state"]
                 old = next((item for item in state["submissions"] if item["assignment_id"] == assignment_id and item.get("student_id") == actor["id"]), None)
+                if old and old.get("submission_locked"):
+                    raise ReviewError("This assignment is closed for video submissions.")
                 if old:
                     old_assets.add(old["asset_id"])
                     old_assets.update(clip["asset_id"] for item in old.get("feedback", []) for clip in item.get("clips", []))
@@ -435,6 +447,40 @@ class LMS:
         for old_asset in old_assets - retained:
             self._delete_asset(old_asset)
         return self.dashboard(actor)
+
+    def submit_evaluated_video(self, actor, submission_id, stream, length, filename):
+        self.require_teacher_submission(actor, submission_id)
+        original = next(item for item in self.store.read()["state"]["submissions"] if item["id"] == submission_id)
+        filename = Path(clean(filename, 255)).name
+        suffix = Path(filename).suffix or ".mp4"
+        stem = Path(filename).stem
+        if "evaluated" not in stem.casefold():
+            filename = f"{stem}-evaluated{suffix}"
+        asset = self.store.upload(stream, length, filename, "submission", source_folder="")
+        old_asset_id = None
+        try:
+            with self.store.lock:
+                workspace = self.store.read()
+                submission = next((item for item in workspace["state"]["submissions"] if item["id"] == submission_id), None)
+                if not submission or submission.get("student_id") != original.get("student_id"):
+                    raise ReviewError("This submission changed while the evaluated video was uploading. Reload and retry.")
+                old_asset_id = submission["asset_id"]
+                submission["asset_id"] = asset["id"]
+                submission["submission_locked"] = True
+                submission["evaluated_filename"] = filename
+                submission["published"] = False
+                self.store.save(workspace["state"], workspace["revision"])
+        except Exception:
+            self._delete_asset(asset["id"])
+            raise
+        current = self.store.read()["state"]
+        retained = {item["asset_id"] for item in current["submissions"]}
+        retained.update(entry["asset_id"] for entry in current["library"])
+        retained.update(clip["asset_id"] for item in current["submissions"] for feedback in item.get("feedback", []) for clip in feedback.get("clips", []))
+        retained.update(item["correction"]["asset_id"] for item in current["submissions"] if item.get("correction"))
+        if old_asset_id and old_asset_id not in retained:
+            self._delete_asset(old_asset_id)
+        return {"ok": True, "filename": filename, "submission_id": submission_id}
 
     def _delete_asset(self, asset_id):
         try:

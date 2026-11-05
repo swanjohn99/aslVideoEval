@@ -406,6 +406,12 @@ class Handler(BaseHTTPRequestHandler):
                 filename = unquote(self.headers.get("X-Filename", "submission.mp4"))
                 result = self.server.lms.submit_video(actor, assignment_id, self.rfile, int(self.headers.get("Content-Length", 0)), filename)
                 self.json_response(result, 201); return
+            if self.server.lms and route == "/api/teacher/submit-evaluated":
+                submission_id = self.headers.get("X-Submission-Id", "")
+                filename = unquote(self.headers.get("X-Filename", "evaluated.mp4"))
+                result = self.server.lms.submit_evaluated_video(actor, submission_id, self.rfile,
+                    int(self.headers.get("Content-Length", 0)), filename)
+                self.json_response(result, 201); return
             if route == "/api/state":
                 data = self.body()
                 if self.server.lms:
