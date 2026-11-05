@@ -14,6 +14,8 @@ The local Python app now starts with a one-time school administrator setup. The 
 
 Teachers use **Classes** to organize work as **Class → Unit → Assignment**, enroll students from the local roster, and open an assignment in the review studio. Students sign in to see only their enrolled classes. Their uploaded videos are kept under the app's local `data/media/` directory. A replacement is committed only after the complete new video is saved; it then removes the prior submission and draft feedback. Teachers mark a review ready and explicitly publish it before the student can view feedback.
 
+In the authenticated teacher studio, assignment submissions and reusable response clips are downloaded automatically from server storage into Chrome's origin cache; the app requests persistent browser storage so those video copies survive reloads. Teacher accounts use the class and assignment selectors instead of browsing or importing local video folders. Evaluated MP4s remain in the teacher app's local `data/exports/evaluated/` folder and are not moved into Chrome storage.
+
 On an existing workspace, the first teacher account receives an **Imported class → Existing assignments** hierarchy. Existing review records and media paths are retained. The static GitHub Pages studio remains a local-folder teacher tool and does not provide school accounts. Cloudflare R2 is not used in this release.
 
 ## Start
