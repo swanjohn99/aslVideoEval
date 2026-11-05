@@ -76,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         route = urlparse(self.path).path
         public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
-                  "/lms.html", "/lms.js", "/lms.css", "/login", "/setup"}
+                  "/lms.html", "/lms.js", "/lms-import.js", "/lms.css", "/login", "/setup"}
         if route in public:
             return True
         actor = self.actor()
@@ -87,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response({"error": "Sign in is required."}, 401)
             return False
         if actor["must_change_password"] and route not in {"/api/auth/status", "/api/auth/logout", "/api/auth/change-password",
-                                                            "/lms.html", "/lms.js", "/lms.css", "/login"}:
+                                                            "/lms.html", "/lms.js", "/lms-import.js", "/lms.css", "/login"}:
             self.json_response({"error": "Change your temporary password before continuing."}, 403)
             return False
         return True
@@ -106,22 +106,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def body(self):
+    def body(self, maximum=8 * 1024 * 1024):
         length = int(self.headers.get("Content-Length", 0))
-        if not 0 < length <= 8 * 1024 * 1024:
+        if not 0 < length <= maximum:
             raise ReviewError("Request size is invalid.")
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ReviewError("A JSON request is required.")
         return json.loads(self.rfile.read(length))
-
-    def file_body(self, maximum):
-        length = int(self.headers.get("Content-Length", 0))
-        if not 0 < length <= maximum:
-            raise ReviewError("The uploaded file is empty or exceeds the import limit.")
-        payload = self.rfile.read(length)
-        if len(payload) != length:
-            raise ReviewError("The uploaded file was incomplete.")
-        return payload
 
     def teacher_result(self, actor, result):
         if not self.server.lms or not isinstance(result, dict) or "state" not in result:
@@ -243,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
                 if actor["role"] != "teacher":
                     self.redirect("/" + actor["role"])
                     return
-            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms.css"):
+            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms-import.js", "/lms.css"):
                 raise PermissionError("You do not have access to the teacher studio.")
             media_match = re.fullmatch(r"/media/([a-f0-9]{32})(?:/(?:thumb|tracking|tracking-points))?", route)
             if media_match and not self.server.lms.can_access_asset(actor, media_match.group(1)):
@@ -402,8 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(result, 201)
                 return
             if self.server.lms and route == "/api/teacher/import-course-package":
-                filename = Path(unquote(self.headers.get("X-Filename", "lms-export.zip"))).name[:255]
-                result = self.server.lms.import_course_package(actor, filename, self.file_body(256 * 1024 * 1024))
+                result = self.server.lms.import_course_package(actor, self.body(32 * 1024 * 1024))
                 self.json_response(result, 201)
                 return
             if self.server.lms and route.startswith("/api/teacher/"):

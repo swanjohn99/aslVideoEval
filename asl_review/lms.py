@@ -13,7 +13,6 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .lms_import import import_course_package
 from .store import Conflict, ReviewError, stamp
 
 
@@ -269,17 +268,39 @@ class LMS:
                 db.execute("INSERT INTO lms_assignments VALUES (?, ?, ?)", (key, unit_id, position))
         return key
 
-    def import_course_package(self, actor, filename, payload):
+    def import_course_package(self, actor, imported):
         self.require(actor, "teacher")
-        imported = import_course_package(filename, payload)
-        class_count = len(imported["courses"])
-        unit_count = sum(len(course["units"]) for course in imported["courses"])
-        assignment_count = sum(len(unit["assignments"]) for course in imported["courses"] for unit in course["units"])
+        if not isinstance(imported, dict) or not isinstance(imported.get("courses"), list):
+            raise ReviewError("The browser did not send a valid course hierarchy.")
+        if not 0 < len(imported["courses"]) <= 1000:
+            raise ReviewError("Import between 1 and 1,000 classes at a time.")
+        courses, unit_count, assignment_count = [], 0, 0
+        for course in imported["courses"]:
+            if not isinstance(course, dict) or not isinstance(course.get("units"), list) or not course["units"]:
+                raise ReviewError("Each imported class needs at least one unit.")
+            normalized_course = {"name": clean(course.get("name")), "units": []}
+            for unit in course["units"]:
+                if not isinstance(unit, dict) or not isinstance(unit.get("assignments"), list) or not unit["assignments"]:
+                    raise ReviewError("Each imported unit needs at least one assignment.")
+                assignments = []
+                for assignment in unit["assignments"]:
+                    if not isinstance(assignment, dict):
+                        raise ReviewError("An imported assignment is invalid.")
+                    assignments.append({"title": clean(assignment.get("title")),
+                        "instructions": clean(assignment.get("instructions", ""), 10000, False),
+                        "target": clean(assignment.get("target", ""), 10000, False)})
+                assignment_count += len(assignments)
+                unit_count += 1
+                normalized_course["units"].append({"title": clean(unit.get("title")), "assignments": assignments})
+            courses.append(normalized_course)
+        if unit_count > 10000 or assignment_count > 10000:
+            raise ReviewError("Import at most 10,000 units and assignments at a time.")
+        class_count = len(courses)
         with self.store.lock:
             workspace = self.store.read()
             state = workspace["state"]
             class_rows, unit_rows, assignment_rows = [], [], []
-            for course in imported["courses"]:
+            for course in courses:
                 class_id = identifier()
                 class_rows.append((class_id, course["name"], actor["id"], stamp()))
                 for unit_position, unit in enumerate(course["units"]):
@@ -299,8 +320,8 @@ class LMS:
                 db.executemany("INSERT INTO lms_assignments VALUES (?, ?, ?)", assignment_rows)
                 db.execute("UPDATE workspace SET state=?, revision=? WHERE id=1",
                            (json.dumps(state, ensure_ascii=False), current + 1))
-        return {"format": imported["format"], "classes": class_count, "units": unit_count,
-                "assignments": assignment_count, "warnings": imported.get("warnings", [])}
+        return {"format": clean(imported.get("format", "LMS export"), 100), "classes": class_count,
+                "units": unit_count, "assignments": assignment_count}
 
     def enroll(self, actor, class_id, student_ids):
         self.require_class_teacher(actor, class_id)
@@ -373,6 +394,7 @@ class LMS:
         state["assignments"] = [item for item in state["assignments"] if item["id"] in allowed]
         state["submissions"] = [item for item in state["submissions"] if item["assignment_id"] in allowed]
         asset_ids = {item["asset_id"] for item in state["submissions"]}
+        asset_ids.update(item["evaluated_asset_id"] for item in state["submissions"] if item.get("evaluated_asset_id"))
         asset_ids.update(entry["asset_id"] for entry in state["library"])
         for item in state["submissions"]:
             asset_ids.update(clip["asset_id"] for feedback in item.get("feedback", []) for clip in feedback.get("clips", []))
@@ -433,8 +455,23 @@ class LMS:
                     for row in db.execute("SELECT assignment_id FROM lms_assignments WHERE unit_id=? ORDER BY position", (unit["id"],)):
                         if row[0] in titles:
                             submission = submissions.get(row[0])
-                            entries.append({**titles[row[0]], "submission": ({"id": submission["id"], "asset_id": submission["asset_id"], "status": submission["status"],
-                                "published": bool(submission.get("published")), "locked": bool(submission.get("submission_locked"))} if submission else None)})
+                            public_submission = None
+                            if submission:
+                                legacy_evaluated = bool(submission.get("submission_locked") and
+                                                        submission.get("evaluated_filename") and
+                                                        not submission.get("evaluated_asset_id"))
+                                public_submission = {
+                                    "id": submission["id"],
+                                    "asset_id": submission["asset_id"],
+                                    "original_asset_id": None if legacy_evaluated else submission["asset_id"],
+                                    "evaluated_asset_id": submission.get("evaluated_asset_id") or
+                                        (submission["asset_id"] if legacy_evaluated else None),
+                                    "evaluated_filename": submission.get("evaluated_filename"),
+                                    "status": submission["status"],
+                                    "published": bool(submission.get("published")),
+                                    "locked": bool(submission.get("submission_locked")),
+                                }
+                            entries.append({**titles[row[0]], "submission": public_submission})
                     unit["assignments"] = entries
             return {"user": self.public_user(actor), "classes": classes}
 
@@ -462,6 +499,8 @@ class LMS:
                     raise ReviewError("This assignment is closed for video submissions.")
                 if old:
                     old_assets.add(old["asset_id"])
+                    if old.get("evaluated_asset_id"):
+                        old_assets.add(old["evaluated_asset_id"])
                     old_assets.update(clip["asset_id"] for item in old.get("feedback", []) for clip in item.get("clips", []))
                     if old.get("correction"):
                         old_assets.add(old["correction"]["asset_id"])
@@ -475,6 +514,7 @@ class LMS:
             raise
         current = self.store.read()["state"]
         retained = {item["asset_id"] for item in current["submissions"]}
+        retained.update(item["evaluated_asset_id"] for item in current["submissions"] if item.get("evaluated_asset_id"))
         retained.update(entry["asset_id"] for entry in current["library"])
         retained.update(clip["asset_id"] for item in current["submissions"] for feedback in item.get("feedback", []) for clip in feedback.get("clips", []))
         retained.update(item["correction"]["asset_id"] for item in current["submissions"] if item.get("correction"))
@@ -503,8 +543,8 @@ class LMS:
                 submission = next((item for item in workspace["state"]["submissions"] if item["id"] == submission_id), None)
                 if not submission or submission.get("student_id") != original.get("student_id"):
                     raise ReviewError("This submission changed while the evaluated video was uploading. Reload and retry.")
-                old_asset_id = submission["asset_id"]
-                submission["asset_id"] = asset["id"]
+                old_asset_id = submission.get("evaluated_asset_id")
+                submission["evaluated_asset_id"] = asset["id"]
                 submission["submission_locked"] = True
                 submission["evaluated_filename"] = filename
                 submission["published"] = False
@@ -514,6 +554,7 @@ class LMS:
             raise
         current = self.store.read()["state"]
         retained = {item["asset_id"] for item in current["submissions"]}
+        retained.update(item["evaluated_asset_id"] for item in current["submissions"] if item.get("evaluated_asset_id"))
         retained.update(entry["asset_id"] for entry in current["library"])
         retained.update(clip["asset_id"] for item in current["submissions"] for feedback in item.get("feedback", []) for clip in feedback.get("clips", []))
         retained.update(item["correction"]["asset_id"] for item in current["submissions"] if item.get("correction"))
@@ -574,6 +615,8 @@ class LMS:
                 if submission.get("student_id") != actor["id"]:
                     continue
                 if submission["asset_id"] == asset_id:
+                    return True
+                if submission.get("evaluated_asset_id") == asset_id:
                     return True
                 if submission.get("published"):
                     clips = [clip["asset_id"] for item in submission.get("feedback", []) for clip in item.get("clips", [])]
