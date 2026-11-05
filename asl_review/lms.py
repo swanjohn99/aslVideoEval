@@ -449,9 +449,14 @@ class LMS:
         return self.dashboard(actor)
 
     def submit_evaluated_video(self, actor, submission_id, stream, length, filename):
-        self.require_teacher_submission(actor, submission_id)
+        original = self.require_teacher_submission(actor, submission_id)
+        last_export = original.get("last_export") or {}
+        if not str(last_export.get("filename", "")).lower().endswith(".mp4"):
+            raise ReviewError("Export an evaluated MP4 before submitting it.")
         original = next(item for item in self.store.read()["state"]["submissions"] if item["id"] == submission_id)
         filename = Path(clean(filename, 255)).name
+        if filename != last_export["filename"] or not self.can_access_export(actor, filename):
+            raise PermissionError("You can submit only the current evaluated export for this student.")
         suffix = Path(filename).suffix or ".mp4"
         stem = Path(filename).stem
         if "evaluated" not in stem.casefold():
