@@ -234,9 +234,9 @@ class Handler(BaseHTTPRequestHandler):
                 if actor["role"] != "teacher":
                     self.redirect("/" + actor["role"])
                     return
-            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms-import.js", "/lms.css"):
-                raise PermissionError("You do not have access to the teacher studio.")
             media_match = re.fullmatch(r"/media/([a-f0-9]{32})(?:/(?:thumb|tracking|tracking-points))?", route)
+            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms-import.js", "/lms.css") and not media_match:
+                raise PermissionError("You do not have access to the teacher studio.")
             if media_match and not self.server.lms.can_access_asset(actor, media_match.group(1)):
                 raise PermissionError("You do not have access to this video.")
         if route == "/api/state":

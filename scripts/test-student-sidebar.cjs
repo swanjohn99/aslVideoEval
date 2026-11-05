@@ -35,6 +35,7 @@ server.stderr.on('data', chunk => log += chunk);
   const cards = page.locator('#student-submissions .student-submission');
   await expect(cards).toHaveCount(1);
   await expect(cards.locator('strong')).toHaveText('Introduce yourself');
+  await expect(page.locator('#student-upload-status')).toHaveText('Playing from the local video cache.');
   await expect.poll(() => page.locator('#student-video').getAttribute('src')).toMatch(/^blob:/);
   await expect.poll(() => page.evaluate(async () => (await (await caches.open('still-local-media-v1')).keys()).length)).toBeGreaterThan(0);
   await page.locator('#student-breadcrumb select[aria-label="Assignment"]').selectOption({label: 'Favorite food'});

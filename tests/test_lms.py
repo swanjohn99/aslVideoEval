@@ -170,6 +170,7 @@ class LMSRouteTests(unittest.TestCase):
         root.mkdir(parents=True, exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(dir=root)
         self.store = Store(Path(self.temporary.name) / "data", seed=False)
+        self.store.ffmpeg = self.store.ffprobe = None
         self.server = Server(("127.0.0.1", 0), self.store, accounts=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -227,6 +228,14 @@ class LMSRouteTests(unittest.TestCase):
         lms.enroll(teacher, course, [student["id"]])
         lms.submit_video(student, assignment, io.BytesIO(b"video"), 5, "student.mp4")
         submission = self.store.read()["state"]["submissions"][0]
+        self.assertEqual(self.call(f"/media/{submission['asset_id']}", cookie=cookie)[0], 200)
+        lms.create_user(admin, {"username": "other", "display_name": "Other Student", "role": "student",
+                                "password": "other-password"})
+        other_login = lms.login("other", "other-password")
+        other = lms.session_user(other_login["token"])
+        lms.change_password(other, "other-password", "other-new-password")
+        other_cookie = "still_session=" + other_login["token"]
+        self.assertEqual(self.call(f"/media/{submission['asset_id']}", cookie=other_cookie)[0], 403)
         self.server.r2 = Mock()
         self.server.r2.upload.return_value = {"bucket": "asl-lms", "key": "class/lesson/assignment/video.mp4"}
         body = {"submission_id": submission["id"], "kind": "submissions"}
