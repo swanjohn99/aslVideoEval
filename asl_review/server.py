@@ -114,6 +114,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ReviewError("A JSON request is required.")
         return json.loads(self.rfile.read(length))
 
+    def file_body(self, maximum):
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 < length <= maximum:
+            raise ReviewError("The uploaded file is empty or exceeds the import limit.")
+        payload = self.rfile.read(length)
+        if len(payload) != length:
+            raise ReviewError("The uploaded file was incomplete.")
+        return payload
+
     def teacher_result(self, actor, result):
         if not self.server.lms or not isinstance(result, dict) or "state" not in result:
             return result
@@ -390,6 +399,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(result, 201 if route == "/api/admin/users" else 200); return
             if route == "/api/r2/upload":
                 result = upload_assignment_video(self.server.store, self.server.lms, actor, self.body(), self.server.r2)
+                self.json_response(result, 201)
+                return
+            if self.server.lms and route == "/api/teacher/import-course-package":
+                filename = Path(unquote(self.headers.get("X-Filename", "lms-export.zip"))).name[:255]
+                result = self.server.lms.import_course_package(actor, filename, self.file_body(256 * 1024 * 1024))
                 self.json_response(result, 201)
                 return
             if self.server.lms and route.startswith("/api/teacher/"):

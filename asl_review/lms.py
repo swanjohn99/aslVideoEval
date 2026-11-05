@@ -13,6 +13,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .lms_import import import_course_package
 from .store import Conflict, ReviewError, stamp
 
 
@@ -267,6 +268,39 @@ class LMS:
                 position = db.execute("SELECT COALESCE(MAX(position), -1)+1 FROM lms_assignments WHERE unit_id=?", (unit_id,)).fetchone()[0]
                 db.execute("INSERT INTO lms_assignments VALUES (?, ?, ?)", (key, unit_id, position))
         return key
+
+    def import_course_package(self, actor, filename, payload):
+        self.require(actor, "teacher")
+        imported = import_course_package(filename, payload)
+        class_count = len(imported["courses"])
+        unit_count = sum(len(course["units"]) for course in imported["courses"])
+        assignment_count = sum(len(unit["assignments"]) for course in imported["courses"] for unit in course["units"])
+        with self.store.lock:
+            workspace = self.store.read()
+            state = workspace["state"]
+            class_rows, unit_rows, assignment_rows = [], [], []
+            for course in imported["courses"]:
+                class_id = identifier()
+                class_rows.append((class_id, course["name"], actor["id"], stamp()))
+                for unit_position, unit in enumerate(course["units"]):
+                    unit_id = identifier()
+                    unit_rows.append((unit_id, class_id, unit["title"], unit_position))
+                    for assignment_position, assignment in enumerate(unit["assignments"]):
+                        assignment_id = identifier()
+                        state["assignments"].append({"id": assignment_id, **assignment})
+                        assignment_rows.append((assignment_id, unit_id, assignment_position))
+            self.store.validate(state, media_review_ids=set())
+            with self.connection() as db:
+                current = db.execute("SELECT revision FROM workspace WHERE id=1").fetchone()[0]
+                if current != workspace["revision"]:
+                    raise Conflict("This workspace changed in another window. Reload and import the LMS package again.")
+                db.executemany("INSERT INTO classes VALUES (?, ?, ?, ?)", class_rows)
+                db.executemany("INSERT INTO units VALUES (?, ?, ?, ?)", unit_rows)
+                db.executemany("INSERT INTO lms_assignments VALUES (?, ?, ?)", assignment_rows)
+                db.execute("UPDATE workspace SET state=?, revision=? WHERE id=1",
+                           (json.dumps(state, ensure_ascii=False), current + 1))
+        return {"format": imported["format"], "classes": class_count, "units": unit_count,
+                "assignments": assignment_count, "warnings": imported.get("warnings", [])}
 
     def enroll(self, actor, class_id, student_ids):
         self.require_class_teacher(actor, class_id)
