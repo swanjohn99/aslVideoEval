@@ -560,7 +560,7 @@ class LMS:
         retained.update(item["correction"]["asset_id"] for item in current["submissions"] if item.get("correction"))
         if old_asset_id and old_asset_id not in retained:
             self._delete_asset(old_asset_id)
-        return {"ok": True, "filename": filename, "submission_id": submission_id}
+        return {"ok": True, "filename": filename, "submission_id": submission_id, "asset_id": asset["id"]}
 
     def _delete_asset(self, asset_id):
         try:
