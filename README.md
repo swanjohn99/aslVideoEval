@@ -2,6 +2,12 @@
 
 A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The local Python app uses school-managed accounts without an external identity service. The static Pages studio keeps its browser-selected-folder workflow. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
 
+## Cloudflare R2 uploads
+
+Students and teachers can use **Upload to R2** to copy submitted videos and
+evaluated MP4s to the private `asl-lms` bucket under class/lesson/assignment
+folders. See [R2 setup and behavior](R2.md) for server credentials and usage.
+
 ## School accounts and classes
 
 The local Python app now starts with a one-time school administrator setup. The administrator creates local teacher and student accounts individually or imports a CSV roster with `username`, `display_name`, and `role` columns. New accounts receive temporary passwords and must change them when they first sign in. Administrators can reset passwords without an email service.

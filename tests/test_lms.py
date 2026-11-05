@@ -5,11 +5,13 @@ import unittest
 import urllib.error
 import urllib.request
 import json
+from unittest.mock import Mock
 from pathlib import Path
 
 from asl_review.lms import LMS
 from asl_review.store import ReviewError, Store
 from asl_review.server import Server
+from asl_review.r2 import upload_assignment_video
 
 
 class LMSTests(unittest.TestCase):
@@ -102,6 +104,30 @@ class LMSTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             self.store.asset(first_asset)
 
+    def test_r2_uploads_follow_hierarchy_and_enforce_submission_access(self):
+        teacher, student, _, assignment_id = self.course()
+        self.lms.submit_video(student, assignment_id, io.BytesIO(b"student-video"), 13, "sign.mp4")
+        submission = self.store.read()["state"]["submissions"][0]
+        cloud = Mock()
+        payload = {"submission_id": submission["id"], "kind": "submissions", "class_name": "tampered"}
+        upload_assignment_video(self.store, self.lms, student, payload, cloud)
+        path, hierarchy, kind, _ = cloud.upload.call_args.args
+        self.assertEqual(path, self.store.media_path(submission["asset_id"]))
+        self.assertTrue(hierarchy[0].startswith("ASL 1--"))
+        self.assertTrue(hierarchy[1].startswith("Introductions--"))
+        self.assertTrue(hierarchy[2].startswith("Introduce yourself--"))
+        self.assertEqual(kind, "submissions")
+        self.user("other", "Other", "student")
+        with self.assertRaises(PermissionError):
+            upload_assignment_video(self.store, self.lms, self.actor("other"), payload, cloud)
+        with self.assertRaises(PermissionError):
+            upload_assignment_video(self.store, self.lms, student, {**payload, "kind": "evaluated"}, cloud)
+        with self.assertRaisesRegex(ReviewError, "Export an evaluated MP4"):
+            upload_assignment_video(self.store, self.lms, teacher, {**payload, "kind": "evaluated"}, cloud)
+        self.user("otherteacher", "Other Teacher", "teacher")
+        with self.assertRaises(PermissionError):
+            upload_assignment_video(self.store, self.lms, self.actor("otherteacher"), payload, cloud)
+
     def test_feedback_requires_teacher_publish_and_is_student_specific(self):
         teacher, student, _, assignment_id = self.course()
         dashboard = self.lms.submit_video(student, assignment_id, io.BytesIO(b"student-video"), 13, "sign.mp4")
@@ -183,6 +209,49 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 403)
         self.assertEqual(self.call("/api/auth/change-password", "POST", {"current_password": "temporary-password", "password": "teacher-password"}, teacher_cookie)[0], 200)
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 200)
+
+    def test_r2_route_uploads_both_kinds_and_rejects_unauthorized_requests(self):
+        import io
+        lms = self.server.lms
+        admin = lms.session_user(lms.setup_admin("admin", "Admin", "admin-password")["token"])
+        for role in ("teacher", "student"):
+            lms.create_user(admin, {"username": role, "display_name": role, "role": role, "password": "temporary-password"})
+        teacher = lms.session_user(lms.login("teacher", "temporary-password")["token"])
+        token = lms.login("student", "temporary-password")["token"]
+        student = lms.session_user(token)
+        lms.change_password(student, "temporary-password", "student-password")
+        cookie = "still_session=" + token
+        course = lms.create_class(teacher, "ASL 1")
+        unit = lms.create_unit(teacher, course, "Lesson 1")
+        assignment = lms.create_assignment(teacher, unit, "Assignment 1")
+        lms.enroll(teacher, course, [student["id"]])
+        lms.submit_video(student, assignment, io.BytesIO(b"video"), 5, "student.mp4")
+        submission = self.store.read()["state"]["submissions"][0]
+        self.server.r2 = Mock()
+        self.server.r2.upload.return_value = {"bucket": "asl-lms", "key": "class/lesson/assignment/video.mp4"}
+        body = {"submission_id": submission["id"], "kind": "submissions"}
+        self.assertEqual(self.call("/api/r2/upload", "POST", body)[0], 401)
+        code, payload, _ = self.call("/api/r2/upload", "POST", body, cookie)
+        self.assertEqual(code, 201)
+        self.assertEqual(json.loads(payload)["bucket"], "asl-lms")
+        self.assertEqual(self.call("/api/r2/upload", "POST", {**body, "kind": "evaluated"}, cookie)[0], 403)
+        self.assertEqual(self.call("/api/r2/upload", "POST", {**body, "submission_id": "other"}, cookie)[0], 403)
+        self.server.r2.upload.side_effect = ReviewError("R2 unavailable; retry")
+        self.assertEqual(self.call("/api/r2/upload", "POST", body, cookie)[0], 400)
+        self.assertEqual(self.store.media_path(submission["asset_id"]).read_bytes(), b"video")
+        self.server.r2.upload.side_effect = None
+        teacher_token = lms.login("teacher", "temporary-password")["token"]
+        lms.change_password(teacher, "temporary-password", "teacher-password")
+        teacher_cookie = "still_session=" + teacher_token
+        workspace = self.store.read()
+        workspace["state"]["submissions"][0]["last_export"] = {"filename": "review.mp4", "path": str(self.store.exports / "review.mp4")}
+        self.store.save(workspace["state"], workspace["revision"])
+        (self.store.exports / "review.mp4").write_bytes(b"evaluated-video")
+        with self.store.connection() as db:
+            db.execute("INSERT INTO export_files VALUES (?, ?)", ("review.mp4", str(self.store.exports / "review.mp4")))
+        code, _, _ = self.call("/api/r2/upload", "POST", {**body, "kind": "evaluated"}, teacher_cookie)
+        self.assertEqual(code, 201)
+        self.assertEqual(self.server.r2.upload.call_args.args[0].read_bytes(), b"evaluated-video")
 
 
 if __name__ == "__main__":

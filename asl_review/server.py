@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
 from .hosted_library import HostedLibrary
 from .lms import LMS
+from .r2 import R2Storage, upload_assignment_video
 
 
 class Server(ThreadingHTTPServer):
@@ -28,6 +29,7 @@ class Server(ThreadingHTTPServer):
         self.public_origin = public_origin
         self.accounts = accounts
         self.lms = LMS(store) if accounts and not hosted else None
+        self.r2 = R2Storage()
         super().__init__(address, Handler)
 
 
@@ -241,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
             if self.server.lms:
                 self.server.lms.require(actor, "teacher")
-                self.json_response(self.server.lms.teacher_workspace(actor, query.get("source_folder", [None])[0]))
+                self.json_response({**self.server.lms.teacher_workspace(actor, query.get("source_folder", [None])[0]), "r2_hierarchy": True})
             else:
                 self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
         elif route == "/evaluated-media":
@@ -386,6 +388,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif route == "/api/admin/roster": result = self.server.lms.roster_csv(actor, data.get("csv"), data.get("temporary_password"))
                 else: raise ReviewError("Unknown admin action.")
                 self.json_response(result, 201 if route == "/api/admin/users" else 200); return
+            if route == "/api/r2/upload":
+                result = upload_assignment_video(self.server.store, self.server.lms, actor, self.body(), self.server.r2)
+                self.json_response(result, 201)
+                return
             if self.server.lms and route.startswith("/api/teacher/"):
                 data = self.body()
                 if route == "/api/teacher/classes": result = {"id": self.server.lms.create_class(actor, data.get("name"))}
