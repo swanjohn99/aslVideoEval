@@ -1406,10 +1406,11 @@ class Store:
             detail = result.stderr.decode(errors="replace").strip()[-2000:]
             raise ReviewError("Video conversion failed. The original recording is retained." + (f" {detail}" if detail else ""))
 
-    def register(self, path, name, kind="submission", attribution=None, parent=None, source_folder=None, source_path=None):
+    def register(self, path, name, kind="submission", attribution=None, parent=None, source_folder=None, source_path=None,
+                 asset_id=None):
         media = path.parent.resolve()
         info = self.probe(path)
-        asset_id = path.stem
+        asset_id = asset_id or path.stem
         original = path.name
         warning = None
         compatible_video = path.suffix.lower() == ".mp4" and info["codec"] == "h264"
@@ -1512,9 +1513,9 @@ class Store:
             db.execute("INSERT INTO assets VALUES (?, ?)", (asset_id, json.dumps(metadata)))
         return metadata
 
-    def upload(self, stream, length, filename, kind, source_path=None, source_folder=None):
+    def upload(self, stream, length, filename, kind, source_path=None, source_folder=None, storage_filename=None):
         try:
-            return self._upload(stream, length, filename, kind, source_path, source_folder)
+            return self._upload(stream, length, filename, kind, source_path, source_folder, storage_filename)
         except (ReviewError, OSError, subprocess.TimeoutExpired) as error:
             # Folder imports also catch errors opening the source, and log there.
             if not source_path:
@@ -1524,7 +1525,7 @@ class Store:
                     raise ReviewError(f"{error} {logged['log_error']}") from error
             raise
 
-    def _upload(self, stream, length, filename, kind, source_path=None, source_folder=None):
+    def _upload(self, stream, length, filename, kind, source_path=None, source_folder=None, storage_filename=None):
         suffix = Path(filename).suffix.lower()
         if suffix not in VIDEO_SUFFIXES:
             raise ReviewError("Choose an MP4, MOV, WebM, M4V, MKV, or AVI video.")
@@ -1532,7 +1533,25 @@ class Store:
             raise ReviewError("Deleted files cannot be added to the teacher response library.")
         if not 0 < length <= 1024 * 1024 * 1024:
             raise ReviewError("Choose a video smaller than 1 GB.")
-        path = self.upload_media_directory(kind, source_path, source_folder) / f"{identifier()}{suffix}"
+        asset_id = identifier()
+        media = self.upload_media_directory(kind, source_path, source_folder)
+        if storage_filename is not None:
+            storage_filename = Path(str(storage_filename)).name
+            if (not safe_export_name(storage_filename) or Path(storage_filename).suffix.lower() != suffix
+                    or len(storage_filename) > 255):
+                raise ReviewError("The saved video filename is invalid.")
+            path = media / storage_filename
+            if path.exists():
+                stem = Path(storage_filename).stem
+                for index in range(1, 10000):
+                    candidate = media / f"{stem} ({index}){suffix}"
+                    if not candidate.exists():
+                        path = candidate
+                        break
+                else:
+                    raise ReviewError("A unique saved video filename could not be created.")
+        else:
+            path = media / f"{asset_id}{suffix}"
         try:
             with path.open("xb") as output:
                 remaining = length
@@ -1546,7 +1565,8 @@ class Store:
             path.unlink(missing_ok=True)
             raise
         source_folder = (self.read()["source_folder"] if source_folder is None else source_folder) if kind == "submission" else None
-        return self.register(path, Path(filename).name[:200], kind, source_folder=source_folder, source_path=source_path)
+        return self.register(path, Path(filename).name[:200], kind, source_folder=source_folder,
+                             source_path=source_path, asset_id=asset_id)
 
     def start_tracking(self, asset_id):
         if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{32}", asset_id):

@@ -86,6 +86,8 @@ class LMSTests(unittest.TestCase):
         submission = next(item for item in workspace["state"]["submissions"] if item["id"] == submission_id)
         first_asset = submission["asset_id"]
         first_path = self.store.media_path(first_asset)
+        self.assertEqual(first_path.name, "Student One_student.mp4")
+        self.assertRegex(first_asset, r"^[a-f0-9]{32}$")
         submission["feedback"] = [{"id": "feedback", "start": 0, "end": 0, "purpose": "Strength",
                                     "category": "General feedback", "label": "Nice", "note": "Well done", "private_note": "", "clips": []}]
         submission["status"] = "Ready"
@@ -103,6 +105,15 @@ class LMSTests(unittest.TestCase):
         self.assertFalse(first_path.exists())
         with self.assertRaises(ReviewError):
             self.store.asset(first_asset)
+
+    def test_student_upload_filename_is_sanitized_and_keeps_the_extension(self):
+        _, student, _, assignment_id = self.course()
+        student["display_name"] = "Student: One / Practice"
+        student["username"] = "s*1"
+        self.lms.submit_video(student, assignment_id, io.BytesIO(b"student-video"), 13, "camera.MOV")
+        submission = self.store.read()["state"]["submissions"][0]
+        path = self.store.media_path(submission["asset_id"])
+        self.assertEqual(path.name, "Student_ One _ Practice_s_1.mov")
 
     def test_r2_uploads_follow_hierarchy_and_enforce_submission_access(self):
         teacher, student, _, assignment_id = self.course()
@@ -198,6 +209,7 @@ class LMSRouteTests(unittest.TestCase):
         status, payload, _ = self.call("/api/auth/status")
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(payload)["setup_required"])
+        self.assertEqual(self.call("/video-interface.js")[0], 200)
         self.assertEqual(self.call("/api/state")[0], 401)
         status, _, headers = self.call("/api/auth/setup", "POST", {"username": "admin", "display_name": "Admin", "password": "admin-password"})
         self.assertEqual(status, 201)
@@ -210,6 +222,20 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 403)
         self.assertEqual(self.call("/api/auth/change-password", "POST", {"current_password": "temporary-password", "password": "teacher-password"}, teacher_cookie)[0], 200)
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 200)
+
+    def test_student_can_load_shared_video_interface_module(self):
+        lms = self.server.lms
+        admin = lms.session_user(lms.setup_admin("admin", "Admin", "admin-password")["token"])
+        lms.create_user(admin, {"username": "student", "display_name": "Student", "role": "student",
+                                "password": "student-password"})
+        token = lms.login("student", "student-password")["token"]
+        student = lms.session_user(token)
+        cookie = "still_session=" + token
+        self.assertEqual(self.call("/video-interface.js", cookie=cookie)[0], 200)
+        lms.change_password(student, "student-password", "student-new-password")
+        status, payload, _ = self.call("/video-interface.js", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn(b"configureVideoInterface", payload)
 
     def test_r2_route_uploads_both_kinds_and_rejects_unauthorized_requests(self):
         import io

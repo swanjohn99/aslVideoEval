@@ -486,9 +486,13 @@ class LMS:
         extension = Path(str(filename or "")).suffix.lower()
         if not re.fullmatch(r"\.[a-z0-9]{1,10}", extension):
             extension = ".mp4"
-        stem = f"{actor['display_name']}-{actor['username']}"
+        # The username is the school-facing student ID. Keep managed uploads
+        # recognizable on disk without exposing the internal UUID user key.
+        stem = f"{actor['display_name']}_{actor['username']}"
         stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .") or "student"
-        asset = self.store.upload(stream, length, stem + extension, "submission", source_folder="")
+        storage_filename = stem[:255 - len(extension)].rstrip(" .") + extension
+        asset = self.store.upload(stream, length, storage_filename, "submission", source_folder="",
+                                  storage_filename=storage_filename)
         old_assets = set()
         try:
             with self.store.lock:

@@ -18,6 +18,10 @@ from .hosted_library import HostedLibrary
 from .lms import LMS
 from .r2 import R2Storage, upload_assignment_video
 
+LMS_PORTAL_ASSETS = frozenset({
+    "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js", "/lms.css",
+})
+
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
@@ -75,8 +79,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.lms:
             return True
         route = urlparse(self.path).path
-        public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login",
-                  "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/lms.css", "/login", "/setup"}
+        public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/login", "/setup"}
+        public.update(LMS_PORTAL_ASSETS)
         if route in public:
             return True
         actor = self.actor()
@@ -86,8 +90,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.json_response({"error": "Sign in is required."}, 401)
             return False
-        if actor["must_change_password"] and route not in {"/api/auth/status", "/api/auth/logout", "/api/auth/change-password",
-                                                            "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/lms.css", "/login"}:
+        password_routes = {"/api/auth/status", "/api/auth/logout", "/api/auth/change-password", "/login"}
+        if actor["must_change_password"] and route not in password_routes | LMS_PORTAL_ASSETS:
             self.json_response({"error": "Change your temporary password before continuing."}, 403)
             return False
         return True
@@ -235,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.redirect("/" + actor["role"])
                     return
             media_match = re.fullmatch(r"/media/([a-f0-9]{32})(?:/(?:thumb|tracking|tracking-points))?", route)
-            if actor and actor["role"] != "teacher" and route not in ("/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/lms.css") and not media_match:
+            if actor and actor["role"] != "teacher" and route not in LMS_PORTAL_ASSETS and not media_match:
                 raise PermissionError("You do not have access to the teacher studio.")
             if media_match and not self.server.lms.can_access_asset(actor, media_match.group(1)):
                 raise PermissionError("You do not have access to this video.")
