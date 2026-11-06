@@ -21,35 +21,23 @@ server.stderr.on('data', chunk => log += chunk);
   const {chromium} = loadPlaywright();
   const {expect} = process.env.ASL_TEST_NODE_MODULES ? require(path.join(process.env.ASL_TEST_NODE_MODULES, 'playwright/test')) : require('playwright/test');
   browser = await chromium.launch(browserOptions(output));
-  for (const role of ['student', 'teacher']) {
-    const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
-    const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(base + '/login');
-    await page.locator('#login-form input[name=username]').fill(role);
-    await page.locator('#login-form input[name=password]').fill(role + '-password');
-    await page.locator('#login-form button').click();
-    if (role === 'teacher') {
-      await page.locator('#upload-r2').click();
-      await expect(page.locator('#r2-folder-fields')).toBeHidden();
-      await expect(page.locator('#r2-lms-folders')).toBeVisible();
-      await page.locator('#r2-confirm').click();
-      await expect(page.locator('#r2-result')).toContainText('local video is preserved');
-      await page.locator('#r2-confirm').click();
-      await expect(page.locator('#r2-result')).toContainText('Uploaded to asl-lms/');
-      await expect(page.locator('#r2-result')).toContainText('/evaluated/');
-    } else {
-      const upload = page.getByRole('button', {name: 'Upload to R2', exact: true});
-      await upload.click();
-      await expect(page.locator('.assignment [role=status]')).toContainText('local video is preserved');
-      await upload.click();
-      await expect(page.locator('.assignment [role=status]')).toContainText('Uploaded to asl-lms/');
-      await expect(page.locator('.assignment [role=status]')).toContainText('/submissions/');
-    }
-    await page.screenshot({path: path.join(output, role + '.png'), fullPage: true});
-    if (errors.length) throw new Error(errors.join('\n'));
-    await context.close();
-  }
-  console.log('R2 student and teacher upload UI passed, including failure and retry. Screenshots: ' + output);
+  const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(base + '/login');
+  await page.locator('#login-form input[name=username]').fill('teacher');
+  await page.locator('#login-form input[name=password]').fill('teacher-password');
+  await page.locator('#login-form button').click();
+  const upload = page.locator('#upload-r2');
+  await expect(upload).toBeVisible();
+  await expect(upload).toBeDisabled();
+  await expect(upload).toHaveAttribute('title', /not connected yet/);
+  await expect(page.locator('#r2-dialog')).not.toBeVisible();
+  await page.locator('#publish-review').click();
+  await expect(page.locator('#publish-review')).toHaveText('Published');
+  await page.screenshot({path: path.join(output, 'teacher.png'), fullPage: true});
+  if (errors.length) throw new Error(errors.join('\n'));
+  await context.close();
+  console.log('R2 teacher upload is disabled and local publish works. Screenshot: ' + output);
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {await browser?.close(); server.kill();});

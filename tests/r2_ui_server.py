@@ -37,6 +37,7 @@ lms.enroll(actors["teacher"], course, [actors["student"]["id"]])
 lms.submit_video(actors["student"], assignment, io.BytesIO(b"test-video"), 10, "student.mp4")
 workspace = store.read()
 submission = workspace["state"]["submissions"][0]
+submission["status"] = "Ready"
 export = store.exports / "review.mp4"
 export.write_bytes(b"test-evaluated-video")
 submission["last_export"] = {"filename": export.name, "path": str(export)}

@@ -32,23 +32,25 @@ server.stderr.on('data', chunk => log += chunk);
   await page.locator('#login-form input[name=password]').fill('student-password');
   await page.locator('#login-form button').click();
 
-  const cards = page.locator('#student-submissions .student-submission');
+  const cards = page.locator('#video-list .video-list-card');
   await expect(cards).toHaveCount(1);
-  await expect(cards.locator('strong')).toHaveText('Introduce yourself');
-  await expect(page.locator('#student-upload-status')).toHaveText('Playing from the local video cache.');
   await expect.poll(() => page.locator('#student-video').getAttribute('src')).toMatch(/^blob:/);
   await expect.poll(() => page.evaluate(async () => (await (await caches.open('still-local-media-v1')).keys()).length)).toBeGreaterThan(0);
-  await page.locator('#student-breadcrumb select[aria-label="Assignment"]').selectOption({label: 'Favorite food'});
-  await expect(page.locator('#student-assignment-title')).toHaveText('Favorite food');
+  await expect(page.locator('#student-upload')).toBeVisible();
+  await expect(page.locator('#export')).toBeHidden();
+  await expect(page.locator('#add-feedback')).toBeHidden();
+  await page.locator('#video-path select[aria-label="Assignment"]').selectOption({label: 'Favorite food'});
+  await expect(page.locator('#student-title')).toHaveText('Favorite food');
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator('#video-list')).toContainText('No videos');
+  await page.locator('#video-path select[aria-label="Assignment"]').selectOption({label: 'Introduce yourself'});
+  await expect(page.locator('#student-title')).toHaveText('Introduce yourself');
   await expect(cards).toHaveCount(1);
-  await expect(page.locator('#student-submissions')).not.toContainText('No videos');
-
-  await cards.locator('.student-submission-select').click();
-  await expect(page.locator('#student-assignment-title')).toHaveText('Introduce yourself');
-  await expect(page.locator('#student-breadcrumb select[aria-label="Assignment"]')).toHaveValue(await page.locator('#student-breadcrumb select[aria-label="Assignment"] option', {hasText: 'Introduce yourself'}).getAttribute('value'));
+  await cards.first().click();
+  await expect(page.locator('#video-path select[aria-label="Assignment"]')).toHaveValue(await page.locator('#video-path select[aria-label="Assignment"] option', {hasText: 'Introduce yourself'}).getAttribute('value'));
   await page.screenshot({path: path.join(output, 'student-sidebar.png'), fullPage: true});
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log('Student sidebar retained all videos across breadcrumb changes. Screenshot: ' + output);
+  console.log('Student uses the shared studio with teacher-only controls hidden. Screenshot: ' + output);
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

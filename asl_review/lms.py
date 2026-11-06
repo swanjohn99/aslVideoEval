@@ -387,6 +387,78 @@ class LMS:
             workspace["state"]["session"] = session
         return workspace
 
+    def student_workspace(self, actor):
+        """Return the review-studio document filtered to one student's view."""
+        self.require(actor, "student")
+        workspace = self.store.read(source_folder="")
+        state = workspace["state"]
+        allowed_assignments = self.assignment_ids(actor)
+        state["assignments"] = [item for item in state["assignments"] if item["id"] in allowed_assignments]
+        state["library"] = []
+
+        submissions = []
+        asset_ids = set()
+        for source in state["submissions"]:
+            if source.get("student_id") != actor["id"] or source.get("assignment_id") not in allowed_assignments:
+                continue
+            original = source.copy()
+            original["source_submission_id"] = source["id"]
+            original["name"] = "Your upload"
+            original["status"] = "Submitted"
+            original["feedback"] = []
+            original.pop("private_note", None)
+            for key in ("last_export", "export_count", "evaluated_export_count", "evaluated_uploaded"):
+                original.pop(key, None)
+            if source.get("published"):
+                original["feedback"] = []
+                for item in source.get("feedback", []):
+                    public_item = item.copy()
+                    public_item.pop("private_note", None)
+                    original["feedback"].append(public_item)
+                    asset_ids.update(clip["asset_id"] for clip in public_item.get("clips", []))
+                if source.get("correction"):
+                    original["correction"] = source["correction"].copy()
+                    asset_ids.add(source["correction"]["asset_id"])
+            else:
+                original.pop("correction", None)
+            submissions.append(original)
+            asset_ids.add(source["asset_id"])
+
+            if source.get("evaluated_asset_id"):
+                evaluated = {
+                    **original,
+                    "id": f"{source['id']}-evaluated",
+                    "asset_id": source["evaluated_asset_id"],
+                    "name": "Teacher evaluated",
+                    "status": "Evaluation complete",
+                    "position": 0,
+                    "feedback": [],
+                }
+                evaluated.pop("correction", None)
+                submissions.append(evaluated)
+                asset_ids.add(source["evaluated_asset_id"])
+
+        state["submissions"] = submissions
+        selected_assignment = submissions[0]["assignment_id"] if submissions else (
+            state["assignments"][0]["id"] if state["assignments"] else None
+        )
+        state["session"] = {
+            "scale": 1,
+            "countdown": 3,
+            "source_folder": "",
+            "assignment_id": selected_assignment,
+            "submission_id": submissions[0]["id"] if submissions else None,
+            "feedback_id": submissions[0]["feedback"][0]["id"] if submissions and submissions[0]["feedback"] else None,
+            "gamepad": {},
+            "shortcuts": {},
+        }
+        workspace["assets"] = [
+            {key: asset[key] for key in ("id", "name", "original", "kind", "duration") if key in asset}
+            for asset in workspace["assets"] if asset["id"] in asset_ids
+        ]
+        workspace["not_submitted"] = []
+        return workspace
+
     def filter_teacher_workspace(self, actor, workspace):
         self.require(actor, "teacher")
         allowed = self.assignment_ids(actor)

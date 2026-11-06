@@ -408,17 +408,20 @@ async function waitForServer() {
   await page.waitForFunction(() => /\.mp4 exported\./.test(document.getElementById('toast').textContent || ''), null, {timeout:180000});
   const exportToast = await page.locator('#toast').textContent();
   const exportedName = exportToast.match(/(\S+\.mp4) exported/)[1];
-  const exportToastPath = exportToast.toLowerCase().replace(/\\/g, '/');
-  const sourcePath = sourceFolder.replace(/\\/g, '/').toLowerCase();
-  assert.ok(exportToastPath.includes(sourcePath + '/evaluated'), 'Export confirmation shows the evaluated folder');
-  const exportedPath = path.join(sourceFolder, 'evaluated', exportedName);
-  assert.ok(fs.statSync(exportedPath).size > 1000, 'The rendered video is saved in the evaluated folder');
-  assert.equal(path.basename(exportedPath), path.basename(media), 'Exported video keeps the original file name');
+  assert.match(exportToast, /Saved in Chrome local storage\./, 'Export confirmation shows persistent browser storage');
+  const cachedExport = await page.evaluate(async () => {
+    const workspace = await fetch('/api/state').then(response => response.json());
+    const lastExport = workspace.state.submissions[0].last_export;
+    const response = await caches.match(lastExport.cache_url);
+    const blob = await response?.blob();
+    return {filename: lastExport.filename, storage: lastExport.storage, size: blob?.size || 0, type: blob?.type || ''};
+  });
+  assert.equal(cachedExport.storage, 'chrome', 'The rendered video is marked as a browser-cached export');
+  assert.ok(cachedExport.size > 1000, 'The rendered video is saved in persistent browser storage');
+  assert.equal(cachedExport.type, 'video/mp4');
+  assert.equal(cachedExport.filename, exportedName);
+  assert.equal(exportedName, path.basename(media), 'Exported video keeps the original file name');
   assert.deepEqual(downloads, [], 'Export does not open a download dialog');
-  fs.copyFileSync(exportedPath, path.join(run, 'feedback.mp4'));
-  const videoProbe = spawnSync('ffprobe', ['-v','error','-show_format','-of','json',path.join(run,'feedback.mp4')], {windowsHide:true});
-  assert.equal(videoProbe.status, 0, 'Combined export is a readable video');
-  assert.ok(Number(JSON.parse(videoProbe.stdout).format.duration) > 1);
   const packageSubmissionId = (await (await fetch(url+'/api/state')).json()).state.submissions[0].id;
   // The ZIP API client changes the workspace revision independently of the UI.
   // Stop page polling during that external export, then reopen the saved review.

@@ -148,11 +148,16 @@ class LMSTests(unittest.TestCase):
         workspace = self.store.read()
         submission = next(item for item in workspace["state"]["submissions"] if item["id"] == submission_id)
         submission["feedback"] = [{"id": "feedback", "start": 0, "end": 0, "purpose": "Strength",
-                                    "category": "General feedback", "label": "Nice", "note": "Well done", "private_note": "", "clips": []}]
+                                    "category": "General feedback", "label": "Nice", "note": "Well done", "private_note": "teacher only", "clips": []}]
         submission["status"] = "Ready"
         self.store.save(workspace["state"], workspace["revision"])
+        self.assertEqual(self.lms.student_workspace(student)["state"]["submissions"][0]["feedback"], [])
         self.lms.publish(teacher, submission_id)
         self.assertTrue(self.lms.student_submission(student, submission_id, published=True)["published"])
+        student_workspace = self.lms.student_workspace(student)
+        self.assertEqual(student_workspace["state"]["submissions"][0]["feedback"][0]["note"], "Well done")
+        self.assertNotIn("private_note", student_workspace["state"]["submissions"][0]["feedback"][0])
+        self.assertNotIn("source_path", student_workspace["assets"][0])
         other = self.user("other", "Other Student", "student")
         with self.assertRaises(PermissionError):
             self.lms.student_submission(self.actor("other"), submission_id)
@@ -224,7 +229,7 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/auth/change-password", "POST", {"current_password": "temporary-password", "password": "teacher-password"}, teacher_cookie)[0], 200)
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 200)
 
-    def test_student_can_load_shared_video_interface_module(self):
+    def test_student_can_load_shared_review_studio(self):
         lms = self.server.lms
         admin = lms.session_user(lms.setup_admin("admin", "Admin", "admin-password")["token"])
         lms.create_user(admin, {"username": "student", "display_name": "Student", "role": "student",
@@ -232,9 +237,17 @@ class LMSRouteTests(unittest.TestCase):
         token = lms.login("student", "student-password")["token"]
         student = lms.session_user(token)
         cookie = "still_session=" + token
+        lms.change_password(student, "student-password", "student-new-password")
+        status, payload, _ = self.call("/student", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn(b"./app.js", payload)
+        self.assertEqual(self.call("/app.js", cookie=cookie)[0], 200)
+        self.assertEqual(self.call("/style.css", cookie=cookie)[0], 200)
         self.assertEqual(self.call("/video-interface.js", cookie=cookie)[0], 200)
         self.assertEqual(self.call("/video-interface.css", cookie=cookie)[0], 200)
-        lms.change_password(student, "student-password", "student-new-password")
+        status, payload, _ = self.call("/api/state", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(payload)["state"]["library"], [])
         status, payload, _ = self.call("/video-interface.js", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertIn(b"configureVideoInterface", payload)

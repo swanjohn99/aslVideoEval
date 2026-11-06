@@ -22,6 +22,11 @@ LMS_PORTAL_ASSETS = frozenset({
     "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js",
     "/video-interface.css", "/lms.css",
 })
+STUDIO_ASSETS = frozenset({
+    "/index.html", "/app.js", "/style.css", "/core.js", "/gamepad.js", "/video-composition.js",
+    "/video-renderer.js", "/runtime-config.js", "/server-storage.js", "/browser-storage.js",
+    "/hosted-files.js", "/local-thumbnails.js", "/video-interface.js", "/video-interface.css",
+})
 
 
 class Server(ThreadingHTTPServer):
@@ -229,8 +234,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not head:
                     self.wfile.write(payload)
                 return
-            if route in ("/login", "/setup", "/admin", "/teacher", "/student"):
+            if route in ("/login", "/setup", "/admin", "/teacher"):
                 self.serve_file(ROOT / "web" / "lms.html", head)
+                return
+            if route == "/student":
+                self.serve_file(ROOT / "web" / "index.html", head)
                 return
             if route == "/":
                 if not actor:
@@ -240,15 +248,19 @@ class Handler(BaseHTTPRequestHandler):
                     self.redirect("/" + actor["role"])
                     return
             media_match = re.fullmatch(r"/media/([a-f0-9]{32})(?:/(?:thumb|tracking|tracking-points))?", route)
-            if actor and actor["role"] != "teacher" and route not in LMS_PORTAL_ASSETS and not media_match:
+            if (actor and actor["role"] != "teacher" and route != "/api/state"
+                    and route not in LMS_PORTAL_ASSETS | STUDIO_ASSETS and not media_match):
                 raise PermissionError("You do not have access to the teacher studio.")
             if media_match and not self.server.lms.can_access_asset(actor, media_match.group(1)):
                 raise PermissionError("You do not have access to this video.")
         if route == "/api/state":
             query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
             if self.server.lms:
-                self.server.lms.require(actor, "teacher")
-                self.json_response({**self.server.lms.teacher_workspace(actor, query.get("source_folder", [None])[0]), "r2_hierarchy": True})
+                if actor and actor["role"] == "student":
+                    self.json_response({**self.server.lms.student_workspace(actor), "r2_hierarchy": True})
+                else:
+                    self.server.lms.require(actor, "teacher")
+                    self.json_response({**self.server.lms.teacher_workspace(actor, query.get("source_folder", [None])[0]), "r2_hierarchy": True})
             else:
                 self.json_response(self.server.store.read(source_folder=query.get("source_folder", [None])[0]))
         elif route == "/evaluated-media":
