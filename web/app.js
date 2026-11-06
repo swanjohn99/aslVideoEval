@@ -21,7 +21,7 @@ const videoShell = () => $('video-shell');
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
-let lmsClassTree = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
+let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let submissionMode = false, submissionRenderToken = 0;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
@@ -49,7 +49,7 @@ const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 let recorderMode = 'submission';
 const viewKeys = ['source_folder', 'assignment_id', 'submission_id', 'feedback_id', 'marked_in', 'marked_out'];
-const windowViewKey = 'still-window-view';
+let windowViewKey = 'still-window-view';
 let localPositions = {}, windowSession = null, evaluatedRefresh = null, evaluatedLoading = false;
 let sourceRefresh = null, sourceLoading = false;
 function storedWindowView() {
@@ -60,6 +60,40 @@ function viewChanged() {
   const session = Object.fromEntries(viewKeys.map(key => [key, state.session[key]]));
   windowSession = session;
   try {sessionStorage.setItem(windowViewKey, JSON.stringify({session, positions: localPositions}));} catch {}
+  rememberLmsSelection();
+}
+
+function allLmsClasses() {
+  if (!cloudStorage || !lmsDashboard) return lmsClassTree?.classes || [];
+  return [...lmsDashboard.classes_teaching, ...lmsDashboard.classes_participating];
+}
+function lmsSelectionKey() {return `still-review-selection:${lmsUser?.id || 'signed-out'}`;}
+function savedLmsSelection() {
+  try {return JSON.parse(localStorage.getItem(lmsSelectionKey()) || 'null');} catch {return null;}
+}
+function rememberLmsSelection(assignmentId = state?.session.assignment_id || null) {
+  if (!cloudStorage || !lmsUser || !lmsClassId || !storage.view) return;
+  try {localStorage.setItem(lmsSelectionKey(), JSON.stringify({view: storage.view, class_id: lmsClassId, assignment_id: assignmentId}));} catch {}
+}
+function participatingSubmissionEntries() {
+  return (lmsDashboard?.classes_participating || []).flatMap(course => course.units.flatMap(unit => unit.assignments
+    .filter(assignment => assignment.submission)
+    .map(assignment => ({course, unit, assignment, submission: assignment.submission}))));
+}
+function renderMySubmissions() {
+  const entries = participatingSubmissionEntries();
+  $('my-submissions').hidden = !cloudStorage || !entries.length;
+  const list = $('my-submissions-list');
+  list.replaceChildren();
+  for (const entry of entries) {
+    const row = element('article', 'my-submission-row');
+    const details = element('div', 'my-submission-details');
+    details.append(element('strong', '', entry.assignment.title),
+      element('span', '', `${entry.course.name} › ${entry.unit.title} · ${entry.submission.published ? 'Teacher evaluated' : 'Submitted'}`));
+    const link = element('a', 'button small', 'Open');
+    link.href = `/studio?view=participating&class=${encodeURIComponent(entry.course.id)}&assignment=${encodeURIComponent(entry.assignment.id)}`;
+    row.append(details, link); list.append(row);
+  }
 }
 function rememberPosition() {
   const item = submission();
@@ -543,8 +577,8 @@ async function renderVideoPath() {
 function renderTeacherClassPath() {
   const box = $('video-path');
   box.replaceChildren();
-  const classes = lmsClassTree?.classes || [];
-  const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)));
+  const classes = allLmsClasses();
+  const active = classes.find(course => course.id === lmsClassId) || classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)));
   const activeUnit = active?.units.find(unit => unit.assignments.some(item => item.id === state?.session.assignment_id));
   const select = (label, choices, selected, onChange) => {
     const control = element('select', 'path-choice');
@@ -555,7 +589,7 @@ function renderTeacherClassPath() {
       control.append(option);
     }
     control.value = selected || '';
-    control.addEventListener('change', () => onChange(control.value));
+    control.addEventListener('change', () => void onChange(control.value));
     box.append(control);
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
@@ -566,7 +600,10 @@ function renderTeacherClassPath() {
     state.session.source_folder = '';
     state.session.submission_id = state.submissions.find(item => item.assignment_id === id)?.id || null;
     state.session.feedback_id = null;
+    const entry = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === id)));
+    if (entry) lmsClassId = entry.id;
     viewChanged();
+    if (cloudStorage) window.history.replaceState(null, '', `/studio?view=${storage.view}&class=${encodeURIComponent(lmsClassId)}&assignment=${encodeURIComponent(id)}`);
     render();
     cacheCurrentTeacherAssignment();
   };
@@ -574,17 +611,38 @@ function renderTeacherClassPath() {
     box.append(element('span', 'muted', 'No classes yet'));
     return;
   }
-  const courseChoices = classes.map(course => [course.id, course.name]);
-  const fallbackCourse = classes.find(course => course.units.some(unit => unit.assignments.length)) || classes[0];
-  select('Class', courseChoices, active?.id || fallbackCourse.id, classId => {
+  const courseChoices = classes.map(course => [course.id, `${course.name} — ${course.relationship === 'teaching' ? 'Teacher' : 'Student'}`]);
+  const fallbackCourse = active || classes.find(course => course.relationship === 'teaching') || classes[0];
+  select('Class', courseChoices, fallbackCourse.id, async classId => {
     const course = classes.find(item => item.id === classId);
+    if (!course) return;
     const unit = course?.units.find(item => item.assignments.length);
-    if (unit) changeAssignment(unit.assignments[0].id);
+    const assignmentId = unit?.assignments[0]?.id || null;
+    if (course.relationship !== storage.view) {
+      if (isLmsTeacher) await saveNow();
+      lmsClassId = course.id;
+      rememberLmsSelection(assignmentId);
+      const assignment = assignmentId ? `&assignment=${encodeURIComponent(assignmentId)}` : '';
+      location.assign(`/studio?view=${course.relationship}&class=${encodeURIComponent(course.id)}${assignment}`);
+      return;
+    }
+    lmsClassId = course.id;
+    if (assignmentId) changeAssignment(assignmentId);
+    else {
+      state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
+      viewChanged();
+      window.history.replaceState(null, '', `/studio?view=${storage.view}&class=${encodeURIComponent(course.id)}`);
+      render();
+    }
   });
   join();
   const course = active || fallbackCourse;
   const units = course.units.filter(unit => unit.assignments.length);
   const fallbackUnit = units[0];
+  if (!fallbackUnit) {
+    box.append(element('span', 'muted', course.units.length ? 'No assignments yet' : 'No units yet'));
+    return;
+  }
   select('Unit', units.map(unit => [unit.id, unit.title]), activeUnit?.id || fallbackUnit?.id, unitId => {
     const unit = units.find(item => item.id === unitId);
     if (unit?.assignments[0]) changeAssignment(unit.assignments[0].id);
@@ -2143,19 +2201,35 @@ async function loadLmsContext() {
     lmsUser = status?.user || null;
     if (cloudStorage) {
       if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
-      if (!['teaching', 'participating'].includes(storage.view)) {location.assign('/classes'); throw new Error('Choose a class from your dashboard.');}
       storage.setUser(lmsUser);
+    }
+    const response = await fetch('/api/lms/dashboard');
+    if (response.ok) {
+      lmsDashboard = await response.json();
+      if (cloudStorage) {
+        const params = new URLSearchParams(location.search);
+        const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
+        const classes = [...lmsDashboard.classes_teaching, ...lmsDashboard.classes_participating];
+        const byAssignment = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === requestedAssignment)));
+        const byClass = classes.find(course => course.id === requestedClass);
+        const saved = savedLmsSelection();
+        const savedClass = classes.find(course => course.id === saved?.class_id && course.relationship === saved?.view);
+        const explicitView = ['teaching', 'participating'].includes(storage.view) ? storage.view : null;
+        const chosen = byAssignment || byClass || (!requestedAssignment && !requestedClass && !explicitView ? savedClass : null)
+          || classes.find(course => course.relationship === explicitView)
+          || lmsDashboard.classes_teaching[0] || lmsDashboard.classes_participating[0] || null;
+        storage.view = chosen?.relationship || explicitView || 'teaching';
+        lmsClassId = chosen?.id || null;
+        const chosenAssignments = chosen?.units.flatMap(unit => unit.assignments) || [];
+        lmsRequestedAssignment = chosenAssignments.some(item => item.id === requestedAssignment) ? requestedAssignment
+          : chosenAssignments.some(item => item.id === saved?.assignment_id) && chosen === savedClass ? saved.assignment_id
+          : chosenAssignments[0]?.id || null;
+        windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
+        lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+      } else lmsClassTree = lmsDashboard;
     }
     isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
     isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
-    if (!isLmsTeacher && !isLmsStudent) return;
-    const response = await fetch('/api/lms/dashboard');
-    if (response.ok) {
-      const dashboard = await response.json();
-      lmsClassTree = cloudStorage
-        ? {classes: isLmsTeacher ? dashboard.classes_teaching : dashboard.classes_participating}
-        : dashboard;
-    }
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
 }
 function cacheCurrentTeacherAssignment() {
@@ -2221,12 +2295,14 @@ async function boot() {
     }
     restoreWindowView();
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
-    const requestedAssignment = new URLSearchParams(location.search).get('assignment');
+    const requestedAssignment = cloudStorage ? lmsRequestedAssignment : new URLSearchParams(location.search).get('assignment');
     if (requestedAssignment && state.assignments.some(item => item.id === requestedAssignment)) {
       state.session.source_folder = '';
       state.session.assignment_id = requestedAssignment;
       state.session.submission_id = state.submissions.find(item => item.assignment_id === requestedAssignment)?.id || null;
       state.session.feedback_id = null;
+    } else if (cloudStorage && lmsClassId) {
+      state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
     }
     assets = new Map(data.assets.map(asset => [asset.id, asset]));
     if (state.session.source_folder) {
@@ -2238,11 +2314,17 @@ async function boot() {
     }
     updateFolderPaths(data);
     state.session.gamepad ||= {}; state.session.shortcuts ||= {};
-    if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
+    const selectedLmsClass = allLmsClasses().find(course => course.id === lmsClassId);
+    if (!currentAssignment() && (!cloudStorage || !selectedLmsClass || selectedLmsClass.units.some(unit => unit.assignments.length))) state.session.assignment_id = state.assignments[0]?.id || null;
     if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
     if (!browserStorage) await storage.cacheTeacherMedia([submission()?.asset_id]);
-    render(); viewChanged(); scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
+    render(); renderMySubmissions(); viewChanged();
+    if (cloudStorage) {
+      const assignment = state.session.assignment_id ? `&assignment=${encodeURIComponent(state.session.assignment_id)}` : '';
+      window.history.replaceState(null, '', `/studio?view=${storage.view}${lmsClassId ? `&class=${encodeURIComponent(lmsClassId)}` : ''}${assignment}`);
+    }
+    scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
     cacheCurrentTeacherAssignment();
     // Optional standard controller support. Actual hardware is validated by the instructor.
     new GamepadInput({dispatch: padDispatch, bindings: () => state.session.gamepad, modal: () => !!currentDialog(), capture: fresh => {
@@ -2258,6 +2340,7 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
+bindClick('my-submissions', () => {renderMySubmissions(); openDialog('my-submissions-dialog');});
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
@@ -2486,10 +2569,23 @@ document.addEventListener('keydown', event => {
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}});
 let refreshingCloudWorkspace = false;
+async function refreshLmsNavigation() {
+  if (!cloudStorage) return;
+  const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Class navigation could not be refreshed.');
+  lmsDashboard = await response.json();
+  lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+  if (lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
+    location.assign('/studio');
+    return;
+  }
+  renderMySubmissions();
+}
 async function refreshCloudWorkspace() {
   if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size || savedCount < editCount || rec.phase !== 'idle') return;
   refreshingCloudWorkspace = true;
   try {
+    await refreshLmsNavigation();
     const fresh = await storage.loadWorkspace();
     if (savedCount < editCount || renderTask || publishingReviews.size || rec.phase !== 'idle') return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, item.archive_expires_at]));
@@ -2497,7 +2593,7 @@ async function refreshCloudWorkspace() {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();
-    }
+    } else renderVideoPath();
   } catch (error) {console.warn('Cloud workspace refresh:', error.message);}
   finally {refreshingCloudWorkspace = false;}
 }

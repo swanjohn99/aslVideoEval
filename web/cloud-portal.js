@@ -114,6 +114,7 @@ async function boot() {
   if (path === '/verify') { showAuth('verify'); return; }
   if (path === '/reset-password') { showAuth('reset'); return; }
   if (!status.user) { showAuth(path === '/signup' ? 'signup' : path === '/forgot-password' ? 'forgot' : 'login'); await setupTurnstile(); return; }
+  if (path === '/' || path === '/login') { location.replace('/studio'); return; }
   await refresh();
 }
 function submit(form, action, report = error => authMessage(error.message, true)) {
@@ -121,10 +122,10 @@ function submit(form, action, report = error => authMessage(error.message, true)
     try { await action(fields(form)); } catch (error) { report(error); } finally { button.disabled = false; }
   });
 }
-submit($('login-form'), async values => { await request('/api/auth/login', {method:'POST',body:JSON.stringify(values)}); location.assign('/classes'); });
+submit($('login-form'), async values => { await request('/api/auth/login', {method:'POST',body:JSON.stringify(values)}); location.assign('/studio'); });
 submit($('signup-form'), async values => { try { const result = await request('/api/auth/signup', {method:'POST',body:JSON.stringify({...values,turnstile_token:turnstileTokens.signup})}); authMessage(result.message); } finally { resetTurnstile('signup'); } });
 submit($('forgot-form'), async values => { try { const result = await request('/api/auth/forgot-password', {method:'POST',body:JSON.stringify({...values,turnstile_token:turnstileTokens.forgot_password})}); authMessage(result.message); } finally { resetTurnstile('forgot_password'); } });
-submit($('verify-form'), async values => { await request('/api/auth/verify', {method:'POST',body:JSON.stringify({...values,token:new URLSearchParams(location.search).get('token')})}); location.assign('/classes'); });
+submit($('verify-form'), async values => { await request('/api/auth/verify', {method:'POST',body:JSON.stringify({...values,token:new URLSearchParams(location.search).get('token')})}); location.assign('/studio'); });
 submit($('reset-form'), async values => { await request('/api/auth/reset-password', {method:'POST',body:JSON.stringify({...values,token:new URLSearchParams(location.search).get('token')})}); location.assign('/login'); });
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
 $('password-button').onclick = () => $('password-dialog').showModal();

@@ -180,7 +180,7 @@ async function handleApi(req, env, path) {
     const user = await actorFor(req, env.DB), auth = await handleAuth(req, env, path, user);
     if (auth) return auth;
     if (!user) throw new HttpError('Sign in is required.', 401);
-    if (path.startsWith('/media/')) return serveMedia(req, env, user);
+    if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
     if (error instanceof HttpError) return json({error: error.message}, error.status);
@@ -195,6 +195,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/', '/login'].includes(url.pathname.replace(/\/$/, '') || '/')) {
+      const user = env.DB ? await actorFor(request, env.DB) : null;
+      if (user) return Response.redirect(new URL('/studio', request.url), 302);
+    }
     const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
     const assetUrl = new URL(request.url); assetUrl.pathname = path;
     return env.ASSETS.fetch(new Request(assetUrl, request));

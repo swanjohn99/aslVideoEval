@@ -85,8 +85,7 @@ async function visibleAssets(env, user, view = 'all') {
   const ids = new Set();
   for (const source of submissions) {
     ids.add(source.asset_id);
-    if (source.evaluated_asset_id) ids.add(source.evaluated_asset_id);
-    if (source.published_asset_id) ids.add(source.published_asset_id);
+    if (source.published && source.published_asset_id) ids.add(source.published_asset_id);
     if (source.published) {
       const review = parse(source.review_json);
       for (const row of review.feedback || []) for (const clip of row.clips || []) ids.add(clip.asset_id);
@@ -112,7 +111,8 @@ function submissionView(row, view) {
     asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
-    evaluated_asset_id: row.evaluated_asset_id, render_key: row.render_key, review_version: row.version};
+    render_key: row.render_key, review_version: row.version,
+    ...(view === 'teaching' || published ? {evaluated_asset_id: row.evaluated_asset_id} : {})};
   if (view === 'teaching' && !published) return {...review, ...base, feedback: review.feedback || []};
   if (published && !rendered) {
     base.feedback = publicFeedback(review);
@@ -142,14 +142,12 @@ async function classTree(env, user, view) {
     course.units = units.filter(unit => unit.class_id === course.id).map(unit => ({...unit,
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
         if (view !== 'participating') return assignment;
-        const source = byAssignment.get(assignment.id), archived = source?.published_asset_id && source.archive_expires_at > Date.now();
+        const source = byAssignment.get(assignment.id);
         return {...assignment, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
-          evaluated_asset_id: source.evaluated_asset_id || source.published_asset_id,
+          evaluated_asset_id: source.published ? source.published_asset_id : null,
           published: !!source.published, locked: !!source.submission_locked,
-          status: source.published ? 'Published' : 'Submitted', filename: source.published_asset_id ? source.evaluated_filename : source.original_filename,
-          archive_filename: archived ? source.original_filename : null, archive_asset_id: archived ? source.asset_id : null,
-          archive_expires_at: archived ? source.archive_expires_at : null} : null};
+          status: source.published ? 'Published' : 'Submitted', filename: source.published_asset_id ? source.evaluated_filename : source.original_filename} : null};
       })}));
   }
   return classes;
@@ -162,20 +160,11 @@ export async function workspace(env, user, view) {
   const tree = await classTree(env, user, view);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
-  const map = new Map(records.map(asset => [asset.id, asset]));
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
   const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name FROM submissions s
     JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}`, user.id));
-  const submissions = sources.flatMap(source => {
-    const active = submissionView(source, view);
-    const evaluated = source.evaluated_asset_id && !source.published_asset_id && view === 'participating'
-      ? [{...active, id: `${source.id}-evaluated`, asset_id: source.evaluated_asset_id, name: 'Class feedback', status: 'Evaluation complete', feedback: [], correction: undefined}] : [];
-    const original = map.get(source.asset_id);
-    if (view !== 'participating' || !source.published_asset_id || !(original?.archive_expires_at > Date.now())) return [active, ...evaluated];
-    return [active, {...active, id: `${source.id}-archive`, asset_id: source.asset_id, name: 'Archive · your upload',
-      status: 'Archived', feedback: publicFeedback(parse(source.review_json)), correction: publicCorrection(parse(source.review_json).correction), is_archive: true, archive_expires_at: original.archive_expires_at}];
-  });
+  const submissions = sources.map(source => submissionView(source, view));
   return {revision: saved?.revision || 0, state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -419,6 +408,11 @@ async function publish(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const source = await teacherSubmission(env, user, body.submission_id);
   if (source.published) return json({published: true, asset_id: source.published_asset_id});
+  if (!body.upload_id && source.evaluated_asset_id) {
+    const delivered = await first(env, `SELECT id FROM uploads WHERE owner_id=? AND submission_id=? AND asset_id=? AND kind='evaluated' AND state='attached'`,
+      user.id, source.id, source.evaluated_asset_id);
+    if (delivered) body.upload_id = delivered.id;
+  }
   if (!body.upload_id) return publishFeedback(env, user, source);
   const upload = await ownedUpload(env, user, body.upload_id);
   if (upload.kind !== 'evaluated' || !['complete','attached'].includes(upload.state) || upload.submission_id !== source.id

@@ -6,6 +6,7 @@
   "scripts": {
     "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/server-storage.test.js tests/video-composition.test.js",
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js",
+    "test:personal": "node --test tests/personal-cloudflare.test.js tests/personal-cloudflare-browser.test.js",
     "test:r2": "node scripts/test-r2.cjs",
     "test:student-sidebar": "node scripts/test-student-sidebar.cjs",
     "test:ui": "node scripts/test-ui.cjs",

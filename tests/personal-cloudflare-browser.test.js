@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+
+test('Review restores class navigation and exposes the conditional submissions list', async () => {
+  const app = await personalCloudflareFixture();
+  let browser;
+  try {
+    const user = await app.account('review-user'), owner = await app.account('review-owner');
+    const empty = await app.ok('/api/classes', {cookie: user.cookie, body: {name: 'Empty teaching class'}}, 201);
+    const taught = await app.ok('/api/classes', {cookie: user.cookie, body: {name: 'Teaching class'}}, 201);
+    const taughtUnit = await app.ok('/api/units', {cookie: user.cookie, body: {class_id: taught.id, title: 'Teaching unit'}}, 201);
+    await app.ok('/api/assignments', {cookie: user.cookie, body: {unit_id: taughtUnit.id, title: 'Teaching assignment'}}, 201);
+    const enrolled = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Student class'}}, 201);
+    const enrolledUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: enrolled.id, title: 'Student unit'}}, 201);
+    const enrolledAssignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: enrolledUnit.id, title: 'Student assignment'}}, 201);
+    await app.ok(`/api/classes/${enrolled.id}/members`, {cookie: owner.cookie, body: {emails: [user.email]}}, 201);
+    await app.upload(user, {kind: 'submission', assignment_id: enrolledAssignment.id, filename: 'mine.mp4'});
+
+    browser = await chromium.launch({headless: true, ...(process.env.ASL_TEST_BROWSER ? {executablePath: process.env.ASL_TEST_BROWSER} : {channel: 'chrome'})});
+    const context = await browser.newContext();
+    await context.addCookies([{name: 'still_session', value: user.cookie.split('=')[1], url: app.origin}]);
+    const page = await context.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(app.origin + '/studio');
+    await page.locator('#video-path select[aria-label="Class"]').waitFor();
+    await page.waitForURL(/view=teaching/);
+    assert.match(page.url(), /view=teaching/, JSON.stringify({errors, saveState: await page.locator('#save-state').textContent(), toast: await page.locator('#toast').textContent()}));
+    assert.equal(await page.locator('#classes-link').textContent(), 'Manage Classes');
+    assert.equal(await page.locator('#classes-link').getAttribute('href'), '/classes');
+    const classPicker = page.locator('#video-path select[aria-label="Class"]');
+    assert.deepEqual(await classPicker.locator('option').allTextContents(), [
+      'Empty teaching class — Teacher', 'Teaching class — Teacher', 'Student class — Student',
+    ]);
+
+    await classPicker.selectOption(empty.id);
+    await page.getByText('No units yet', {exact: true}).waitFor();
+    await page.locator('#video-path select[aria-label="Class"]').selectOption(enrolled.id);
+    await page.waitForURL(/view=participating/);
+    await page.locator('#my-submissions:not([hidden])').click();
+    await page.locator('#my-submissions-dialog[open]').waitFor();
+    assert.match(await page.locator('#my-submissions-list').textContent(), /Student class.*Student unit.*Submitted/s);
+    assert.equal(await page.locator('#my-submissions-list a').getAttribute('href'),
+      `/studio?view=participating&class=${enrolled.id}&assignment=${enrolledAssignment.id}`);
+    await page.locator('#my-submissions-dialog [data-close]').last().click();
+
+    await page.goto(app.origin + '/studio');
+    await page.locator('#video-path select[aria-label="Class"]').waitFor();
+    assert.match(page.url(), new RegExp(`view=participating.*class=${enrolled.id}`));
+    assert.equal(await page.locator('#video-path select[aria-label="Class"]').inputValue(), enrolled.id);
+    assert.deepEqual(errors, []);
+  } finally {await browser?.close(); await app.close();}
+});
