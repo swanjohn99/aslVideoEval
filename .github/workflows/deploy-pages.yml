@@ -1,4 +1,4 @@
-name: Publish Still to GitHub Pages
+name: Deploy Still to Cloudflare Workers
 
 on:
   push:
@@ -9,34 +9,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: still-pages-publish
+  group: still-cloudflare-deploy
   cancel-in-progress: false
 
 jobs:
-  publish:
+  deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Check out Still
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Copy shared studio and select browser storage
-        env:
-          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+      - name: Prepare static site for Cloudflare
         shell: bash
         run: |
           set -euo pipefail
-          : "${GH_TOKEN:?Add the PAGES_DEPLOY_TOKEN repository secret}"
-          gh auth setup-git --hostname github.com
-          git clone --depth 1 https://github.com/swanjohn99/swanjohn99.github.io.git pages
-          mkdir -p pages/aslvideoeval
-          rsync -a --delete web/ pages/aslvideoeval/
-          printf "export const mode = 'browser';\n" > pages/aslvideoeval/runtime-config.js
-          cd pages
-          git add -- aslvideoeval/
-          if git diff --cached --quiet -- aslvideoeval/; then
-            echo 'The published Still files are unchanged.'
-            exit 0
-          fi
-          git -c user.name=swanjohn99 -c user.email=bora.india@gmail.com commit -m 'Publish Still hosted site'
-          git push origin HEAD:main
+          mkdir -p dist
+          cp -a web/. dist/
+          # Keep the current static-site browser storage mode.
+          printf "export const mode = 'browser';\\n" > dist/runtime-config.js
+
+      - name: Deploy to Cloudflare Workers Static Assets
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config wrangler.jsonc
