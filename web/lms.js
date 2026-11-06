@@ -15,6 +15,7 @@ function show(id) {
   $('nav').hidden = !user;
   $('student-breadcrumb').hidden = id !== 'student';
   document.body.classList.toggle('student-mode', id === 'student');
+  document.body.classList.toggle('landing-mode', id === 'login');
 }
 
 function message(text, error = false) {

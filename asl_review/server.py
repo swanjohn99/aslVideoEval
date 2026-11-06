@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .store import ROOT, Conflict, ReviewError, Store, safe_export_name
 from .hosted_library import HostedLibrary
-from .lms import LMS
+from .lms import LMS, SESSION_SECONDS
 from .r2 import R2Storage, upload_assignment_video
 
 LMS_PORTAL_ASSETS = frozenset({
@@ -69,7 +69,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.lms.session_user(self.session_token()) if self.server.lms else None
 
     def set_session(self, token):
-        self.send_header("Set-Cookie", f"still_session={token}; Path=/; HttpOnly; SameSite=Strict")
+        attributes = [
+            f"still_session={token}", "Path=/", "HttpOnly", "SameSite=Strict",
+            f"Max-Age={SESSION_SECONDS}",
+        ]
+        if self.server.public_origin and self.server.public_origin.startswith("https://"):
+            attributes.append("Secure")
+        self.send_header("Set-Cookie", "; ".join(attributes))
 
     def clear_session(self):
         self.send_header("Set-Cookie", "still_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")

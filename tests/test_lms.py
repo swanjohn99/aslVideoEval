@@ -1,10 +1,12 @@
+import hashlib
 import io
+import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
-import json
 from unittest.mock import Mock
 from pathlib import Path
 
@@ -219,6 +221,10 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/state")[0], 401)
         status, _, headers = self.call("/api/auth/setup", "POST", {"username": "admin", "display_name": "Admin", "password": "admin-password"})
         self.assertEqual(status, 201)
+        set_cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=Strict", set_cookie)
+        self.assertIn("Max-Age=604800", set_cookie)
         admin_cookie = headers["Set-Cookie"].split(";", 1)[0]
         self.assertEqual(self.call("/api/state", cookie=admin_cookie)[0], 403)
         status, _, _ = self.call("/api/admin/users", "POST", {"username": "teacher", "display_name": "Teacher", "role": "teacher", "password": "temporary-password"}, admin_cookie)
@@ -228,6 +234,27 @@ class LMSRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 403)
         self.assertEqual(self.call("/api/auth/change-password", "POST", {"current_password": "temporary-password", "password": "teacher-password"}, teacher_cookie)[0], 200)
         self.assertEqual(self.call("/api/state", cookie=teacher_cookie)[0], 200)
+
+    def test_homepage_has_visible_login_and_marketing_content(self):
+        self.server.lms.setup_admin("admin", "Admin", "admin-password")
+        status, payload, _ = self.call("/login")
+        self.assertEqual(status, 200)
+        self.assertIn(b'<section id="login" class="landing-home">', payload)
+        self.assertIn(b'id="login-form"', payload)
+        self.assertNotIn(b'id="login" class="landing-home" hidden', payload)
+        self.assertIn(b'Video assignments and feedback for language courses', payload)
+        self.assertIn(b'Stay signed in securely on this device for 7 days', payload)
+
+    def test_login_session_expires_after_seven_days(self):
+        lms = self.server.lms
+        lms.setup_admin("admin", "Admin", "admin-password")
+        before = int(time.time())
+        result = lms.login("admin", "admin-password")
+        token_hash = hashlib.sha256(result["token"].encode()).hexdigest()
+        with lms.connection() as db:
+            expires_at = db.execute("SELECT expires_at FROM login_sessions WHERE token_hash=?", (token_hash,)).fetchone()[0]
+        self.assertGreaterEqual(expires_at, before + 604799)
+        self.assertLessEqual(expires_at, int(time.time()) + 604800)
 
     def test_student_can_load_shared_review_studio(self):
         lms = self.server.lms

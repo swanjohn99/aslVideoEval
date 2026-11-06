@@ -229,6 +229,9 @@ test('administrator setup stays within the Cloudflare PBKDF2 limit and creates a
 
   const response = await setup(db);
   assert.equal(response.status, 201);
+  assert.match(response.headers.get('Set-Cookie'), /Max-Age=604800/);
+  assert.match(response.headers.get('Set-Cookie'), /HttpOnly/);
+  assert.match(response.headers.get('Set-Cookie'), /Secure/);
   assert.deepEqual(observedIterations, [100000]);
   assert.equal(db.users.size, 1);
   assert.equal(db.sessions.size, 1);

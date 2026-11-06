@@ -17,7 +17,7 @@ from .store import Conflict, ReviewError, stamp
 
 
 ROLES = {"admin", "teacher", "student"}
-SESSION_SECONDS = 12 * 60 * 60
+SESSION_SECONDS = 7 * 24 * 60 * 60
 
 
 def identifier():

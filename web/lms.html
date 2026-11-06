@@ -2,19 +2,86 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Still · School portal</title>
+  <title>ClipResponse · Video feedback for language learning</title>
   <link rel="stylesheet" href="/lms.css">
   <link rel="stylesheet" href="/video-interface.css">
 </head>
-<body>
+<body class="landing-mode">
   <header class="portal-topbar">
-    <a class="brand" href="/" aria-label="Still ASL review studio"><span class="brand-mark">s.</span><span>still<span class="brand-caption">ASL REVIEW STUDIO</span></span></a>
+    <a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
+    <nav class="landing-nav" aria-label="Homepage navigation"><a href="#how-it-works">How it works</a><a href="#feedback-library">Feedback library</a><a class="landing-nav-signin" href="#login-card">Sign in</a></nav>
     <nav id="student-breadcrumb" class="student-breadcrumb" aria-label="Assignment breadcrumb" hidden></nav>
     <nav id="nav" class="account-actions" hidden><span id="identity"></span><button id="password-button" class="quiet">Change password</button><button id="logout">Sign out</button></nav>
   </header>
   <main>
     <section id="setup" class="card auth" hidden><p class="eyebrow">FIRST-RUN SCHOOL SETUP</p><h1>Create the school administrator</h1><p>This account manages local teachers and students. Data stays on this server.</p><form id="setup-form"><label>Name<input name="display_name" required maxlength="200"></label><label>Username<input name="username" required maxlength="100" autocomplete="username"></label><label>Password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button>Create administrator</button></form></section>
-    <section id="login" class="card auth" hidden><p class="eyebrow">STILL SCHOOL</p><h1>Sign in</h1><form id="login-form"><label>Username<input name="username" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form></section>
+    <section id="login" class="landing-home">
+      <div class="landing-hero">
+        <div class="hero-copy">
+          <p class="product-kicker">CLIPRESPONSE <span aria-hidden="true"></span></p>
+          <h1>Video assignments and feedback for language courses</h1>
+          <p class="hero-lede"><strong>For signed and spoken languages.</strong></p>
+          <p>Save common corrections as you grade and reuse them across videos, courses, and semesters.</p>
+          <a class="hero-button" href="#how-it-works">See how it works <span aria-hidden="true">→</span></a>
+        </div>
+        <aside id="login-card" class="login-card" aria-labelledby="login-heading">
+          <div class="login-icon" aria-hidden="true">▶</div>
+          <p class="eyebrow">WELCOME BACK</p>
+          <h2 id="login-heading">Sign in to ClipResponse</h2>
+          <p class="login-intro">Open your courses, review student videos, and reuse saved feedback.</p>
+          <form id="login-form">
+            <label>Username<input name="username" required autocomplete="username" spellcheck="false"></label>
+            <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+            <button>Sign in <span aria-hidden="true">→</span></button>
+          </form>
+          <p class="session-note"><span aria-hidden="true">●</span> Stay signed in securely on this device for 7 days.</p>
+        </aside>
+        <div class="product-preview" aria-label="ClipResponse video feedback interface preview">
+          <div class="preview-toolbar"><span class="preview-app-icon">▶</span><strong>ClipResponse</strong><span class="preview-toolbar-actions">□ &nbsp;•••</span></div>
+          <div class="preview-body">
+            <div class="preview-video">
+              <svg viewBox="0 0 720 430" role="img" aria-label="Language instructor demonstrating signed feedback">
+                <defs>
+                  <linearGradient id="preview-bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#caddea"/><stop offset="1" stop-color="#708da4"/></linearGradient>
+                  <linearGradient id="shirt" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#19364c"/><stop offset="1" stop-color="#071827"/></linearGradient>
+                </defs>
+                <rect width="720" height="430" fill="url(#preview-bg)"/>
+                <circle cx="105" cy="78" r="65" fill="#5f8c69" opacity=".85"/><circle cx="55" cy="155" r="80" fill="#3b775e" opacity=".6"/>
+                <rect x="48" y="174" width="125" height="16" rx="8" fill="#d1a477"/><rect x="64" y="190" width="92" height="126" rx="4" fill="#b9c6cb"/>
+                <path d="M315 196c18-40 73-65 120-65s101 25 120 65l70 234H245z" fill="url(#shirt)"/>
+                <circle cx="435" cy="119" r="74" fill="#bc795d"/><path d="M366 105c5-83 113-111 145-34 7 17 6 41-1 58-11-25-25-42-41-52-29 23-63 37-103 41z" fill="#142636"/>
+                <path d="M409 143q26 20 52 0" fill="none" stroke="#75463d" stroke-width="5" stroke-linecap="round"/>
+                <path d="M340 258c-63-10-99-60-96-122" fill="none" stroke="#bc795d" stroke-width="34" stroke-linecap="round"/>
+                <path d="M247 137l-25-48m29 45-2-58m6 60 21-53m-15 58 40-34" fill="none" stroke="#bc795d" stroke-width="13" stroke-linecap="round"/>
+                <path d="M524 261c65 3 105-38 113-101" fill="none" stroke="#bc795d" stroke-width="34" stroke-linecap="round"/>
+                <path d="M637 161l-9-58m13 57 17-55m-12 59 40-42m-35 49 52-20" fill="none" stroke="#bc795d" stroke-width="13" stroke-linecap="round"/>
+              </svg>
+              <div class="preview-play" aria-hidden="true">Ⅱ</div>
+              <div class="preview-controls"><span>▶</span><span>0:18 / 1:27</span><i><b></b></i><span>◖</span><span>CC</span><span>⛶</span></div>
+            </div>
+            <div class="feedback-preview">
+              <h3>My Feedback</h3>
+              <div class="preview-search">⌕ &nbsp; Search my feedback…</div>
+              <article><strong>Palm orientation · Numbers 1–5</strong><div class="feedback-thumb"><span>0:07</span></div><button type="button" tabindex="-1">Insert at 0:18</button></article>
+            </div>
+          </div>
+        </div>
+      </div>
+      <section id="how-it-works" class="feature-flow" aria-labelledby="workflow-title">
+        <h2 id="workflow-title">Your feedback library grows with you</h2>
+        <div class="feature-steps">
+          <article><span class="feature-icon">＋</span><div><strong>Save a correction</strong><p>Record it once and keep it organized.</p></div></article>
+          <span class="step-arrow" aria-hidden="true">›</span>
+          <article><span class="feature-icon">▶</span><div><strong>Reuse it at a timestamp</strong><p>Place precise feedback where it helps.</p></div></article>
+          <span class="step-arrow" aria-hidden="true">›</span>
+          <article><span class="feature-icon">☷</span><div><strong>Tailor it to the student</strong><p>Add a personal note before sharing.</p></div></article>
+        </div>
+      </section>
+      <section id="feedback-library" class="course-examples" aria-label="Language course examples">
+        <article><div class="example-thumb asl"><span class="example-person" aria-hidden="true"></span><small>1:42</small></div><div><h2>ASL narrative</h2><p>Signed feedback stays visual, specific, and easy to revisit.</p><i></i><i></i><i class="short"></i></div></article>
+        <article><div class="example-thumb spanish"><span class="example-person" aria-hidden="true"></span><small>2:05</small></div><div><h2>Spanish conversation</h2><p>Spoken-language guidance lands at the exact moment it is needed.</p><i></i><i></i><i class="short"></i></div></article>
+      </section>
+    </section>
     <section id="change-password" class="card auth" hidden><h1>Change password</h1><p id="temporary-note"></p><form id="password-form"><label>Current password<input name="current_password" type="password" required autocomplete="current-password"></label><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button>Save password</button></form></section>
     <section id="admin" hidden><div class="heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>School accounts</h1></div><button id="add-account">Add account</button></div><div class="grid"><div class="card"><h2>Roster CSV</h2><p>Required columns: <code>username,display_name,role</code>. An optional <code>password</code> column overrides the temporary password.</p><form id="roster-form"><label>CSV file<input name="file" type="file" accept=".csv,text/csv" required></label><label>Default temporary password<input name="temporary_password" type="password" minlength="10" required></label><button>Import roster</button></form></div><div class="card wide"><h2>Users</h2><div id="users"></div></div></div></section>
     <section id="teacher" hidden><div class="heading"><div><p class="eyebrow">TEACHER</p><h1>Classes and assignments</h1></div><div class="heading-actions"><button id="import-course">Import from LMS</button><a class="button" href="/">Open review studio</a></div></div><div id="classes"></div><button id="add-class">Create class</button></section>
