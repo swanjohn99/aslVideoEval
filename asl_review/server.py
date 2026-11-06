@@ -20,12 +20,12 @@ from .r2 import R2Storage, upload_assignment_video
 
 LMS_PORTAL_ASSETS = frozenset({
     "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js",
-    "/video-interface.css", "/lms.css",
+    "/video-interface.css", "/lms.css", "/favicon.svg",
 })
 STUDIO_ASSETS = frozenset({
     "/index.html", "/app.js", "/style.css", "/core.js", "/gamepad.js", "/video-composition.js",
     "/video-renderer.js", "/runtime-config.js", "/server-storage.js", "/browser-storage.js",
-    "/hosted-files.js", "/local-thumbnails.js", "/video-interface.js", "/video-interface.css",
+    "/hosted-files.js", "/local-thumbnails.js", "/video-interface.js", "/video-interface.css", "/favicon.svg",
 })
 
 
