@@ -97,7 +97,10 @@ async function handleApi(req,env,path){
       const b=await req.json();
       if(String(b.password||'').length<10)return json({error:'Password must be at least 10 characters.'},400);
       const salt=random(),hash=await passwordHash(b.password,salt);
-      const r=await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?').bind(salt,hash,b.user_id).run();
+      const [r]=await db.batch([
+        db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?').bind(salt,hash,b.user_id),
+        db.prepare('DELETE FROM sessions WHERE user_id=?').bind(b.user_id),
+      ]);
       return r.meta.changes?json({ok:true}):json({error:'User not found.'},404);
     }
     if(path==='/api/admin/roster'&&method==='POST'){
@@ -107,13 +110,15 @@ async function handleApi(req,env,path){
       const lines=parseCSV(String(b.csv||''));
       if(lines.length>501)return json({error:'Import at most 500 accounts at a time.'},400);
       const headings=(lines.shift()||[]).map(value=>value.trim().toLowerCase()),created=[],errors=[];
-      if(!headings.includes('username')||!headings.includes('display_name'))return json({error:'CSV needs username and display_name columns.'},400);
+      if(!['username','display_name','role'].every(key=>headings.includes(key)))return json({error:'CSV needs username, display_name, and role columns.'},400);
       for(const [index,line] of lines.entries()){
         if(line.every(value=>!value.trim()))continue;
         const row=Object.fromEntries(headings.map((key,column)=>[key,line[column]?.trim()||'']));
         if(!row.username||!row.display_name||!['student','teacher','admin'].includes(row.role||'student')){errors.push(`Row ${index+2}: invalid account.`);continue;}
         try{
-          const id=random(),salt=random(),hash=await passwordHash(password,salt);
+          const rowPassword=String(row.password||password);
+          if(rowPassword.length<10){errors.push({line:index+2,error:'Password must be at least 10 characters.'});continue;}
+          const id=random(),salt=random(),hash=await passwordHash(rowPassword,salt);
           await db.prepare('INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,1)').bind(id,row.username,row.display_name,row.role||'student',salt,hash).run();
           created.push({id,username:row.username});
         }catch(e){if(!String(e).includes('UNIQUE constraint'))throw e;errors.push(`Row ${index+2}: username already exists.`);}

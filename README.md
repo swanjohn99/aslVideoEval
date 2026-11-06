@@ -4,7 +4,7 @@ A fully manual workstation for a teacher reviewing ASL sentence videos from the 
 
 ## Cloudflare R2 school application
 
-The deployed school application uses a Cloudflare Worker, D1, and the private `asl-lms` R2 bucket. Student uploads go to R2. Teachers **Export** an evaluated MP4 to Chrome local storage, then separately **Publish** it to R2. Publication replaces the active video and puts the original in a student-only Archive for seven days. Both roles have the same side-panel **Download** menu, which saves a copy without clearing the cache. See [Cloudflare storage and deployment](R2.md) for setup and the manual verification checklist.
+The deployed school application uses a Cloudflare Worker, D1, and the private `asl-lms` R2 bucket. Teachers manage classes and enrollment, review student uploads, record and physically trim response clips, and **Export** an MP4 to Chrome local storage. **Submit evaluated video** delivers that MP4 and closes resubmission. **Publish** separately exposes the review's public notes and clips; private instructor notes remain hidden. Existing D1 accounts and archive publications are preserved. Both roles can download permitted videos without clearing their caches. See [Cloudflare setup and automated validation](cloudflare/README.md) and [video storage behavior](R2.md).
 
 The sections below also describe the existing standalone Python and browser-folder editions; their local-storage workflows do not control the Cloudflare deployment.
 

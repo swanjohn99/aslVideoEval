@@ -218,6 +218,14 @@ class LMSRouteTests(unittest.TestCase):
         self.assertTrue(json.loads(payload)["setup_required"])
         self.assertEqual(self.call("/video-interface.js")[0], 200)
         self.assertEqual(self.call("/video-interface.css")[0], 200)
+        for asset in ("cloudflare-storage.js", "server-storage.js", "review-version.js", "video-composition.js",
+                      "core.js", "video-trimmer.js", "runtime-config.js", "video-actions.js"):
+            with self.subTest(asset=asset):
+                status, payload, headers = self.call("/" + asset)
+                self.assertEqual(status, 200)
+                self.assertIn("javascript", headers["Content-Type"])
+                self.assertNotIn(b"<!DOCTYPE", payload)
+
         self.assertEqual(self.call("/api/state")[0], 401)
         status, _, headers = self.call("/api/auth/setup", "POST", {"username": "admin", "display_name": "Admin", "password": "admin-password"})
         self.assertEqual(status, 201)

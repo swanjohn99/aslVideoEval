@@ -16,3 +16,7 @@ student-assignments/*.part
 test-results/
 .env
 deploy/*.env
+
+# Cloudflare development output and local binding data
+dist/
+.wrangler/

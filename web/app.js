@@ -248,9 +248,10 @@ function exportFilename(item) {
 function labelExportButtons() {
   if (!state) return;
   const item = submission();
-  $('upload-r2').hidden = browserStorage || isLmsStudent || cloudStorage;
-  $('upload-r2').disabled = true;
-  $('upload-r2').title = 'R2 uploads are not connected yet. Publish keeps feedback on this local server.';
+  $('upload-r2').hidden = browserStorage || isLmsStudent;
+  $('upload-r2').disabled = !cloudStorage || item?.status !== 'Exported' || !item?.last_export?.render_key || reviewLocked(item) || r2Uploads.has(item?.id);
+  $('upload-r2').textContent = cloudStorage ? 'Submit evaluated video' : 'Upload to R2';
+  $('upload-r2').title = cloudStorage ? 'Send the current exported MP4 to the student.' : 'R2 uploads are not connected yet. Publish keeps feedback on this local server.';
   const exporting = !!(item && exportJobs.has(item.id));
   const exportable = canExport(item) && !reviewLocked(item);
   const count = exportCount(item);
@@ -628,6 +629,23 @@ async function openPathChoice(chosen) {
   });
   renderVideoPath();
 }
+let pendingUploadRender = 0;
+async function renderPendingStudentUpload() {
+  if (!cloudStorage || !isLmsStudent || !currentAssignment()) return;
+  const token = ++pendingUploadRender, assignmentId = currentAssignment().id;
+  try {
+    const file = await storage.pendingSubmission(assignmentId);
+    if (token !== pendingUploadRender || assignmentId !== currentAssignment()?.id) return;
+    let box = $('pending-cloud-upload');
+    if (!box) {box = element('div'); box.id = 'pending-cloud-upload'; $('source-note').after(box);}
+    box.replaceChildren(); box.hidden = !file;
+    if (!file) return;
+    box.append(element('p', '', 'Your video is saved on this device and waiting to upload.'));
+    const retry = button('Retry upload', () => uploadStudentVideo(file), 'small');
+    retry.disabled = $('student-upload').disabled;
+    box.append(retry, videoActions({filename: file.name, getBlob: async () => file, notify}));
+  } catch (error) {console.warn('Pending student video:', error.message);}
+}
 function renderPlayer() {
   const item = submission(), asset = assets.get(item?.asset_id);
   const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
@@ -636,7 +654,7 @@ function renderPlayer() {
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
-  $('publish-review').disabled = !item || (cloudStorage ? item.status !== 'Exported' || !item.last_export?.render_key || reviewLocked(item) : !['Ready', 'Exported'].includes(item.status)) || !!item.published;
+  $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published;
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   renderVideoPath();
   $('empty-stage').hidden = !!item;
@@ -661,6 +679,7 @@ function renderPlayer() {
     $('student-upload').textContent = closed ? 'Upload closed' : original ? 'Replace upload' : 'Upload';
     $('student-upload').title = closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
     $('empty-import').textContent = 'Upload your video';
+    void renderPendingStudentUpload();
   }
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
@@ -1101,6 +1120,7 @@ async function uploadStudentVideo(file) {
     render(); viewChanged(); cacheCurrentTeacherAssignment();
     notify('Video submitted and saved in this browser.');
   });
+  void renderPendingStudentUpload();
 }
 async function importSubmissions(files) {
   await work('Importing your videos…', async () => {
@@ -1233,7 +1253,7 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   openDialog('library-edit-dialog', 'library-title');
 }
 function onThisComputer() {
-  if (browserStorage) return false;
+  if (browserStorage || cloudStorage) return false;
   const host = location.hostname;
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
@@ -1679,35 +1699,17 @@ async function refreshEvaluatedFolder() {
 }
 async function publishCloudReview() {
   const item = submission();
-  if (!item || reviewLocked(item) || publishingReviews.has(item.id)) return;
-  const dialog = element('dialog', 'publish-progress');
-  const title = element('h2', '', 'Publish evaluated video');
-  const message = element('p', '', 'Preparing the saved Chrome export…');
-  const progress = element('progress'); progress.max = 1; progress.value = 0;
-  const controller = new AbortController();
-  const cancel = button('Cancel upload', () => controller.abort(), 'secondary');
-  dialog.append(title, message, progress, cancel);
-  dialog.addEventListener('cancel', event => {event.preventDefault(); if (!cancel.disabled) controller.abort();});
-  document.body.append(dialog); dialog.showModal();
-  publishingReviews.add(item.id); pausePreview(); labelExportButtons();
+  if (!item || reviewLocked(item)) return;
+  publishingReviews.add(item.id);
   try {
     await saveNow();
-    await storage.publishReview(item, state.library, {signal: controller.signal, onProgress: value => {
-      progress.value = value;
-      message.textContent = value < 1 ? `Uploading evaluated video · ${Math.floor(value * 100)}%`
-        : 'Finishing publication and archiving the original. Keep this window open.';
-      if (value === 1) cancel.disabled = true;
-    }});
+    await storage.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({submission_id: item.id})});
     applyWorkspace(await storage.loadWorkspace());
-    await storage.cacheTeacherMedia([submission()?.asset_id]);
     selectedAsset = null; render();
-    notify('Published. The student can access the original in Archive for seven days.');
-  } catch (error) {
-    if (error.name === 'AbortError') notify('Upload cancelled. The original and Chrome export are unchanged.');
-    else notify(error.message, true);
-  } finally {
-    publishingReviews.delete(item.id); dialog.close(); dialog.remove(); render();
-  }
+    notify('Feedback published to the student.');
+  } catch (error) {notify(error.message, true);}
+  finally {publishingReviews.delete(item.id); render();}
 }
 
 async function exportFeedback() {
@@ -2273,9 +2275,20 @@ video.addEventListener('ratechange', () => syncStudentPreview(true));
 video.addEventListener('ended', () => syncStudentPreview(true));
 video.addEventListener('waiting', () => {previewWaiting = true; syncStudentPreview();});
 video.addEventListener('playing', () => {previewWaiting = false; syncStudentPreview(true);});
-bindClick('upload-r2', () => {
+bindClick('upload-r2', async () => {
   const item = submission();
   if (!item || browserStorage) return;
+  if (cloudStorage) {
+    r2Uploads.add(item.id); labelExportButtons();
+    try {
+      await saveNow();
+      await storage.submitEvaluated(item, await storage.evaluatedExport(item));
+      applyWorkspace(await storage.loadWorkspace());
+      notify('Evaluated video delivered. Student resubmissions are closed.');
+    } catch (error) {notify(error.message, true);}
+    finally {r2Uploads.delete(item.id); render();}
+    return;
+  }
   r2SubmissionId = item.id;
   $('r2-folder-fields').hidden = r2UsesLMS;
   $('r2-lms-folders').hidden = !r2UsesLMS;

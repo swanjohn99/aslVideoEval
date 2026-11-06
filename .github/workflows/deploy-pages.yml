@@ -24,15 +24,19 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Prepare static site for Cloudflare
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp -a web/. dist/
-          printf "export const mode = 'cloudflare';\n" > dist/runtime-config.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      # Automated tests are intentionally manual for this rollout.
+      - run: npm ci
+      - run: npx playwright install --with-deps chrome
+      - run: npm run test:core
+      - run: npm run test:cloudflare
+      - run: npm run test:cloudflare:integration
+      - run: npm run test:cloudflare:browser
+      - run: python -m unittest tests.test_r2 tests.test_lms
+      - run: npm run build:cloudflare
+
       - name: Configure private R2 storage and archive retention
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}

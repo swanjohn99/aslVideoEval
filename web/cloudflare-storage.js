@@ -1,3 +1,4 @@
+import {trimVideo} from './video-trimmer.js';
 import {ServerStorage} from './server-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
@@ -39,6 +40,10 @@ export class CloudflareStorage extends ServerStorage {
   async request(path, options = {}) {
     if (path === '/api/student/submit' && options.body instanceof Blob) {
       const headers = new Headers(options.headers);
+      const pendingCache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
+      const pendingRequest = new Request(new URL('/pending-submissions/' + encodeURIComponent(headers.get('X-Assignment-Id')), location.origin));
+      await pendingCache.put(pendingRequest, new Response(options.body, {headers: {
+        'Content-Type': options.body.type || 'video/mp4', 'X-Filename': headers.get('X-Filename') || 'submission.mp4'}}));
       const dialog = document.createElement('dialog'), controller = new AbortController();
       const title = document.createElement('h2'); title.textContent = 'Upload your video';
       const message = document.createElement('p'); message.textContent = 'Preparing your video. The existing submission stays active until upload finishes.';
@@ -55,6 +60,7 @@ export class CloudflareStorage extends ServerStorage {
           message.textContent = value < 1 ? `Uploading video · ${Math.floor(value * 100)}%` : 'Verifying and saving your submission…';
           if (value === 1) cancel.disabled = true;
         }});
+        await pendingCache.delete(pendingRequest);
         return result;
       } finally {dialog.close(); dialog.remove();}
     }
@@ -66,6 +72,12 @@ export class CloudflareStorage extends ServerStorage {
       error.status = response.status; throw error;
     }
     return result;
+  }
+  async pendingSubmission(assignmentId) {
+    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
+    const response = await cache.match(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
+    return response ? new File([await response.blob()], decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4'),
+      {type: response.headers.get('Content-Type') || 'video/mp4'}) : null;
   }
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
     if (!blob.size || blob.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');
@@ -170,11 +182,18 @@ export class CloudflareStorage extends ServerStorage {
     return result.asset;
   }
   async trimAsset(id, start, end) {
-    const {asset} = await this.request('/api/trim', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({asset_id: id, start, end})});
-    this.records.set(asset.id, asset);
-    await this.cacheUploadedMedia(asset.id, await this.videoBlob(id));
-    return asset;
+    const original = this.records.get(id);
+    if (!original || end > original.duration + .1) throw new Error('Invalid trim range.');
+    const trimmed = await trimVideo(await this.videoBlob(id), start, end);
+    return (await this.uploadVideo(trimmed, {kind: original.kind === 'reference' ? 'reference' : 'correction',
+      filename: (original.filename || 'recording').replace(/\.[^.]+$/, '') + '-trimmed.mp4'})).asset;
+  }
+  async submitEvaluated(submission, evaluated) {
+    const result = await this.uploadVideo(await evaluated.response.clone().blob(), {kind: 'evaluated',
+      submission_id: submission.id, filename: evaluated.filename, export_id: submission.last_export.id,
+      render_key: submission.last_export.render_key});
+    return this.request('/api/teacher/submit-evaluated', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({submission_id: submission.id, upload_id: result.upload_id})});
   }
   async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
   async saveExport(options, blob) {

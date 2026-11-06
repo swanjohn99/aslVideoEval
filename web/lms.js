@@ -183,6 +183,7 @@ submitJSON($('login-form'), '/api/auth/login', () => location.assign('/'));
 submitJSON($('password-form'), '/api/auth/change-password', async () => { message('Password changed.'); await boot(); });
 $('logout').onclick = async () => {
   await request('/api/auth/logout', {method: 'POST', body: '{}'});
+  cloudStorage?.setUser(null);
   location.assign('/login');
 };
 $('password-button').onclick = () => show('change-password');
@@ -322,7 +323,7 @@ function renderTeacher() {
       for (const assignment of unit.assignments) {
         const row = document.createElement('div');
         row.className = 'assignment';
-        row.innerHTML = `<div><strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p></div><a class="button" href="${cloudStorage ? '/studio' : '/'}?assignment=${assignment.id}">Review</a>`;
+        row.innerHTML = `<div><strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p></div><a class="button" href="${cloudStorage ? '/index.html' : '/'}?assignment=${assignment.id}">Review</a>`;
         section.append(row);
       }
       node.append(section);

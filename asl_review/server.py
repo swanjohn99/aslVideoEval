@@ -21,6 +21,8 @@ from .r2 import R2Storage, upload_assignment_video
 LMS_PORTAL_ASSETS = frozenset({
     "/lms.html", "/lms.js", "/lms-import.js", "/local-thumbnails.js", "/video-interface.js",
     "/video-interface.css", "/lms.css", "/favicon.svg",
+    "/cloudflare-storage.js", "/server-storage.js", "/review-version.js", "/video-composition.js",
+    "/core.js", "/video-trimmer.js", "/runtime-config.js", "/video-actions.js",
 })
 STUDIO_ASSETS = frozenset({
     "/index.html", "/app.js", "/style.css", "/core.js", "/gamepad.js", "/video-composition.js",

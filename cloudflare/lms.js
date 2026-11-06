@@ -35,6 +35,19 @@ function assetView(asset) {
   return {...parse(asset.metadata_json), id: asset.id, name: asset.filename, original: asset.filename,
     filename: asset.filename, kind: asset.kind, size: asset.size, mime: asset.mime};
 }
+function jsonInserts(env, table, records) {
+  if (!records.length) return [];
+  const columns = Object.keys(records[0]), batches = [];
+  let chunk = [], size = 2;
+  for (const record of records) {
+    const length = new TextEncoder().encode(JSON.stringify(record)).length + 1;
+    if (size + length > 1_000_000 && chunk.length) {batches.push(chunk); chunk = []; size = 2;}
+    chunk.push(record); size += length;
+  }
+  if (chunk.length) batches.push(chunk);
+  return batches.map(batch => statement(env, `INSERT INTO ${table}(${columns.join(',')}) SELECT
+    ${columns.map(column => `json_extract(value,'$.${column}')`).join(',')} FROM json_each(?)`, JSON.stringify(batch)));
+}
 async function teacherState(env, userId) {
   await run(env, 'INSERT OR IGNORE INTO teacher_states(user_id) VALUES(?)', userId);
   return first(env, 'SELECT * FROM teacher_states WHERE user_id=?', userId);
@@ -60,26 +73,45 @@ async function visibleAssets(env, user) {
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
     EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.teacher_id=? AND
-      ((s.asset_id=v.id AND s.published=0) OR s.published_asset_id=v.id))`, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id));
   requireRole(user, 'student');
-  return rows(statement(env, `SELECT DISTINCT v.* FROM assets v JOIN submissions s ON s.asset_id=v.id OR s.published_asset_id=v.id
-    JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN enrollments e ON e.class_id=u.class_id
-    WHERE s.student_id=? AND e.student_id=? AND (s.published_asset_id=v.id OR
-      (s.asset_id=v.id AND (s.published=0 OR v.archive_expires_at>?)))`, user.id, user.id, Date.now()));
+  const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
+    JOIN units u ON u.id=a.unit_id JOIN enrollments e ON e.class_id=u.class_id WHERE s.student_id=? AND e.student_id=?`, user.id, user.id));
+  const ids = new Set();
+  for (const source of submissions) {
+    ids.add(source.asset_id);
+    if (source.evaluated_asset_id) ids.add(source.evaluated_asset_id);
+    if (source.published_asset_id) ids.add(source.published_asset_id);
+    if (source.published) {
+      const review = parse(source.review_json);
+      for (const row of review.feedback || []) for (const clip of row.clips || []) ids.add(clip.asset_id);
+      if (review.correction) ids.add(review.correction.asset_id);
+    }
+  }
+  return rows(statement(env, `SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))
+    AND (archive_expires_at IS NULL OR archive_expires_at>?) AND archive_deleted_at IS NULL`, JSON.stringify([...ids]), Date.now()));
 }
-function submissionView(row, user, assets) {
-  const review = parse(row.review_json);
-  const published = !!row.published;
+function publicCorrection(clip) {
+  if (!clip) return undefined;
+  return Object.fromEntries(['id','asset_id','library_id','title','subtitle','note'].filter(key => clip[key] !== undefined).map(key => [key, clip[key]]));
+}
+function publicFeedback(review) {
+  return (review.feedback || []).map(row => ({...Object.fromEntries(['id','start','end','note','category','purpose']
+    .filter(key => row[key] !== undefined).map(key => [key, row[key]])), clips: (row.clips || []).map(publicCorrection)}));
+}
+function submissionView(row, user) {
+  const review = parse(row.review_json), published = !!row.published;
+  const rendered = published && !!row.published_asset_id;
   const base = {id: row.id, assignment_id: row.assignment_id, student_id: row.student_id,
-    name: user.role === 'student' ? published ? 'Teacher evaluated' : 'Your upload' : row.student_name,
-    asset_id: published ? row.published_asset_id : row.asset_id,
+    name: user.role === 'student' ? rendered ? 'Teacher evaluated' : 'Your upload' : row.student_name,
+    asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
-    feedback: [], published, submission_locked: published, read_only: published || user.role === 'student',
-    render_key: row.render_key, review_version: row.version};
+    feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || user.role === 'student',
+    evaluated_asset_id: row.evaluated_asset_id, render_key: row.render_key, review_version: row.version};
   if (user.role === 'teacher' && !published) return {...review, ...base, feedback: review.feedback || []};
-  if (user.role === 'student') {
-    const source = assets.get(row.asset_id);
-    base.archive_expires_at = source?.archive_expires_at || null;
+  if (published && !rendered) {
+    base.feedback = publicFeedback(review);
+    if (review.correction) base.correction = publicCorrection(review.correction);
   }
   return base;
 }
@@ -87,26 +119,29 @@ async function classTree(env, user) {
   const classes = await rows(user.role === 'teacher'
     ? statement(env, 'SELECT * FROM classes WHERE teacher_id=? ORDER BY name', user.id)
     : statement(env, 'SELECT c.* FROM classes c JOIN enrollments e ON e.class_id=c.id WHERE e.student_id=? ORDER BY c.name', user.id));
+  const classIds = JSON.stringify(classes.map(course => course.id));
+  const units = await rows(statement(env, 'SELECT * FROM units WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title', classIds));
+  const assignments = await rows(statement(env, `SELECT * FROM assignments WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, JSON.stringify(units.map(unit => unit.id))));
+  const enrollments = user.role === 'teacher' ? await rows(statement(env, 'SELECT * FROM enrollments WHERE class_id IN (SELECT value FROM json_each(?))', classIds)) : [];
+  const submissions = user.role === 'student' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
+    ev.filename AS evaluated_filename FROM submissions s JOIN assets v ON v.id=s.asset_id
+    LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id) WHERE s.student_id=?`, user.id)) : [];
+  const byAssignment = new Map(submissions.map(source => [source.assignment_id, source]));
   for (const course of classes) {
     delete course.teacher_id;
-    course.student_ids = user.role === 'teacher' ? (await rows(statement(env, 'SELECT student_id FROM enrollments WHERE class_id=?', course.id))).map(item => item.student_id) : undefined;
-    course.units = await rows(statement(env, 'SELECT * FROM units WHERE class_id=? ORDER BY position,title', course.id));
-    for (const unit of course.units) {
-      unit.assignments = await rows(statement(env, 'SELECT * FROM assignments WHERE unit_id=? ORDER BY position,title', unit.id));
-      if (user.role === 'student') for (const assignment of unit.assignments) {
-        const source = await first(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
-          (SELECT filename FROM assets WHERE id=s.published_asset_id) AS evaluated_filename FROM submissions s JOIN assets v ON v.id=s.asset_id
-          WHERE s.assignment_id=? AND s.student_id=?`, assignment.id, user.id);
-        assignment.submission = source ? {id: source.id, asset_id: source.published ? source.published_asset_id : source.asset_id,
-          original_asset_id: source.published ? null : source.asset_id,
-          evaluated_asset_id: source.published_asset_id, published: !!source.published, locked: !!source.published,
-          status: source.published ? 'Published' : 'Submitted',
-          filename: source.published ? source.evaluated_filename : source.original_filename,
-          archive_filename: source.published && source.archive_expires_at > Date.now() ? source.original_filename : null,
-          archive_asset_id: source.published && source.archive_expires_at > Date.now() ? source.asset_id : null,
-          archive_expires_at: source.published && source.archive_expires_at > Date.now() ? source.archive_expires_at : null} : null;
-      }
-    }
+    if (user.role === 'teacher') course.student_ids = enrollments.filter(row => row.class_id === course.id).map(row => row.student_id);
+    course.units = units.filter(unit => unit.class_id === course.id).map(unit => ({...unit,
+      assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
+        if (user.role !== 'student') return assignment;
+        const source = byAssignment.get(assignment.id), archived = source?.published_asset_id && source.archive_expires_at > Date.now();
+        return {...assignment, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
+          original_asset_id: source.published_asset_id ? null : source.asset_id,
+          evaluated_asset_id: source.evaluated_asset_id || source.published_asset_id,
+          published: !!source.published, locked: !!source.submission_locked,
+          status: source.published ? 'Published' : 'Submitted', filename: source.published_asset_id ? source.evaluated_filename : source.original_filename,
+          archive_filename: archived ? source.original_filename : null, archive_asset_id: archived ? source.asset_id : null,
+          archive_expires_at: archived ? source.archive_expires_at : null} : null};
+      })}));
   }
   return classes;
 }
@@ -126,11 +161,13 @@ export async function workspace(env, user) {
     JOIN users usr ON usr.id=s.student_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id WHERE ${user.role === 'teacher' ? 'c.teacher_id=?' : 's.student_id=? AND EXISTS(SELECT 1 FROM enrollments e WHERE e.class_id=c.id AND e.student_id=s.student_id)'}`, user.id));
   const submissions = sources.flatMap(source => {
-    const active = submissionView(source, user, map);
+    const active = submissionView(source, user);
+    const evaluated = source.evaluated_asset_id && !source.published_asset_id && user.role === 'student'
+      ? [{...active, id: `${source.id}-evaluated`, asset_id: source.evaluated_asset_id, name: 'Teacher evaluated', status: 'Evaluation complete', feedback: [], correction: undefined}] : [];
     const original = map.get(source.asset_id);
-    if (user.role !== 'student' || !source.published || !(original?.archive_expires_at > Date.now())) return [active];
+    if (user.role !== 'student' || !source.published_asset_id || !(original?.archive_expires_at > Date.now())) return [active, ...evaluated];
     return [active, {...active, id: `${source.id}-archive`, asset_id: source.asset_id, name: 'Archive · your upload',
-      status: 'Archived', is_archive: true, archive_expires_at: original.archive_expires_at}];
+      status: 'Archived', feedback: publicFeedback(parse(source.review_json)), correction: publicCorrection(parse(source.review_json).correction), is_archive: true, archive_expires_at: original.archive_expires_at}];
   });
   return {revision: saved?.revision || 0, state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
@@ -162,6 +199,11 @@ async function saveWorkspace(env, user, body) {
   const current = await teacherState(env, user.id), state = body.state;
   if (body.revision !== current.revision) throw new HttpError('This workspace changed. Reload before saving or publishing.', 409);
   if (!state || !Array.isArray(state.submissions) || !Array.isArray(state.library) || state.library.length > 5000) throw new HttpError('Invalid review workspace.');
+  // Assignment instructions are read-only here and do not enter a D1 review row.
+  const savedPayload = JSON.stringify({library: state.library, session: state.session, submissions: state.submissions});
+  if (new TextEncoder().encode(savedPayload).length > 800_000) throw new HttpError('This review workspace is too large.');
+  const allowedAssignments = (await classTree(env, user)).flatMap(course => course.units.flatMap(unit => unit.assignments.map(row => row.id)));
+  if (!Array.isArray(state.assignments) || state.assignments.some(row => !allowedAssignments.includes(row.id))) throw new HttpError('You cannot edit another teacher’s assignment.', 403);
   const records = await visibleAssets(env, user), assets = new Map(records.map(asset => [asset.id, asset]));
   const media = new Map(records.map(asset => [asset.id, assetView(asset)]));
   for (const entry of state.library) {
@@ -174,11 +216,13 @@ async function saveWorkspace(env, user, body) {
   const byId = new Map(existing.map(row => [row.id, row]));
   if (state.submissions.length !== existing.length || new Set(state.submissions.map(row => row.id)).size !== existing.length) throw new HttpError('Submissions changed. Reload the assignment.', 409);
   const token = uid(), revision = current.revision + 1;
+  const updates = [];
   const batch = [statement(env, `UPDATE teacher_states SET revision=?,library_json=?,session_json=?,write_token=? WHERE user_id=? AND revision=?`,
     revision, JSON.stringify(state.library), JSON.stringify(state.session || {}), token, user.id, current.revision)];
   for (const review of state.submissions) {
     const source = byId.get(review.id);
-    if (!source || review.assignment_id !== source.assignment_id || review.asset_id !== (source.published ? source.published_asset_id : source.asset_id)) throw new HttpError('The submission changed. Reload the assignment.', 409);
+    if (source && review.student_id !== source.student_id) throw new HttpError('Submission ownership cannot be changed.', 403);
+    if (!source || review.assignment_id !== source.assignment_id || review.asset_id !== (source.published_asset_id || source.asset_id)) throw new HttpError('The submission changed. Reload the assignment.', 409);
     if (source.published) continue;
     validFeedback(review, assets, source.asset_id);
     const renderKey = await reviewFingerprint(review, media, state.library);
@@ -188,9 +232,14 @@ async function saveWorkspace(env, user, body) {
     // A browser can save its local export locator, but cannot publish or replace
     // server-owned identity, ownership, source, or publication fields via /state.
     if (safe.last_export && (safe.last_export.render_key !== renderKey || safe.last_export.storage !== 'chrome')) safe.last_export = null;
-    batch.push(statement(env, `UPDATE submissions SET review_json=?,render_key=?,version=version+1 WHERE id=? AND published=0
-      AND EXISTS(SELECT 1 FROM teacher_states WHERE user_id=? AND write_token=?)`, JSON.stringify(safe), renderKey, source.id, user.id, token));
+    updates.push({id: source.id, review_json: JSON.stringify(safe), render_key: renderKey});
   }
+  batch.push(statement(env, `UPDATE submissions SET
+    review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
+    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id), version=version+1
+    WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
+    AND EXISTS(SELECT 1 FROM teacher_states WHERE user_id=? AND write_token=?)`,
+    JSON.stringify(updates), JSON.stringify(updates), JSON.stringify(updates), user.id, token));
   const result = await env.DB.batch(batch);
   if (!changes(result[0])) throw new HttpError('This workspace changed. Reload before saving.', 409);
   return json({revision});
@@ -206,14 +255,14 @@ async function startUpload(env, user, body) {
     requireRole(user, 'student');
     assignment = await assignmentFor(env, user, body.assignment_id);
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND student_id=?', assignment.id, user.id);
-    if (source?.published) throw new HttpError('This assignment is closed for submissions.', 409);
+    if (source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
     const suffix = name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0] || '.mp4';
     name = filename(`${user.display_name}_${user.username}`.slice(0, 220) + suffix);
   } else {
     requireRole(user, 'teacher');
     if (kind === 'evaluated') {
       source = await teacherSubmission(env, user, body.submission_id);
-      if (source.published) return json({published: true, submission_id: source.id, asset_id: source.published_asset_id});
+      if (source.published) throw new HttpError('This review is already published.', 409);
       assignment = await assignmentFor(env, user, source.assignment_id);
       const saved = parse(source.review_json), last = saved.last_export;
       const feedback = saved.feedback || [];
@@ -247,19 +296,20 @@ function insertAsset(env, upload) {
     upload.asset_id, upload.owner_id, upload.kind, upload.object_key, upload.filename, upload.mime, upload.size, upload.metadata_json, Date.now());
 }
 async function attachStudent(env, user, upload) {
+  if (upload.state === 'attached') return json(await dashboard(env, user), 201);
   const assignment = await assignmentFor(env, user, upload.assignment_id);
   await teacherState(env, assignment.teacher_id);
   const key = await reviewFingerprint({id: upload.id, asset_id: upload.asset_id, feedback: []},
     new Map([[upload.asset_id, {...parse(upload.metadata_json), id: upload.asset_id}]]), []);
   const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=?)';
   const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,student_id,asset_id,render_key,created_at)
-    SELECT ?,?,?,?,?,? WHERE ${upload.submission_id
-    ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND version=?)'
+    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached')) AND ${upload.submission_id
+    ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND submission_locked=0 AND version=?)'
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND student_id=?)'}
     ON CONFLICT(assignment_id,student_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
-      review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,publish_id=NULL,created_at=excluded.created_at
-      WHERE submissions.published=0 AND submissions.id=? AND submissions.version=?`,
-  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(),
+      review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
+      WHERE submissions.submission_locked=0 AND submissions.id=? AND submissions.version=?`,
+  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.id,
   ...(upload.submission_id ? [upload.submission_id, upload.expected_version] : [upload.assignment_id, user.id]),
   upload.submission_id || '', upload.expected_version ?? -1),
   statement(env, `UPDATE teacher_states SET revision=revision+1 WHERE user_id=? AND changes()=1`, assignment.teacher_id),
@@ -294,6 +344,12 @@ async function uploadRoute(req, env, user, path) {
     return json(part);
   }
   if (match[2] === 'complete' && req.method === 'POST') {
+    if (upload.kind === 'evaluated' && upload.state !== 'attached') {
+      const source = await teacherSubmission(env, user, upload.submission_id);
+      if (source.published || source.render_key !== upload.render_key || source.version !== upload.expected_version) {
+        throw new HttpError('The review changed during upload. Export it again.', 409);
+      }
+    }
     if (upload.state === 'pending') {
       const parts = await rows(statement(env, 'SELECT part_number AS partNumber,etag,size FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
       if (parts.length !== Math.ceil(upload.size / PART_SIZE) || parts.reduce((sum, part) => sum + part.size, 0) !== upload.size) throw new HttpError('Some video parts are missing. Retry the upload.');
@@ -303,7 +359,9 @@ async function uploadRoute(req, env, user, path) {
       if (object.size !== upload.size) throw new HttpError('R2 could not verify the complete video.');
       await env.DB.batch([insertAsset(env, upload), statement(env, "UPDATE uploads SET state='complete' WHERE id=? AND state='pending'", upload.id)]);
     }
-    if (upload.kind === 'submission') return attachStudent(env, user, upload);
+    const current = await ownedUpload(env, user, upload.id);
+    if (!['complete','attached'].includes(current.state)) throw new HttpError('The upload was cancelled.', 409);
+    if (upload.kind === 'submission') return attachStudent(env, user, current);
     if (upload.kind !== 'evaluated') await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
     const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
     return json({upload_id: upload.id, asset: assetView(asset)}, 201);
@@ -318,10 +376,46 @@ async function uploadRoute(req, env, user, path) {
   }
   throw new HttpError('Unsupported upload action.', 405);
 }
+async function deliverEvaluation(env, user, body) {
+  const source = await teacherSubmission(env, user, body.submission_id);
+  const upload = await ownedUpload(env, user, body.upload_id);
+  if (source.evaluated_asset_id === upload.asset_id) return json({ok: true, asset_id: upload.asset_id, submission_id: source.id});
+  if (source.published || upload.kind !== 'evaluated' || !['complete','attached'].includes(upload.state)
+    || upload.submission_id !== source.id || upload.source_asset_id !== source.asset_id || upload.render_key !== source.render_key
+    || upload.expected_version !== source.version) throw new HttpError('The review changed. Export it again before delivery.', 409);
+  const review = parse(source.review_json);
+  const object = await env.VIDEOS.head(upload.object_key);
+  if (!object || object.size !== upload.size || review.status !== 'Exported') throw new HttpError('The evaluated upload is not ready.', 409);
+  const token = uid();
+  const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
+  const result = await env.DB.batch([
+    statement(env, `UPDATE submissions SET evaluated_asset_id=?,submission_locked=1,published=0,publish_id=?,version=version+1
+      WHERE id=? AND version=? AND published=0`, upload.asset_id, token, source.id, source.version),
+    statement(env, `UPDATE teacher_states SET revision=revision+1 WHERE user_id=? AND ${guard}`, user.id, source.id, token),
+    statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${guard}`, upload.id, source.id, token),
+  ]);
+  if (!changes(result[0])) throw new HttpError('The review changed during delivery. Reload and retry.', 409);
+  if (source.evaluated_asset_id) await run(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+    SELECT object_key,? FROM assets WHERE id=?`, Date.now(), source.evaluated_asset_id);
+  return json({ok: true, asset_id: upload.asset_id, submission_id: source.id});
+}
+async function publishFeedback(env, user, source) {
+  const review = parse(source.review_json);
+  if (!['Ready', 'Exported'].includes(review.status) || !review.feedback?.every(row => row.note?.trim() || row.clips?.length) || !(review.feedback?.some(row => row.note?.trim() || row.clips?.length) || review.correction)) {
+    throw new HttpError('Mark the completed review ready before publishing.');
+  }
+  const result = await env.DB.batch([
+    statement(env, `UPDATE submissions SET published=1,version=version+1 WHERE id=? AND version=? AND published=0`, source.id, source.version),
+    statement(env, 'UPDATE teacher_states SET revision=revision+1 WHERE user_id=? AND changes()=1', user.id),
+  ]);
+  if (!changes(result[0])) throw new HttpError('The review changed. Reload before publishing.', 409);
+  return json({published: true});
+}
 async function publish(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const source = await teacherSubmission(env, user, body.submission_id);
   if (source.published) return json({published: true, asset_id: source.published_asset_id});
+  if (!body.upload_id) return publishFeedback(env, user, source);
   const upload = await ownedUpload(env, user, body.upload_id);
   if (upload.kind !== 'evaluated' || !['complete','attached'].includes(upload.state) || upload.submission_id !== source.id
     || upload.source_asset_id !== source.asset_id || upload.render_key !== source.render_key) throw new HttpError('The review changed. Export it again before publishing.', 409);
@@ -344,9 +438,9 @@ async function publish(env, user, body) {
   const publicationGuard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
   try {
     const result = await env.DB.batch([
-      statement(env, `UPDATE submissions SET published=1,published_asset_id=?,publish_id=?,version=version+1 WHERE id=? AND published=0
+      statement(env, `UPDATE submissions SET published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,version=version+1 WHERE id=? AND published=0
         AND asset_id=? AND render_key=? AND version=? AND EXISTS(SELECT 1 FROM teacher_states WHERE user_id=? AND revision=?)`,
-      upload.asset_id, token, source.id, source.asset_id, source.render_key, source.version, user.id, teacher.revision),
+      upload.asset_id, upload.asset_id, token, source.id, source.asset_id, source.render_key, source.version, user.id, teacher.revision),
       statement(env, `UPDATE assets SET object_key=?,archived_at=?,archive_expires_at=? WHERE id=? AND ${publicationGuard}`,
         archiveKey, archivedAt, expires, source.asset_id, source.id, token),
       statement(env, `UPDATE teacher_states SET revision=revision+1 WHERE user_id=? AND ${publicationGuard}`, user.id, source.id, token),
@@ -374,13 +468,27 @@ export async function serveMedia(req, env, user) {
   const asset = (await visibleAssets(env, user)).find(item => item.id === id);
   if (!asset || (asset.archive_expires_at && (user.role !== 'student' || asset.archive_expires_at <= Date.now()))) throw new HttpError('This video is unavailable to this account.', 403);
   if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError('Unsupported media action.', 405);
+  let range;
+  if (req.method === 'GET' && req.headers.has('Range')) {
+    const head = await env.VIDEOS.head(asset.object_key);
+    if (!head) throw new HttpError('This video is no longer available.', 404);
+    const match = req.headers.get('Range').match(/^bytes=(\d*)-(\d*)$/);
+    let start, end;
+    if (match && (match[1] || match[2])) {
+      start = match[1] ? Number(match[1]) : Math.max(0, head.size - Number(match[2]));
+      end = match[1] ? (match[2] ? Math.min(Number(match[2]), head.size - 1) : head.size - 1) : head.size - 1;
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= head.size || end < start) {
+      return new Response(null, {status: 416, headers: {'Content-Range': `bytes */${head.size}`, 'Cache-Control': 'private, no-store'}});
+    }
+    range = {offset: start, length: end - start + 1};
+  }
   const object = req.method === 'HEAD' ? await env.VIDEOS.head(asset.object_key)
-    : await env.VIDEOS.get(asset.object_key, {range: req.headers});
+    : await env.VIDEOS.get(asset.object_key, range ? {range} : {});
   if (!object) throw new HttpError('This video is no longer available.', 404);
   const headers = new Headers({'Content-Type': asset.mime, 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes',
     'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(asset.filename)}`, 'ETag': object.httpEtag,
     'X-Content-Type-Options': 'nosniff'});
-  const range = object.range;
   headers.set('Content-Length', String(range?.length ?? object.size));
   if (range) headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
   return new Response(req.method === 'HEAD' ? null : object.body, {status: range ? 206 : 200, headers});
@@ -395,6 +503,7 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   const upload = await uploadRoute(req, env, user, path);
   if (upload) return upload;
+  if (path === '/api/teacher/submit-evaluated' && req.method === 'POST') return deliverEvaluation(env, user, await req.json());
   if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
   if (req.method !== 'POST') throw new HttpError('Unknown endpoint.', 404);
@@ -402,23 +511,25 @@ export async function handleLms(req, env, user, path) {
   const body = await req.json();
   if (path === '/api/teacher/import-course-package') {
     if (!Array.isArray(body.courses) || !body.courses.length || body.courses.length > 1000) throw new HttpError('Import between 1 and 1,000 classes.');
-    const batch = []; let unitCount = 0, assignmentCount = 0;
+    const classRows = [], unitRows = [], assignmentRows = []; let unitCount = 0, assignmentCount = 0;
     for (const course of body.courses) {
       if (!Array.isArray(course.units) || !course.units.length) throw new HttpError('Each class needs at least one unit.');
       const classId = uid();
-      batch.push(statement(env, 'INSERT INTO classes(id,name,teacher_id,created_at) VALUES(?,?,?,?)', classId, text(course.name), user.id, Date.now()));
+      classRows.push({id: classId, name: text(course.name), teacher_id: user.id, created_at: Date.now()});
       for (const [position, unit] of course.units.entries()) {
         if (!Array.isArray(unit.assignments) || !unit.assignments.length) throw new HttpError('Each unit needs at least one assignment.');
         const unitId = uid(); unitCount++;
-        batch.push(statement(env, 'INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)', unitId, classId, text(unit.title), position));
+        unitRows.push({id: unitId, class_id: classId, title: text(unit.title), position});
         for (const [assignmentPosition, assignment] of unit.assignments.entries()) {
           assignmentCount++;
-          batch.push(statement(env, 'INSERT INTO assignments(id,unit_id,title,instructions,target,position) VALUES(?,?,?,?,?,?)', uid(), unitId,
-            text(assignment.title), text(assignment.instructions || '', 10000, false), text(assignment.target || '', 10000, false), assignmentPosition));
+          assignmentRows.push({id: uid(), unit_id: unitId, title: text(assignment.title),
+            instructions: text(assignment.instructions || '', 10000, false), target: text(assignment.target || '', 10000, false), position: assignmentPosition});
         }
       }
     }
     if (unitCount > 10000 || assignmentCount > 10000) throw new HttpError('Import at most 10,000 units and assignments.');
+    const batch = [...jsonInserts(env, 'classes', classRows), ...jsonInserts(env, 'units', unitRows), ...jsonInserts(env, 'assignments', assignmentRows)];
+    if (batch.length > 35) throw new HttpError('Import a smaller course package.');
     await teacherState(env, user.id);
     batch.push(statement(env, 'UPDATE teacher_states SET revision=revision+1 WHERE user_id=?', user.id));
     await env.DB.batch(batch);
@@ -434,7 +545,8 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/teacher/units') {
     if (!await first(env, 'SELECT 1 FROM classes WHERE id=? AND teacher_id=?', body.class_id, user.id)) throw new HttpError('This class is unavailable.', 403);
     const id = uid();
-    await run(env, 'INSERT INTO units(id,class_id,title,position) SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM units WHERE class_id=?', id, body.class_id, text(body.title), body.class_id);
+    await env.DB.batch([statement(env, 'INSERT INTO units(id,class_id,title,position) SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM units WHERE class_id=?', id, body.class_id, text(body.title), body.class_id),
+      statement(env, 'UPDATE teacher_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
   if (path === '/api/teacher/assignments') {
@@ -452,7 +564,8 @@ export async function handleLms(req, env, user, path) {
     const students = new Set((await rows(statement(env, "SELECT id FROM users WHERE role='student'"))).map(row => row.id));
     if (body.student_ids.some(id => !students.has(id))) throw new HttpError('The roster contains an unavailable student.');
     await env.DB.batch([statement(env, 'DELETE FROM enrollments WHERE class_id=?', body.class_id),
-      ...[...new Set(body.student_ids)].map(id => statement(env, 'INSERT INTO enrollments(class_id,student_id) VALUES(?,?)', body.class_id, id))]);
+      statement(env, 'INSERT INTO enrollments(class_id,student_id) SELECT ?,value FROM json_each(?)', body.class_id, JSON.stringify([...new Set(body.student_ids)])),
+      statement(env, 'UPDATE teacher_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok: true});
   }
   if (path === '/api/trim') {
@@ -477,13 +590,19 @@ export async function scheduledCleanup(env) {
   }
   const deletions = await rows(statement(env, 'SELECT object_key FROM object_deletions LIMIT 100'));
   for (const entry of deletions) {
-    try {await env.VIDEOS.delete(entry.object_key); await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);} catch (error) {console.error('Object deletion will retry', error);}
+    try {
+      const retained = await first(env, `SELECT 1 FROM assets v WHERE v.object_key=? AND (
+        EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=v.id OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id) OR
+        EXISTS(SELECT 1 FROM teacher_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=v.id) OR
+        EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);
+      if (retained) continue;
+      await env.VIDEOS.delete(entry.object_key); await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);} catch (error) {console.error('Object deletion will retry', error);}
   }
   const stale = await rows(statement(env, "SELECT * FROM uploads WHERE state IN ('pending','complete','aborted') AND created_at<? LIMIT 100", now - DAY));
   for (const upload of stale) {
     try {
       // Never remove an object already referenced by an active or published submission.
-      const used = await first(env, 'SELECT 1 FROM submissions WHERE asset_id=? OR published_asset_id=?', upload.asset_id, upload.asset_id);
+      const used = await first(env, 'SELECT 1 FROM submissions WHERE asset_id=? OR published_asset_id=? OR evaluated_asset_id=?', upload.asset_id, upload.asset_id, upload.asset_id);
       if (!used) {
         if (upload.state === 'pending') await env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id).abort().catch(() => {});
         await env.VIDEOS.delete(upload.object_key);

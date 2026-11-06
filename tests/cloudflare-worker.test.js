@@ -176,6 +176,11 @@ class FakeD1 {
       Object.assign(user, {salt, password_hash, must_change_password: 1});
       return {meta: {changes: 1}};
     }
+    if (sql === 'DELETE FROM sessions WHERE user_id=?') {
+      let count = 0;
+      for (const [key, session] of this.sessions) if (session.user_id === values[0]) {this.sessions.delete(key); count++;}
+      return {meta: {changes: count}};
+    }
     if (sql === 'DELETE FROM sessions WHERE id=?') {
       return {meta: {changes: this.sessions.delete(values[0]) ? 1 : 0}};
     }
