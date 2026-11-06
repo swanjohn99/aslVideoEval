@@ -1,5 +1,5 @@
 // Cloudflare D1-backed account API. Video editing stays in the browser.
-const routes = {'/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html'};
+const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html'};
 const encoder = new TextEncoder();
 const PBKDF2_ITERATIONS = 100000;
 const hex = bytes => [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -115,7 +115,7 @@ export default {
   async fetch(request,env){
     const url=new URL(request.url);
     if(url.pathname.startsWith('/api/'))return handleApi(request,env,url.pathname);
-    const path=routes[url.pathname.replace(/\/$/,'')]||url.pathname;
+    const path=routes[url.pathname.replace(/\/$/,'')||'/']||url.pathname;
     const assetUrl=new URL(request.url);assetUrl.pathname=path;
     return env.ASSETS.fetch(new Request(assetUrl,request));
   }

@@ -222,6 +222,20 @@ async function setup(db, username = 'admin') {
   return api(db, '/api/auth/setup', {body: {username, display_name: 'Administrator', password: 'correct horse battery staple'}});
 }
 
+test('both public hostnames serve the homepage at root and retain direct studio access', async () => {
+  for (const host of ['lms.hudsongetaways.com', 'asl-video-eval.bronxfragrance.workers.dev']) {
+    for (const [path, expected] of [['/', '/lms.html'], ['/?source=home', '/lms.html'], ['/login/', '/lms.html'], ['/index.html', '/index.html'], ['/student', '/index.html']]) {
+      let requestedUrl;
+      const response = await worker.fetch(new Request(`https://${host}${path}`), {
+        ASSETS: {fetch: async request => {requestedUrl = new URL(request.url); return new Response('asset');}},
+      });
+      assert.equal(response.status, 200);
+      assert.equal(requestedUrl.pathname, expected);
+      assert.equal(requestedUrl.hostname, host);
+    }
+  }
+});
+
 test('administrator setup stays within the Cloudflare PBKDF2 limit and creates a usable session', async () => {
   const db = new FakeD1();
   observedIterations.length = 0;
