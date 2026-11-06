@@ -1447,7 +1447,8 @@ function startCountdown() {
 }
 function startRecording() {
   try {
-    const mime = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
+    // VP8 recordings remain decodable by WebCodecs across Chrome platforms.
+    const mime = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
     rec.media = new MediaRecorder(rec.stream, mime ? {mimeType: mime} : undefined);
     const chunks = []; rec.phase = 'recording'; rec.started = performance.now();
     rec.media.ondataavailable = event => {if (event.data.size) chunks.push(event.data);};

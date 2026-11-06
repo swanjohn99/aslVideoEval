@@ -8,6 +8,7 @@ self.onmessage = async ({data: {blob, start, end}}) => {
     output = new Output({format: new Mp4OutputFormat({fastStart: 'in-memory'}), target});
     const conversion = await Conversion.init({input, output, trim: {start, end},
       video: {codec: 'avc'}, audio: {discard: true}});
+    if (!conversion.isValid) console.warn('Recording conversion unavailable:', conversion.discardedTracks.map(track => track.reason));
     if (!conversion.isValid) throw new Error('This browser cannot decode or trim this recording. Use current Chrome or Edge with support for its video format.');
     await conversion.execute();
     self.postMessage({buffer: target.buffer}, [target.buffer]);
