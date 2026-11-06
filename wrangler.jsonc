@@ -7,5 +7,12 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": true
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "asl-video-eval",
+      "database_id": "9c553bb1-acde-49ef-b608-a8247599278b"
+    }
+  ]
 }
