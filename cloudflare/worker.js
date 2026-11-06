@@ -1,0 +1,104 @@
+// Cloudflare D1-backed account API. Video editing stays in the browser.
+const routes = {'/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html'};
+const encoder = new TextEncoder();
+const hex = bytes => [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
+async function passwordHash(password,salt) {
+  const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:210000,hash:'SHA-256'},key,256));
+}
+const random=()=>crypto.randomUUID();
+const json=(body,status=200,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
+const cookie=(token,maxAge)=>`still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+function publicUser(u){return u&&{id:u.id,username:u.username,display_name:u.display_name,role:u.role,must_change_password:!!u.must_change_password};}
+async function actorFor(req,db){
+  const token=req.headers.get('Cookie')?.match(/(?:^|;\s*)still_session=([a-f0-9-]+)/)?.[1];
+  if(!token)return null;
+  const s=await db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?').bind(token,Date.now()).first();
+  return s||null;
+}
+async function session(db,user){
+  const token=random();
+  await db.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(token,user.id,Date.now()+7*86400000).run();
+  return token;
+}
+async function handleApi(req,env,path){
+  if(!env.DB)return json({error:'D1 binding DB is not configured. Apply migrations and bind a D1 database.'},503);
+  const db=env.DB, method=req.method;
+  try{
+    const user=await actorFor(req,db);
+    if(path==='/api/auth/status'&&method==='GET'){
+      const count=await db.prepare('SELECT COUNT(*) AS n FROM users').first();
+      return json({setup_required:count.n===0,user:publicUser(user)});
+    }
+    if(path==='/api/auth/setup'&&method==='POST'){
+      const b=await req.json(),username=String(b.username||'').trim(),name=String(b.display_name||'').trim(),password=String(b.password||'');
+      if(!username||!name||password.length<10)return json({error:'Name, username and a password of at least 10 characters are required.'},400);
+      const id=random(),salt=random(),hash=await passwordHash(password,salt);
+      // The singleton setup lock prevents two concurrent initial administrator registrations.
+      const lock=await db.prepare('INSERT OR IGNORE INTO setup_lock(id) VALUES(1)').run();
+      if(lock.meta.changes!==1)return json({error:'Setup already completed.'},409);
+      await db.prepare('INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,0)').bind(id,username,name,'admin',salt,hash).run();
+      const u=await db.prepare('SELECT * FROM users WHERE id=?').bind(id).first();
+      return json({user:publicUser(u)},201,{'Set-Cookie':cookie(await session(db,u),604800)});
+    }
+    if(path==='/api/auth/login'&&method==='POST'){
+      const b=await req.json(),u=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE').bind(String(b.username||'')).first();
+      // Hash a dummy password when username is missing to reduce account enumeration timing.
+      const hash=await passwordHash(String(b.password||''),u?.salt||'missing-user');
+      if(!u||hash!==u.password_hash)return json({error:'Invalid username or password.'},401);
+      return json({user:publicUser(u)},200,{'Set-Cookie':cookie(await session(db,u),604800)});
+    }
+    if(path==='/api/auth/logout'&&method==='POST'){
+      const token=req.headers.get('Cookie')?.match(/(?:^|;\s*)still_session=([a-f0-9-]+)/)?.[1];
+      if(token)await db.prepare('DELETE FROM sessions WHERE id=?').bind(token).run();
+      return new Response(null,{status:204,headers:{'Set-Cookie':cookie('',0),'Cache-Control':'no-store'}});
+    }
+    if(!user)return json({error:'Sign in is required.'},401);
+    if(path==='/api/auth/change-password'&&method==='POST'){
+      const b=await req.json();
+      if(String(b.password||'').length<10)return json({error:'Password must be at least 10 characters.'},400);
+      if(await passwordHash(String(b.current_password||''),user.salt)!==user.password_hash)return json({error:'Current password is incorrect.'},403);
+      const salt=random(),hash=await passwordHash(b.password,salt);
+      await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=0 WHERE id=?').bind(salt,hash,user.id).run();
+      return json({ok:true});
+    }
+    if(user.must_change_password)return json({error:'Change your temporary password first.'},403);
+    if(path==='/api/lms/dashboard'&&method==='GET'){
+      if(user.role==='admin'){
+        const users=await db.prepare('SELECT id,username,display_name,role,must_change_password FROM users ORDER BY display_name').all();
+        return json({user:publicUser(user),users:users.results,classes:[]});
+      }
+      return json({error:'Teacher and student D1 dashboard migration is not complete.'},501);
+    }
+    if(path==='/api/admin/users'&&method==='POST'){
+      if(user.role!=='admin')return json({error:'Administrator required.'},403);
+      const b=await req.json(),role=String(b.role||''),password=String(b.password||'');
+      if(!['admin','teacher','student'].includes(role)||password.length<10||!String(b.username||'').trim()||!String(b.display_name||'').trim())return json({error:'Valid role, name, username and password of at least 10 characters required.'},400);
+      const id=random(),salt=random(),hash=await passwordHash(password,salt);
+      await db.prepare('INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,1)').bind(id,b.username.trim(),b.display_name.trim(),role,salt,hash).run();
+      return json({id},201);
+    }
+    if(path==='/api/admin/reset-password'&&method==='POST'){
+      if(user.role!=='admin')return json({error:'Administrator required.'},403);
+      const b=await req.json();
+      if(String(b.password||'').length<10)return json({error:'Password must be at least 10 characters.'},400);
+      const salt=random(),hash=await passwordHash(b.password,salt);
+      const r=await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?').bind(salt,hash,b.user_id).run();
+      return r.meta.changes?json({ok:true}):json({error:'User not found.'},404);
+    }
+    return json({error:'This LMS endpoint has not yet been migrated to D1.'},501);
+  }catch(e){
+    if(String(e).includes('UNIQUE constraint'))return json({error:'Username already exists.'},409);
+    console.error('API failure',e);
+    return json({error:'Database request failed.'},500);
+  }
+}
+export default {
+  async fetch(request,env){
+    const url=new URL(request.url);
+    if(url.pathname.startsWith('/api/'))return handleApi(request,env,url.pathname);
+    const path=routes[url.pathname.replace(/\/$/,'')]||url.pathname;
+    const assetUrl=new URL(request.url);assetUrl.pathname=path;
+    return env.ASSETS.fetch(new Request(assetUrl,request));
+  }
+};
