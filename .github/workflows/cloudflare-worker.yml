@@ -1,8 +1,8 @@
-name: Test and deploy Cloudflare Worker
+name: Optional core checks
 
+# Deployment uses the root Wrangler configuration in deploy-pages.yml.
+# Automated checks remain available on demand for manual testing rollouts.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -21,49 +21,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
-      - name: Run core JavaScript tests
-        run: npm run test:core
-      - name: Run Python R2 tests
-        run: python -m unittest tests.test_r2
-
-  deploy-worker:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check Worker configuration
-        id: worker
-        shell: bash
-        run: |
-          if [[ -f worker/wrangler.toml || -f worker/wrangler.jsonc || -f worker/wrangler.json ]]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No worker/wrangler configuration yet; skipping Worker deployment."
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Verify deployment credentials
-        if: steps.worker.outputs.exists == 'true'
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [[ -z "$CF_TOKEN" || -z "$CF_ACCOUNT" ]]; then
-            echo "::error::Set CLOUDFLARE_API_TOKEN (Actions secret) and CLOUDFLARE_ACCOUNT_ID (Actions variable). An R2 S3 token alone cannot deploy Workers."
-            exit 1
-          fi
-      - uses: actions/setup-node@v4
-        if: steps.worker.outputs.exists == 'true'
-        with:
-          node-version: '22'
-      - name: Install Worker dependencies
-        if: steps.worker.outputs.exists == 'true'
-        working-directory: worker
-        run: |
-          if [[ -f package-lock.json ]]; then npm ci; fi
-      - name: Deploy Worker
-        if: steps.worker.outputs.exists == 'true'
-        working-directory: worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 deploy
+      - run: npm run test:core
+      - run: npm run test:cloudflare
+      - run: python -m unittest tests.test_r2

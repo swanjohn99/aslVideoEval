@@ -1,0 +1,219 @@
+import {ServerStorage} from './server-storage.js';
+import {reviewFingerprint} from './review-version.js';
+import {forgetLocalThumbnail} from './local-thumbnails.js';
+
+export async function probeVideo(blob) {
+  // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
+  // Read the container timestamps with the same library used by the renderer.
+  const {Input, BlobSource, ALL_FORMATS} = await import('./vendor/mediabunny.mjs');
+  const input = new Input({source: new BlobSource(blob), formats: ALL_FORMATS});
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('Choose a file containing a video track.');
+    return {duration: await input.computeDuration(), width: await track.getDisplayWidth(), height: await track.getDisplayHeight()};
+  } finally {input.dispose();}
+}
+
+export class CloudflareStorage extends ServerStorage {
+  constructor() {
+    super();
+    this.mode = 'cloudflare';
+    this.records = new Map();
+    this.revokedMedia = new Set();
+    this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
+    this.channel?.addEventListener('message', event => {
+      if (event.data.userId === this.user?.id && event.data.assetId) {
+        void this.evictMedia(event.data.assetId);
+        window.dispatchEvent(new CustomEvent('still-cloud-published'));
+      }
+    });
+  }
+  setUser(user) {
+    if (this.user?.id === user?.id) return;
+    this.dispose();
+    this.user = user;
+    this.revokedMedia.clear();
+    this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
+    this.evaluatedCacheName = `still-cloud-exports-v1-${user?.id || 'signed-out'}`;
+  }
+  async request(path, options = {}) {
+    if (path === '/api/student/submit' && options.body instanceof Blob) {
+      const headers = new Headers(options.headers);
+      const dialog = document.createElement('dialog'), controller = new AbortController();
+      const title = document.createElement('h2'); title.textContent = 'Upload your video';
+      const message = document.createElement('p'); message.textContent = 'Preparing your video. The existing submission stays active until upload finishes.';
+      const progress = document.createElement('progress'); progress.max = 1; progress.value = 0;
+      const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel upload';
+      cancel.onclick = () => controller.abort();
+      dialog.addEventListener('cancel', event => {event.preventDefault(); if (!cancel.disabled) controller.abort();});
+      dialog.append(title, message, progress, cancel); document.body.append(dialog); dialog.showModal();
+      try {
+        const result = await this.uploadVideo(options.body, {kind: 'submission', assignment_id: headers.get('X-Assignment-Id'),
+          filename: decodeURIComponent(headers.get('X-Filename') || 'submission.mp4')},
+        {signal: options.signal || controller.signal, onProgress: value => {
+          progress.value = value;
+          message.textContent = value < 1 ? `Uploading video · ${Math.floor(value * 100)}%` : 'Verifying and saving your submission…';
+          if (value === 1) cancel.disabled = true;
+        }});
+        return result;
+      } finally {dialog.close(); dialog.remove();}
+    }
+    const response = await fetch(path, {credentials: 'same-origin', ...options});
+    let result;
+    try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
+    if (!response.ok) {
+      const error = new Error(result.error || `The Cloudflare request failed (${response.status}).`);
+      error.status = response.status; throw error;
+    }
+    return result;
+  }
+  async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
+    if (!blob.size || blob.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');
+    const metadata = await probeVideo(blob);
+    const upload = await this.request('/api/uploads', {method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
+      body: JSON.stringify({...details, mime: blob.type.split(';')[0] || 'video/mp4', size: blob.size, metadata})});
+    if (upload.published) return upload;
+    const count = Math.ceil(blob.size / upload.part_size);
+    try {
+      for (let number = 1; number <= count; number++) {
+        const part = blob.slice((number - 1) * upload.part_size, Math.min(number * upload.part_size, blob.size));
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await this.request(`/api/uploads/${upload.id}/parts/${number}`, {method: 'PUT', body: part, signal});
+            break;
+          } catch (error) {
+            if (signal?.aborted || attempt >= 2 || (error.status >= 400 && error.status < 500 && error.status !== 429)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+          }
+        }
+        onProgress(number / count);
+      }
+      // Retry completion too: R2 may already have completed the multipart upload
+      // when a network interruption loses the first response.
+      let result;
+      for (let attempt = 0; ; attempt++) {
+        try {result = await this.request(`/api/uploads/${upload.id}/complete`, {method: 'POST', signal}); break;}
+        catch (error) {if (signal?.aborted || attempt >= 2 || (error.status >= 400 && error.status < 500 && error.status !== 429)) throw error;}
+      }
+      if (result.asset) {
+        this.records.set(result.asset.id, result.asset);
+        // The evaluated MP4 is already in the export cache. Do not duplicate a
+        // potentially 2 GB export in the playback cache before publication.
+        if (details.kind !== 'evaluated') await this.cacheUploadedMedia(result.asset.id, blob);
+      }
+      return {...result, upload_id: upload.id};
+    } catch (error) {
+      await this.request(`/api/uploads/${upload.id}`, {method: 'DELETE'}).catch(() => {});
+      throw error;
+    }
+  }
+  async loadWorkspace() {
+    const data = await this.request('/api/state');
+    this.records = new Map(data.assets.map(asset => [asset.id, asset]));
+    const cache = await this.mediaCache();
+    for (const request of await cache.keys()) {
+      const id = decodeURIComponent(new URL(request.url).pathname.slice('/media/'.length));
+      if (!this.records.has(id)) await this.evictMedia(id);
+    }
+    return data;
+  }
+  async evictMedia(id, broadcast = false) {
+    this.revokedMedia.add(id);
+    const url = this.mediaUrls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.mediaUrls.delete(id);
+    await (await this.mediaCache()).delete(new Request(new URL(`/media/${id}`, location.origin)));
+    await forgetLocalThumbnail(id);
+    if (broadcast) this.channel?.postMessage({userId: this.user?.id, assetId: id});
+  }
+  async authorizeMedia(id) {
+    const response = await fetch(`/media/${encodeURIComponent(id)}`, {method: 'HEAD', credentials: 'same-origin', cache: 'no-store'});
+    if (!response.ok) {
+      await this.evictMedia(id);
+      throw new Error('This video is no longer available to this account. Refresh the assignment.');
+    }
+  }
+  async cacheUploadedMedia(id, blob) {
+    if (this.revokedMedia.has(id)) throw new Error('This video is no longer available to this account.');
+    return super.cacheUploadedMedia(id, blob);
+  }
+  async videoBlob(id) {
+    await this.authorizeMedia(id);
+    const cache = await this.mediaCache(), request = new Request(new URL(`/media/${id}`, location.origin));
+    let response = await cache.match(request);
+    if (!response) {
+      response = await fetch(request, {credentials: 'same-origin'});
+      if (!response.ok) throw new Error('The video could not be downloaded.');
+      await cache.put(request, response.clone());
+    }
+    return response.blob();
+  }
+  async cacheTeacherMedia(ids, onCached = () => {}) {
+    const pending = [...new Set(ids.filter(Boolean))];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < pending.length) {
+        const id = pending[cursor++];
+        try {
+          if (this.mediaUrls.has(id)) await this.authorizeMedia(id);
+          else await this.cacheUploadedMedia(id, await this.videoBlob(id));
+          onCached(id, this.mediaUrls.get(id));
+        } catch (error) {console.warn(error.message);}
+      }
+    };
+    await Promise.all([worker(), worker()]);
+  }
+  async ensureThumbnail(id) {await this.authorizeMedia(id); return super.ensureThumbnail(id);}
+  async saveAsset(file, kind) {
+    const result = await this.uploadVideo(file, {kind: kind === 'reference' ? 'reference' : 'correction',
+      filename: file.name || `recording.${file.type.includes('mp4') ? 'mp4' : 'webm'}`});
+    return result.asset;
+  }
+  async trimAsset(id, start, end) {
+    const {asset} = await this.request('/api/trim', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({asset_id: id, start, end})});
+    this.records.set(asset.id, asset);
+    await this.cacheUploadedMedia(asset.id, await this.videoBlob(id));
+    return asset;
+  }
+  async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
+  async saveExport(options, blob) {
+    const result = await super.saveExport(options, blob);
+    result.last_export.render_key = options.renderKey;
+    return result;
+  }
+  async publishReview(submission, library, options) {
+    const current = await this.fingerprint(submission, library);
+    if (submission.published || submission.read_only) throw new Error('This evaluation is already published.');
+    if (!submission.last_export || submission.last_export.render_key !== current || submission.status !== 'Exported') {
+      throw new Error('Export the current completed review before publishing.');
+    }
+    const evaluated = await this.evaluatedExport(submission);
+    const retryKey = `still-cloud-publish:${this.user.id}:${submission.last_export.id}`;
+    let result;
+    try {
+      const id = localStorage.getItem(retryKey);
+      if (id) {
+        const saved = await this.request(`/api/uploads/${encodeURIComponent(id)}`);
+        if (saved.kind === 'evaluated' && saved.submission_id === submission.id && saved.render_key === current && ['complete', 'attached'].includes(saved.state)) {
+          result = {upload_id: id}; options?.onProgress?.(1);
+        }
+      }
+    } catch (error) {console.warn('The previous publication upload could not be resumed:', error.message);}
+    if (!result) {
+      result = await this.uploadVideo(await evaluated.response.blob(), {kind: 'evaluated', submission_id: submission.id,
+        filename: evaluated.filename, export_id: submission.last_export.id, render_key: current}, options);
+      if (result.upload_id) {try {localStorage.setItem(retryKey, result.upload_id);} catch { /* Publication can still finish without a retry locator. */ }}
+    }
+    const published = result.published ? result : await this.request('/api/teacher/publish', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({submission_id: submission.id, upload_id: result.upload_id})});
+    await this.evictMedia(submission.asset_id, true);
+    try {localStorage.removeItem(retryKey);} catch { /* The upload is already committed. */ }
+    return published;
+  }
+  async resolveExportMedia(ids) {
+    const result = new Map();
+    for (const id of ids) result.set(id, {file: await this.videoBlob(id)});
+    return result;
+  }
+}

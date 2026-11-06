@@ -6,9 +6,13 @@ import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {ServerStorage} from './server-storage.js';
 import {BrowserStorage} from './browser-storage.js';
+import {CloudflareStorage} from './cloudflare-storage.js';
+import {videoActions} from './video-actions.js';
 
-const storage = mode === 'browser' ? new BrowserStorage() : new ServerStorage();
+const storage = mode === 'browser' ? new BrowserStorage() : mode === 'cloudflare' ? new CloudflareStorage() : new ServerStorage();
 const browserStorage = storage.mode === 'browser';
+const cloudStorage = storage.mode === 'cloudflare';
+const publishingReviews = new Set();
 
 const $ = id => document.getElementById(id);
 const video = $('student-video');
@@ -82,6 +86,7 @@ const currentAssignment = () => state?.assignments.find(item => item.id === stat
 const visibleSubmission = item => visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
 const submissions = () => state?.submissions.filter(item => item.assignment_id === state.session.assignment_id && visibleSubmission(item)) || [];
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
+const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.read_only || publishingReviews.has(item?.id));
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
 const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
 const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_folder);
@@ -136,7 +141,7 @@ for (const type of ['click', 'input', 'change', 'submit', 'pointerdown']) {
 }
 function activeDuration() {
   if (showingCorrection) {
-    if (browserStorage) return clipAssetDuration(submission()?.correction?.asset_id);
+    if (browserStorage || cloudStorage) return clipAssetDuration(submission()?.correction?.asset_id);
     if (Number.isFinite(correctionVideo.duration) && correctionVideo.duration > 0) return correctionVideo.duration;
     return assets.get(submission()?.correction?.asset_id)?.duration || 0;
   }
@@ -181,6 +186,7 @@ function dirty() {
 }
 async function saveNow() {
   clearTimeout(saveTimer);
+  if (cloudStorage && isLmsStudent) {savedCount = editCount; $('save-state').textContent = 'Saved in this browser'; return;}
   if (saving) {await saving; if (savedCount < editCount) return saveNow(); return;}
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
@@ -242,11 +248,11 @@ function exportFilename(item) {
 function labelExportButtons() {
   if (!state) return;
   const item = submission();
-  $('upload-r2').hidden = browserStorage || isLmsStudent;
+  $('upload-r2').hidden = browserStorage || isLmsStudent || cloudStorage;
   $('upload-r2').disabled = true;
   $('upload-r2').title = 'R2 uploads are not connected yet. Publish keeps feedback on this local server.';
   const exporting = !!(item && exportJobs.has(item.id));
-  const exportable = canExport(item) && !item?.cleaned_at;
+  const exportable = canExport(item) && !reviewLocked(item);
   const count = exportCount(item);
   const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}` : 'Export feedback';
   const letter = shortcutLetter('exportFeedback');
@@ -389,15 +395,29 @@ function videoListCard(item, index) {
   const name = element('span', 'video-list-name', item.name.length > 20 ? `${item.name.slice(0, 19)}…` : item.name);
   name.title = item.name;
   details.append(name);
+  if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
-  return card;
+  const row = element('div', 'video-card-row');
+  row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
+    getBlob: async () => {
+      if (cloudStorage) return storage.videoBlob(item.asset_id);
+      if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
+      if (asset?.evaluated_version) await storage.cacheEvaluatedMedia(asset);
+      else await storage.cacheTeacherMedia([item.asset_id]);
+      const url = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(item.asset_id);
+      if (!url) throw new Error('The video is unavailable.');
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('The video could not be downloaded.');
+      return response.blob();
+    }, notify}));
+  return row;
 }
 function updateProgressLabel() {
   if (isLmsStudent) {
     $('review-progress').textContent = 'Student review · your pace';
     return;
   }
-  const complete = submissions().filter(item => ['Ready', 'Exported'].includes(item.status)).length;
+  const complete = submissions().filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = submissions().length ? `${complete} of ${submissions().length} reviews ready · your pace` : 'Manual review · your pace';
 }
 function renderProgress() {
@@ -405,9 +425,11 @@ function renderProgress() {
   const submittedNames = new Set(submissions().map(item => normalize(item.name)));
   const missing = currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...submissions(), ...missing.map(item => ({...item, notSubmitted: true}))]
-    .sort((a, b) => Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
+    .sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
       || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   list.replaceChildren(...videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index) : videoListCard(item, index)));
+  const archiveIndex = videos.findIndex(item => item.is_archive);
+  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex]);
   if (!videos.length) list.append(element('p', 'muted', 'No videos in this folder.'));
   updateProgressLabel();
 }
@@ -613,8 +635,8 @@ function renderPlayer() {
   $('student-title').title = name;
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
-  $('ready-review').disabled = !canExport(item) || !!item?.cleaned_at || ['Ready', 'Exported'].includes(item?.status);
-  $('publish-review').disabled = !item || !['Ready', 'Exported'].includes(item.status) || !!item.published;
+  $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
+  $('publish-review').disabled = !item || (cloudStorage ? item.status !== 'Exported' || !item.last_export?.render_key || reviewLocked(item) : !['Ready', 'Exported'].includes(item.status)) || !!item.published;
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   renderVideoPath();
   $('empty-stage').hidden = !!item;
@@ -630,7 +652,7 @@ function renderPlayer() {
   }
   const enabled = !!item && !item.cleaned_at;
   $('play').disabled = !enabled;
-  $('add-feedback').disabled = !enabled;
+  $('add-feedback').disabled = !enabled || reviewLocked(item);
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
     const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
@@ -669,9 +691,9 @@ function syncTracking() {
     clearTimeout(trackingTimer);
     return;
   }
-  if (browserStorage) {
+  if (browserStorage || cloudStorage) {
     for (const id of ['track-motion', 'view-tracking', 'view-points']) $(id).disabled = true;
-    $('track-motion').title = 'Tracking requires the local Python server.';
+    $('track-motion').title = cloudStorage ? 'Tracking is unavailable in the Cloudflare studio.' : 'Tracking requires the local Python server.';
     return;
   }
   const assetId = submission()?.cleaned_at || evaluatedFolderSelected() ? null : submission()?.asset_id || null;
@@ -828,6 +850,13 @@ function render() {
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false; $('review-stage').hidden = false;
   renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();
+  if (cloudStorage) {
+    const locked = reviewLocked();
+    for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !feedback();
+    for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = locked;
+    if (locked) hideFeedback();
+    $('student-preview').disabled ||= locked;
+  }
 }
 function setSubmissionMode(enabled) {
   if (!isLmsTeacher) return;
@@ -892,15 +921,15 @@ async function renderSubmissionView() {
     }
   };
 }
-function showFeedback() {$('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
+function showFeedback() {if (cloudStorage && reviewLocked()) return; $('feedback-panel').hidden = false; document.querySelector('.workspace').classList.add('with-feedback'); renderEditor(); requestAnimationFrame(fitSofa);}
 function hideFeedback() {$('feedback-panel').hidden = true; document.querySelector('.workspace').classList.remove('with-feedback'); requestAnimationFrame(fitSofa);}
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
-function position() {return showingCorrection ? Math.max(0, (correctionVideo.currentTime || 0) - (browserStorage ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0)) : studentPosition();}
+function position() {return showingCorrection ? Math.max(0, (correctionVideo.currentTime || 0) - ((browserStorage || cloudStorage) ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0)) : studentPosition();}
 function seek(seconds, feedbackId) {
   if (submission()?.cleaned_at) return;
   const duration = activeDuration();
   const target = Math.max(0, Math.min(duration, seconds));
-  if (showingCorrection) {correctionVideo.currentTime = target + (browserStorage ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0); updateTransport(); return;}
+  if (showingCorrection) {correctionVideo.currentTime = target + ((browserStorage || cloudStorage) ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0); updateTransport(); return;}
   if (studentPreviewOn() && previewPlayback) {
     const timeline = previewTimeline();
     if (timeline) {setPreviewTime(feedbackId ? previewOutputTime(timeline, target, previewPlayback.time, feedbackId) : previewPlayback.time + seconds - studentPosition(), timeline); return;}
@@ -960,14 +989,14 @@ configureVideoInterface({mode: isLmsStudent ? 'student' : 'teacher', previousBut
 function selectFeedback(id) {state.session.feedback_id = id; if (feedback()) {seek(feedback().start, id); if (!isLmsStudent) showFeedback(); renderSections(); renderEditor(); viewChanged();}}
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
 function mark(which) {
-  if (!submission() || submission().cleaned_at) return;
+  if (!submission() || reviewLocked()) return;
   const at = position();
   if (which === 'in') {markedIn = at; markedOut = null;} else {markedOut = at; if (markedIn === null) markedIn = markedOut;}
   state.session.marked_in = markedIn; state.session.marked_out = markedOut; viewChanged(); updateTransport();
   notify(which === 'in' ? 'Section start marked' : 'Section end marked');
 }
 function addFeedback() {
-  if (!submission() || submission().cleaned_at) return null;
+  if (!submission() || reviewLocked()) return null;
   hideCorrection(); video.pause();
   correctionVideo.pause();
   pausePreview();
@@ -1003,7 +1032,7 @@ function hasResponseRange() {
   return true;
 }
 function willReplaceSectionClip() {return !!feedback()?.clips?.length;}
-function undo() {if (submission()?.cleaned_at) return; if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
+function undo() {if (reviewLocked()) return; if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
 function updateFolderPaths(data) {
   folderPaths.source = state.session.source_folder || '';
   folderPaths.output = folderPaths.source || data.output_folder || '';
@@ -1125,7 +1154,7 @@ function renderLibrary() {
     const tags = element('div', 'tag-row'); (entry.tags || []).slice(0, 5).forEach(tag => tags.append(element('span', 'tag', tag))); content.append(tags);
     const actions = element('div', 'row'); actions.append(button('Preview', () => previewLibrary(entry.id)), button('Edit', () => editLibrary(entry.id)), button(entry.favorite ? '★' : '☆', () => {remember(); entry.favorite = !entry.favorite; dirty(); renderLibrary();}));
     actions.children[2].setAttribute('aria-label', entry.favorite ? 'Remove favorite' : 'Favorite clip');
-    if (submission() && !submission().cleaned_at && !entry.inbox && !entry.archived) actions.append(button(libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section'), () => {
+    if (submission() && !reviewLocked() && !entry.inbox && !entry.archived) actions.append(button(libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section'), () => {
       if (attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
     const remove = button('Delete', () => deleteLibraryClip(entry.id), 'small danger');
@@ -1147,7 +1176,7 @@ function previewAsset(assetId, title, description = '', tags = []) {
   const entry = state.library.find(item => item.asset_id === assetId);
   previewEntry = entry?.id || null;
   $('clip-title').textContent = title || 'Signed feedback'; $('clip-video').src = storage.mediaUrl(assetId); $('clip-video').dataset.asset = assetId;
-  if (browserStorage) $('clip-video').addEventListener('loadedmetadata', () => {$('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;}, {once: true});
+  if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {$('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;}, {once: true});
   const caption = (description || entry?.description || '').trim();
   $('clip-description').textContent = caption; $('clip-description').hidden = !caption;
   $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
@@ -1156,7 +1185,7 @@ function previewAsset(assetId, title, description = '', tags = []) {
   $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
 }
 function attachAsset(assetId, title, libraryId = null) {
-  if (submission()?.cleaned_at) return false;
+  if (reviewLocked()) return false;
   if (!hasResponseRange()) return false;
   const item = ensureFeedback(); if (!item) return false;
   const entry = libraryId ? state.library.find(row => row.id === libraryId) : null;
@@ -1174,7 +1203,7 @@ function correctionFeedbackText(correction) {
   return librarySubtitle(correction.library_id);
 }
 function attachSavedCorrection(assetId, title, libraryId = null) {
-  if (submission()?.cleaned_at) return false;
+  if (reviewLocked()) return false;
   const item = submission();
   if (!item || !assetId) return false;
   const entry = libraryId ? state.library.find(row => row.id === libraryId) : null;
@@ -1199,7 +1228,7 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   $('library-title').value = entry?.title || ''; $('library-tags').value = '';
   $('library-description').value = entry?.description || ''; $('library-aliases').value = entry?.aliases?.join(', ') || '';
   $('library-favorite').checked = !!entry?.favorite; renderTagChoices(entry);
-  $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry; $('delete-library').hidden = !entry || browserStorage; $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
+  $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry; $('delete-library').hidden = !entry || browserStorage || cloudStorage; $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
 }
@@ -1365,7 +1394,7 @@ function previewReadyMessage() {
     : 'Your correction is ready. Choose Use this clip to save it. It plays in the main video window and is not placed on the student timeline.';
 }
 async function openRecorder(mode = 'submission') {
-  if (submission()?.cleaned_at) return;
+  if (reviewLocked()) return;
   if (!submission()) return;
   const next = mode === 'section' ? 'section' : 'submission';
   if (next === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
@@ -1525,7 +1554,7 @@ function playCorrection() {
   showingCorrection = true;
   videoShell().classList.add('showing-correction');
   correctionVideo.hidden = false;
-  correctionVideo.currentTime = browserStorage ? Number(assets.get(correction.asset_id)?.trim_start) || 0 : 0;
+  correctionVideo.currentTime = (browserStorage || cloudStorage) ? Number(assets.get(correction.asset_id)?.trim_start) || 0 : 0;
   syncCorrectionSubtitle();
   syncCorrectionControl();
   updateTransport();
@@ -1648,9 +1677,42 @@ async function refreshEvaluatedFolder() {
   } catch (error) {console.error('Could not refresh evaluated folder:', error);}
   finally {evaluatedLoading = false; scheduleEvaluatedRefresh();}
 }
+async function publishCloudReview() {
+  const item = submission();
+  if (!item || reviewLocked(item) || publishingReviews.has(item.id)) return;
+  const dialog = element('dialog', 'publish-progress');
+  const title = element('h2', '', 'Publish evaluated video');
+  const message = element('p', '', 'Preparing the saved Chrome export…');
+  const progress = element('progress'); progress.max = 1; progress.value = 0;
+  const controller = new AbortController();
+  const cancel = button('Cancel upload', () => controller.abort(), 'secondary');
+  dialog.append(title, message, progress, cancel);
+  dialog.addEventListener('cancel', event => {event.preventDefault(); if (!cancel.disabled) controller.abort();});
+  document.body.append(dialog); dialog.showModal();
+  publishingReviews.add(item.id); pausePreview(); labelExportButtons();
+  try {
+    await saveNow();
+    await storage.publishReview(item, state.library, {signal: controller.signal, onProgress: value => {
+      progress.value = value;
+      message.textContent = value < 1 ? `Uploading evaluated video · ${Math.floor(value * 100)}%`
+        : 'Finishing publication and archiving the original. Keep this window open.';
+      if (value === 1) cancel.disabled = true;
+    }});
+    applyWorkspace(await storage.loadWorkspace());
+    await storage.cacheTeacherMedia([submission()?.asset_id]);
+    selectedAsset = null; render();
+    notify('Published. The student can access the original in Archive for seven days.');
+  } catch (error) {
+    if (error.name === 'AbortError') notify('Upload cancelled. The original and Chrome export are unchanged.');
+    else notify(error.message, true);
+  } finally {
+    publishingReviews.delete(item.id); dialog.close(); dialog.remove(); render();
+  }
+}
+
 async function exportFeedback() {
   const item = submission();
-  if (!item || exportJobs.has(item.id) || item.cleaned_at) return;
+  if (!item || exportJobs.has(item.id) || reviewLocked(item)) return;
   if (!canExport(item)) {notify('Add a correction clip or written note before exporting feedback.', true); return;}
   const folder = state.session.source_folder || '';
   exportJobs.set(item.id, null); labelExportButtons();
@@ -1665,6 +1727,7 @@ async function exportFeedback() {
     const exportOptions = {submissionId: item.id, sourceFolder: folder, revision: snapshotRevision,
       filename: exportFilename(item), exportCount: exportCount(item) + 1,
       submissionStatus: item.feedback.every(row => row.note?.trim() || row.clips?.length) ? 'Exported' : 'In progress'};
+    if (cloudStorage) exportOptions.renderKey = await storage.fingerprint(item, state.library);
     const previousExport = item.last_export;
     const data = await storage.saveExport(exportOptions, result.blob);
     if (browserStorage) await applyFinishedExport(item.id, data);
@@ -1695,7 +1758,7 @@ async function exportFeedback() {
   finally {exportJobs.delete(item.id); labelExportButtons();}
 }
 async function currentComposition(item = submission()) {
-  if (!browserStorage) return videoComposition(item, assets, state.library);
+  if (!browserStorage && !cloudStorage) return videoComposition(item, assets, state.library);
   const ids = new Set([item.asset_id, ...(item.feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)), item.correction?.asset_id].filter(Boolean));
   const media = await storage.resolveExportMedia(ids);
   return videoComposition(item, assets, state.library, id => media.get(id));
@@ -1806,7 +1869,7 @@ function rebindPreview() {
   return true;
 }
 function clipDuration(entry) {
-  if (browserStorage) return clipAssetDuration(entry.clip.asset_id);
+  if (browserStorage || cloudStorage) return clipAssetDuration(entry.clip.asset_id);
   if (Number.isFinite(entry.video.duration) && entry.video.duration > 0) return entry.video.duration;
   return assets.get(entry.clip.asset_id)?.duration || 0;
 }
@@ -1938,7 +2001,7 @@ function syncPlayback(force = false) {
     positionOverlay(entry);
     if (!Number.isFinite(entry.video.duration) || entry.video.duration <= 0 || entry.failed) continue;
     const elapsed = current - activeItem.start;
-    const trimStart = browserStorage ? Number(assets.get(entry.clip.asset_id)?.trim_start) || 0 : 0;
+    const trimStart = (browserStorage || cloudStorage) ? Number(assets.get(entry.clip.asset_id)?.trim_start) || 0 : 0;
     const target = trimStart + clamp(elapsed, 0, Math.max(0, clipDuration(entry) - .001));
     if (!entry.video.seeking && (force || Math.abs(entry.video.currentTime - target) > .08)) entry.video.currentTime = target;
     try {entry.video.playbackRate = video.playbackRate;} catch {}
@@ -2075,6 +2138,10 @@ async function loadLmsContext() {
   try {
     const status = await fetch('/api/auth/status').then(response => response.ok ? response.json() : null);
     lmsUser = status?.user || null;
+    if (cloudStorage) {
+      if (!lmsUser || lmsUser.must_change_password || lmsUser.role === 'admin') {location.assign('/login'); throw new Error('Sign in to your school account to open the studio.');}
+      storage.setUser(lmsUser);
+    }
     isLmsTeacher = lmsUser?.role === 'teacher';
     isLmsStudent = lmsUser?.role === 'student';
     if (!isLmsTeacher && !isLmsStudent) return;
@@ -2108,7 +2175,7 @@ async function boot() {
     if (isLmsStudent) applyVideoMode('student');
     if (!browserStorage && isLmsTeacher) for (const id of ['classes-link', 'ready-review', 'publish-review']) $(id).hidden = false;
     if (isLmsTeacher) {
-      $('submission-mode').hidden = false;
+      $('submission-mode').hidden = cloudStorage;
       for (const id of ['video-folders', 'empty-import']) $(id).hidden = true;
       $('video-import').disabled = true;
       $('video-import').value = '';
@@ -2121,6 +2188,11 @@ async function boot() {
       empty.querySelector('h2').textContent = 'A little space to watch closely.';
       empty.querySelector('p').innerHTML = 'Upload your assignment video,<br>or choose an existing video from the list.';
       $('review-progress').textContent = 'Student review · your pace';
+    }
+    if (cloudStorage) {
+      $('server').textContent = 'Cloud storage';
+      for (const id of ['track-motion', 'view-tracking', 'view-points', 'library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      $('library-help').textContent = 'Recordings are stored privately in R2. Export saves an MP4 in Chrome; Publish sends it to the student.';
     }
     if (browserStorage) {
       $('server').textContent = 'Storage';
@@ -2170,7 +2242,7 @@ async function boot() {
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
     }});
-  } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (browserStorage ? ' Reconnect the folder and retry.' : ' Start app.py and reload this page.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
+  } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : browserStorage ? ' Reconnect the folder and retry.' : ' Start app.py and reload this page.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
@@ -2178,7 +2250,11 @@ bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
-bindClick('publish-review', async () => {if (!submission()) return; try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}});
+bindClick('publish-review', async () => {
+  if (!submission()) return;
+  if (cloudStorage) {await publishCloudReview(); return;}
+  try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}
+});
 $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
   else seek(Number(event.target.value));
@@ -2286,7 +2362,7 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
   $(id).addEventListener('input', event => {if (!feedback()) return; feedback()[key] = event.target.value; touch(); dirty(); renderProgress(); renderSections(); renderPlayer();});
 }
 $('record-note').addEventListener('input', syncRecordSubtitle);
-for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {if (!feedback()) return; const start = Number($('feedback-start').value), end = Number($('feedback-end').value); if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {notify('Choose a range within the student video.', true); renderEditor(); return;} remember(); Object.assign(feedback(), {start, end}); touch(); dirty(); renderSections(); updateTransport();});
+for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {if (!feedback() || reviewLocked()) return; const start = Number($('feedback-start').value), end = Number($('feedback-end').value); if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {notify('Choose a range within the student video.', true); renderEditor(); return;} remember(); Object.assign(feedback(), {start, end}); touch(); dirty(); renderSections(); updateTransport();});
 bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this feedback item? Library clips stay available.')) return; remember(); submission().feedback = submission().feedback.filter(item => item.id !== feedback().id); state.session.feedback_id = submission().feedback[0]?.id || null; touch(); dirty(); render();});
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
@@ -2360,7 +2436,7 @@ $('pad-labels').addEventListener('change', event => {state.session.pad_labels = 
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
 document.addEventListener('keydown', event => {
-  if (busy || !state || event.target.closest('.teacher-overlay')) return;
+  if (event.defaultPrevented || busy || !state || event.target.closest('.teacher-overlay,.video-actions')) return;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
   if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}
@@ -2387,11 +2463,33 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}});
+let refreshingCloudWorkspace = false;
+async function refreshCloudWorkspace() {
+  if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size || savedCount < editCount || rec.phase !== 'idle') return;
+  refreshingCloudWorkspace = true;
+  try {
+    const fresh = await storage.loadWorkspace();
+    if (savedCount < editCount || renderTask || publishingReviews.size || rec.phase !== 'idle') return;
+    const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, item.archive_expires_at]));
+    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions)) {
+      pausePreview();
+      applyWorkspace(fresh);
+      cacheCurrentTeacherAssignment();
+    }
+  } catch (error) {console.warn('Cloud workspace refresh:', error.message);}
+  finally {refreshingCloudWorkspace = false;}
+}
+if (cloudStorage) {
+  setInterval(() => void refreshCloudWorkspace(), 30000);
+  window.addEventListener('focus', () => void refreshCloudWorkspace());
+  window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
+  document.addEventListener('visibilitychange', () => {if (!document.hidden) void refreshCloudWorkspace();});
+}
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
 document.addEventListener('visibilitychange', () => {if (document.hidden) {pausePreview(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
-window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || savedCount < editCount || rec.blob || ['recording', 'countdown'].includes(rec.phase)) {event.preventDefault(); event.returnValue = '';}});
+window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || rec.blob || ['recording', 'countdown'].includes(rec.phase)) {event.preventDefault(); event.returnValue = '';}});
 boot();
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));

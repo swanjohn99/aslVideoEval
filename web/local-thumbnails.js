@@ -59,6 +59,14 @@ export function cachedThumbnailUrl(key) {
   return thumbnailUrls.get(String(key)) || '';
 }
 
+export async function forgetLocalThumbnail(key) {
+  key = String(key);
+  const url = thumbnailUrls.get(key);
+  if (url) URL.revokeObjectURL(url);
+  thumbnailUrls.delete(key);
+  if ('caches' in globalThis) await (await caches.open(cacheName)).delete(thumbnailRequest(key));
+}
+
 export async function localThumbnailUrl(key, videoBlob = null) {
   key = String(key);
   if (thumbnailUrls.has(key)) return thumbnailUrls.get(key);

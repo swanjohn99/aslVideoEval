@@ -3,6 +3,8 @@
   "main": "cloudflare/worker.js",
   "compatibility_date": "2026-11-05",
   "workers_dev": true,
+  "r2_buckets": [{"binding": "VIDEOS", "bucket_name": "asl-lms"}],
+  "triggers": {"crons": ["0 * * * *"]},
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

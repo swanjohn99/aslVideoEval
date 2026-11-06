@@ -1,21 +1,17 @@
-# Cloudflare migration (in progress)
+# Cloudflare school application
 
-The Cloudflare Worker in `cloudflare/worker.js` currently implements account setup, login/logout, password changes, administrator user creation/reset, and the administrator dashboard using D1. The original browser HTML and JavaScript remain unchanged. Teacher/student dashboards, class and assignment APIs, media endpoints, and R2 storage are **not yet ported**; these endpoints return HTTP 501.
+The Worker serves the school portal and review studio, with D1 for accounts and review metadata and the private `asl-lms` R2 bucket bound as `VIDEOS`. Browser MP4 rendering and Chrome export storage stay on the teacher's device. The deployed app does not call the Python server.
 
-## D1 provisioning (required before merging)
+- `/`, `/login`, `/setup`, `/admin`, `/teacher`: school portal.
+- `/studio?assignment=<id>`: teacher review studio.
+- `/student`: the shared studio in student mode, including student-only Archive entries.
+- `/api/lms/dashboard`, `/api/state`: role-filtered course and review data.
+- `/api/uploads`: start a typed multipart upload; `/:id/parts/:number`, `/:id/complete`, and `DELETE /:id` transfer, attach, or cancel it.
+- `/api/teacher/publish`: publish an already-uploaded current Chrome export, archive the original for the student, and lock the review.
+- `/media/:assetId`: authenticated video reads, HEAD authorization, and byte-range playback.
 
-1. Create a Cloudflare D1 database, e.g. `npx wrangler d1 create asl-video-eval`.
-2. Add the returned database binding to `wrangler.jsonc`:
+Account APIs retain the existing login, administrator setup, password changes, account creation, and resets. Course creation/import, enrollment, roster CSV import, draft/library saves, and metadata trimming run in the Worker. Native file operations, motion tracking, and Python cleanup are unavailable in cloud mode.
 
-```json
-"d1_databases": [{
-  "binding": "DB",
-  "database_name": "asl-video-eval",
-  "database_id": "YOUR_ACTUAL_D1_DATABASE_ID"
-}]
-```
+The deploy workflow prepares static assets in Cloudflare mode, verifies private R2 access and archive retention, applies D1 migrations, and deploys using the root Wrangler configuration. The scheduled handler runs hourly. Initial administrator setup still needs to be completed before sharing a fresh instance publicly.
 
-3. Apply migrations: `npx wrangler d1 migrations apply asl-video-eval --remote`.
-4. Set GitHub secrets `CLOUDFLARE_R2_STORAGE_TOKEN` (general API token) and `CLOUDFLARE_ACCOUNT_ID` before deployment.
-
-**Do not deploy as a replacement for the full localhost application yet.** No Python source has been removed. No videos or account data are migrated from local Python storage. Before production, add rate limiting on login, session management/cleanup, full LMS role APIs, R2 object authorization, and end-to-end tests. The first administrator setup is open to whoever reaches the endpoint first; restrict access until the administrator is created.
+See [R2.md](../R2.md) for permissions, archive behavior, deployment requirements, and the manual acceptance checklist. Automated tests were deliberately not added or run for this rollout; core checks remain available as a manually dispatched workflow.

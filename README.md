@@ -2,11 +2,11 @@
 
 A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The local Python app uses school-managed accounts without an external identity service. The static Pages studio keeps its browser-selected-folder workflow. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
 
-## Cloudflare R2 uploads
+## Cloudflare R2 school application
 
-Students and teachers can use **Upload to R2** to copy submitted videos and
-evaluated MP4s to the private `asl-lms` bucket under class/lesson/assignment
-folders. See [R2 setup and behavior](R2.md) for server credentials and usage.
+The deployed school application uses a Cloudflare Worker, D1, and the private `asl-lms` R2 bucket. Student uploads go to R2. Teachers **Export** an evaluated MP4 to Chrome local storage, then separately **Publish** it to R2. Publication replaces the active video and puts the original in a student-only Archive for seven days. Both roles have the same side-panel **Download** menu, which saves a copy without clearing the cache. See [Cloudflare storage and deployment](R2.md) for setup and the manual verification checklist.
+
+The sections below also describe the existing standalone Python and browser-folder editions; their local-storage workflows do not control the Cloudflare deployment.
 
 ## School accounts and classes
 
@@ -18,7 +18,7 @@ Teachers use **Classes** to organize work as **Class → Unit → Assignment**, 
 
 In the authenticated teacher and student studios, assignment videos are written to Chrome's origin cache before either player receives a video URL; the players never stream directly from server media routes. New student submissions and teacher-evaluated uploads populate that cache automatically, while an existing server video is downloaded into the cache before its first playback. Side-panel thumbnails are generated from those local video copies in the browser and stored in a separate local thumbnail cache; thumbnail images are never uploaded to the server. The app requests persistent browser storage so those copies survive reloads. Teacher accounts use the class and assignment selectors instead of browsing or importing local video folders. Evaluated MP4s are also kept in Chrome's local origin cache rather than written to an `evaluated` folder. The static GitHub Pages studio retains its browser-selected-folder workflow.
 
-On an existing workspace, the first teacher account receives an **Imported class → Existing assignments** hierarchy. Existing review records and media paths are retained. The static GitHub Pages studio remains a local-folder teacher tool and does not provide school accounts. Cloudflare R2 is not used in this release.
+On an existing workspace, the first teacher account receives an **Imported class → Existing assignments** hierarchy. Existing review records and media paths are retained. The static GitHub Pages studio remains a local-folder teacher tool and does not provide school accounts. The separate Cloudflare deployment uses R2 as described above.
 
 ## Start
 

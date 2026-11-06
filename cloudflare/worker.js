@@ -1,5 +1,7 @@
-// Cloudflare D1-backed account API. Video editing stays in the browser.
-const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html'};
+import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
+
+// Cloudflare D1 accounts and review metadata; private videos live in R2.
+const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html','/studio':'/index.html'};
 const encoder = new TextEncoder();
 const PBKDF2_ITERATIONS = 100000;
 const hex = bytes => [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -31,6 +33,8 @@ async function handleApi(req,env,path){
   if(!env.DB)return json({error:'D1 binding DB is not configured. Apply migrations and bind a D1 database.'},503);
   const db=env.DB, method=req.method;
   try{
+    const origin=req.headers.get('Origin');
+    if(!['GET','HEAD'].includes(method)&&origin&&origin!==new URL(req.url).origin)return json({error:'Requests must come from this website.'},403);
     const user=await actorFor(req,db);
     if(path==='/api/auth/status'&&method==='GET'){
       const count=await db.prepare('SELECT COUNT(*) AS n FROM users').first();
@@ -73,12 +77,12 @@ async function handleApi(req,env,path){
       return json({ok:true});
     }
     if(user.must_change_password)return json({error:'Change your temporary password first.'},403);
-    if(path==='/api/lms/dashboard'&&method==='GET'){
+    if(path.startsWith('/media/'))return await serveMedia(req,env,user);
+    if(path==='/api/lms/dashboard'&&method==='GET'&&user.role==='admin'){
       if(user.role==='admin'){
         const users=await db.prepare('SELECT id,username,display_name,role,must_change_password FROM users ORDER BY display_name').all();
         return json({user:publicUser(user),users:users.results,classes:[]});
       }
-      return json({error:'Teacher and student D1 dashboard migration is not complete.'},501);
     }
     if(path==='/api/admin/users'&&method==='POST'){
       if(user.role!=='admin')return json({error:'Administrator required.'},403);
@@ -96,8 +100,30 @@ async function handleApi(req,env,path){
       const r=await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?').bind(salt,hash,b.user_id).run();
       return r.meta.changes?json({ok:true}):json({error:'User not found.'},404);
     }
-    return json({error:'This LMS endpoint has not yet been migrated to D1.'},501);
+    if(path==='/api/admin/roster'&&method==='POST'){
+      if(user.role!=='admin')return json({error:'Administrator required.'},403);
+      const b=await req.json(),password=String(b.temporary_password||'');
+      if(password.length<10)return json({error:'Temporary password must be at least 10 characters.'},400);
+      const lines=parseCSV(String(b.csv||''));
+      if(lines.length>501)return json({error:'Import at most 500 accounts at a time.'},400);
+      const headings=(lines.shift()||[]).map(value=>value.trim().toLowerCase()),created=[],errors=[];
+      if(!headings.includes('username')||!headings.includes('display_name'))return json({error:'CSV needs username and display_name columns.'},400);
+      for(const [index,line] of lines.entries()){
+        if(line.every(value=>!value.trim()))continue;
+        const row=Object.fromEntries(headings.map((key,column)=>[key,line[column]?.trim()||'']));
+        if(!row.username||!row.display_name||!['student','teacher','admin'].includes(row.role||'student')){errors.push(`Row ${index+2}: invalid account.`);continue;}
+        try{
+          const id=random(),salt=random(),hash=await passwordHash(password,salt);
+          await db.prepare('INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,1)').bind(id,row.username,row.display_name,row.role||'student',salt,hash).run();
+          created.push({id,username:row.username});
+        }catch(e){if(!String(e).includes('UNIQUE constraint'))throw e;errors.push(`Row ${index+2}: username already exists.`);}
+      }
+      return json({created,errors});
+    }
+    return await handleLms(req,env,user,path);
   }catch(e){
+    if(e instanceof HttpError)return json({error:e.message},e.status);
+    if(e instanceof SyntaxError)return json({error:'The request contains invalid JSON.'},400);
     if(String(e).includes('UNIQUE constraint'))return json({error:'Username already exists.'},409);
     if(e instanceof PasswordHashError){
       console.error('Password hashing failure',e);
@@ -114,9 +140,24 @@ async function handleApi(req,env,path){
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    if(url.pathname.startsWith('/api/'))return handleApi(request,env,url.pathname);
+    if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/media/'))return handleApi(request,env,url.pathname);
     const path=routes[url.pathname.replace(/\/$/,'')||'/']||url.pathname;
     const assetUrl=new URL(request.url);assetUrl.pathname=path;
     return env.ASSETS.fetch(new Request(assetUrl,request));
-  }
+  },
+  async scheduled(_event,env,ctx){ctx.waitUntil(scheduledCleanup(env));}
 };
+
+function parseCSV(source){
+  const result=[];let row=[],cell='',quoted=false;
+  for(let index=0;index<source.length;index++){
+    const char=source[index];
+    if(char==='"'){if(quoted&&source[index+1]==='"'){cell+='"';index++;}else quoted=!quoted;}
+    else if(char===','&&!quoted){row.push(cell);cell='';}
+    else if((char==='\n'||char==='\r')&&!quoted){row.push(cell);result.push(row);row=[];cell='';if(char==='\r'&&source[index+1]==='\n')index++;}
+    else cell+=char;
+  }
+  if(quoted)throw new HttpError('The CSV contains an unclosed quote.');
+  if(cell||row.length){row.push(cell);result.push(row);}
+  return result;
+}

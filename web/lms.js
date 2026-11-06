@@ -1,6 +1,11 @@
 import {parseLmsPackage} from './lms-import.js';
 import {cachedThumbnailUrl, localThumbnailUrl} from './local-thumbnails.js';
 import {configureVideoInterface} from './video-interface.js';
+import {videoActions} from './video-actions.js';
+import {CloudflareStorage} from './cloudflare-storage.js';
+import {mode} from './runtime-config.js';
+
+const cloudStorage = mode === 'cloudflare' ? new CloudflareStorage() : null;
 
 const $ = id => document.getElementById(id);
 let status, user, data, selectedAssignmentId = null, selectedStudentVideoKey = null, pendingUploads = [];
@@ -28,6 +33,7 @@ function message(text, error = false) {
 }
 
 async function request(path, options = {}) {
+  if (cloudStorage) return cloudStorage.request(path, options);
   const response = await fetch(path, {
     ...options,
     headers: {...(options.body instanceof Blob ? {} : {'Content-Type': 'application/json'}), ...options.headers},
@@ -95,7 +101,7 @@ function studentMediaRequest(assetId) {
 
 async function studentMediaCache() {
   if (!('caches' in globalThis)) throw new Error('Local video cache is unavailable in this browser.');
-  return caches.open(studentMediaCacheName);
+  return caches.open(cloudStorage ? cloudStorage.mediaCacheName : studentMediaCacheName);
 }
 
 async function cacheStudentMediaBlob(assetId, blob) {
@@ -108,6 +114,7 @@ async function cacheStudentMediaBlob(assetId, blob) {
 }
 
 async function loadStudentMediaBlob(assetId) {
+  if (cloudStorage) return cloudStorage.videoBlob(assetId);
   if (studentMediaBlobs.has(assetId)) return studentMediaBlobs.get(assetId);
   if (!studentMediaDownloads.has(assetId)) {
     studentMediaDownloads.set(assetId, (async () => {
@@ -138,6 +145,7 @@ async function ensureStudentThumbnail(entry) {
 async function boot() {
   status = await request('/api/auth/status');
   user = status.user;
+  cloudStorage?.setUser(user);
   if (!user) { show(status.setup_required ? 'setup' : 'login'); return; }
   $('identity').textContent = `${user.display_name} · ${user.role}`;
   if (user.must_change_password) {
@@ -152,6 +160,7 @@ async function boot() {
 async function refresh() {
   data = await request('/api/lms/dashboard');
   user = data.user;
+  cloudStorage?.setUser(user);
   show(user.role);
   if (user.role === 'admin') renderAdmin();
   if (user.role === 'teacher') renderTeacher();
@@ -313,7 +322,7 @@ function renderTeacher() {
       for (const assignment of unit.assignments) {
         const row = document.createElement('div');
         row.className = 'assignment';
-        row.innerHTML = `<div><strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p></div><a class="button" href="/?assignment=${assignment.id}">Review</a>`;
+        row.innerHTML = `<div><strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p></div><a class="button" href="${cloudStorage ? '/studio' : '/'}?assignment=${assignment.id}">Review</a>`;
         section.append(row);
       }
       node.append(section);
@@ -367,18 +376,21 @@ function studentVideoEntries(assignment) {
   if (!assignment) return [];
   const entries = [];
   const pending = pendingUploads.filter(item => item.assignment_id === assignment.id).sort((a, b) => b.updated_at - a.updated_at)[0];
-  if (pending) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: 'Your upload',
+  if (pending && !assignment.submission?.published) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: 'Your upload',
     status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Upload pending', blob: pending.blob, pending, assignment});
   const submission = assignment.submission;
   if (submission?.original_asset_id) entries.push({key: `${assignment.id}:original`, type: 'original', label: 'Your upload',
     status: 'Submitted', asset_id: submission.original_asset_id, assignment});
   if (submission?.evaluated_asset_id) entries.push({key: `${assignment.id}:evaluated`, type: 'evaluated', label: 'Teacher evaluated',
     status: 'Evaluation complete', asset_id: submission.evaluated_asset_id, assignment});
+  if (submission?.archive_asset_id && submission.archive_expires_at > Date.now()) entries.push({key: `${assignment.id}:archive`, type: 'archive', label: 'Archive · your upload',
+    status: `Available until ${new Date(submission.archive_expires_at).toLocaleString()}`, asset_id: submission.archive_asset_id, assignment});
   return entries;
 }
 
 function allStudentVideoEntries() {
-  return studentAssignments().flatMap(studentVideoEntries);
+  const entries = studentAssignments().flatMap(studentVideoEntries);
+  return [...entries.filter(item => item.type !== 'archive'), ...entries.filter(item => item.type === 'archive')];
 }
 
 function navigateStudentVideos(direction) {
@@ -485,7 +497,12 @@ function renderStudentSubmissions() {
   const entries = allStudentVideoEntries();
   studentVideoInterface.setNavigationEnabled(entries.length > 1);
   root.replaceChildren();
+  let archiveHeading = false;
   for (const entry of entries) {
+    if (entry.type === 'archive' && !archiveHeading) {
+      root.append(Object.assign(document.createElement('h3'), {className: 'video-archive-heading', textContent: 'Archive · originals kept for 7 days'}));
+      archiveHeading = true;
+    }
     const card = document.createElement('div');
     card.className = 'student-submission';
     const button = document.createElement('button');
@@ -523,7 +540,11 @@ function renderStudentSubmissions() {
       retry.onclick = retryUpload;
       card.append(retry);
     }
-    card.prepend(button);
+    const selection = document.createElement('div');
+    selection.className = 'video-card-row';
+    const name = entry.pending?.original_filename || (entry.type === 'archive' ? entry.assignment.submission?.archive_filename : entry.assignment.submission?.filename) || `${entry.assignment.title}.mp4`;
+    selection.append(button, videoActions({filename: name, getBlob: () => entry.blob || loadStudentMediaBlob(entry.asset_id), notify: message}));
+    card.prepend(selection);
     root.append(card);
   }
   if (!entries.length) root.append(Object.assign(document.createElement('p'), {className: 'empty-panel', textContent: 'No videos yet.'}));
@@ -659,3 +680,13 @@ function escapeHTML(value) {
 }
 
 boot().catch(error => message(error.message, true));
+
+if (cloudStorage) {
+  let refreshing = false;
+  setInterval(async () => {
+    if (document.hidden || user?.role !== 'student' || refreshing || pendingUploads.some(item => item.status === 'uploading')) return;
+    refreshing = true;
+    try {await refresh();} catch (error) {console.warn('Student dashboard refresh:', error.message);}
+    finally {refreshing = false;}
+  }, 30000);
+}
