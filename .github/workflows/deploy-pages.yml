@@ -29,6 +29,13 @@ jobs:
           # Keep the current static-site browser storage mode.
           printf "export const mode = 'browser';\\n" > dist/runtime-config.js
 
+      - name: Apply D1 database migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply asl-video-eval --remote --config wrangler.jsonc
+
       - name: Deploy to Cloudflare Workers Static Assets
         uses: cloudflare/wrangler-action@v3
         with:
