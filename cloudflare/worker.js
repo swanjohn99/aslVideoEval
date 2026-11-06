@@ -1,11 +1,17 @@
 // Cloudflare D1-backed account API. Video editing stays in the browser.
 const routes = {'/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html'};
 const encoder = new TextEncoder();
+const PBKDF2_ITERATIONS = 100000;
 const hex = bytes => [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function passwordHash(password,salt) {
-  const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:210000,hash:'SHA-256'},key,256));
+  try {
+    const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
+    return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:PBKDF2_ITERATIONS,hash:'SHA-256'},key,256));
+  } catch (cause) {
+    throw new PasswordHashError('Password hashing failed.',{cause});
+  }
 }
+class PasswordHashError extends Error {}
 const random=()=>crypto.randomUUID();
 const json=(body,status=200,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
 const cookie=(token,maxAge)=>`still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
@@ -33,13 +39,17 @@ async function handleApi(req,env,path){
     if(path==='/api/auth/setup'&&method==='POST'){
       const b=await req.json(),username=String(b.username||'').trim(),name=String(b.display_name||'').trim(),password=String(b.password||'');
       if(!username||!name||password.length<10)return json({error:'Name, username and a password of at least 10 characters are required.'},400);
-      const id=random(),salt=random(),hash=await passwordHash(password,salt);
-      // The singleton setup lock prevents two concurrent initial administrator registrations.
-      const lock=await db.prepare('INSERT OR IGNORE INTO setup_lock(id) VALUES(1)').run();
-      if(lock.meta.changes!==1)return json({error:'Setup already completed.'},409);
-      await db.prepare('INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) VALUES(?,?,?,?,?,?,0)').bind(id,username,name,'admin',salt,hash).run();
-      const u=await db.prepare('SELECT * FROM users WHERE id=?').bind(id).first();
-      return json({user:publicUser(u)},201,{'Set-Cookie':cookie(await session(db,u),604800)});
+      const id=random(),salt=random(),hash=await passwordHash(password,salt),token=random(),expiresAt=Date.now()+7*86400000;
+      // D1 batches are transactional. The changes() guards make the lock, user, and
+      // session a single winner-takes-all operation during concurrent setup requests.
+      const results=await db.batch([
+        db.prepare('INSERT OR IGNORE INTO setup_lock(id) VALUES(1)'),
+        db.prepare("INSERT INTO users(id,username,display_name,role,salt,password_hash,must_change_password) SELECT ?,?,?,?,?,?,0 WHERE changes()=1").bind(id,username,name,'admin',salt,hash),
+        db.prepare('INSERT INTO sessions(id,user_id,expires_at) SELECT ?,?,? WHERE changes()=1').bind(token,id,expiresAt),
+      ]);
+      if(results[0].meta.changes!==1)return json({error:'Setup already completed.'},409);
+      const u={id,username,display_name:name,role:'admin',must_change_password:0};
+      return json({user:publicUser(u)},201,{'Set-Cookie':cookie(token,604800)});
     }
     if(path==='/api/auth/login'&&method==='POST'){
       const b=await req.json(),u=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE').bind(String(b.username||'')).first();
@@ -89,6 +99,14 @@ async function handleApi(req,env,path){
     return json({error:'This LMS endpoint has not yet been migrated to D1.'},501);
   }catch(e){
     if(String(e).includes('UNIQUE constraint'))return json({error:'Username already exists.'},409);
+    if(e instanceof PasswordHashError){
+      console.error('Password hashing failure',e);
+      return json({error:'Password processing failed. Please try again.'},500);
+    }
+    if(/no such table|D1_ERROR.*table/i.test(String(e))){
+      console.error('D1 schema failure',e);
+      return json({error:'Database setup is incomplete. Apply the D1 migrations and try again.'},503);
+    }
     console.error('API failure',e);
     return json({error:'Database request failed.'},500);
   }

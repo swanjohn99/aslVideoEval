@@ -29,6 +29,9 @@ jobs:
           # Keep the current static-site browser storage mode.
           printf "export const mode = 'browser';\\n" > dist/runtime-config.js
 
+      - name: Test Cloudflare Worker account API
+        run: npm run test:cloudflare
+
       - name: Apply D1 database migrations
         uses: cloudflare/wrangler-action@v3
         with:
