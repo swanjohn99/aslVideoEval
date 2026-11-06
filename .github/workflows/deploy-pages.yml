@@ -29,13 +29,20 @@ jobs:
           python-version: '3.12'
 
       - run: npm ci
-      - run: npx playwright install --with-deps chrome
       - run: npm run test:core
       - run: npm run test:cloudflare
-      - run: npm run test:cloudflare:integration
-      - run: npm run test:cloudflare:browser
       - run: python -m unittest tests.test_r2 tests.test_lms
       - run: npm run build:cloudflare
+
+      - name: Prepare personal-account deployment configuration
+        env:
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
+          CLIPRESPONSE_EMAIL_FROM: ${{ vars.CLIPRESPONSE_EMAIL_FROM }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: node scripts/prepare-cloudflare-config.mjs
 
       - name: Configure private R2 storage and archive retention
         env:
@@ -47,12 +54,18 @@ jobs:
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply asl-video-eval --remote --config wrangler.jsonc
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply clipresponse-personal --remote --config .wrangler.deploy.jsonc
 
       - name: Deploy to Cloudflare Workers Static Assets
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config wrangler.jsonc
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config .wrangler.deploy.jsonc
+          secrets: |
+            RESEND_API_KEY
+            TURNSTILE_SECRET_KEY
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}

@@ -9,6 +9,7 @@ __pycache__/
 .venv/
 .tools/
 node_modules/
+.wrangler.deploy.jsonc
 student-assignments/*.mp4
 student-assignments/*.mov
 student-assignments/*.webm

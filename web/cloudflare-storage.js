@@ -19,6 +19,7 @@ export class CloudflareStorage extends ServerStorage {
   constructor() {
     super();
     this.mode = 'cloudflare';
+    this.view = new URLSearchParams(location.search).get('view');
     this.records = new Map();
     this.revokedMedia = new Set();
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
@@ -120,7 +121,7 @@ export class CloudflareStorage extends ServerStorage {
     }
   }
   async loadWorkspace() {
-    const data = await this.request('/api/state');
+    const data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     const cache = await this.mediaCache();
     for (const request of await cache.keys()) {
@@ -128,6 +129,10 @@ export class CloudflareStorage extends ServerStorage {
       if (!this.records.has(id)) await this.evictMedia(id);
     }
     return data;
+  }
+  saveWorkspace(state, revision) {
+    return this.request('/api/state?view=' + encodeURIComponent(this.view), {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({state, revision, local_view: true})});
   }
   async evictMedia(id, broadcast = false) {
     this.revokedMedia.add(id);

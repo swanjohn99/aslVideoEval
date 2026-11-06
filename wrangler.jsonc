@@ -1,9 +1,9 @@
 {
-  "name": "asl-video-eval",
-  "main": "cloudflare/worker.js",
+  "name": "clipresponse",
+  "main": "cloudflare/personal-worker.js",
   "compatibility_date": "2026-11-05",
   "workers_dev": true,
-  "r2_buckets": [{"binding": "VIDEOS", "bucket_name": "asl-lms"}],
+  "r2_buckets": [{"binding": "VIDEOS", "bucket_name": "clipresponse-videos"}],
   "triggers": {"crons": ["0 * * * *"]},
   "assets": {
     "directory": "./dist",
@@ -14,8 +14,14 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "asl-video-eval",
-      "database_id": "9c553bb1-acde-49ef-b608-a8247599278b"
+      "database_name": "clipresponse-personal",
+      "database_id": "REPLACE_WITH_NEW_D1_DATABASE_ID",
+      "migrations_dir": "migrations-personal"
     }
-  ]
+  ],
+  "vars": {
+    "APP_ORIGIN": "REPLACE_WITH_APP_ORIGIN",
+    "EMAIL_FROM": "REPLACE_WITH_VERIFIED_RESEND_SENDER",
+    "TURNSTILE_SITE_KEY": "REPLACE_WITH_TURNSTILE_SITE_KEY"
+  }
 }

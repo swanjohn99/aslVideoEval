@@ -2,9 +2,9 @@
 
 A fully manual workstation for a teacher reviewing ASL sentence videos from the sofa. Built from [PRD.md](PRD.md). The local Python app uses school-managed accounts without an external identity service. The static Pages studio keeps its browser-selected-folder workflow. An optional [hosted mode](HOSTED.md) serves the website and reusable clips remotely while student reviews and exports stay in local browser-selected folders.
 
-## Cloudflare R2 school application
+## Cloudflare personal-account application
 
-The deployed school application uses a Cloudflare Worker, D1, and the private `asl-lms` R2 bucket. Teachers manage classes and enrollment, review student uploads, record and physically trim response clips, and **Export** an MP4 to Chrome local storage. **Submit evaluated video** delivers that MP4 and closes resubmission. **Publish** separately exposes the review's public notes and clips; private instructor notes remain hidden. Existing D1 accounts and archive publications are preserved. Both roles can download permitted videos without clearing their caches. See [Cloudflare setup and automated validation](cloudflare/README.md) and [video storage behavior](R2.md).
+The deployed Cloudflare application uses personal email accounts. Anyone can create a class and owns that class; the same account can participate in classes created by other people. Class creators add participants by email without sending invitation mail. D1 stores accounts and class data, while the private `clipresponse-videos` R2 bucket stores videos. See [Cloudflare setup](cloudflare/README.md) and [video storage behavior](R2.md).
 
 The sections below also describe the existing standalone Python and browser-folder editions; their local-storage workflows do not control the Cloudflare deployment.
 

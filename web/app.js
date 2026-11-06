@@ -2142,14 +2142,20 @@ async function loadLmsContext() {
     const status = await fetch('/api/auth/status').then(response => response.ok ? response.json() : null);
     lmsUser = status?.user || null;
     if (cloudStorage) {
-      if (!lmsUser || lmsUser.must_change_password || lmsUser.role === 'admin') {location.assign('/login'); throw new Error('Sign in to your school account to open the studio.');}
+      if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
+      if (!['teaching', 'participating'].includes(storage.view)) {location.assign('/classes'); throw new Error('Choose a class from your dashboard.');}
       storage.setUser(lmsUser);
     }
-    isLmsTeacher = lmsUser?.role === 'teacher';
-    isLmsStudent = lmsUser?.role === 'student';
+    isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
+    isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
     if (!isLmsTeacher && !isLmsStudent) return;
     const response = await fetch('/api/lms/dashboard');
-    if (response.ok) lmsClassTree = await response.json();
+    if (response.ok) {
+      const dashboard = await response.json();
+      lmsClassTree = cloudStorage
+        ? {classes: isLmsTeacher ? dashboard.classes_teaching : dashboard.classes_participating}
+        : dashboard;
+    }
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
 }
 function cacheCurrentTeacherAssignment() {
@@ -2175,8 +2181,10 @@ function cacheCurrentTeacherAssignment() {
 async function boot() {
   try {
     await loadLmsContext();
+    if (cloudStorage) $('classes-link').href = '/classes';
     if (isLmsStudent) applyVideoMode('student');
-    if (!browserStorage && isLmsTeacher) for (const id of ['classes-link', 'ready-review', 'publish-review']) $(id).hidden = false;
+    if (!browserStorage && (isLmsTeacher || isLmsStudent)) $('classes-link').hidden = false;
+    if (!browserStorage && isLmsTeacher) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (isLmsTeacher) {
       $('submission-mode').hidden = cloudStorage;
       for (const id of ['video-folders', 'empty-import']) $(id).hidden = true;

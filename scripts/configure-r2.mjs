@@ -21,13 +21,14 @@ if (!account) {
 if (!/^[a-f0-9]{32}$/i.test(account)) throw new Error('CLOUDFLARE_ACCOUNT_ID must be a Cloudflare account ID.');
 if (process.env.GITHUB_ENV) await appendFile(process.env.GITHUB_ENV, `CLOUDFLARE_ACCOUNT_ID=${account}\n`);
 
-const base = `/accounts/${account}/r2/buckets/asl-lms`;
+const bucket = 'clipresponse-videos';
+const base = `/accounts/${account}/r2/buckets/${bucket}`;
 // Fail rather than create a bucket in an unexpected account.
 await api(base);
 const managed = await api(`${base}/domains/managed`);
 if (managed.enabled) await api(`${base}/domains/managed`, {method: 'PUT', body: JSON.stringify({enabled: false})});
 const custom = await api(`${base}/domains/custom`);
-if ((custom.domains || []).some(domain => domain.enabled)) throw new Error('asl-lms has an enabled public custom domain. Disable public bucket access before deploying private student storage.');
+if ((custom.domains || []).some(domain => domain.enabled)) throw new Error(`${bucket} has an enabled public custom domain. Disable public bucket access before deploying private participant storage.`);
 
 const lifecycle = await api(`${base}/lifecycle`);
 const id = 'still-student-archive-seven-days';
@@ -35,4 +36,4 @@ const rules = (lifecycle.rules || []).filter(rule => rule.id !== id);
 rules.push({id, enabled: true, conditions: {prefix: 'Archive/'},
   deleteObjectsTransition: {condition: {type: 'Age', maxAge: 7 * 86400}}});
 await api(`${base}/lifecycle`, {method: 'PUT', body: JSON.stringify({rules})});
-console.log('Verified private asl-lms bucket and configured seven-day Archive retention; preserved other lifecycle rules.');
+console.log(`Verified private ${bucket} bucket and configured seven-day Archive retention; preserved other lifecycle rules.`);
