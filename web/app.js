@@ -558,6 +558,12 @@ async function renderVideoPath() {
 }
 function renderTeacherClassPath() {
   const box = $('video-path');
+  const stageActions = document.querySelector('.stage-actions');
+  if (cloudStorage && stageActions) {
+    // These controls belong to the stage header. Keep them out of the
+    // breadcrumb so a video-selection rerender cannot remove them.
+    stageActions.append($('my-submissions'), $('classes-link'), $('student-upload'), $('student-preview').closest('.preview-toggle'));
+  }
   if (allParticipating) {box.replaceChildren(); box.hidden = true; return;}
   box.hidden = false;
   box.replaceChildren();
@@ -645,10 +651,6 @@ function renderTeacherClassPath() {
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
-  if (cloudStorage) {
-    box.append($('my-submissions'), $('classes-link'), $('student-upload'));
-    if (storage.view === 'teaching') box.append($('student-preview').closest('.preview-toggle'));
-  }
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {

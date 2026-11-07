@@ -73,6 +73,17 @@ test('Review supports class-scoped and global participating video navigation', a
     await page.locator('#video-list .video-list-card').click();
     assert.equal(await page.locator('#video-list .video-list-card.selected').count(), 1);
     assert.equal(await page.locator('#video-path').isHidden(), true);
+    assert.equal(await page.locator('#my-submissions').isVisible(), true);
+    assert.equal(await page.locator('#classes-link').isVisible(), true);
+    assert.equal(await page.locator('.stage-actions #my-submissions').count(), 1);
+    assert.equal(await page.locator('.stage-actions #classes-link').count(), 1);
+
+    // A second selection rerenders the breadcrumb. Header actions must remain
+    // owned by the stage rather than being removed with the breadcrumb nodes.
+    await page.locator('#video-list .video-list-card').click();
+    assert.equal(await page.locator('.stage-actions #my-submissions').count(), 1);
+    assert.equal(await page.locator('.stage-actions #classes-link').count(), 1);
+    assert.equal(await page.locator('.stage-actions .preview-toggle').count(), 1);
 
     await page.goto(app.origin + '/studio');
     await page.locator('#video-path select[aria-label="Class"]').waitFor();
