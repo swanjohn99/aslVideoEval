@@ -416,6 +416,8 @@ function videoListCard(item, index) {
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   const row = element('div', 'video-card-row');
   row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
+    onReplace: isLmsStudent && !item.is_archive && !item.published && !item.submission_locked && !item.evaluated_asset_id
+      ? () => {selectSubmission(item.id); $('student-video-file').click();} : null,
     getBlob: async () => {
       if (cloudStorage) return storage.videoBlob(item.asset_id);
       if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
@@ -732,7 +734,7 @@ function renderPlayer() {
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
     const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
-    const closed = !!original?.submission_locked || !!original?.evaluated_asset_id;
+    const closed = !!original?.published || !!original?.submission_locked || !!original?.evaluated_asset_id;
     $('student-upload').disabled = allParticipating || closed || !currentAssignment();
     $('student-upload').textContent = closed ? 'Upload closed' : 'Upload';
     $('student-upload').title = allParticipating ? 'Choose a class and assignment before uploading.' : closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
@@ -1151,7 +1153,7 @@ async function uploadStudentVideo(file) {
   if (!isLmsStudent || !file || !currentAssignment()) return;
   const assignmentId = currentAssignment().id;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-  if (existing?.submission_locked || existing?.evaluated_asset_id) {
+  if (existing?.published || existing?.submission_locked || existing?.evaluated_asset_id) {
     notify('This assignment is closed for uploads.', true);
     return;
   }

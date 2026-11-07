@@ -1,6 +1,6 @@
 // Shared by teacher and student side panels. Download always saves a copy;
 // neither cache entries nor the corresponding R2 object are removed.
-export function videoActions({filename, getBlob, notify = () => {}}) {
+export function videoActions({filename, getBlob, onReplace, notify = () => {}}) {
   const root = document.createElement('details');
   root.className = 'video-actions';
   const trigger = document.createElement('summary');
@@ -8,7 +8,20 @@ export function videoActions({filename, getBlob, notify = () => {}}) {
   trigger.setAttribute('aria-label', `Video actions for ${filename}`);
   const download = document.createElement('button');
   download.type = 'button'; download.textContent = 'Download';
-  root.append(trigger, download);
+  const menu = document.createElement('div');
+  menu.className = 'video-actions-menu';
+  menu.append(download);
+  if (onReplace) {
+    const replace = document.createElement('button');
+    replace.type = 'button'; replace.textContent = 'Replace';
+    replace.onclick = event => {
+      event.preventDefault(); event.stopPropagation();
+      root.open = false;
+      onReplace();
+    };
+    menu.append(replace);
+  }
+  root.append(trigger, menu);
   const close = () => {root.open = false;};
   root.addEventListener('click', event => event.stopPropagation());
   root.addEventListener('toggle', () => {

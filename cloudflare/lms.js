@@ -251,7 +251,7 @@ async function startUpload(env, user, body) {
   if (kind === 'submission') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-    if (source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
+    if (source?.published || source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
     const suffix = name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0] || '.mp4';
     name = filename(`${user.display_name}_${user.email}`.slice(0, 220) + suffix);
   } else {
@@ -299,11 +299,11 @@ async function attachStudent(env, user, upload) {
   const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=?)';
   const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at)
     SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached')) AND ${upload.submission_id
-    ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND submission_locked=0 AND version=?)'
+    ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND version=?)'
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
     ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
       review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
-      WHERE submissions.submission_locked=0 AND submissions.id=? AND submissions.version=?`,
+      WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.id=? AND submissions.version=?`,
   upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.id,
   ...(upload.submission_id ? [upload.submission_id, upload.expected_version] : [upload.assignment_id, user.id]),
   upload.submission_id || '', upload.expected_version ?? -1),
