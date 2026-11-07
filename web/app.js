@@ -645,7 +645,10 @@ function renderTeacherClassPath() {
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
-  if (cloudStorage) box.append($('my-submissions'), $('classes-link'), $('student-upload'));
+  if (cloudStorage) {
+    box.append($('my-submissions'), $('classes-link'), $('student-upload'));
+    if (storage.view === 'teaching') box.append($('student-preview').closest('.preview-toggle'));
+  }
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {
@@ -2268,7 +2271,12 @@ async function boot() {
     if (cloudStorage) $('classes-link').setAttribute('href', '/classes');
     if (isLmsStudent) applyVideoMode('student');
     if (!browserStorage && (isLmsTeacher || isLmsStudent)) $('classes-link').hidden = false;
-    if (!browserStorage && isLmsTeacher) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
+    if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
+    if (cloudStorage && isLmsTeacher) {
+      $('ready-review').hidden = true;
+      $('publish-review').hidden = true;
+      $('student-status').hidden = true;
+    }
     if (isLmsTeacher) {
       $('submission-mode').hidden = cloudStorage;
       for (const id of ['video-folders', 'empty-import']) $(id).hidden = true;
