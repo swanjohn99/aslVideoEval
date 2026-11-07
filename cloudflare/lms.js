@@ -368,29 +368,6 @@ async function uploadRoute(req, env, user, path) {
   }
   throw new HttpError('Unsupported upload action.', 405);
 }
-async function deliverEvaluation(env, user, body) {
-  const source = await teacherSubmission(env, user, body.submission_id);
-  const upload = await ownedUpload(env, user, body.upload_id);
-  if (source.evaluated_asset_id === upload.asset_id) return json({ok: true, asset_id: upload.asset_id, submission_id: source.id});
-  if (source.published || upload.kind !== 'evaluated' || !['complete','attached'].includes(upload.state)
-    || upload.submission_id !== source.id || upload.source_asset_id !== source.asset_id || upload.render_key !== source.render_key
-    || upload.expected_version !== source.version) throw new HttpError('The review changed. Export it again before delivery.', 409);
-  const review = parse(source.review_json);
-  const object = await env.VIDEOS.head(upload.object_key);
-  if (!object || object.size !== upload.size || review.status !== 'Exported') throw new HttpError('The evaluated upload is not ready.', 409);
-  const token = uid();
-  const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
-  const result = await env.DB.batch([
-    statement(env, `UPDATE submissions SET evaluated_asset_id=?,submission_locked=1,published=0,publish_id=?,version=version+1
-      WHERE id=? AND version=? AND published=0`, upload.asset_id, token, source.id, source.version),
-    statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${guard}`, user.id, source.id, token),
-    statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${guard}`, upload.id, source.id, token),
-  ]);
-  if (!changes(result[0])) throw new HttpError('The review changed during delivery. Reload and retry.', 409);
-  if (source.evaluated_asset_id) await run(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
-    SELECT object_key,? FROM assets WHERE id=?`, Date.now(), source.evaluated_asset_id);
-  return json({ok: true, asset_id: upload.asset_id, submission_id: source.id});
-}
 async function publish(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const source = await teacherSubmission(env, user, body.submission_id);
@@ -476,7 +453,6 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   const upload = await uploadRoute(req, env, user, path);
   if (upload) return upload;
-  if (path === '/api/teacher/submit-evaluated' && req.method === 'POST') return deliverEvaluation(env, user, await req.json());
   if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
   const membership = path.match(/^\/api\/classes\/([^/]+)\/members\/([^/]+)$/);

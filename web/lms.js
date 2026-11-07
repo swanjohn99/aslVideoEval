@@ -377,14 +377,14 @@ function studentVideoEntries(assignment) {
   if (!assignment) return [];
   const entries = [];
   const pending = pendingUploads.filter(item => item.assignment_id === assignment.id).sort((a, b) => b.updated_at - a.updated_at)[0];
-  if (pending && !assignment.submission?.published) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: 'Your upload',
+  if (pending && !assignment.submission?.published) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: '',
     status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Upload pending', blob: pending.blob, pending, assignment});
   const submission = assignment.submission;
-  if (submission?.original_asset_id) entries.push({key: `${assignment.id}:original`, type: 'original', label: 'Your upload',
+  if (submission?.original_asset_id) entries.push({key: `${assignment.id}:original`, type: 'original', label: '',
     status: 'Submitted', asset_id: submission.original_asset_id, assignment});
   if (submission?.evaluated_asset_id) entries.push({key: `${assignment.id}:evaluated`, type: 'evaluated', label: 'Teacher evaluated',
     status: 'Evaluation complete', asset_id: submission.evaluated_asset_id, assignment});
-  if (submission?.archive_asset_id && submission.archive_expires_at > Date.now()) entries.push({key: `${assignment.id}:archive`, type: 'archive', label: 'Archive · your upload',
+  if (submission?.archive_asset_id && submission.archive_expires_at > Date.now()) entries.push({key: `${assignment.id}:archive`, type: 'archive', label: 'Archive',
     status: `Available until ${new Date(submission.archive_expires_at).toLocaleString()}`, asset_id: submission.archive_asset_id, assignment});
   return entries;
 }
@@ -514,7 +514,7 @@ function renderStudentSubmissions() {
     path.title = `${entry.assignment.course_name} / ${entry.assignment.unit_title} / ${entry.assignment.title}`;
     const badge = document.createElement('span');
     badge.className = entry.type === 'pending' ? 'pending' : 'status';
-    badge.textContent = `${entry.label} · ${entry.status}`;
+    badge.textContent = entry.label ? `${entry.label} · ${entry.status}` : entry.status;
     const thumbnail = document.createElement('img');
     thumbnail.className = 'student-submission-thumbnail';
     thumbnail.alt = '';

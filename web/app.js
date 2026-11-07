@@ -753,7 +753,7 @@ function renderPlayer() {
   }
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
-    $('student-preview').checked = false; destroyPreview();
+    $('student-preview').checked = !!(cloudStorage && isLmsTeacher && item?.preview_enabled); destroyPreview();
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
     if (selectedAsset && !item.cleaned_at) {
