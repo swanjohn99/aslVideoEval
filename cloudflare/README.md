@@ -2,27 +2,15 @@
 
 The Worker serves the personal account portal and review studio. There are no global administrator, teacher, student, or organization records. A class creator owns and teaches that class; any account can also participate in classes to which its verified email was added. Videos use the private `clipresponse-videos` R2 bucket bound as `VIDEOS`. The standalone Python application keeps its existing school-account behavior.
 
-Google is the only sign-in provider. The first successful Google sign-in creates an account using the verified email and name; later sign-ins use Google's stable subject ID. Class membership itself never sends mail: creators add an address and share the ordinary signup URL themselves. Email/password signup, Resend, and Turnstile are shelved in a separate draft PR.
+Public signup verifies an email before accepting the initial password. Verification and password-reset mail uses Resend, while Cloudflare Turnstile protects email-sending forms. Class membership itself never sends mail: creators add an address and share the ordinary signup URL themselves.
 
-Before deployment, create a D1 database named `clipresponse-personal` and a private R2 bucket named `clipresponse-videos`. The deploy workflow pins D1 database `175c18a6-06b5-45bb-8942-165513837d89` and uses the `michelle_cloudflare_token` Actions secret to resolve its Cloudflare account. Only `migrations-personal` is applied.
-
-## Google sign-in setup
-
-1. Create an OAuth client with application type **Web application** in [Google Auth Platform](https://console.cloud.google.com/auth/clients). Configure its audience and branding; for an external app in Testing, add the people who will test sign-in.
-2. Register the exact authorized redirect URI `https://YOUR_APP_HOST/api/auth/google/callback`. The app uses a server redirect flow with the `openid email profile` scopes.
-3. Add repository Actions variables `GOOGLE_CLIENT_ID` (the public OAuth client ID) and `CLIPRESPONSE_APP_ORIGIN` (the HTTPS origin, for example `https://clipresponse.example.com`, with no path).
-4. Add the OAuth client secret as repository Actions secret `GOOGLE_CLIENT_SECRET`. The workflow uploads it as a Worker secret. Never commit it or put it in browser code.
-5. Push to main or run the deployment workflow. Deployment fails before migrations when required settings are missing.
-
-Google sign-in uses a ten-minute, single-use, browser-bound state, PKCE, and a nonce. The Worker exchanges the code directly with Google and verifies the ID token's RSA signature against Google's keys, issuer, audience, expiry, issue time, verified email, and nonce before creating its seven-day HttpOnly session. Tokens are not stored or sent to the browser.
-
-The additive Google migration preserves existing users, classes, and sessions. An existing account with an authoritative Gmail or Google Workspace email can link on first Google sign-in. An externally hosted email cannot silently claim a pre-existing account. Once linked, a different Google subject cannot claim the account through its email address. Old password routes are disabled and old verification/reset links return to sign-in.
+Before deployment, create a fresh D1 database named `clipresponse-personal` and a fresh private R2 bucket named `clipresponse-videos`. The deploy workflow pins D1 database `175c18a6-06b5-45bb-8942-165513837d89` and uses the `michelle_cloudflare_token` Actions secret to resolve its Cloudflare account. Also configure `CLIPRESPONSE_APP_ORIGIN`, `CLIPRESPONSE_EMAIL_FROM`, and `TURNSTILE_SITE_KEY` as Actions variables. Set `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Worker secrets. The sender must belong to a domain verified in Resend. The deploy workflow refuses placeholder values and applies only `migrations-personal` to the new database.
 
 ## Routes and behavior
 
-- `/`, `/login`, `/signup`, and `/classes` serve the cloud-specific account portal.
+- `/`, `/login`, `/signup`, `/verify`, `/forgot-password`, `/reset-password`, and `/classes` serve the cloud-specific account portal.
 - `/studio?view=teaching&assignment=<id>` opens an owned assignment. `view=participating` opens a class in which the signed-in account is a member.
-- `/api/auth/google/start` redirects to Google; `/api/auth/google/callback` completes sign-in and opens Review. `/api/auth/status` reports the current user; `POST /api/auth/logout` revokes the current session.
+- `/api/auth/signup`, `/verify`, `/forgot-password`, and `/reset-password` implement email verification and recovery. Only token hashes are stored; verification expires after 24 hours and reset links after 30 minutes.
 - `/api/lms/dashboard` returns separate `classes_teaching` and `classes_participating` trees. `/api/state` requires an explicit `view=teaching|participating`; only teaching workspaces may save review state.
 - `/api/classes`, `/api/units`, `/api/assignments`, and `/api/classes/import` support owned class content. `/api/classes/:id/members` adds normalized email addresses without sending mail; deleting a membership revokes access immediately.
 - `/api/uploads` starts an authenticated multipart upload. `/:id/parts/:number`, `/:id/complete`, and `DELETE /:id` transfer, complete, or cancel it. Uploads use retryable 10 MiB parts with a 2 GiB file limit. Student videos are saved locally before uploading; interrupted uploads have a Retry upload control after reload.
@@ -43,4 +31,4 @@ npm run build:cloudflare
 
 ## Deployment
 
-The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.
+The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, all public authentication variables, and both `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Actions secrets. It uploads the Worker secrets, verifies private R2 configuration, applies the fresh personal-account schema, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.

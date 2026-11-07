@@ -604,7 +604,6 @@ export async function scheduledCleanup(env) {
   const now = Date.now();
   await run(env, 'DELETE FROM sessions WHERE expires_at<?', now);
   await run(env, 'DELETE FROM email_tokens WHERE expires_at<?', now);
-  await run(env, 'DELETE FROM oauth_states WHERE expires_at<?', now);
   await run(env, 'DELETE FROM rate_limits WHERE window_start<?', now - 2 * DAY);
   if (!env.VIDEOS) return;
   const expired = await rows(statement(env, 'SELECT id,object_key FROM assets WHERE archive_expires_at<=? AND archive_deleted_at IS NULL ORDER BY archive_expires_at LIMIT 100', now));

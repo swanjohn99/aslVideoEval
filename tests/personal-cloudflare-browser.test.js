@@ -3,23 +3,6 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
 
-test('Google is the only login action and cancellation offers another attempt', async () => {
-  const app = await personalCloudflareFixture({bindings: {GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret', APP_ORIGIN: 'https://personal.test'}});
-  let browser;
-  try {
-    browser = await chromium.launch({headless: true, ...(process.env.ASL_TEST_BROWSER ? {executablePath: process.env.ASL_TEST_BROWSER} : {channel: 'chrome'})});
-    const page = await browser.newPage(), errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(app.origin + '/login');
-    await page.locator('#google-sign-in:not([hidden])').waitFor();
-    assert.equal(await page.getByRole('link', {name: 'Continue with Google'}).getAttribute('href'), '/api/auth/google/start');
-    assert.equal(await page.locator('input[type=password], .turnstile, #signup-form').count(), 0);
-    await page.goto(app.origin + '/login?error=google_cancelled');
-    await page.getByText('Sign-in was cancelled. You can try again.', {exact: true}).waitFor();
-    assert.deepEqual(errors, []);
-  } finally {await browser?.close(); await app.close();}
-});
-
 test('Review restores class navigation and exposes the conditional submissions list', async () => {
   const app = await personalCloudflareFixture();
   let browser;

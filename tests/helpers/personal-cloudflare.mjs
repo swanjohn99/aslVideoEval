@@ -14,11 +14,10 @@ async function passwordHash(password, salt) {
   return [...new Uint8Array(bits)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export async function personalCloudflareFixture({bindings = {}, outboundService} = {}) {
+export async function personalCloudflareFixture() {
   const bundle = await build({entryPoints: [resolve(root, 'cloudflare/personal-worker.js')], bundle: true, format: 'esm', write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-05',
-    cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1', bindings,
-    ...(outboundService ? {outboundService} : {}),
+    cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1',
     serviceBindings: {ASSETS: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';", {headers: {'Content-Type': 'text/javascript'}});
@@ -29,7 +28,6 @@ export async function personalCloudflareFixture({bindings = {}, outboundService}
     }}}));
   const db = await mf.getD1Database('DB');
   await db.exec((await readFile(resolve(root, 'migrations-personal/0001_personal_accounts.sql'), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
-  await db.exec((await readFile(resolve(root, 'migrations-personal/0002_google_sign_in.sql'), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
   const origin = String(await mf.ready).replace(/\/$/, '');
   async function api(path, {cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {}, redirect} = {}) {
     return mf.dispatchFetch('https://personal.test' + path, {method, redirect,
