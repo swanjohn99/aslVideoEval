@@ -19,6 +19,7 @@ function message(text, error = false) {
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
 function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('account-actions').hidden = true;
+  document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
   $('google-sign-in').hidden = !status?.google_configured;
   if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
 }
@@ -76,6 +77,7 @@ function renderParticipatingClass(course) {
 }
 function renderDashboard() {
   $('auth').hidden = true; $('dashboard').hidden = false; $('account-actions').hidden = false;
+  document.body.classList.remove('landing-mode'); $('landing-nav').hidden = true;
   $('identity').textContent = `${data.user.display_name} · ${data.user.email}`; $('display-name').textContent = data.user.display_name;
   const teaching = $('teaching-classes'); teaching.replaceChildren(...data.classes_teaching.map(renderTeachingClass));
   if (!data.classes_teaching.length) teaching.append(empty('Create a class to start teaching.'));

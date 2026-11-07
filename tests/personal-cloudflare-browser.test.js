@@ -14,6 +14,10 @@ test('Google is the only login action and cancellation offers another attempt', 
     await page.locator('#google-sign-in:not([hidden])').waitFor();
     assert.equal(await page.getByRole('link', {name: 'Continue with Google'}).getAttribute('href'), '/api/auth/google/start');
     assert.equal(await page.locator('input[type=password], .turnstile, #signup-form').count(), 0);
+    assert.equal(await page.getByRole('heading', {name: 'Video assignments and feedback for language courses'}).isVisible(), true);
+    assert.equal(await page.getByRole('heading', {name: 'Your feedback library grows with you'}).isVisible(), true);
+    assert.equal(await page.locator('.product-preview').isVisible(), true);
+    assert.equal(await page.locator('body').getAttribute('class'), 'landing-mode');
     await page.goto(app.origin + '/login?error=google_cancelled');
     await page.getByText('Sign-in was cancelled. You can try again.', {exact: true}).waitFor();
     assert.deepEqual(errors, []);
