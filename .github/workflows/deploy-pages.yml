@@ -31,6 +31,7 @@ jobs:
       - run: npm ci
       - run: npm run test:core
       - run: npm run test:cloudflare
+      - run: node --test tests/google-auth.test.js
       - run: python -m unittest tests.test_r2 tests.test_lms
       - run: npm run build:cloudflare
 
@@ -38,10 +39,8 @@ jobs:
         env:
           CLOUDFLARE_D1_DATABASE_ID: 175c18a6-06b5-45bb-8942-165513837d89
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
-          CLIPRESPONSE_EMAIL_FROM: ${{ vars.CLIPRESPONSE_EMAIL_FROM }}
-          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: node scripts/prepare-cloudflare-config.mjs
 
       - name: Configure private R2 storage and archive retention
@@ -61,8 +60,6 @@ jobs:
           apiToken: ${{ secrets.michelle_cloudflare_token }}
           command: deploy --config .wrangler.deploy.jsonc
           secrets: |
-            RESEND_API_KEY
-            TURNSTILE_SECRET_KEY
+            GOOGLE_CLIENT_SECRET
         env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}

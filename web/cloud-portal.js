@@ -3,7 +3,7 @@ import {parseLmsPackage} from './lms-import.js';
 const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
-let status, data, turnstileTokens = {};
+let status, data;
 
 async function request(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...(options.headers || {})}});
@@ -17,35 +17,10 @@ function message(text, error = false) {
   clearTimeout(message.timer); message.timer = setTimeout(() => { box.hidden = true; }, 7000);
 }
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
-function showAuth(name) {
+function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('account-actions').hidden = true;
-  for (const id of ['login-form','signup-form','forgot-form','verify-form','reset-form']) $(id).hidden = id !== `${name}-form`;
-}
-async function setupTurnstile() {
-  if (status.turnstile_test_token) {
-    turnstileTokens.signup = turnstileTokens.forgot_password = status.turnstile_test_token;
-    document.querySelectorAll('.turnstile').forEach(node => { node.textContent = 'Security check ready'; });
-    return;
-  }
-  if (!status.turnstile_site_key) {
-    document.querySelectorAll('.turnstile').forEach(node => { node.textContent = 'Account creation is not configured yet.'; });
-    return;
-  }
-  await new Promise((resolve, reject) => {
-    if (window.turnstile) return resolve();
-    const script = document.createElement('script'); script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.onload = resolve; script.onerror = reject; document.head.append(script);
-  });
-  document.querySelectorAll('.turnstile').forEach(node => {
-    const action = node.dataset.action;
-    node.dataset.widgetId = window.turnstile.render(node, {sitekey: status.turnstile_site_key, action, callback: token => { turnstileTokens[action] = token; },
-      'expired-callback': () => { delete turnstileTokens[action]; }});
-  });
-}
-function resetTurnstile(action) {
-  delete turnstileTokens[action];
-  const id = document.querySelector(`.turnstile[data-action="${action}"]`)?.dataset.widgetId;
-  if (id && window.turnstile) window.turnstile.reset(id);
+  $('google-sign-in').hidden = !status?.google_configured;
+  if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
 }
 function openText(action, parent, title, assignment = false) {
   const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || '';
@@ -111,25 +86,15 @@ async function refresh() { data = await request('/api/lms/dashboard'); renderDas
 async function boot() {
   status = await request('/api/auth/status');
   const path = location.pathname;
-  if (path === '/verify') { showAuth('verify'); return; }
-  if (path === '/reset-password') { showAuth('reset'); return; }
-  if (!status.user) { showAuth(path === '/signup' ? 'signup' : path === '/forgot-password' ? 'forgot' : 'login'); await setupTurnstile(); return; }
+  if (!status.user) {
+    showAuth();
+    if (new URLSearchParams(location.search).get('error') === 'google_cancelled') authMessage('Sign-in was cancelled. You can try again.');
+    return;
+  }
   if (path === '/' || path === '/login') { location.replace('/studio'); return; }
   await refresh();
 }
-function submit(form, action, report = error => authMessage(error.message, true)) {
-  form.addEventListener('submit', async event => { event.preventDefault(); const button = form.querySelector('button[type=submit],button:not([type])'); button.disabled = true;
-    try { await action(fields(form)); } catch (error) { report(error); } finally { button.disabled = false; }
-  });
-}
-submit($('login-form'), async values => { await request('/api/auth/login', {method:'POST',body:JSON.stringify(values)}); location.assign('/studio'); });
-submit($('signup-form'), async values => { try { const result = await request('/api/auth/signup', {method:'POST',body:JSON.stringify({...values,turnstile_token:turnstileTokens.signup})}); authMessage(result.message); } finally { resetTurnstile('signup'); } });
-submit($('forgot-form'), async values => { try { const result = await request('/api/auth/forgot-password', {method:'POST',body:JSON.stringify({...values,turnstile_token:turnstileTokens.forgot_password})}); authMessage(result.message); } finally { resetTurnstile('forgot_password'); } });
-submit($('verify-form'), async values => { await request('/api/auth/verify', {method:'POST',body:JSON.stringify({...values,token:new URLSearchParams(location.search).get('token')})}); location.assign('/studio'); });
-submit($('reset-form'), async values => { await request('/api/auth/reset-password', {method:'POST',body:JSON.stringify({...values,token:new URLSearchParams(location.search).get('token')})}); location.assign('/login'); });
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
-$('password-button').onclick = () => $('password-dialog').showModal();
-submit($('password-form'), async values => { await request('/api/auth/change-password', {method:'POST',body:JSON.stringify(values)}); $('password-dialog').close(); message('Password changed.'); }, error => message(error.message, true));
 $('add-class').onclick = () => openText('class', '', 'Create class');
 $('text-form').onsubmit = async event => {
   event.preventDefault(); const values = fields(event.currentTarget); let path, payload;
@@ -145,4 +110,4 @@ $('import-form').onsubmit = async event => {
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
-boot().catch(error => { showAuth('login'); authMessage(error.message, true); });
+boot().catch(error => { showAuth(); authMessage(error.message, true); });

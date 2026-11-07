@@ -9,17 +9,16 @@
 <body>
   <header class="portal-topbar">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
-    <nav id="account-actions" class="account-actions" hidden><a class="button secondary" href="/studio">Review</a><span id="identity"></span><button id="password-button" class="quiet">Change password</button><button id="logout">Sign out</button></nav>
+    <nav id="account-actions" class="account-actions" hidden><a class="button secondary" href="/studio">Review</a><span id="identity"></span><button id="logout">Sign out</button></nav>
   </header>
   <main class="cloud-main">
     <section id="auth" class="cloud-auth" hidden>
       <div class="cloud-welcome"><p class="product-kicker">CLIPRESPONSE</p><h1>Teach a class. Join a class. Use one account.</h1><p>Create video assignments, review responses, and keep your reusable feedback library close at hand.</p></div>
       <div class="card auth-card">
-        <form id="login-form"><p class="eyebrow">WELCOME BACK</p><h2>Sign in</h2><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button><p class="auth-links"><a href="/signup">Create an account</a><a href="/forgot-password">Forgot password?</a></p></form>
-        <form id="signup-form" hidden><p class="eyebrow">GET STARTED</p><h2>Create your account</h2><label>Name<input name="display_name" required maxlength="200" autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><div class="turnstile" data-action="signup"></div><button>Create account</button><p class="auth-links"><a href="/login">Already have an account?</a></p></form>
-        <form id="forgot-form" hidden><p class="eyebrow">PASSWORD HELP</p><h2>Reset your password</h2><p>We’ll email you a secure reset link.</p><label>Email<input name="email" type="email" required autocomplete="email"></label><div class="turnstile" data-action="forgot_password"></div><button>Send reset link</button><p class="auth-links"><a href="/login">Back to sign in</a></p></form>
-        <form id="verify-form" hidden><p class="eyebrow">VERIFY YOUR EMAIL</p><h2>Choose your password</h2><label>Password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button>Finish account setup</button></form>
-        <form id="reset-form" hidden><p class="eyebrow">PASSWORD RESET</p><h2>Choose a new password</h2><label>Password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button>Save new password</button></form>
+        <p class="eyebrow">WELCOME</p><h2>Sign in with Google</h2>
+        <p>Use your Google account to create classes or join classes shared with your email address.</p>
+        <a id="google-sign-in" class="button" href="/api/auth/google/start" hidden>Continue with Google</a>
+        <p class="form-note">New here? Your account is created the first time you sign in.</p>
         <p id="auth-message" class="status" role="status" aria-live="polite"></p>
       </div>
     </section>
@@ -31,7 +30,6 @@
     <p id="message" role="status" hidden></p>
   </main>
   <dialog id="text-dialog"><form id="text-form"><h2 id="text-title"></h2><input type="hidden" name="action"><input type="hidden" name="parent"><label>Name<input name="name" required maxlength="200"></label><label id="instructions-label" hidden>Instructions<textarea name="instructions" rows="4"></textarea></label><label id="target-label" hidden>Target sentence or meaning<textarea name="target" rows="3"></textarea></label><div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div></form></dialog>
-  <dialog id="password-dialog"><form id="password-form"><h2>Change password</h2><label>Current password<input name="current_password" type="password" required autocomplete="current-password"></label><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div></form></dialog>
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
   <script type="module" src="/cloud-portal.js"></script>
 </body></html>
