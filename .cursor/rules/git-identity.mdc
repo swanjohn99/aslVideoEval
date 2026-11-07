@@ -17,8 +17,6 @@ Source of truth:
 - Unix: [`.cursor/git-identity.sh`](.cursor/git-identity.sh)
 - Windows: [`.cursor/git-identity.ps1`](.cursor/git-identity.ps1)
 
-Auto commit/push hook: `node .cursor/hooks/commit-and-push.cjs` (requires Node.js 20+, finds Python automatically, then picks `.ps1` on Windows or `.sh` on macOS/Linux).
-
 When committing, set author via env or one-shot `-c`:
 
 ```bash

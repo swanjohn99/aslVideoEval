@@ -175,7 +175,7 @@ export async function workspace(env, user, view) {
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
       ...parse(saved?.session_json), source_folder: ''}}, assets: records.map(assetView),
-    capabilities: {cloudflare: true, r2: !!env.VIDEOS, tracking: false, cleanup: false, delete_library: false,
+    capabilities: {cloudflare: true, r2: !!env.VIDEOS, cleanup: false, delete_library: false,
       open_folder: false, ffmpeg: false, ffprobe: false}, r2_hierarchy: true, source_folder: '', output_folder: 'Chrome local storage',
     categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
     purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'], not_submitted: []};

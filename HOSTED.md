@@ -33,7 +33,6 @@ Archive hides a response while preserving earlier reviews that use it. Physical 
 The browser-folder studio does not include:
 
 - user accounts, classes, or student publishing
-- motion tracking
 - native filesystem utilities outside browser-granted folders
 - automatic source-video conversion
 - automatic cleanup or physical reusable-clip deletion

@@ -31,7 +31,7 @@ The additive Google migration preserves existing users, classes, and sessions. A
 - The published MP4 is copied into the account's regular browser media cache and the prior video cache and thumbnail are removed. Legacy `still-cloud-exports-*` caches are deleted at account initialization. Render and upload require the browser tab to remain open.
 - `/media/:assetId` authorizes GET and HEAD requests and supports single byte ranges, suffix ranges, and HTTP 416 for invalid ranges. Bucket objects have no public URLs.
 
-Each account's reusable clip library is private. Participants see only their classes, their current submission video, and clips in their own published feedback. Account-scoped browser caches prevent accidental cross-account playback. Native filesystem operations, motion tracking, automatic cleanup, and physical clip deletion are unavailable in cloud mode. Existing historical publications and archives retain their existing access and expiry behavior. The static browser-folder edition remains separate.
+Each account's reusable clip library is private. Participants see only their classes, their current submission video, and clips in their own published feedback. Account-scoped browser caches prevent accidental cross-account playback. Native filesystem operations, automatic cleanup, and physical clip deletion are unavailable in cloud mode. Existing historical publications and archives retain their existing access and expiry behavior. The static browser-folder edition remains separate.
 
 ## Development
 

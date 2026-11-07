@@ -233,7 +233,7 @@ export class BrowserStorage {
     session.assignment_id = assignmentId;
     return {revision: this.revision(), state: {assignments: [{id: assignmentId, title: 'My ASL class', instructions: '', target: ''}], submissions, library: clone(this.catalog.library), session}, assets: [...uniqueAssets.values()], capabilities: this.capabilities(), categories: [], purposes: [], source_folder: this.path, output_folder: this.path, not_submitted: this.roster, imported: submissions.length, skipped: 0, errors: []};
   }
-  capabilities() {return {ffmpeg: false, ffprobe: false, tracking: false, cleanup: false, delete_library: false, open_folder: false, browser_storage: true};}
+  capabilities() {return {ffmpeg: false, ffprobe: false, cleanup: false, delete_library: false, open_folder: false, browser_storage: true};}
   async chooseFolder() {
     const root = await this.folders.choose();
     await this.folders.activate(root);

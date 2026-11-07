@@ -43,8 +43,6 @@ let previewOverlays = [], previewTail = null, previewKey = '', previewWaiting = 
 let previewPlayback = null, previewSeeking = false;
 let folderPaths = {source: '', output: ''};
 let notSubmitted = [];
-let trackingAsset = null, trackingTimer = null, trackingError = '', trackingLog = '', trackingStatus = null, pointsViewPending = null;
-const trackingWait = new Set();
 const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 let recorderMode = 'submission';
@@ -125,7 +123,7 @@ const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_fo
 const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
 const evaluatedDisabledControls = new Map();
 const cleanedDisabledControls = new Map();
-const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', /* 'mark-in', 'mark-out', */ 'add-feedback', 'export', 'track-motion', 'view-tracking', 'view-points', 'remove-feedback', 'editor-record', 'editor-library']);
+const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', /* 'mark-in', 'mark-out', */ 'add-feedback', 'export', 'remove-feedback', 'editor-record', 'editor-library']);
 function syncCleanedControls() {
   const cleaned = !!submission()?.cleaned_at;
   for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
@@ -815,121 +813,8 @@ function renderPlayer() {
     } else {video.removeAttribute('src'); video.load(); $('video-shell').style.removeProperty('--ar');}
   }
   updateTransport();
-  syncTracking();
   syncStudentPreview(true);
   syncCorrectionControl();
-}
-function syncTracking() {
-  if (isLmsStudent) {
-    trackingAsset = null;
-    clearTimeout(trackingTimer);
-    return;
-  }
-  if (browserStorage || cloudStorage) {
-    for (const id of ['track-motion', 'view-tracking', 'view-points']) $(id).disabled = true;
-    $('track-motion').title = 'Motion tracking is unavailable in this edition.';
-    return;
-  }
-  const assetId = submission()?.cleaned_at || evaluatedFolderSelected() ? null : submission()?.asset_id || null;
-  if (assetId === trackingAsset) return;
-  trackingAsset = assetId;
-  clearTimeout(trackingTimer);
-  trackingError = '';
-  refreshTracking();
-}
-async function refreshTracking() {
-  const assetId = trackingAsset;
-  const start = $('track-motion'), view = $('view-tracking'), points = $('view-points');
-  if (!assetId) {
-    start.disabled = true; view.disabled = true; points.disabled = true; points.textContent = 'View points only';
-    start.textContent = 'Track fingers & mouth';
-    return;
-  }
-  try {
-    const data = await storage.trackingStatus(assetId);
-    if (assetId !== trackingAsset) return;
-    trackingStatus = data;
-    logTracking(assetId, data);
-    view.disabled = !data.ready;
-    points.dataset.ready = data.points_ready ? '1' : '';
-    points.textContent = pointsViewPending === assetId && !data.points_ready ? 'Preparing points…' : 'View points only';
-    points.disabled = data.status === 'running' || (!data.ready && !data.points_ready);
-    if (data.points_ready && pointsViewPending === assetId) {
-      pointsViewPending = null;
-      viewTracking(true);
-    }
-    if (data.status === 'running') {
-      start.disabled = true;
-      const percent = Math.round((data.progress || 0) * 100);
-      start.textContent = percent > 0 ? `Tracking… ${percent}%` : 'Tracking…';
-      clearTimeout(trackingTimer);
-      trackingTimer = setTimeout(refreshTracking, 1000);
-    } else if (data.status === 'error') {
-      if (pointsViewPending === assetId) {pointsViewPending = null; points.textContent = 'View points only';}
-      start.disabled = false; start.textContent = 'Retry tracking';
-      if (trackingError !== data.error) {trackingError = data.error || 'Tracking failed.'; notify(trackingError, true);}
-      trackingWait.delete(assetId);
-    } else if (data.ready) {
-      start.disabled = false; start.textContent = 'Track again';
-      if (trackingWait.has(assetId)) {trackingWait.delete(assetId); notify('Tracking videos are ready.');}
-    } else {
-      start.disabled = false; start.textContent = 'Track fingers & mouth';
-    }
-  } catch (error) {
-    if (assetId !== trackingAsset) return;
-    start.disabled = false; view.disabled = true; points.disabled = true; points.textContent = 'View points only';
-    start.textContent = 'Track fingers & mouth';
-  }
-}
-function logTracking(assetId, data) {
-  const percent = Math.round((data.progress || 0) * 100);
-  const line = `Tracking ${assetId.slice(0, 8)}: ${data.status}${data.status === 'running' ? ' ' + percent + '%' : ''}${data.error ? ' - ' + data.error : ''}`;
-  if (line === trackingLog) return;
-  trackingLog = line;
-  console.log(line);
-}
-function trackingFailure(error) {
-  if (/unknown endpoint/i.test(error.message) || capabilities.tracking === undefined) return 'Motion tracking is unavailable in this edition.';
-  return error.message;
-}
-async function startTracking() {
-  const assetId = submission()?.asset_id;
-  if (!assetId || $('track-motion').disabled) return;
-  if (capabilities.tracking === undefined) {notify(trackingFailure(new Error('Unknown endpoint')), true); return;}
-  $('track-motion').disabled = true; $('track-motion').textContent = 'Starting tracking…';
-  console.log('Tracking ' + assetId.slice(0, 8) + ': requested');
-  try {
-    await storage.startTracking(assetId);
-    trackingWait.add(assetId); trackingError = '';
-    notify('Tracking started. You can keep reviewing.');
-    refreshTracking();
-  } catch (error) {if (pointsViewPending === assetId) pointsViewPending = null; console.error(error); notify(trackingFailure(error), true); refreshTracking();}
-}
-function viewTracking(points) {
-  const assetId = submission()?.asset_id;
-  if (!assetId) return;
-  const button = $(points ? 'view-points' : 'view-tracking');
-  if (points && button.dataset.ready !== '1') {
-    if (button.disabled) return;
-    if (!trackingStatus || !Object.prototype.hasOwnProperty.call(trackingStatus, 'points_ready')) {
-      notify('Point tracking is unavailable in this edition.', true);
-      return;
-    }
-    pointsViewPending = assetId;
-    button.textContent = 'Preparing points…';
-    if (!$('track-motion').disabled) startTracking();
-    return;
-  }
-  if (button.disabled) return;
-  const player = $('tracking-video');
-  $('tracking-title').textContent = points ? 'Points only' : 'Tracking video';
-  $('tracking-note').textContent = points
-    ? 'Fingertips and mouth on an empty background. Amber dots are fingertips. Pink dots are the mouth.'
-    : 'Amber dots are fingertips. Pink dots are the mouth. This is a guide for review, not a score.';
-  player.setAttribute('aria-label', points ? 'Finger and mouth points' : 'Finger and mouth tracking video');
-  player.src = storage.trackingUrl(assetId, points);
-  openDialog('tracking-dialog');
-  player.play().catch(() => {});
 }
 function renderSections() {
   $('timeline-markers').replaceChildren();
@@ -1199,7 +1084,7 @@ async function browseForVideo() {
     }
     const errors = data.errors || [];
     const message = `${data.imported} video${data.imported === 1 ? '' : 's'} loaded${data.skipped ? ` · ${data.skipped} already loaded` : ''}${errors.length ? '. ' + errors.join(' · ') : '.'}`;
-    notify(message + (data.storage_migration_deferred ? ' Reopen this folder after exports and tracking finish to move older working files.' : ''), !!errors.length);
+    notify(message + (data.storage_migration_deferred ? ' Reopen this folder after exports finish to move older working files.' : ''), !!errors.length);
   });
 }
 async function upload(file, kind) {
@@ -1442,7 +1327,7 @@ async function cleanSelectedReviews() {
     await saveNow();
     const data = await storage.cleanupReviews(ids, revision);
     closeDialog($('cleanup-dialog'));
-    selectedAsset = null; trackingAsset = null; destroyPreview();
+    selectedAsset = null; destroyPreview();
     applyWorkspace(data);
     if ($('library-dialog').open) renderLibrary();
     notify(`${data.cleaned_reviews} review${data.cleaned_reviews === 1 ? '' : 's'} cleaned up. ${(data.removed_bytes / 1048576).toFixed(1)} MB freed. Timestamps and subtitles kept.`);
@@ -2366,13 +2251,13 @@ async function boot() {
     }
     if (cloudStorage) {
       $('server').textContent = 'Cloud storage';
-      for (const id of ['track-motion', 'view-tracking', 'view-points', 'library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      for (const id of ['library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
       $('library-help').textContent = 'Recordings are stored privately in R2. Export saves an MP4 in Chrome; Publish sends it to the student.';
     }
     if (browserStorage) {
       $('server').textContent = 'Storage';
       $('library-setup').hidden = false;
-      for (const id of ['track-motion', 'view-tracking', 'view-points', 'library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      for (const id of ['library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
@@ -2547,8 +2432,6 @@ $('clip-video').addEventListener('timeupdate', () => {
 });
 bindClick('loop', () => {if (!feedback() || feedback().end <= feedback().start) return notify('Select a marked range before looping.'); looping = !looping; if (looping) seek(feedback().start); updateTransport();});
 bindClick('fullscreen', () => {if (document.fullscreenElement) document.exitFullscreen(); else $('video-shell').requestFullscreen().catch(error => notify(error.message, true));});
-bindClick('track-motion', startTracking); bindClick('view-tracking', () => viewTracking(false)); bindClick('view-points', () => viewTracking(true));
-$('tracking-video').addEventListener('error', () => {if ($('tracking-dialog').open && $('tracking-video').getAttribute('src')) notify('The tracking video could not play.', true);});
 correctionVideo.addEventListener('error', () => {if (showingCorrection && correctionVideo.getAttribute('src')) notify('This correction could not play.', true);});
 correctionVideo.addEventListener('play', () => updateTransport());
 correctionVideo.addEventListener('pause', () => updateTransport());

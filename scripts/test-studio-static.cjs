@@ -120,7 +120,7 @@ const server = http.createServer((req, res) => {
     assert.equal(await page.locator('#server').innerText(), 'Storage');
     assert.equal(await page.locator('#video-list .video-list-card').count(), 1);
     assert.equal(await page.locator('#library-cleanup').isDisabled(), true);
-    assert.equal(await page.locator('#track-motion').isDisabled(), true);
+    assert.equal(await page.locator('#track-motion').count(), 0);
     await page.locator('#add-feedback').click();
     await page.locator('#feedback-note').fill('New shared-studio note');
     await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved locally');

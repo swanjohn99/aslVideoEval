@@ -1,7 +1,6 @@
 const teacherOnlyControlIds = [
   'server', 'reconnect-folder', 'download-draft', 'submission-mode', 'video-folders',
   'classes-link', 'ready-review', 'publish-review', 'save-preview', 'add-feedback', 'export', 'upload-r2',
-  'track-motion', 'view-tracking', 'view-points',
 ];
 
 function isEditableTarget(target) {
