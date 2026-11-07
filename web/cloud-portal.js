@@ -28,10 +28,10 @@ function openText(action, parent, title, assignment = false) {
   $('text-title').textContent = title; $('instructions-label').hidden = !assignment; $('target-label').hidden = !assignment; $('text-dialog').showModal();
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
-function assignmentRows(course, unit, view) {
+function assignmentRows(course, unit, view, rowTag = 'div') {
   const fragment = document.createDocumentFragment();
   for (const assignment of unit.assignments) {
-    const row = document.createElement('div'); row.className = 'assignment-row';
+    const row = document.createElement(rowTag); row.className = 'assignment-row';
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
@@ -71,8 +71,23 @@ function renderTeachingClass(course) {
   card.append(units); return card;
 }
 function renderParticipatingClass(course) {
-  const card = document.createElement('article'); card.className = 'cloud-class'; card.innerHTML = `<div class="class-head"><h3>${escapeHTML(course.name)}</h3></div>`;
-  for (const unit of course.units) { const section = document.createElement('section'); section.className = 'cloud-unit'; section.innerHTML = `<h4>${escapeHTML(unit.title)}</h4>`; section.append(assignmentRows(course, unit, 'participating')); card.append(section); }
+  const card = document.createElement('details'); card.className = 'cloud-class participating-class'; card.open = true;
+  card.innerHTML = `<summary class="hierarchy-summary"><h3 class="hierarchy-heading"><span class="eyebrow">CLASS</span>${escapeHTML(course.name)}</h3><span class="hierarchy-count">${course.units.length} unit${course.units.length === 1 ? '' : 's'}</span></summary>`;
+  const units = document.createElement('ul'); units.className = 'participating-units';
+  for (const unit of course.units) {
+    const item = document.createElement('li');
+    const section = document.createElement('details'); section.className = 'participating-unit'; section.open = true;
+    section.innerHTML = `<summary class="hierarchy-summary"><h4 class="hierarchy-heading"><span class="eyebrow">UNIT</span>${escapeHTML(unit.title)}</h4><span class="hierarchy-count">${unit.assignments.length} assignment${unit.assignments.length === 1 ? '' : 's'}</span></summary>`;
+    if (unit.assignments.length) {
+      const assignments = document.createElement('ul'); assignments.className = 'participating-assignments';
+      assignments.append(assignmentRows(course, unit, 'participating', 'li')); section.append(assignments);
+    } else {
+      section.append(empty('No assignments in this unit yet.'));
+    }
+    item.append(section); units.append(item);
+  }
+  if (course.units.length) card.append(units);
+  else card.append(empty('No units in this class yet.'));
   return card;
 }
 function renderDashboard() {
