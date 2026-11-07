@@ -365,6 +365,7 @@ function fitSofa() {
 }
 function videoListCard(item, index) {
   const asset = assets.get(item.asset_id);
+  const displayName = isLmsStudent && item.name?.toLowerCase() === 'your upload' ? '' : item.name;
   let commentUrl = '';
   try {
     const url = new URL(asset?.comment || '');
@@ -380,7 +381,7 @@ function videoListCard(item, index) {
     card.href = commentUrl;
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
-    card.title = `${item.name} · Ctrl-click or right-click to open linked URL`;
+    card.title = `${displayName || item.context || 'Video'} · Ctrl-click or right-click to open linked URL`;
     if (submission()?.id === item.id) card.setAttribute('aria-current', 'true');
   } else {
     card.type = 'button';
@@ -407,9 +408,11 @@ function videoListCard(item, index) {
     preview.append(element('span', 'video-list-export-warning', 'Not exported'));
   }
   const details = element('span', 'video-list-details');
-  const name = element('span', 'video-list-name', item.name.length > 20 ? `${item.name.slice(0, 19)}…` : item.name);
-  name.title = item.name;
-  details.append(name);
+  if (displayName) {
+    const name = element('span', 'video-list-name', displayName.length > 20 ? `${displayName.slice(0, 19)}…` : displayName);
+    name.title = displayName;
+    details.append(name);
+  }
   if (item.context) details.append(element('span', 'video-list-context', item.context));
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
@@ -1767,6 +1770,7 @@ async function publishCloudReview() {
   if (!item || reviewLocked(item) || !canExport(item)) return;
   publishingReviews.add(item.id);
   $('publish-review').textContent = 'Preparing…';
+  renderPlayer(); renderEditor();
   try {
     await saveNow();
     const renderKey = await storage.fingerprint(item, state.library);

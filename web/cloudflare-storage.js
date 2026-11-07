@@ -37,6 +37,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.user = user;
     this.revokedMedia.clear();
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
+    this.legacyCacheCleanup = this.removeLegacyEvaluatedCaches();
   }
   async request(path, options = {}) {
     if (path === '/api/student/submit' && options.body instanceof Blob) {
@@ -121,6 +122,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
   }
   async loadWorkspace() {
+    await this.legacyCacheCleanup;
     await this.removeLegacyEvaluatedCaches();
     const data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
@@ -160,6 +162,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     return super.cacheUploadedMedia(id, blob);
   }
   async videoBlob(id) {
+    await this.legacyCacheCleanup;
     await this.authorizeMedia(id);
     const cache = await this.mediaCache(), request = new Request(new URL(`/media/${id}`, location.origin));
     let response = await cache.match(request);
@@ -200,14 +203,23 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
   async publishReview(submission, library, blob, renderKey, options = {}) {
+    await this.legacyCacheCleanup;
     await this.removeLegacyEvaluatedCaches();
     const current = await this.fingerprint(submission, library);
     if (submission.published || submission.read_only) throw new Error('This review is already published.');
     if (current !== renderKey) throw new Error('The review changed during rendering. Publish again.');
     const upload = await this.uploadVideo(blob, {kind: 'evaluated', submission_id: submission.id,
       filename: (submission.name || 'evaluated') + '.mp4', render_key: renderKey}, options);
-    const published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({submission_id: submission.id, upload_id: upload.upload_id})});
+    let published;
+    try {
+      published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({submission_id: submission.id, upload_id: upload.upload_id})});
+    } catch (error) {
+      const workspace = await this.request('/api/state?view=teaching').catch(() => null);
+      const committed = workspace?.state?.submissions?.find(item => item.id === submission.id && item.published);
+      if (!committed) throw error;
+      published = {published: true, asset_id: committed.asset_id};
+    }
     try {
       await this.cacheUploadedMedia(published.asset_id, blob);
     } catch (error) {

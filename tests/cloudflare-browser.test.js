@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {cloudflareFixture} from './helpers/cloudflare.mjs';
+import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
 
 // No mocked media or APIs: workerd serves the application and local D1/R2.
 test('teacher and student complete the Cloudflare workflow in separate browser sessions', async () => {
-  const app = await cloudflareFixture();
+  const app = await personalCloudflareFixture();
   let browser;
   try {
-    const teacher = await app.account('browser-teacher', 'teacher'), student = await app.account('browser-student', 'student');
+    const teacher = await app.account('browser-teacher'), student = await app.account('browser-student');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Browser ASL'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Introductions'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Introduce yourself'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
     browser = await chromium.launch({headless: true, ...(process.env.ASL_TEST_BROWSER ? {executablePath: process.env.ASL_TEST_BROWSER} : {channel: 'chrome'}),
       args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']});
     async function session(actor) {
@@ -21,22 +25,7 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     teacherPage.on('console', message => {if (['error', 'warning'].includes(message.type())) diagnostics.push(message.text());});
     teacherPage.on('response', response => {if (response.status() >= 400) diagnostics.push(`${response.status()} ${response.url()}`);});
     for (const page of [teacherPage, studentPage]) page.on('pageerror', error => errors.push(error.message));
-    await teacherPage.goto(app.origin + '/teacher');
-    await teacherPage.locator('#add-class').click();
-    await teacherPage.locator('#text-form [name=name]').fill('Browser ASL');
-    await teacherPage.locator('#text-form button[type=submit], #text-form button:not([type])').click();
-    await teacherPage.getByRole('button', {name: 'Add unit', exact: true}).click();
-    await teacherPage.locator('#text-form [name=name]').fill('Introductions');
-    await teacherPage.locator('#text-form button:not([type])').click();
-    await teacherPage.getByRole('button', {name: 'Add assignment', exact: true}).click();
-    await teacherPage.locator('#text-form [name=name]').fill('Introduce yourself');
-    await teacherPage.locator('#text-form button:not([type])').click();
-    await teacherPage.getByLabel('browser-student', {exact: true}).check();
-    await teacherPage.getByRole('button', {name: 'Save enrollment'}).click();
-    const link = teacherPage.getByRole('link', {name: 'Review', exact: true});
-    await link.waitFor();
-    const studioPath = await link.getAttribute('href');
-    assert.match(studioPath, /^\/index\.html\?assignment=/);
+    const studioPath = `/index.html?view=teaching&class=${course.id}&assignment=${assignment.id}`;
     await studentPage.goto(app.origin + '/student');
     await studentPage.locator('#student-upload').waitFor({state: 'visible'});
     const bytes = await studentPage.evaluate(async () => {
@@ -60,8 +49,16 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await studentPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:') && !document.querySelector('dialog[open]'));
     await studentPage.reload();
     await studentPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
+    await teacherPage.goto(app.origin + '/login');
+    await teacherPage.evaluate(async () => {
+      const cache = await caches.open('still-cloud-exports-legacy-test');
+      await cache.put(new Request(location.origin + '/browser-exports/legacy.mp4'), new Response('old export'));
+    });
     await teacherPage.goto(app.origin + studioPath);
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
+    await teacherPage.waitForFunction(async () => !(await caches.keys()).some(name => name.startsWith('still-cloud-exports-')));
+    assert.equal(await teacherPage.locator('#export').isHidden(), true);
+    assert.equal(await teacherPage.locator('#student-preview').isVisible(), false);
     await teacherPage.locator('#add-feedback').click();
     await teacherPage.locator('#feedback-note').fill('Watch your handshape.');
     await teacherPage.getByText('Private instructor note', {exact: true}).click();
@@ -81,24 +78,33 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(() => document.querySelector('#save-state').textContent.includes('Saved'));
     await teacherPage.reload();
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
-    const workspace = await app.ok('/api/state', {cookie: teacher.cookie});
+    const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.equal(workspace.state.submissions[0].feedback[0].clips.length, 1);
     const clip = workspace.assets.find(asset => asset.id === workspace.state.submissions[0].feedback[0].clips[0].asset_id);
     assert.equal(clip.trim_start, undefined, 'trimmed video starts at zero');
     assert.equal(clip.mime, 'video/mp4');
-    await teacherPage.locator('#student-preview').check();
-    await teacherPage.locator('#export').click();
-    await teacherPage.waitForFunction(() => !document.querySelector('#upload-r2').disabled, null, {timeout: 60000});
-    await teacherPage.locator('#upload-r2').click();
-    await teacherPage.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('delivered'), null, {timeout: 60000});
-    let delivered = await app.ok('/api/state', {cookie: student.cookie});
-    assert.equal(delivered.state.submissions.length, 2);
-    assert.equal(delivered.state.submissions[0].published, false);
+    await teacherPage.locator('#save-preview').click();
+    await teacherPage.waitForFunction(() => document.querySelector('#save-preview').textContent === 'Undo');
+    await teacherPage.reload();
+    await teacherPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
+    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Undo');
+    const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
     await teacherPage.waitForFunction(() => document.querySelector('#publish-review').textContent === 'Published');
-    delivered = await app.ok('/api/state', {cookie: student.cookie});
+    const delivered = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(JSON.stringify(delivered).includes('Private teacher assessment'), false);
     assert.equal(delivered.state.submissions[0].feedback[0].note, 'Watch your handshape.');
+    const publishedAssetId = delivered.state.submissions[0].asset_id;
+    assert.notEqual(publishedAssetId, originalAssetId);
+    assert.equal((await app.api(`/media/${originalAssetId}`, {cookie: student.cookie})).status, 403);
+    const cacheResult = await teacherPage.evaluate(async ids => {
+      const names = await caches.keys();
+      const media = await caches.open(names.find(name => name.startsWith('still-cloud-media-')));
+      return {published: !!await media.match(new Request(location.origin + `/media/${ids.published}`)), original: !!await media.match(new Request(location.origin + `/media/${ids.original}`)), names};
+    }, {published: publishedAssetId, original: originalAssetId});
+    assert.equal(cacheResult.published, true);
+    assert.equal(cacheResult.original, false);
+    assert.equal(cacheResult.names.some(name => name.startsWith('still-cloud-exports-')), false);
     await studentPage.reload();
     await studentPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
     assert.equal(await studentPage.locator('#student-upload').isDisabled(), true);

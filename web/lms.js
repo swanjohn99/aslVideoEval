@@ -158,9 +158,19 @@ async function boot() {
 }
 
 async function refresh() {
+  const previousDashboard = data;
   data = await request('/api/lms/dashboard');
   user = data.user;
   cloudStorage?.setUser(user);
+  if (cloudStorage && user.role === 'student') {
+    cloudStorage.view = 'participating';
+    await cloudStorage.loadWorkspace();
+  }
+  if (cloudStorage && user.role === 'student' && previousDashboard) {
+    const active = new Set(studentAssignmentsFrom(data).map(item => item.submission?.original_asset_id || item.submission?.asset_id).filter(Boolean));
+    const replaced = new Set(studentAssignmentsFrom(previousDashboard).map(item => item.submission?.original_asset_id).filter(Boolean));
+    for (const id of replaced) if (!active.has(id)) await cloudStorage.evictMedia(id);
+  }
   show(user.role);
   if (user.role === 'admin') renderAdmin();
   if (user.role === 'teacher') renderTeacher();

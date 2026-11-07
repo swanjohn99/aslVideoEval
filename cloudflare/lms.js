@@ -570,7 +570,10 @@ export async function scheduledCleanup(env) {
         EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=v.id) OR
         EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);
       if (retained) continue;
-      await env.VIDEOS.delete(entry.object_key); await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);} catch (error) {console.error('Object deletion will retry', error);}
+      await env.VIDEOS.delete(entry.object_key);
+      await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
+      await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
+    } catch (error) {console.error('Object deletion will retry', error);}
   }
   const stale = await rows(statement(env, "SELECT * FROM uploads WHERE state IN ('pending','complete','aborted') AND created_at<? LIMIT 100", now - DAY));
   for (const upload of stale) {

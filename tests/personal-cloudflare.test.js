@@ -41,7 +41,7 @@ test('personal accounts land in Review and keep teaching and participating class
   } finally {await app.close();}
 });
 
-test('an evaluated video stays private until publication and then replaces the student entry', async () => {
+test('publishing replaces the original video and retains no archive copy', async () => {
   const app = await personalCloudflareFixture();
   try {
     const teacher = await app.account('teacher'), student = await app.account('student');
@@ -58,26 +58,34 @@ test('an evaluated video stays private until publication and then replaces the s
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision, local_view: true}});
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     let saved = workspace.state.submissions[0];
-    saved.status = 'Exported';
-    saved.last_export = {id: 'export-one', filename: 'evaluated.mp4', storage: 'chrome', render_key: saved.render_key};
+    saved.preview_enabled = true;
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision, local_view: true}});
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     saved = workspace.state.submissions[0];
-    const evaluated = await app.upload(teacher, {kind: 'evaluated', submission_id: saved.id, export_id: 'export-one', render_key: saved.render_key, filename: 'evaluated.mp4'});
-    await app.ok('/api/teacher/submit-evaluated', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
+    assert.equal(saved.preview_enabled, true);
+    const originalAssetId = saved.asset_id;
+    const evaluated = await app.upload(teacher, {kind: 'evaluated', submission_id: saved.id, render_key: saved.render_key, filename: 'evaluated.mp4'});
 
     let studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(studentView.state.submissions.length, 1);
-    assert.equal(studentView.state.submissions[0].asset_id, saved.asset_id);
+    assert.equal(studentView.state.submissions[0].asset_id, originalAssetId);
     assert.equal(studentView.assets.some(asset => asset.id === evaluated.asset.id), false);
     const privateMedia = await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie});
     assert.equal(privateMedia.status, 403, await privateMedia.text());
 
-    await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
+    await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
     studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(studentView.state.submissions.length, 1);
     assert.equal(studentView.state.submissions[0].asset_id, evaluated.asset.id);
     assert.equal(studentView.state.submissions[0].name, 'Class feedback');
     assert.equal((await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie})).status, 200);
+    assert.equal((await app.api(`/media/${originalAssetId}`, {cookie: student.cookie})).status, 403);
+    const active = await app.db.prepare('SELECT asset_id,published_asset_id FROM submissions WHERE id=?').bind(saved.id).first();
+    assert.equal(active.asset_id, evaluated.asset.id);
+    assert.equal(active.published_asset_id, evaluated.asset.id);
+    const archives = await app.db.prepare("SELECT COUNT(*) AS count FROM assets WHERE object_key LIKE 'Archive/%'").first();
+    assert.equal(archives.count, 0);
+    const missingOriginal = await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(originalAssetId).first();
+    assert.equal(missingOriginal, null);
   } finally {await app.close();}
 });
