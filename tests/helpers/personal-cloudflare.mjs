@@ -1,6 +1,6 @@
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
 import {build} from 'esbuild';
-import {readFile} from 'node:fs/promises';
+import {readFile, readdir} from 'node:fs/promises';
 import {resolve, extname} from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -28,8 +28,10 @@ export async function personalCloudflareFixture({bindings = {}, outboundService}
       catch {return new Response('Not found', {status: 404});}
     }}}));
   const db = await mf.getD1Database('DB');
-  await db.exec((await readFile(resolve(root, 'migrations-personal/0001_personal_accounts.sql'), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
-  await db.exec((await readFile(resolve(root, 'migrations-personal/0002_google_sign_in.sql'), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
+  const migrations = (await readdir(resolve(root, 'migrations-personal'))).filter(name => name.endsWith('.sql')).sort();
+  for (const file of migrations) {
+    await db.exec((await readFile(resolve(root, 'migrations-personal', file), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
+  }
   const origin = String(await mf.ready).replace(/\/$/, '');
   async function api(path, {cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {}, redirect} = {}) {
     return mf.dispatchFetch('https://personal.test' + path, {method, redirect,

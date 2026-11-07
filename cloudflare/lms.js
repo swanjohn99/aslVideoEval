@@ -112,7 +112,10 @@ function submissionView(row, view) {
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
-    ...(view === 'participating' ? {context: [row.course_name, row.unit_title, row.assignment_title].filter(Boolean).join(' › ')} : {}),
+    ...(view === 'participating' ? {
+      context: [row.course_name, row.unit_title, row.assignment_title].filter(Boolean).join(' › '),
+      activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
+    } : {}),
     ...(view === 'teaching' || published ? {evaluated_asset_id: row.evaluated_asset_id} : {})};
   if (view === 'teaching' && !published) return {...review, ...base, feedback: review.feedback || []};
   if (published && !rendered) {
@@ -165,7 +168,8 @@ export async function workspace(env, user, view) {
   const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name,c.name AS course_name,
     u.title AS unit_title,a.title AS assignment_title FROM submissions s
     JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
-    JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}`, user.id));
+    JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}
+    ${view === 'participating' ? 'ORDER BY MAX(s.created_at,COALESCE(s.published_at,0)) DESC,s.id' : ''}`, user.id));
   const submissions = sources.map(source => submissionView(source, view));
   return {revision: saved?.revision || 0, state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
@@ -383,13 +387,13 @@ async function publish(env, user, body) {
   const evaluation = await env.VIDEOS.head(upload.object_key);
   if (!evaluation || evaluation.size !== upload.size || !saved.feedback?.every(row => row.note?.trim() || row.clips?.length)
     || !(saved.feedback?.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id)) throw new HttpError('The evaluated upload or completed review is not ready.');
-  const token = uid();
+  const token = uid(), publishedAt = Date.now();
   const publicationGuard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
   try {
     const result = await env.DB.batch([
-      statement(env, `UPDATE submissions SET asset_id=?,published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,version=version+1 WHERE id=? AND published=0
+      statement(env, `UPDATE submissions SET asset_id=?,published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,published_at=?,version=version+1 WHERE id=? AND published=0
         AND asset_id=? AND render_key=? AND version=?`,
-      upload.asset_id, upload.asset_id, upload.asset_id, token, source.id, source.asset_id, source.render_key, source.version),
+      upload.asset_id, upload.asset_id, upload.asset_id, token, publishedAt, source.id, source.asset_id, source.render_key, source.version),
       statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${publicationGuard}`, user.id, source.id, token),
       statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${publicationGuard}`, upload.id, source.id, token),
       statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at) SELECT ?,? WHERE ${publicationGuard}`, asset.object_key, Date.now(), source.id, token),
