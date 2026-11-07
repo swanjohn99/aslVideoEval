@@ -9,8 +9,8 @@ Before deployment, create a D1 database named `clipresponse-personal` and a priv
 ## Google sign-in setup
 
 1. Create an OAuth client with application type **Web application** in [Google Auth Platform](https://console.cloud.google.com/auth/clients). Configure its audience and branding; for an external app in Testing, add the people who will test sign-in.
-2. Register the exact authorized redirect URI `https://YOUR_APP_HOST/api/auth/google/callback`. The app uses a server redirect flow with the `openid email profile` scopes.
-3. Add repository Actions variables `GOOGLE_CLIENT_ID` (the public OAuth client ID) and `CLIPRESPONSE_APP_ORIGIN` (the HTTPS origin, for example `https://clipresponse.example.com`, with no path).
+2. Register the exact authorized redirect URI `https://lms.visiblyed.com/api/auth/google/callback`. The app uses a server redirect flow with the `openid email profile` scopes.
+3. Add repository Actions variable `GOOGLE_CLIENT_ID` (the public OAuth client ID). The workflow sets `CLIPRESPONSE_APP_ORIGIN` to `https://lms.visiblyed.com`; no separate origin variable is needed in GitHub. The domain must point to this Worker in Cloudflare before sign-in can work.
 4. Add the OAuth client secret as repository Actions secret `GOOGLE_CLIENT_SECRET`. The workflow uploads it as a Worker secret. Never commit it or put it in browser code.
 5. Push to main or run the deployment workflow. Deployment fails before migrations when required settings are missing.
 
@@ -43,4 +43,4 @@ npm run build:cloudflare
 
 ## Deployment
 
-The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.
+The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, the `GOOGLE_CLIENT_ID` variable, and the `GOOGLE_CLIENT_SECRET` Actions secret. It pins the app origin to `https://lms.visiblyed.com`, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.
