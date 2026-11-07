@@ -32,7 +32,7 @@ test('Review restores class navigation and exposes the conditional submissions l
     const empty = await app.ok('/api/classes', {cookie: user.cookie, body: {name: 'Empty teaching class'}}, 201);
     const taught = await app.ok('/api/classes', {cookie: user.cookie, body: {name: 'Teaching class'}}, 201);
     const taughtUnit = await app.ok('/api/units', {cookie: user.cookie, body: {class_id: taught.id, title: 'Teaching unit'}}, 201);
-    await app.ok('/api/assignments', {cookie: user.cookie, body: {unit_id: taughtUnit.id, title: 'Teaching assignment'}}, 201);
+    const taughtAssignment = await app.ok('/api/assignments', {cookie: user.cookie, body: {unit_id: taughtUnit.id, title: 'Teaching assignment'}}, 201);
     const enrolled = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Student class'}}, 201);
     const enrolledUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: enrolled.id, title: 'Student unit'}}, 201);
     const enrolledAssignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: enrolledUnit.id, title: 'Student assignment'}}, 201);
@@ -57,6 +57,10 @@ test('Review restores class navigation and exposes the conditional submissions l
 
     await classPicker.selectOption(empty.id);
     await page.getByText('No units yet', {exact: true}).waitFor();
+    await page.goto(`${app.origin}/studio?view=participating&class=${taught.id}&assignment=${taughtAssignment.id}`);
+    await page.locator('#video-path select[aria-label="Class"]').waitFor();
+    await page.waitForURL(new RegExp(`view=teaching.*class=${taught.id}.*assignment=${taughtAssignment.id}`));
+    assert.equal(await page.locator('#classes-link').textContent(), 'Manage Classes');
     await page.locator('#video-path select[aria-label="Class"]').selectOption(enrolled.id);
     await page.waitForURL(/view=participating/);
     await page.locator('#my-submissions:not([hidden])').click();

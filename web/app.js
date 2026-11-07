@@ -2240,7 +2240,7 @@ async function loadLmsContext() {
         const saved = savedLmsSelection();
         const savedClass = classes.find(course => course.id === saved?.class_id && course.relationship === saved?.view);
         const explicitView = ['teaching', 'participating'].includes(storage.view) ? storage.view : null;
-        const chosen = byAssignment || byClass || (!requestedAssignment && !requestedClass && !explicitView ? savedClass : null)
+        const chosen = byClass || byAssignment || (!requestedAssignment && !requestedClass && !explicitView ? savedClass : null)
           || classes.find(course => course.relationship === explicitView)
           || lmsDashboard.classes_teaching[0] || lmsDashboard.classes_participating[0] || null;
         storage.view = chosen?.relationship || explicitView || 'teaching';
@@ -2251,6 +2251,12 @@ async function loadLmsContext() {
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
         lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+        if (params.get('view') !== storage.view) {
+          params.set('view', storage.view);
+          if (lmsClassId) params.set('class', lmsClassId);
+          if (lmsRequestedAssignment) params.set('assignment', lmsRequestedAssignment);
+          window.history.replaceState(null, '', `${location.pathname}?${params}`);
+        }
       } else lmsClassTree = lmsDashboard;
     }
     isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
