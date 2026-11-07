@@ -57,7 +57,7 @@ function renderTeachingClass(course) {
   for (const member of course.members) {
     const row = document.createElement('div'); row.className = 'member';
     row.innerHTML = `<span><strong>${escapeHTML(member.display_name || member.email)}</strong><br><small>${escapeHTML(member.email)} · ${member.status}</small></span>`;
-    const remove = document.createElement('button'); remove.className = 'quiet'; remove.textContent = member.status === 'pending' ? 'Cancel' : 'Remove';
+    const remove = document.createElement('button'); remove.className = 'quiet danger'; remove.textContent = member.status === 'pending' ? 'Cancel' : 'Remove';
     remove.onclick = async () => { try { await request(`/api/classes/${course.id}/members/${encodeURIComponent(member.id)}`, {method:'DELETE'}); await refresh(); } catch (error) { message(error.message, true); } };
     row.append(remove); members.append(row);
   }
