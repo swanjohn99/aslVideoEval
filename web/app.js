@@ -294,7 +294,7 @@ function applyShortcutLabels() {
 }
 function updateHint() {
   if (isLmsStudent) {
-    $('context-hint').textContent = 'Space Play/pause · Arrow keys Seek · [ / ] Previous / next video';
+    $('context-hint').textContent = 'Space Play/pause · Arrow keys Seek · < / > Previous / next video';
     return;
   }
   const modal = currentDialog();
@@ -302,7 +302,7 @@ function updateHint() {
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
   const browse = shortcutLetter('browseVideos');
   const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · [ / ] Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · [ / ] Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
+  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · < / > Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · < / > Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
 function libraryTagList() {

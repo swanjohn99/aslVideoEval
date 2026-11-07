@@ -32,10 +32,10 @@ export function configureVideoInterface({
 
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key !== '[' && event.key !== ']') return;
+    if (event.key !== '<' && event.key !== '>') return;
     if (isEditableTarget(event.target) || !canUseShortcut(event)) return;
     event.preventDefault();
-    onNavigate(event.key === '[' ? -1 : 1);
+    onNavigate(event.key === '<' ? -1 : 1);
   });
 
   return {

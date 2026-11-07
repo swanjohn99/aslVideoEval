@@ -158,7 +158,7 @@ Cleanup permanently removes the selected reviews’ managed student video copies
 | Add feedback | M |
 | Recorder / library | R / F |
 | Previous / next feedback | P / N |
-| Previous / next submission video | [ / ] |
+| Previous / next submission video | &lt; / &gt; |
 | Browse for video | B |
 | Undo non-text edit | Ctrl+Z / Cmd+Z |
 | Menus | Arrows, Enter, Tab, Escape |
