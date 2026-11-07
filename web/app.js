@@ -85,6 +85,10 @@ function renderMySubmissions() {
   $('my-submissions').hidden = !cloudStorage || !entries.length;
   const list = $('my-submissions-list');
   list.replaceChildren();
+  if (!entries.length) {
+    list.append(element('p', 'muted', 'No uploaded or evaluated videos yet.'));
+    return;
+  }
   for (const entry of entries) {
     const row = element('article', 'my-submission-row');
     const details = element('div', 'my-submission-details');
@@ -635,6 +639,15 @@ function renderTeacherClassPath() {
       render();
     }
   });
+  if (cloudStorage && fallbackCourse.relationship === 'participating') {
+    box.append(button('Upload', () => {
+      if (!$('student-upload').disabled) $('student-video-file').click();
+    }, 'path-open path-action'));
+    box.append(button('Show All', () => {
+      renderMySubmissions();
+      openDialog('my-submissions-dialog');
+    }, 'path-open path-action'));
+  }
   join();
   const course = active || fallbackCourse;
   const units = course.units.filter(unit => unit.assignments.length);
