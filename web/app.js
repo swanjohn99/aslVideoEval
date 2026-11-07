@@ -619,15 +619,15 @@ function renderTeacherClassPath() {
       render();
     }
   });
-  if (cloudStorage && (isLmsStudent || fallbackCourse.relationship === 'participating')) {
+  if (cloudStorage) {
     $('my-submissions').textContent = 'View all';
     $('classes-link').textContent = 'Classes';
     $('my-submissions').classList.add('path-open', 'path-action');
     $('classes-link').classList.add('path-open', 'path-action');
     $('student-upload').classList.add('path-open', 'path-action');
-    $('my-submissions').hidden = !isLmsStudent;
+    $('my-submissions').hidden = lmsUser?.role !== 'student';
     $('classes-link').hidden = false;
-    $('student-upload').hidden = false;
+    $('student-upload').hidden = lmsUser?.role !== 'student';
   }
   join();
   const course = active || fallbackCourse;
@@ -645,7 +645,7 @@ function renderTeacherClassPath() {
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
-  if (cloudStorage && (isLmsStudent || course.relationship === 'participating')) box.append($('my-submissions'), $('classes-link'), $('student-upload'));
+  if (cloudStorage) box.append($('my-submissions'), $('classes-link'), $('student-upload'));
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {
