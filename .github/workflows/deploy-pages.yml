@@ -37,7 +37,7 @@ jobs:
 
       - name: Prepare personal-account deployment configuration
         env:
-          CLOUDFLARE_D1_DATABASE_ID: 175c18a6-06b5-45bb-8942-165513837d89
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
@@ -45,19 +45,22 @@ jobs:
 
       - name: Configure private R2 storage and archive retention
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.michelle_cloudflare_token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/configure-r2.mjs
 
       - name: Apply D1 database migrations
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.michelle_cloudflare_token }}
+          apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply clipresponse-personal --remote --config .wrangler.deploy.jsonc
 
       - name: Deploy to Cloudflare Workers Static Assets
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.michelle_cloudflare_token }}
+          apiToken: ${{ secrets.CLOUDFLARE_R2_STORAGE_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config .wrangler.deploy.jsonc
           secrets: |
             GOOGLE_CLIENT_SECRET
