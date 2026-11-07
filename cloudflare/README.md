@@ -4,7 +4,7 @@ The Worker serves the personal account portal and review studio. There are no gl
 
 Google is the only sign-in provider. The first successful Google sign-in creates an account using the verified email and name; later sign-ins use Google's stable subject ID. Class membership itself never sends mail: creators add an address and share the ordinary signup URL themselves. Email/password signup, Resend, and Turnstile are shelved in a separate draft PR.
 
-Before deployment, the selected Cloudflare account must contain a D1 database named `clipresponse-personal` and a private R2 bucket named `clipresponse-videos`. Put that database's ID in the `CLOUDFLARE_D1_DATABASE_ID` Actions variable. The workflow uses the `CLOUDFLARE_R2_STORAGE_TOKEN` Actions secret and selects the account with `CLOUDFLARE_ACCOUNT_ID` when configured. Only `migrations-personal` is applied.
+Before deployment, the new Cloudflare account must contain a D1 database named `clipresponse-personal` and a private R2 bucket named `clipresponse-videos`. The deploy workflow pins D1 database `175c18a6-06b5-45bb-8942-165513837d89` and uses the `michelle_cloudflare_token` Actions secret to resolve its Cloudflare account. Only `migrations-personal` is applied.
 
 ## Google sign-in setup
 
@@ -43,4 +43,4 @@ npm run build:cloudflare
 
 ## Deployment
 
-The deployment workflow builds static assets, requires the `CLOUDFLARE_R2_STORAGE_TOKEN` Cloudflare API token, the `CLOUDFLARE_D1_DATABASE_ID`, `GOOGLE_CLIENT_ID`, and `CLIPRESPONSE_APP_ORIGIN` repository variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It selects the original account with `CLOUDFLARE_ACCOUNT_ID` when configured, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. See [R2.md](../R2.md) for credentials and archive retention.
+The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, the `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` repository variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It resolves the app origin from the repository variable, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. See [R2.md](../R2.md) for credentials and archive retention.
