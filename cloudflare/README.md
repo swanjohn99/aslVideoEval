@@ -21,7 +21,7 @@ The additive Google migration preserves existing users, classes, and sessions. A
 ## Routes and behavior
 
 - `/`, `/login`, `/signup`, and `/classes` serve the cloud-specific account portal.
-- `/studio?view=teaching&assignment=<id>` opens an owned assignment. `view=participating` opens a class in which the signed-in account is a member.
+- `/studio?view=teaching&assignment=<id>` opens an owned assignment. Bare `/studio?view=participating` opens all videos submitted by the signed-in participant in the side panel; adding `class` or `assignment` keeps the class-scoped workspace.
 - `/api/auth/google/start` redirects to Google; `/api/auth/google/callback` completes sign-in and opens Review. `/api/auth/status` reports the current user; `POST /api/auth/logout` revokes the current session.
 - `/api/lms/dashboard` returns separate `classes_teaching` and `classes_participating` trees. `/api/state` requires an explicit `view=teaching|participating`; only teaching workspaces may save review state.
 - `/api/classes`, `/api/units`, `/api/assignments`, and `/api/classes/import` support owned class content. `/api/classes/:id/members` adds normalized email addresses without sending mail; deleting a membership revokes access immediately.

@@ -22,6 +22,7 @@ const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
+let allParticipating = false;
 let submissionMode = false, submissionRenderToken = 0;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
@@ -75,30 +76,6 @@ function rememberLmsSelection(assignmentId = state?.session.assignment_id || nul
   if (!cloudStorage || !lmsUser || !lmsClassId || !storage.view) return;
   try {localStorage.setItem(lmsSelectionKey(), JSON.stringify({view: storage.view, class_id: lmsClassId, assignment_id: assignmentId}));} catch {}
 }
-function participatingSubmissionEntries() {
-  return (lmsDashboard?.classes_participating || []).flatMap(course => course.units.flatMap(unit => unit.assignments
-    .filter(assignment => assignment.submission)
-    .map(assignment => ({course, unit, assignment, submission: assignment.submission}))));
-}
-function renderMySubmissions() {
-  const entries = participatingSubmissionEntries();
-  $('my-submissions').hidden = !cloudStorage || !isLmsStudent;
-  const list = $('my-submissions-list');
-  list.replaceChildren();
-  if (!entries.length) {
-    list.append(element('p', 'muted', 'No uploaded or evaluated videos yet.'));
-    return;
-  }
-  for (const entry of entries) {
-    const row = element('article', 'my-submission-row');
-    const details = element('div', 'my-submission-details');
-    details.append(element('strong', '', entry.assignment.title),
-      element('span', '', `${entry.course.name} › ${entry.unit.title} · ${entry.submission.published ? 'Teacher evaluated' : 'Submitted'}`));
-    const link = element('a', 'button small', 'Open');
-    link.href = `/studio?view=participating&class=${encodeURIComponent(entry.course.id)}&assignment=${encodeURIComponent(entry.assignment.id)}`;
-    row.append(details, link); list.append(row);
-  }
-}
 function rememberPosition() {
   const item = submission();
   if (item) {item.position = position(); localPositions[item.id] = item.position;}
@@ -122,7 +99,7 @@ function restoreWindowView(view = windowSession ? {session: windowSession, posit
 
 const currentAssignment = () => state?.assignments.find(item => item.id === state.session.assignment_id);
 const visibleSubmission = item => visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
-const submissions = () => state?.submissions.filter(item => item.assignment_id === state.session.assignment_id && visibleSubmission(item)) || [];
+const submissions = () => state?.submissions.filter(item => (allParticipating || item.assignment_id === state.session.assignment_id) && visibleSubmission(item)) || [];
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
 const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.read_only || publishingReviews.has(item?.id));
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
@@ -434,6 +411,7 @@ function videoListCard(item, index) {
   const name = element('span', 'video-list-name', item.name.length > 20 ? `${item.name.slice(0, 19)}…` : item.name);
   name.title = item.name;
   details.append(name);
+  if (item.context) details.append(element('span', 'video-list-context', item.context));
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   const row = element('div', 'video-card-row');
@@ -580,6 +558,8 @@ async function renderVideoPath() {
 }
 function renderTeacherClassPath() {
   const box = $('video-path');
+  if (allParticipating) {box.replaceChildren(); box.hidden = true; return;}
+  box.hidden = false;
   box.replaceChildren();
   const classes = allLmsClasses();
   const active = classes.find(course => course.id === lmsClassId) || classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)));
@@ -748,9 +728,9 @@ function renderPlayer() {
   if (isLmsStudent) {
     const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
     const closed = !!original?.submission_locked || !!original?.evaluated_asset_id;
-    $('student-upload').disabled = closed || !currentAssignment();
+    $('student-upload').disabled = allParticipating || closed || !currentAssignment();
     $('student-upload').textContent = closed ? 'Upload closed' : 'Upload';
-    $('student-upload').title = closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
+    $('student-upload').title = allParticipating ? 'Choose a class and assignment before uploading.' : closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
     $('empty-import').textContent = 'Upload your video';
     void renderPendingStudentUpload();
   }
@@ -2232,24 +2212,25 @@ async function loadLmsContext() {
       if (cloudStorage) {
         const params = new URLSearchParams(location.search);
         const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
+        allParticipating = params.get('view') === 'participating' && !requestedAssignment && !requestedClass;
         const classes = [...lmsDashboard.classes_teaching, ...lmsDashboard.classes_participating];
         const byAssignment = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === requestedAssignment)));
         const byClass = classes.find(course => course.id === requestedClass);
         const saved = savedLmsSelection();
         const savedClass = classes.find(course => course.id === saved?.class_id && course.relationship === saved?.view);
         const explicitView = ['teaching', 'participating'].includes(storage.view) ? storage.view : null;
-        const chosen = byClass || byAssignment || (!requestedAssignment && !requestedClass && !explicitView ? savedClass : null)
+        const chosen = allParticipating ? null : byClass || byAssignment || (!requestedAssignment && !requestedClass && !explicitView ? savedClass : null)
           || classes.find(course => course.relationship === explicitView)
           || lmsDashboard.classes_teaching[0] || lmsDashboard.classes_participating[0] || null;
         storage.view = chosen?.relationship || explicitView || 'teaching';
-        lmsClassId = chosen?.id || null;
+        lmsClassId = allParticipating ? null : chosen?.id || null;
         const chosenAssignments = chosen?.units.flatMap(unit => unit.assignments) || [];
-        lmsRequestedAssignment = chosenAssignments.some(item => item.id === requestedAssignment) ? requestedAssignment
+        lmsRequestedAssignment = allParticipating ? null : chosenAssignments.some(item => item.id === requestedAssignment) ? requestedAssignment
           : chosenAssignments.some(item => item.id === saved?.assignment_id) && chosen === savedClass ? saved.assignment_id
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
         lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-        if (params.get('view') !== storage.view) {
+        if (!allParticipating && params.get('view') !== storage.view) {
           params.set('view', storage.view);
           if (lmsClassId) params.set('class', lmsClassId);
           if (lmsRequestedAssignment) params.set('assignment', lmsRequestedAssignment);
@@ -2284,7 +2265,7 @@ function cacheCurrentTeacherAssignment() {
 async function boot() {
   try {
     await loadLmsContext();
-    if (cloudStorage) $('classes-link').href = '/classes';
+    if (cloudStorage) $('classes-link').setAttribute('href', '/classes');
     if (isLmsStudent) applyVideoMode('student');
     if (!browserStorage && (isLmsTeacher || isLmsStudent)) $('classes-link').hidden = false;
     if (!browserStorage && isLmsTeacher) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
@@ -2346,14 +2327,16 @@ async function boot() {
     updateFolderPaths(data);
     state.session.gamepad ||= {}; state.session.shortcuts ||= {};
     const selectedLmsClass = allLmsClasses().find(course => course.id === lmsClassId);
-    if (!currentAssignment() && (!cloudStorage || !selectedLmsClass || selectedLmsClass.units.some(unit => unit.assignments.length))) state.session.assignment_id = state.assignments[0]?.id || null;
+    if (!allParticipating && !currentAssignment() && (!cloudStorage || !selectedLmsClass || selectedLmsClass.units.some(unit => unit.assignments.length))) state.session.assignment_id = state.assignments[0]?.id || null;
     if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
+    if (allParticipating && submission()) state.session.assignment_id = submission().assignment_id;
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
     if (!browserStorage) await storage.cacheTeacherMedia([submission()?.asset_id]);
-    render(); renderMySubmissions(); viewChanged();
+    render(); viewChanged();
     if (cloudStorage) {
       const assignment = state.session.assignment_id ? `&assignment=${encodeURIComponent(state.session.assignment_id)}` : '';
-      window.history.replaceState(null, '', `/studio?view=${storage.view}${lmsClassId ? `&class=${encodeURIComponent(lmsClassId)}` : ''}${assignment}`);
+      const suffix = allParticipating ? '' : `${lmsClassId ? `&class=${encodeURIComponent(lmsClassId)}` : ''}${assignment}`;
+      window.history.replaceState(null, '', `/studio?view=${storage.view}${suffix}`);
     }
     scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
     cacheCurrentTeacherAssignment();
@@ -2371,7 +2354,7 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
-bindClick('my-submissions', () => {renderMySubmissions(); openDialog('my-submissions-dialog');});
+bindClick('my-submissions', () => location.assign('/studio?view=participating'));
 bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
@@ -2611,7 +2594,6 @@ async function refreshLmsNavigation() {
     location.assign('/studio');
     return;
   }
-  renderMySubmissions();
 }
 async function refreshCloudWorkspace() {
   if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size || savedCount < editCount || rec.phase !== 'idle') return;

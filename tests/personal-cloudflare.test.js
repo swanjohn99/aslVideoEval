@@ -12,7 +12,11 @@ test('personal accounts land in Review and keep teaching and participating class
     const enrolled = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Enrolled ASL'}}, 201);
     const enrolledUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: enrolled.id, title: 'Unit S'}}, 201);
     const assignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: enrolledUnit.id, title: 'Submit this'}}, 201);
+    const second = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Enrolled ASL 2'}}, 201);
+    const secondUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: second.id, title: 'Unit S 2'}}, 201);
+    const secondAssignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: secondUnit.id, title: 'Submit this too'}}, 201);
     await app.ok(`/api/classes/${enrolled.id}/members`, {cookie: owner.cookie, body: {emails: [user.email, classmate.email]}}, 201);
+    await app.ok(`/api/classes/${second.id}/members`, {cookie: owner.cookie, body: {emails: [user.email]}}, 201);
 
     const home = await app.api('/', {cookie: user.cookie, redirect: 'manual'});
     assert.equal(home.status, 302);
@@ -22,16 +26,18 @@ test('personal accounts land in Review and keep teaching and participating class
     assert.equal(new URL(login.headers.get('location')).pathname, '/studio');
     const dashboard = await app.ok('/api/lms/dashboard', {cookie: user.cookie});
     assert.deepEqual(dashboard.classes_teaching.map(row => row.name), ['Taught ASL']);
-    assert.deepEqual(dashboard.classes_participating.map(row => row.name), ['Enrolled ASL']);
+    assert.deepEqual(dashboard.classes_participating.map(row => row.name), ['Enrolled ASL', 'Enrolled ASL 2']);
     assert.equal(dashboard.classes_participating[0].units[0].assignments[0].submission, null);
 
     await app.upload(user, {kind: 'submission', assignment_id: assignment.id, filename: 'mine.mp4'});
+    await app.upload(user, {kind: 'submission', assignment_id: secondAssignment.id, filename: 'mine-too.mp4'});
     await app.upload(classmate, {kind: 'submission', assignment_id: assignment.id, filename: 'theirs.mp4'});
     const student = await app.ok('/api/state?view=participating', {cookie: user.cookie});
-    assert.equal(student.state.submissions.length, 1);
-    assert.equal(student.state.submissions[0].student_id, user.id);
+    assert.equal(student.state.submissions.length, 2);
+    assert.deepEqual(student.state.submissions.map(row => row.student_id), [user.id, user.id]);
+    assert.deepEqual(student.state.submissions.map(row => row.context).sort(), ['Enrolled ASL › Unit S › Submit this', 'Enrolled ASL 2 › Unit S 2 › Submit this too'].sort());
     const teacher = await app.ok('/api/state?view=teaching', {cookie: owner.cookie});
-    assert.equal(teacher.state.submissions.length, 2);
+    assert.equal(teacher.state.submissions.length, 3);
   } finally {await app.close();}
 });
 

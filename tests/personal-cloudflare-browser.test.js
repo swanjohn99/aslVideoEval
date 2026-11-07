@@ -24,7 +24,7 @@ test('Google is the only login action and cancellation offers another attempt', 
   } finally {await browser?.close(); await app.close();}
 });
 
-test('Review restores class navigation and exposes the conditional submissions list', async () => {
+test('Review supports class-scoped and global participating video navigation', async () => {
   const app = await personalCloudflareFixture();
   let browser;
   try {
@@ -48,7 +48,7 @@ test('Review restores class navigation and exposes the conditional submissions l
     await page.locator('#video-path select[aria-label="Class"]').waitFor();
     await page.waitForURL(/view=teaching/);
     assert.match(page.url(), /view=teaching/, JSON.stringify({errors, saveState: await page.locator('#save-state').textContent(), toast: await page.locator('#toast').textContent()}));
-    assert.equal(await page.locator('#classes-link').textContent(), 'Manage Classes');
+    assert.equal(await page.locator('#classes-link').textContent(), 'Classes');
     assert.equal(await page.locator('#classes-link').getAttribute('href'), '/classes');
     const classPicker = page.locator('#video-path select[aria-label="Class"]');
     assert.deepEqual(await classPicker.locator('option').allTextContents(), [
@@ -60,15 +60,19 @@ test('Review restores class navigation and exposes the conditional submissions l
     await page.goto(`${app.origin}/studio?view=participating&class=${taught.id}&assignment=${taughtAssignment.id}`);
     await page.locator('#video-path select[aria-label="Class"]').waitFor();
     await page.waitForURL(new RegExp(`view=teaching.*class=${taught.id}.*assignment=${taughtAssignment.id}`));
-    assert.equal(await page.locator('#classes-link').textContent(), 'Manage Classes');
+    assert.equal(await page.locator('#classes-link').textContent(), 'Classes');
     await page.locator('#video-path select[aria-label="Class"]').selectOption(enrolled.id);
     await page.waitForURL(/view=participating/);
     await page.locator('#my-submissions:not([hidden])').click();
-    await page.locator('#my-submissions-dialog[open]').waitFor();
-    assert.match(await page.locator('#my-submissions-list').textContent(), /Student class.*Student unit.*Submitted/s);
-    assert.equal(await page.locator('#my-submissions-list a').getAttribute('href'),
-      `/studio?view=participating&class=${enrolled.id}&assignment=${enrolledAssignment.id}`);
-    await page.locator('#my-submissions-dialog [data-close]').last().click();
+    await page.waitForURL(/\/studio\?view=participating$/);
+    assert.equal(await page.locator('#my-submissions-dialog').count(), 0);
+    assert.equal(await page.locator('#video-path').isHidden(), true);
+    await page.locator('#video-list .video-list-card').first().waitFor();
+    assert.equal(await page.locator('#video-list .video-list-card').count(), 1);
+    assert.match(await page.locator('#video-list').textContent(), /Student class.*Student unit.*Student assignment/s);
+    await page.locator('#video-list .video-list-card').click();
+    assert.equal(await page.locator('#video-list .video-list-card.selected').count(), 1);
+    assert.equal(await page.locator('#video-path').isHidden(), true);
 
     await page.goto(app.origin + '/studio');
     await page.locator('#video-path select[aria-label="Class"]').waitFor();

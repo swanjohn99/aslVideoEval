@@ -112,6 +112,7 @@ function submissionView(row, view) {
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
+    ...(view === 'participating' ? {context: [row.course_name, row.unit_title, row.assignment_title].filter(Boolean).join(' › ')} : {}),
     ...(view === 'teaching' || published ? {evaluated_asset_id: row.evaluated_asset_id} : {})};
   if (view === 'teaching' && !published) return {...review, ...base, feedback: review.feedback || []};
   if (published && !rendered) {
@@ -161,7 +162,8 @@ export async function workspace(env, user, view) {
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
-  const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name FROM submissions s
+  const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name,c.name AS course_name,
+    u.title AS unit_title,a.title AS assignment_title FROM submissions s
     JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}`, user.id));
   const submissions = sources.map(source => submissionView(source, view));
