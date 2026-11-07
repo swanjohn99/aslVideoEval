@@ -82,7 +82,7 @@ function participatingSubmissionEntries() {
 }
 function renderMySubmissions() {
   const entries = participatingSubmissionEntries();
-  $('my-submissions').hidden = !cloudStorage || !entries.length;
+  $('my-submissions').hidden = !cloudStorage || !isLmsStudent;
   const list = $('my-submissions-list');
   list.replaceChildren();
   if (!entries.length) {
@@ -640,13 +640,17 @@ function renderTeacherClassPath() {
     }
   });
   if (cloudStorage && fallbackCourse.relationship === 'participating') {
-    box.append(button('Upload', () => {
-      if (!$('student-upload').disabled) $('student-video-file').click();
-    }, 'path-open path-action'));
-    box.append(button('Show All', () => {
-      renderMySubmissions();
-      openDialog('my-submissions-dialog');
-    }, 'path-open path-action'));
+    const actions = [$('my-submissions'), $('classes-link'), $('student-upload')];
+    $('my-submissions').textContent = 'View all';
+    $('classes-link').textContent = 'Classes';
+    $('classes-link').href = '/classes';
+    $('my-submissions').classList.add('path-open', 'path-action');
+    $('classes-link').classList.add('path-open', 'path-action');
+    $('student-upload').classList.add('path-open', 'path-action');
+    $('my-submissions').hidden = false;
+    $('classes-link').hidden = false;
+    $('student-upload').hidden = false;
+    box.append(...actions);
   }
   join();
   const course = active || fallbackCourse;
@@ -747,7 +751,7 @@ function renderPlayer() {
     const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
     const closed = !!original?.submission_locked || !!original?.evaluated_asset_id;
     $('student-upload').disabled = closed || !currentAssignment();
-    $('student-upload').textContent = closed ? 'Upload closed' : original ? 'Replace upload' : 'Upload';
+    $('student-upload').textContent = closed ? 'Upload closed' : 'Upload';
     $('student-upload').title = closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
     $('empty-import').textContent = 'Upload your video';
     void renderPendingStudentUpload();
@@ -2288,6 +2292,8 @@ async function boot() {
     }
     if (isLmsStudent) {
       $('student-upload').hidden = false;
+      $('student-preview').closest('.preview-toggle').hidden = true;
+      $('student-status').hidden = true;
       $('review-kicker').hidden = false;
       $('review-kicker').textContent = 'YOUR ASSIGNMENT';
       const empty = $('empty-stage');
