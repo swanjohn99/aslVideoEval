@@ -471,8 +471,8 @@ function renderProgress() {
   const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + Number(emptyFirst)) : videoListCard(item, index + Number(emptyFirst)));
   list.replaceChildren(...(emptyFirst ? [emptySubmissionCard(), ...cards] : cards));
   const archiveIndex = videos.findIndex(item => item.is_archive);
-  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex]);
-  if (!videos.length) list.append(element('p', 'muted', 'No videos in this folder.'));
+  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + Number(emptyFirst)]);
+  if (!videos.length && !emptyFirst) list.append(element('p', 'muted', 'No videos in this folder.'));
   updateProgressLabel();
 }
 function emptySubmissionCard() {

@@ -30,12 +30,21 @@ test('personal accounts land in Review and keep teaching and participating class
     assert.equal(dashboard.classes_participating[0].units[0].assignments[0].submission, null);
 
     await app.upload(user, {kind: 'submission', assignment_id: assignment.id, filename: 'mine.mp4'});
+    await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=? AND participant_id=?').bind(1000, assignment.id, user.id).run();
     await app.upload(user, {kind: 'submission', assignment_id: secondAssignment.id, filename: 'mine-too.mp4'});
+    await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=? AND participant_id=?').bind(2000, secondAssignment.id, user.id).run();
     await app.upload(classmate, {kind: 'submission', assignment_id: assignment.id, filename: 'theirs.mp4'});
-    const student = await app.ok('/api/state?view=participating', {cookie: user.cookie});
+    let student = await app.ok('/api/state?view=participating', {cookie: user.cookie});
     assert.equal(student.state.submissions.length, 2);
     assert.deepEqual(student.state.submissions.map(row => row.student_id), [user.id, user.id]);
+    assert.deepEqual(student.state.submissions.map(row => row.assignment_id), [secondAssignment.id, assignment.id]);
+    assert.deepEqual(student.state.submissions.map(row => row.activity_at), [2000, 1000]);
     assert.deepEqual(student.state.submissions.map(row => row.context).sort(), ['Enrolled ASL › Unit S › Submit this', 'Enrolled ASL 2 › Unit S 2 › Submit this too'].sort());
+    await app.upload(user, {kind: 'submission', assignment_id: assignment.id, filename: 'mine-replaced.mp4'});
+    await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=? AND participant_id=?').bind(3000, assignment.id, user.id).run();
+    student = await app.ok('/api/state?view=participating', {cookie: user.cookie});
+    assert.deepEqual(student.state.submissions.map(row => row.assignment_id), [assignment.id, secondAssignment.id]);
+    assert.deepEqual(student.state.submissions.map(row => row.activity_at), [3000, 2000]);
     const teacher = await app.ok('/api/state?view=teaching', {cookie: owner.cookie});
     assert.equal(teacher.state.submissions.length, 3);
   } finally {await app.close();}
@@ -48,27 +57,32 @@ test('publishing replaces the original video and retains no archive copy', async
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'ASL'}}, 201);
     const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
     const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Video'}}, 201);
+    const newerAssignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Newer video'}}, 201);
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
     await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
+    await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=?').bind(1000, assignment.id).run();
+    await app.upload(student, {kind: 'submission', assignment_id: newerAssignment.id, filename: 'newer.mp4'});
+    await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=?').bind(2000, newerAssignment.id).run();
 
     let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
-    const review = workspace.state.submissions[0];
+    const review = workspace.state.submissions.find(item => item.assignment_id === assignment.id);
     review.status = 'Ready';
     review.feedback = [{id: 'feedback', start: 0, end: 1, note: 'Good work', clips: []}];
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision, local_view: true}});
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
-    let saved = workspace.state.submissions[0];
+    let saved = workspace.state.submissions.find(item => item.assignment_id === assignment.id);
     saved.preview_enabled = true;
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision, local_view: true}});
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
-    saved = workspace.state.submissions[0];
+    saved = workspace.state.submissions.find(item => item.assignment_id === assignment.id);
     assert.equal(saved.preview_enabled, true);
     const originalAssetId = saved.asset_id;
     const evaluated = await app.upload(teacher, {kind: 'evaluated', submission_id: saved.id, render_key: saved.render_key, filename: 'evaluated.mp4'});
 
     let studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
-    assert.equal(studentView.state.submissions.length, 1);
-    assert.equal(studentView.state.submissions[0].asset_id, originalAssetId);
+    assert.equal(studentView.state.submissions.length, 2);
+    assert.deepEqual(studentView.state.submissions.map(item => item.assignment_id), [newerAssignment.id, assignment.id]);
+    assert.equal(studentView.state.submissions.find(item => item.assignment_id === assignment.id).asset_id, originalAssetId);
     assert.equal(studentView.assets.some(asset => asset.id === evaluated.asset.id), false);
     const privateMedia = await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie});
     assert.equal(privateMedia.status, 403, await privateMedia.text());
@@ -76,11 +90,16 @@ test('publishing replaces the original video and retains no archive copy', async
     const missingUpload = await app.api('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
     assert.equal(missingUpload.status, 400);
     await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
+    const publishedAt = (await app.db.prepare('SELECT published_at FROM submissions WHERE id=?').bind(saved.id).first()).published_at;
+    assert.ok(publishedAt > 0);
     await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
+    assert.equal((await app.db.prepare('SELECT published_at FROM submissions WHERE id=?').bind(saved.id).first()).published_at, publishedAt);
     studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
-    assert.equal(studentView.state.submissions.length, 1);
+    assert.equal(studentView.state.submissions.length, 2);
+    assert.equal(studentView.state.submissions[0].assignment_id, assignment.id);
     assert.equal(studentView.state.submissions[0].asset_id, evaluated.asset.id);
     assert.equal(studentView.state.submissions[0].name, 'Class feedback');
+    assert.equal(studentView.state.submissions[0].activity_at, publishedAt);
     assert.equal((await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie})).status, 200);
     assert.equal((await app.api(`/media/${originalAssetId}`, {cookie: student.cookie})).status, 403);
     const active = await app.db.prepare('SELECT asset_id,published_asset_id FROM submissions WHERE id=?').bind(saved.id).first();
