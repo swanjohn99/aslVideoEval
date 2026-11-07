@@ -1,7 +1,7 @@
 import {appendFile} from 'node:fs/promises';
 
 const token = process.env.CLOUDFLARE_API_TOKEN;
-if (!token) throw new Error('Set the CLOUDFLARE_R2_STORAGE_TOKEN deployment secret to a Cloudflare API token with Workers, D1, and R2 Storage Write permissions.');
+if (!token) throw new Error('Set the michelle_cloudflare_token deployment secret to a Cloudflare API token with Workers, D1, and R2 Storage Write permissions.');
 
 async function api(path, options = {}) {
   const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {

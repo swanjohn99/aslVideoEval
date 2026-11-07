@@ -4,7 +4,7 @@ The Worker serves the personal account portal and review studio. There are no gl
 
 Public signup verifies an email before accepting the initial password. Verification and password-reset mail uses Resend, while Cloudflare Turnstile protects email-sending forms. Class membership itself never sends mail: creators add an address and share the ordinary signup URL themselves.
 
-Before deployment, create a fresh D1 database named `clipresponse-personal` and a fresh private R2 bucket named `clipresponse-videos`. Put the D1 ID in the `CLOUDFLARE_D1_DATABASE_ID` Actions variable. Also configure `CLIPRESPONSE_APP_ORIGIN`, `CLIPRESPONSE_EMAIL_FROM`, and `TURNSTILE_SITE_KEY` as Actions variables. Set `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Worker secrets. The sender must belong to a domain verified in Resend. The deploy workflow refuses placeholder values and applies only `migrations-personal` to the new database.
+Before deployment, create a fresh D1 database named `clipresponse-personal` and a fresh private R2 bucket named `clipresponse-videos`. The deploy workflow pins D1 database `175c18a6-06b5-45bb-8942-165513837d89` and uses the `michelle_cloudflare_token` Actions secret to resolve its Cloudflare account. Also configure `CLIPRESPONSE_APP_ORIGIN`, `CLIPRESPONSE_EMAIL_FROM`, and `TURNSTILE_SITE_KEY` as Actions variables. Set `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Worker secrets. The sender must belong to a domain verified in Resend. The deploy workflow refuses placeholder values and applies only `migrations-personal` to the new database.
 
 ## Routes and behavior
 
@@ -31,4 +31,4 @@ npm run build:cloudflare
 
 ## Deployment
 
-The deployment workflow builds static assets, requires all public authentication variables and both `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Actions secrets, uploads those secrets with the Worker, verifies private R2 configuration, applies the fresh personal-account schema, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.
+The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, all public authentication variables, and both `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as Actions secrets. It uploads the Worker secrets, verifies private R2 configuration, applies the fresh personal-account schema, and deploys. No previous cloud or local accounts, reviews, or media are imported. See [R2.md](../R2.md) for credentials and archive retention.
