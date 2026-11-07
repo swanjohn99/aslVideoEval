@@ -639,18 +639,15 @@ function renderTeacherClassPath() {
       render();
     }
   });
-  if (cloudStorage && fallbackCourse.relationship === 'participating') {
-    const actions = [$('my-submissions'), $('classes-link'), $('student-upload')];
+  if (cloudStorage && (isLmsStudent || fallbackCourse.relationship === 'participating')) {
     $('my-submissions').textContent = 'View all';
     $('classes-link').textContent = 'Classes';
-    $('classes-link').href = '/classes';
     $('my-submissions').classList.add('path-open', 'path-action');
     $('classes-link').classList.add('path-open', 'path-action');
     $('student-upload').classList.add('path-open', 'path-action');
-    $('my-submissions').hidden = false;
+    $('my-submissions').hidden = !isLmsStudent;
     $('classes-link').hidden = false;
     $('student-upload').hidden = false;
-    box.append(...actions);
   }
   join();
   const course = active || fallbackCourse;
@@ -668,6 +665,7 @@ function renderTeacherClassPath() {
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
+  if (cloudStorage && (isLmsStudent || course.relationship === 'participating')) box.append($('my-submissions'), $('classes-link'), $('student-upload'));
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {
@@ -2374,6 +2372,7 @@ async function boot() {
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 bindClick('my-submissions', () => {renderMySubmissions(); openDialog('my-submissions-dialog');});
+bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
