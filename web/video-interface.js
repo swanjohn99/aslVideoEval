@@ -1,5 +1,5 @@
 const teacherOnlyControlIds = [
-  'server', 'reconnect-folder', 'download-draft', 'submission-mode', 'controller-status', 'video-folders',
+  'server', 'reconnect-folder', 'download-draft', 'submission-mode', 'video-folders',
   'classes-link', 'ready-review', 'publish-review', 'add-feedback', 'export', 'upload-r2',
   'track-motion', 'view-tracking', 'view-points',
 ];

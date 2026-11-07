@@ -2194,6 +2194,14 @@ async function setupBrowserLibrary() {
   } catch (error) {if (error.name !== 'AbortError') notify(error.message, true);}
 }
 
+async function signOut() {
+  try {
+    await fetch('/api/auth/logout', {method: 'POST', credentials: 'same-origin'});
+  } finally {
+    location.assign('/login');
+  }
+}
+
 async function loadLmsContext() {
   if (browserStorage) {isLmsTeacher = isLmsStudent = false; return;}
   try {
@@ -2331,7 +2339,7 @@ async function boot() {
       if (!bindCapture) return false; const index = fresh.findIndex(Boolean);
       if (index >= 0) {const prior = state.session.gamepad[bindCapture] ?? DEFAULT_PAD[bindCapture]; const occupied = Object.keys(DEFAULT_PAD).find(key => key !== bindCapture && (state.session.gamepad[key] ?? DEFAULT_PAD[key]) === index); if (occupied) state.session.gamepad[occupied] = prior; state.session.gamepad[bindCapture] = index; bindCapture = null; dirty(); renderBindings(); notify('Controller mapping saved.');} return true;
     }, status: (pad, disconnected) => {
-      detectedPad = pad; $('controller-status').textContent = pad ? 'Controller connected' : 'Setup';
+      detectedPad = pad;
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
     }});
@@ -2535,7 +2543,7 @@ $('recorded-video').addEventListener('playing', () => {
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
 bindClick('export', exportFeedback);
 $('student-preview').addEventListener('change', () => syncStudentPreview(true));
-bindClick('server', openServer); bindClick('controller-status', openControls);
+bindClick('server', openServer); bindClick('logout', signOut);
 
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
