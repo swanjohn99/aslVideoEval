@@ -73,6 +73,9 @@ test('publishing replaces the original video and retains no archive copy', async
     const privateMedia = await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie});
     assert.equal(privateMedia.status, 403, await privateMedia.text());
 
+    const missingUpload = await app.api('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
+    assert.equal(missingUpload.status, 400);
+    await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
     await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: evaluated.upload_id}});
     studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(studentView.state.submissions.length, 1);
@@ -87,5 +90,33 @@ test('publishing replaces the original video and retains no archive copy', async
     assert.equal(archives.count, 0);
     const missingOriginal = await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(originalAssetId).first();
     assert.equal(missingOriginal, null);
+  } finally {await app.close();}
+});
+
+test('an evaluated upload is rejected when feedback changes during rendering', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('stale-teacher'), student = await app.account('stale-student');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'ASL'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Video'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
+    await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
+    let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    const review = workspace.state.submissions[0];
+    review.feedback = [{id: 'feedback', start: 0, end: 1, note: 'Original note', clips: []}];
+    await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision}});
+    workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    const source = workspace.state.submissions[0];
+    const upload = await app.ok('/api/uploads', {cookie: teacher.cookie, body: {kind: 'evaluated', submission_id: source.id,
+      render_key: source.render_key, filename: 'evaluated.mp4', mime: 'video/mp4', size: 11,
+      metadata: {duration: 3, width: 160, height: 120}}}, 201);
+    const bytes = new Uint8Array([0,0,0,24,102,116,121,112,109,112,52]);
+    await app.ok(`/api/uploads/${upload.id}/parts/1`, {cookie: teacher.cookie, method: 'PUT', body: bytes, headers: {'Content-Length': String(bytes.length)}});
+    source.feedback[0].note = 'Changed while rendering';
+    await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision}});
+    const complete = await app.api(`/api/uploads/${upload.id}/complete`, {cookie: teacher.cookie, method: 'POST'});
+    assert.equal(complete.status, 409);
+    assert.equal((await app.ok('/api/state?view=participating', {cookie: student.cookie})).state.submissions[0].published, false);
   } finally {await app.close();}
 });

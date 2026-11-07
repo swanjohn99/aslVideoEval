@@ -46,7 +46,7 @@ test('student replacement and repeated completion are atomic, invalidate saves, 
   assert.equal((await app.api('/media/' + updated.asset_id, {cookie: otherTeacher.cookie})).status, 403);
 });
 
-test('private libraries, server ownership, publication, and private notes are enforced', async () => {
+test('private libraries, server ownership, and private notes are enforced', async () => {
   const clip = (await app.upload(teacher, {kind: 'correction'})).asset;
   const workspace = await state(); const item = workspace.state.submissions[0];
   feedback(item, clip.id);
@@ -57,29 +57,28 @@ test('private libraries, server ownership, publication, and private notes are en
   assert.equal((await state(otherTeacher)).assets.some(asset => asset.id === clip.id), false);
   assert.equal((await state(student)).state.submissions[0].feedback.length, 0);
   assert.equal((await app.api('/media/' + clip.id, {cookie: student.cookie})).status, 403);
-  await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: item.id}});
   const publicView = await state(student);
-  assert.equal(publicView.state.submissions[0].feedback[0].note, 'Good handshape');
+  assert.equal(publicView.state.submissions[0].feedback.length, 0);
+  assert.equal(publicView.state.submissions[0].published, false);
   assert.equal(JSON.stringify(publicView).includes('Private assessment'), false);
   assert.equal((await app.api('/media/' + clip.id, {cookie: student.cookie})).status, 200);
   assert.equal((await app.api('/media/' + clip.id, {cookie: classmate.cookie})).status, 403);
 });
 
-test('evaluated upload delivery is independent from publishing and closes resubmission', async () => {
+test('publishing a verified evaluated upload replaces the original and closes resubmission', async () => {
   await submit(classmate);
   let workspace = await state(); const item = workspace.state.submissions.find(row => row.student_id === classmate.id);
   feedback(item); await save(workspace);
   workspace = await state(); const saved = workspace.state.submissions.find(row => row.id === item.id);
-  saved.status = 'Exported'; saved.last_export = {id: 'export-one', filename: 'evaluated.mp4', storage: 'chrome', render_key: saved.render_key};
   await save(workspace);
-  const upload = await app.upload(teacher, {kind: 'evaluated', submission_id: saved.id, export_id: 'export-one', render_key: saved.render_key});
-  await app.ok('/api/teacher/submit-evaluated', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: upload.upload_id}});
-  await app.ok('/api/teacher/submit-evaluated', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: upload.upload_id}});
+  const upload = await app.upload(teacher, {kind: 'evaluated', submission_id: saved.id, render_key: saved.render_key});
+  await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: upload.upload_id}});
+  await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id, upload_id: upload.upload_id}});
   const view = await state(classmate);
-  assert.equal(view.state.submissions.length, 2);
-  assert.equal(view.state.submissions[0].published, false);
+  assert.equal(view.state.submissions.length, 1);
+  assert.equal(view.state.submissions[0].published, true);
   assert.equal(view.state.submissions[0].submission_locked, true);
-  assert.equal(view.state.submissions[1].asset_id, upload.asset.id);
+  assert.equal(view.state.submissions[0].asset_id, upload.asset.id);
   const resubmit = await app.api('/api/uploads', {cookie: classmate.cookie, body: {kind: 'submission', assignment_id: course.assignment_id,
     filename: 'new.mp4', size: 12, metadata: {duration: 3, width: 160, height: 120}}});
   assert.equal(resubmit.status, 409);
@@ -156,11 +155,10 @@ test('a review change during an evaluated upload rejects completion and retains 
   let workspace = await state(); const item = workspace.state.submissions.find(row => row.assignment_id === assignment.id);
   feedback(item); await save(workspace);
   workspace = await state(); const current = workspace.state.submissions.find(row => row.id === item.id);
-  current.status = 'Exported'; current.last_export = {id: 'stale-export', filename: 'old.mp4', storage: 'chrome', render_key: current.render_key};
   await save(workspace);
   const bytes = new Uint8Array([0,0,0,24,102,116,121,112,109,112,52,50]);
   const upload = await app.ok('/api/uploads', {cookie: teacher.cookie, body: {kind: 'evaluated', submission_id: item.id,
-    export_id: 'stale-export', render_key: current.render_key, filename: 'old.mp4', mime: 'video/mp4', size: bytes.length,
+    render_key: current.render_key, filename: 'old.mp4', mime: 'video/mp4', size: bytes.length,
     metadata: {duration: 3, width: 160, height: 120}}}, 201);
   await app.ok(`/api/uploads/${upload.id}/parts/1`, {cookie: teacher.cookie, method: 'PUT', body: bytes, headers: {'Content-Length': String(bytes.length)}});
   workspace = await state(); workspace.state.submissions.find(row => row.id === item.id).feedback[0].note = 'Changed feedback';

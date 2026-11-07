@@ -93,7 +93,8 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(() => document.querySelector('#publish-review').textContent === 'Published');
     const delivered = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(JSON.stringify(delivered).includes('Private teacher assessment'), false);
-    assert.equal(delivered.state.submissions[0].feedback[0].note, 'Watch your handshape.');
+    assert.equal(delivered.state.submissions[0].published, true);
+    assert.equal(delivered.state.submissions[0].feedback.length, 0, 'the published MP4 is the student-facing review');
     const publishedAssetId = delivered.state.submissions[0].asset_id;
     assert.notEqual(publishedAssetId, originalAssetId);
     assert.equal((await app.api(`/media/${originalAssetId}`, {cookie: student.cookie})).status, 403);
@@ -107,6 +108,12 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     assert.equal(cacheResult.names.some(name => name.startsWith('still-cloud-exports-')), false);
     await studentPage.reload();
     await studentPage.waitForFunction(() => document.querySelector('#student-video').readyState >= 2);
+    const studentCache = await studentPage.evaluate(async ids => {
+      const names = await caches.keys(), media = await caches.open(names.find(name => name.startsWith('still-cloud-media-')));
+      return {published: !!await media.match(new Request(location.origin + `/media/${ids.published}`)), original: !!await media.match(new Request(location.origin + `/media/${ids.original}`))};
+    }, {published: publishedAssetId, original: originalAssetId});
+    assert.equal(studentCache.published, true);
+    assert.equal(studentCache.original, false);
     assert.equal(await studentPage.locator('#student-upload').isDisabled(), true);
     assert.deepEqual(errors, []);
   } finally {await browser?.close(); await app.close();}

@@ -56,11 +56,10 @@ Folder handles are remembered by the browser, but permission may need to be gran
 1. Open a class and assignment in the Cloudflare application, or choose a folder in the browser-folder studio.
 2. Select a student video and add timestamped written or recorded feedback.
 3. Save reusable explanations to the response library when they will help again.
-4. Use Student preview to check the condensed feedback sequence.
-5. Export the evaluated MP4.
-6. In the Cloudflare application, publish the evaluation to the student.
+4. In Cloudflare teaching mode, use Save / Undo to turn the instant student preview on or off. This preserves the original upload and does not render a video.
+5. Publish a complete Cloudflare review to render and replace the assignment video. Browser-folder mode retains its local preview and export workflow.
 
-Final MP4 rendering happens in the browser with the bundled Mediabunny/WebCodecs pipeline. Current Chrome or Edge is recommended. Rendering consumes local memory, and closing or reloading the page cancels an unfinished export.
+Cloudflare publication and browser-folder exports render in the browser with the bundled Mediabunny/WebCodecs pipeline. Current Chrome or Edge is recommended. Rendering consumes local memory, and closing or reloading the page cancels an unfinished render.
 
 ## Repository layout
 

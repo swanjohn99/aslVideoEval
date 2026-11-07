@@ -635,9 +635,9 @@ function renderTeacherClassPath() {
     $('my-submissions').classList.add('path-open', 'path-action');
     $('classes-link').classList.add('path-open', 'path-action');
     $('student-upload').classList.add('path-open', 'path-action');
-    $('my-submissions').hidden = lmsUser?.role !== 'student';
+    $('my-submissions').hidden = !isLmsStudent;
     $('classes-link').hidden = false;
-    $('student-upload').hidden = lmsUser?.role !== 'student';
+    $('student-upload').hidden = !isLmsStudent;
   }
   join();
   const course = active || fallbackCourse;
