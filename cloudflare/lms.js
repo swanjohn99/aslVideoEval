@@ -225,10 +225,7 @@ async function saveWorkspace(env, user, body) {
     const renderKey = await reviewFingerprint(review, media, state.library);
     const safe = {status: review.status, feedback: review.feedback, correction: review.correction,
       position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || '',
-      last_export: review.last_export, export_count: Number(review.export_count) || 0};
-    // A browser can save its local export locator, but cannot publish or replace
-    // server-owned identity, ownership, source, or publication fields via /state.
-    if (safe.last_export && (safe.last_export.render_key !== renderKey || safe.last_export.storage !== 'chrome')) safe.last_export = null;
+      preview_enabled: review.preview_enabled === true};
     updates.push({id: source.id, review_json: JSON.stringify(safe), render_key: renderKey});
   }
   batch.push(statement(env, `UPDATE submissions SET
@@ -259,11 +256,11 @@ async function startUpload(env, user, body) {
       source = await teacherSubmission(env, user, body.submission_id);
       if (source.published) throw new HttpError('This review is already published.', 409);
       assignment = await assignmentFor(env, user, source.assignment_id);
-      const saved = parse(source.review_json), last = saved.last_export;
+      const saved = parse(source.review_json);
       const feedback = saved.feedback || [];
       const complete = feedback.every(row => row.note?.trim() || row.clips?.length);
       const hasContent = feedback.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id;
-      if (!last || last.id !== body.export_id || last.render_key !== source.render_key || body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || saved.status !== 'Exported' || !complete || !hasContent) throw new HttpError('Export the current completed review before publishing.', 409);
+      if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
   const prefix = assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
@@ -341,8 +338,8 @@ async function uploadRoute(req, env, user, path) {
   if (match[2] === 'complete' && req.method === 'POST') {
     if (upload.kind === 'evaluated' && upload.state !== 'attached') {
       const source = await teacherSubmission(env, user, upload.submission_id);
-      if (source.published || source.render_key !== upload.render_key || source.version !== upload.expected_version) {
-        throw new HttpError('The review changed during upload. Export it again.', 409);
+      if (source.published || source.asset_id !== upload.source_asset_id || source.render_key !== upload.render_key || source.version !== upload.expected_version) {
+        throw new HttpError('The review changed during upload. Publish it again.', 409);
       }
     }
     if (upload.state === 'pending') {
@@ -394,73 +391,48 @@ async function deliverEvaluation(env, user, body) {
     SELECT object_key,? FROM assets WHERE id=?`, Date.now(), source.evaluated_asset_id);
   return json({ok: true, asset_id: upload.asset_id, submission_id: source.id});
 }
-async function publishFeedback(env, user, source) {
-  const review = parse(source.review_json);
-  if (!['Ready', 'Exported'].includes(review.status) || !review.feedback?.every(row => row.note?.trim() || row.clips?.length) || !(review.feedback?.some(row => row.note?.trim() || row.clips?.length) || review.correction)) {
-    throw new HttpError('Mark the completed review ready before publishing.');
-  }
-  const result = await env.DB.batch([
-    statement(env, `UPDATE submissions SET published=1,version=version+1 WHERE id=? AND version=? AND published=0`, source.id, source.version),
-    statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1', user.id),
-  ]);
-  if (!changes(result[0])) throw new HttpError('The review changed. Reload before publishing.', 409);
-  return json({published: true});
-}
 async function publish(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const source = await teacherSubmission(env, user, body.submission_id);
   if (source.published) return json({published: true, asset_id: source.published_asset_id});
-  if (!body.upload_id && source.evaluated_asset_id) {
-    const delivered = await first(env, `SELECT id FROM uploads WHERE owner_id=? AND submission_id=? AND asset_id=? AND kind='evaluated' AND state='attached'`,
-      user.id, source.id, source.evaluated_asset_id);
-    if (delivered) body.upload_id = delivered.id;
-  }
-  if (!body.upload_id) return publishFeedback(env, user, source);
+  if (!body.upload_id) throw new HttpError('Publish requires the rendered video upload.', 400);
   const upload = await ownedUpload(env, user, body.upload_id);
   if (upload.kind !== 'evaluated' || !['complete','attached'].includes(upload.state) || upload.submission_id !== source.id
-    || upload.source_asset_id !== source.asset_id || upload.render_key !== source.render_key) throw new HttpError('The review changed. Export it again before publishing.', 409);
-  const teacher = await teacherState(env, user.id);
+    || upload.source_asset_id !== source.asset_id || upload.render_key !== source.render_key
+    || upload.expected_version !== source.version) throw new HttpError('The review changed. Publish it again.', 409);
+  await teacherState(env, user.id);
   const saved = parse(source.review_json);
   const asset = await first(env, 'SELECT * FROM assets WHERE id=?', source.asset_id);
   const evaluation = await env.VIDEOS.head(upload.object_key);
-  if (!evaluation || evaluation.size !== upload.size || saved.status !== 'Exported') throw new HttpError('The evaluated upload is not ready.');
-  // Unique attempts avoid sharing or prematurely expiring another request's archive.
-  const archiveKey = `Archive/${user.id}/${source.participant_id}/${source.id}/${uid()}-${asset.filename}`;
-  const original = await env.VIDEOS.get(asset.object_key);
-  if (!original) throw new HttpError('The original video is unavailable. Publication has not changed.', 409);
-  const archived = await env.VIDEOS.put(archiveKey, original.body, {httpMetadata: {contentType: asset.mime}});
-  if (archived.size !== asset.size) {
-    await env.VIDEOS.delete(archiveKey).catch(() => {});
-    throw new HttpError('The original could not be archived safely. Retry publishing.');
-  }
-  const archivedAt = Date.now(), expires = archivedAt + 7 * DAY;
+  if (!evaluation || evaluation.size !== upload.size || !saved.feedback?.every(row => row.note?.trim() || row.clips?.length)
+    || !(saved.feedback?.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id)) throw new HttpError('The evaluated upload or completed review is not ready.');
   const token = uid();
   const publicationGuard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
   try {
     const result = await env.DB.batch([
-      statement(env, `UPDATE submissions SET published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,version=version+1 WHERE id=? AND published=0
-        AND asset_id=? AND render_key=? AND version=? AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND revision=?)`,
-      upload.asset_id, upload.asset_id, token, source.id, source.asset_id, source.render_key, source.version, user.id, teacher.revision),
-      statement(env, `UPDATE assets SET object_key=?,archived_at=?,archive_expires_at=? WHERE id=? AND ${publicationGuard}`,
-        archiveKey, archivedAt, expires, source.asset_id, source.id, token),
+      statement(env, `UPDATE submissions SET asset_id=?,published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,version=version+1 WHERE id=? AND published=0
+        AND asset_id=? AND render_key=? AND version=?`,
+      upload.asset_id, upload.asset_id, upload.asset_id, token, source.id, source.asset_id, source.render_key, source.version),
       statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${publicationGuard}`, user.id, source.id, token),
       statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${publicationGuard}`, upload.id, source.id, token),
       statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at) SELECT ?,? WHERE ${publicationGuard}`, asset.object_key, Date.now(), source.id, token),
     ]);
     if (!changes(result[0])) {
-      await env.VIDEOS.delete(archiveKey);
       const current = await teacherSubmission(env, user, source.id);
       if (current.published) return json({published: true, asset_id: current.published_asset_id});
-      throw new HttpError('The review changed during publication. Reload and export again.', 409);
+      throw new HttpError('The review changed during publication. Reload and retry.', 409);
     }
   } catch (error) {
-    // Resolve a potentially lost DB response before deleting an archive.
     const committed = await first(env, 'SELECT 1 FROM submissions WHERE id=? AND publish_id=?', source.id, token);
-    if (!committed) await env.VIDEOS.delete(archiveKey).catch(() => {});
-    throw error;
+    if (!committed) throw error;
+    return json({published: true, asset_id: upload.asset_id});
   }
-  try {await env.VIDEOS.delete(asset.object_key); await run(env, 'DELETE FROM object_deletions WHERE object_key=?', asset.object_key);} catch (error) {console.error('Active original deletion queued for retry', error);}
-  return json({published: true, asset_id: upload.asset_id, archive_expires_at: expires});
+  try {
+    await env.VIDEOS.delete(asset.object_key);
+    await run(env, 'DELETE FROM object_deletions WHERE object_key=?', asset.object_key);
+    await run(env, 'DELETE FROM assets WHERE id=?', source.asset_id);
+  } catch (error) {console.error('Replaced original deletion queued for retry', error);}
+  return json({published: true, asset_id: upload.asset_id});
 }
 export async function serveMedia(req, env, user) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);

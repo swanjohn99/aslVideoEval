@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {ServerStorage} from '../web/server-storage.js';
+import {CloudCacheStorage} from '../web/cloud-cache-storage.js';
 
-test('server video URLs are exposed only after the media is stored in Cache Storage', async () => {
+test('cloud video URLs are exposed only after the media is stored in Cache Storage', async () => {
   const priorLocation = globalThis.location;
   const priorCaches = globalThis.caches;
   const entries = new Map();
@@ -17,10 +17,9 @@ test('server video URLs are exposed only after the media is stored in Cache Stor
     },
   };
 
-  const storage = new ServerStorage();
+  const storage = new CloudCacheStorage();
   try {
     assert.equal(storage.mediaUrl('asset-1'), '');
-    assert.equal(storage.mediaUrl('asset-1', '/thumb'), '/media/asset-1/thumb');
 
     const video = new Blob(['cached-video'], {type: 'video/mp4'});
     const url = await storage.cacheUploadedMedia('asset-1', video);

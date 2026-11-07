@@ -4,12 +4,11 @@ import {GamepadInput} from './gamepad.js';
 import {videoComposition} from './video-composition.js';
 import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
-import {ServerStorage} from './server-storage.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
 
-const storage = mode === 'browser' ? new BrowserStorage() : mode === 'cloudflare' ? new CloudflareStorage() : new ServerStorage();
+const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
 const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
@@ -266,7 +265,7 @@ function labelExportButtons() {
   $('upload-r2').hidden = browserStorage || isLmsStudent;
   $('upload-r2').disabled = !cloudStorage || item?.status !== 'Exported' || !item?.last_export?.render_key || reviewLocked(item) || r2Uploads.has(item?.id);
   $('upload-r2').textContent = cloudStorage ? 'Submit evaluated video' : 'Upload to R2';
-  $('upload-r2').title = cloudStorage ? 'Send the current exported MP4 to the student.' : 'R2 uploads are not connected yet. Publish keeps feedback on this local server.';
+  $('upload-r2').title = cloudStorage ? 'Send the current exported MP4 to the student.' : 'Publishing is unavailable in the browser-folder studio.';
   const exporting = !!(item && exportJobs.has(item.id));
   const exportable = canExport(item) && !reviewLocked(item);
   const count = exportCount(item);
@@ -716,6 +715,17 @@ function renderPlayer() {
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
   $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published;
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
+  $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published;
+  $('save-preview').textContent = item?.preview_enabled ? 'Undo' : 'Save';
+  $('save-preview').disabled = !item || reviewLocked(item) || !!item.published;
+  if (cloudStorage && isLmsTeacher) {
+    $('student-preview').closest('.preview-toggle').hidden = true;
+    $('student-preview').checked = !!item?.preview_enabled;
+    $('export').hidden = true;
+    $('upload-r2').hidden = true;
+    $('publish-review').hidden = false;
+    $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !!item?.published;
+  }
   renderVideoPath();
   $('empty-stage').hidden = !!item;
   $('cleaned-stage').hidden = !item?.cleaned_at;
@@ -772,7 +782,7 @@ function syncTracking() {
   }
   if (browserStorage || cloudStorage) {
     for (const id of ['track-motion', 'view-tracking', 'view-points']) $(id).disabled = true;
-    $('track-motion').title = cloudStorage ? 'Tracking is unavailable in the Cloudflare studio.' : 'Tracking requires the local Python server.';
+    $('track-motion').title = 'Motion tracking is unavailable in this edition.';
     return;
   }
   const assetId = submission()?.cleaned_at || evaluatedFolderSelected() ? null : submission()?.asset_id || null;
@@ -834,13 +844,13 @@ function logTracking(assetId, data) {
   console.log(line);
 }
 function trackingFailure(error) {
-  if (/unknown endpoint/i.test(error.message) || capabilities.tracking === undefined) return 'Restart Still using your launcher, then click Track fingers & mouth.';
+  if (/unknown endpoint/i.test(error.message) || capabilities.tracking === undefined) return 'Motion tracking is unavailable in this edition.';
   return error.message;
 }
 async function startTracking() {
   const assetId = submission()?.asset_id;
   if (!assetId || $('track-motion').disabled) return;
-  if (capabilities.tracking === undefined) {notify(trackingFailure(new Error('Unknown endpoint')), true); console.error('Tracking route is missing. Restart Still using your launcher so this server loads the tracking endpoint.'); return;}
+  if (capabilities.tracking === undefined) {notify(trackingFailure(new Error('Unknown endpoint')), true); return;}
   $('track-motion').disabled = true; $('track-motion').textContent = 'Starting tracking…';
   console.log('Tracking ' + assetId.slice(0, 8) + ': requested');
   try {
@@ -857,7 +867,7 @@ function viewTracking(points) {
   if (points && button.dataset.ready !== '1') {
     if (button.disabled) return;
     if (!trackingStatus || !Object.prototype.hasOwnProperty.call(trackingStatus, 'points_ready')) {
-      notify('Restart Still using your launcher, then click View points only.', true);
+      notify('Point tracking is unavailable in this edition.', true);
       return;
     }
     pointsViewPending = assetId;
@@ -1212,7 +1222,7 @@ function applyLibraryTarget() {
   $('library-help').textContent = correction
     ? 'Choose a saved clip. It plays beside Record a correction, and its subtitle fills the correction feedback.'
     : 'Teacher responses are kept separately from student submissions. Preview a response, then attach it to this section.';
-  if (browserStorage) $('library-help').textContent += ' Cleanup and physical deletion require the local Python server; archive a clip to hide it.';
+  if (browserStorage) $('library-help').textContent += ' Archive a clip to hide it; automatic cleanup and physical deletion are unavailable.';
   $('clip-attach').textContent = correction ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Attach to this section');
   $('library-save-add').textContent = correction ? 'Save and use this clip' : (willReplaceSectionClip() ? "Save and replace this section's clip" : 'Save and add to this section');
 }
@@ -1238,7 +1248,7 @@ function renderLibrary() {
       if (attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
     const remove = button('Delete', () => deleteLibraryClip(entry.id), 'small danger');
-    if (browserStorage) {remove.disabled = true; remove.title = 'Physical deletion requires the local Python server. Archive this clip to hide it.';}
+    if (browserStorage) {remove.disabled = true; remove.title = 'Physical deletion is unavailable. Archive this clip to hide it.';}
     actions.append(remove);
     content.append(actions); card.append(content); list.append(card);
   }
@@ -1312,15 +1322,9 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
 }
-function onThisComputer() {
-  if (browserStorage || cloudStorage) return false;
-  const host = location.hostname;
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
-}
 function beginReferenceImport(replaceId = null) {
   referenceReplace = replaceId;
-  if (onThisComputer()) pickReference();
-  else $('reference-import').click();
+  $('reference-import').click();
 }
 function applyWorkspace(data) {
   const assetId = selectedAsset;
@@ -1345,7 +1349,7 @@ function deletedClipUseCount(entry) {
   return count;
 }
 async function deleteLibraryClip(id) {
-  if (browserStorage) return notify('Physical library deletion requires the local Python app. Archive the clip to hide it.', true);
+  if (browserStorage || cloudStorage) return notify('Physical library deletion is unavailable. Archive the clip to hide it.', true);
   const entry = state.library.find(item => item.id === id);
   if (!entry) return;
   const count = deletedClipUseCount(entry);
@@ -1364,7 +1368,7 @@ async function deleteLibraryClip(id) {
   });
 }
 async function openCleanup() {
-  if (browserStorage) return notify('Cleanup requires the local Python app.', true);
+  if (browserStorage || cloudStorage) return notify('Automatic cleanup is unavailable in this edition.', true);
   const ready = await work('Checking evaluated reviews…', async () => {
     await saveNow();
     const data = await storage.cleanupStatus();
@@ -1383,7 +1387,7 @@ async function openCleanup() {
   if (ready) openDialog('cleanup-dialog');
 }
 async function cleanSelectedReviews() {
-  if (browserStorage) return notify('Cleanup requires the local Python app.', true);
+  if (browserStorage || cloudStorage) return notify('Automatic cleanup is unavailable in this edition.', true);
   const ids = [...$('cleanup-reviews').querySelectorAll('input:checked')].map(input => input.value);
   if (!ids.length) return;
   await work('Cleaning up working media…', async () => {
@@ -1760,17 +1764,30 @@ async function refreshEvaluatedFolder() {
 }
 async function publishCloudReview() {
   const item = submission();
-  if (!item || reviewLocked(item)) return;
+  if (!item || reviewLocked(item) || !canExport(item)) return;
   publishingReviews.add(item.id);
+  $('publish-review').textContent = 'Preparing…';
   try {
     await saveNow();
-    await storage.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({submission_id: item.id})});
+    const renderKey = await storage.fingerprint(item, state.library);
+    const composition = await currentComposition(item);
+    $('render-status').hidden = false;
+    $('render-message').textContent = 'Rendering final video in this browser…';
+    const result = await renderExportVideo(composition);
+    const published = await storage.publishReview(item, state.library, result.blob, renderKey, {
+      onProgress: value => {
+        $('render-progress').value = value;
+        $('render-message').textContent = `Uploading final video · ${Math.floor(value * 100)}%`;
+      },
+    });
     applyWorkspace(await storage.loadWorkspace());
     selectedAsset = null; render();
-    notify('Feedback published to the student.');
+    if (published.cache_error) {
+      await storage.cacheTeacherMedia([published.asset_id], (id, url) => {if (selectedAsset === published.asset_id) {video.src = url; video.load();}});
+      notify('Published. This browser could not save the video locally; it will fetch it when needed.', true);
+    } else notify('Feedback published and video replaced.');
   } catch (error) {notify(error.message, true);}
-  finally {publishingReviews.delete(item.id); render();}
+  finally {$('render-status').hidden = true; publishingReviews.delete(item.id); render();}
 }
 
 async function exportFeedback() {
@@ -2174,15 +2191,13 @@ async function openServer() {
     openDialog('server-dialog');
     return;
   }
+  $('server-heading').textContent = 'Cloud storage';
   $('server-address').textContent = location.origin;
-  $('server-status').textContent = 'Checking connection…';
+  $('server-status').textContent = navigator.onLine ? 'Connected to the Cloudflare application.' : 'This browser is offline.';
+  $('storage-reconnect').hidden = true;
+  $('storage-library').hidden = true;
+  $('browser-limits').hidden = true;
   openDialog('server-dialog');
-  try {
-    const health = await storage.status();
-    $('server-status').textContent = health.ok ? 'Server is running.' : 'Server is unavailable.';
-  } catch {
-    $('server-status').textContent = 'Could not connect to the server.';
-  }
 }
 
 async function setupBrowserLibrary() {
@@ -2278,8 +2293,9 @@ async function boot() {
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
       $('ready-review').hidden = true;
-      $('publish-review').hidden = true;
+      $('publish-review').hidden = false;
       $('student-status').hidden = true;
+      $('save-preview').hidden = false;
     }
     if (isLmsTeacher) {
       $('submission-mode').hidden = cloudStorage;
@@ -2306,11 +2322,8 @@ async function boot() {
     if (browserStorage) {
       $('server').textContent = 'Storage';
       $('library-setup').hidden = false;
-      $('library-cleanup').disabled = true;
-      $('library-cleanup').title = 'Cleanup requires the local Python server.';
-      $('delete-library').disabled = true;
-      $('delete-library').title = 'Physical library deletion requires the local Python server.';
-      $('library-help').textContent = 'Reviews and recordings stay on this computer. Cleanup and physical deletion require the local Python server.';
+      for (const id of ['track-motion', 'view-tracking', 'view-points', 'library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
     if (browserStorage) {
@@ -2361,7 +2374,7 @@ async function boot() {
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
     }});
-  } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : browserStorage ? ' Reconnect the folder and retry.' : ' Start app.py and reload this page.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
+  } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
@@ -2375,6 +2388,16 @@ bindClick('publish-review', async () => {
   if (!submission()) return;
   if (cloudStorage) {await publishCloudReview(); return;}
   try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}
+});
+bindClick('save-preview', async () => {
+  const item = submission();
+  if (!cloudStorage || !isLmsTeacher || !item || reviewLocked(item) || item.published) return;
+  remember();
+  item.preview_enabled = !item.preview_enabled;
+  $('student-preview').checked = !!item.preview_enabled;
+  dirty();
+  try {await saveNow(); syncStudentPreview(true); renderPlayer();}
+  catch (error) {item.preview_enabled = !item.preview_enabled; $('student-preview').checked = !!item.preview_enabled; syncStudentPreview(true); renderPlayer(); notify(error.message, true);}
 });
 $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
@@ -2442,7 +2465,7 @@ video.addEventListener('error', async () => {
   const reason = `Browser playback error ${video.error.code}: ${video.error.message || 'Video could not play.'}`;
   const message = `Failed to load ${asset.name}. Its original is preserved.`;
   notify(message, true);
-  if (evaluatedFolderSelected() || browserStorage) return;
+  if (evaluatedFolderSelected() || browserStorage || cloudStorage) return;
   try {
     const result = await storage.reportPlaybackError(assetId, reason);
     if (result.log_error) notify(`${message} ${result.log_error}`, true);
@@ -2560,7 +2583,7 @@ $('recorded-video').addEventListener('playing', () => {
   $('recorder-message').textContent = previewReadyMessage();
 });
 $('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
-bindClick('export', exportFeedback);
+bindClick('export', () => {if (!cloudStorage) exportFeedback();});
 $('student-preview').addEventListener('change', () => syncStudentPreview(true));
 bindClick('server', openServer); bindClick('logout', signOut);
 
@@ -2590,7 +2613,7 @@ document.addEventListener('keydown', event => {
     if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
     return;
   }
-  const handlers = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, [keys.exportFeedback]: exportFeedback};
+    const handlers = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, ...(!cloudStorage ? {[keys.exportFeedback]: exportFeedback} : {})};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});

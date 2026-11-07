@@ -24,15 +24,10 @@ jobs:
         with:
           node-version: '22'
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - run: npm ci
       - run: npm run test:core
       - run: npm run test:cloudflare
       - run: node --test tests/google-auth.test.js
-      - run: python -m unittest tests.test_r2 tests.test_lms
       - run: npm run build:cloudflare
 
       - name: Prepare personal-account deployment configuration

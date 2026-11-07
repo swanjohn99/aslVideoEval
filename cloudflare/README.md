@@ -1,6 +1,6 @@
 # Cloudflare personal-account application
 
-The Worker serves the personal account portal and review studio. There are no global administrator, teacher, student, or organization records. A class creator owns and teaches that class; any account can also participate in classes to which its verified email was added. Videos use the private `clipresponse-videos` R2 bucket bound as `VIDEOS`. The standalone Python application keeps its existing school-account behavior.
+The Worker serves the personal account portal and review studio. There are no global administrator, teacher, student, or organization records. A class creator owns and teaches that class; any account can also participate in classes to which its verified email was added. Videos use the private `clipresponse-videos` R2 bucket bound as `VIDEOS`.
 
 Google is the only sign-in provider. The first successful Google sign-in creates an account using the verified email and name; later sign-ins use Google's stable subject ID. Class membership itself never sends mail: creators add an address and share the ordinary signup URL themselves. Email/password signup, Resend, and Turnstile are shelved in a separate draft PR.
 
@@ -30,7 +30,7 @@ The additive Google migration preserves existing users, classes, and sessions. A
 - `/api/teacher/publish` accepts `{submission_id}` to publish Ready or Exported feedback. Participants then receive public notes and attached clips; private review notes are excluded. Archive publications using an evaluated `upload_id` remain supported.
 - `/media/:assetId` authorizes GET and HEAD requests and supports single byte ranges, suffix ranges, and HTTP 416 for invalid ranges. Bucket objects have no public URLs.
 
-Each account's reusable clip library is private. Participants see only their classes, their own original/evaluated videos, and clips in their own published feedback. Account-scoped browser caches prevent accidental cross-account playback. Native filesystem operations, motion tracking, Python cleanup, and legacy server exports are disabled in cloud mode. Python server mode and static browser-folder mode remain separate.
+Each account's reusable clip library is private. Participants see only their classes, their own original/evaluated videos, and clips in their own published feedback. Account-scoped browser caches prevent accidental cross-account playback. Native filesystem operations, motion tracking, automatic cleanup, and physical clip deletion are unavailable in cloud mode. The static browser-folder edition remains separate.
 
 ## Development
 

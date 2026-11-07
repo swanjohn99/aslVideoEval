@@ -1,2 +1,2 @@
-// The Pages publisher replaces this copy in its output directory only.
-export const mode = 'server';
+// The production build replaces this with cloudflare mode in dist/.
+export const mode = 'browser';

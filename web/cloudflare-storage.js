@@ -1,5 +1,5 @@
 import {trimVideo} from './video-trimmer.js';
-import {ServerStorage} from './server-storage.js';
+import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 
@@ -15,7 +15,7 @@ export async function probeVideo(blob) {
   } finally {input.dispose();}
 }
 
-export class CloudflareStorage extends ServerStorage {
+export class CloudflareStorage extends CloudCacheStorage {
   constructor() {
     super();
     this.mode = 'cloudflare';
@@ -26,6 +26,7 @@ export class CloudflareStorage extends ServerStorage {
     this.channel?.addEventListener('message', event => {
       if (event.data.userId === this.user?.id && event.data.assetId) {
         void this.evictMedia(event.data.assetId);
+        if (event.data.publishedAssetId) this.pendingPublishedAsset = event.data.publishedAssetId;
         window.dispatchEvent(new CustomEvent('still-cloud-published'));
       }
     });
@@ -36,7 +37,6 @@ export class CloudflareStorage extends ServerStorage {
     this.user = user;
     this.revokedMedia.clear();
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
-    this.evaluatedCacheName = `still-cloud-exports-v1-${user?.id || 'signed-out'}`;
   }
   async request(path, options = {}) {
     if (path === '/api/student/submit' && options.body instanceof Blob) {
@@ -121,6 +121,7 @@ export class CloudflareStorage extends ServerStorage {
     }
   }
   async loadWorkspace() {
+    await this.removeLegacyEvaluatedCaches();
     const data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     const cache = await this.mediaCache();
@@ -129,6 +130,10 @@ export class CloudflareStorage extends ServerStorage {
       if (!this.records.has(id)) await this.evictMedia(id);
     }
     return data;
+  }
+  async removeLegacyEvaluatedCaches() {
+    if (!('caches' in globalThis)) return;
+    for (const name of await caches.keys()) if (name.startsWith('still-cloud-exports-')) await caches.delete(name);
   }
   saveWorkspace(state, revision) {
     return this.request('/api/state?view=' + encodeURIComponent(this.view), {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -193,46 +198,26 @@ export class CloudflareStorage extends ServerStorage {
     return (await this.uploadVideo(trimmed, {kind: original.kind === 'reference' ? 'reference' : 'correction',
       filename: (original.filename || 'recording').replace(/\.[^.]+$/, '') + '-trimmed.mp4'})).asset;
   }
-  async submitEvaluated(submission, evaluated) {
-    const result = await this.uploadVideo(await evaluated.response.clone().blob(), {kind: 'evaluated',
-      submission_id: submission.id, filename: evaluated.filename, export_id: submission.last_export.id,
-      render_key: submission.last_export.render_key});
-    return this.request('/api/teacher/submit-evaluated', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({submission_id: submission.id, upload_id: result.upload_id})});
-  }
   async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
-  async saveExport(options, blob) {
-    const result = await super.saveExport(options, blob);
-    result.last_export.render_key = options.renderKey;
-    return result;
-  }
-  async publishReview(submission, library, options) {
+  async publishReview(submission, library, blob, renderKey, options = {}) {
+    await this.removeLegacyEvaluatedCaches();
     const current = await this.fingerprint(submission, library);
-    if (submission.published || submission.read_only) throw new Error('This evaluation is already published.');
-    if (!submission.last_export || submission.last_export.render_key !== current || submission.status !== 'Exported') {
-      throw new Error('Export the current completed review before publishing.');
-    }
-    const evaluated = await this.evaluatedExport(submission);
-    const retryKey = `still-cloud-publish:${this.user.id}:${submission.last_export.id}`;
-    let result;
+    if (submission.published || submission.read_only) throw new Error('This review is already published.');
+    if (current !== renderKey) throw new Error('The review changed during rendering. Publish again.');
+    const upload = await this.uploadVideo(blob, {kind: 'evaluated', submission_id: submission.id,
+      filename: (submission.name || 'evaluated') + '.mp4', render_key: renderKey}, options);
+    const published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({submission_id: submission.id, upload_id: upload.upload_id})});
     try {
-      const id = localStorage.getItem(retryKey);
-      if (id) {
-        const saved = await this.request(`/api/uploads/${encodeURIComponent(id)}`);
-        if (saved.kind === 'evaluated' && saved.submission_id === submission.id && saved.render_key === current && ['complete', 'attached'].includes(saved.state)) {
-          result = {upload_id: id}; options?.onProgress?.(1);
-        }
-      }
-    } catch (error) {console.warn('The previous publication upload could not be resumed:', error.message);}
-    if (!result) {
-      result = await this.uploadVideo(await evaluated.response.blob(), {kind: 'evaluated', submission_id: submission.id,
-        filename: evaluated.filename, export_id: submission.last_export.id, render_key: current}, options);
-      if (result.upload_id) {try {localStorage.setItem(retryKey, result.upload_id);} catch { /* Publication can still finish without a retry locator. */ }}
+      await this.cacheUploadedMedia(published.asset_id, blob);
+    } catch (error) {
+      await this.evictMedia(submission.asset_id);
+      this.channel?.postMessage({userId: this.user?.id, assetId: submission.asset_id, publishedAssetId: published.asset_id});
+      return {...published, cache_error: error.message};
     }
-    const published = result.published ? result : await this.request('/api/teacher/publish', {method: 'POST',
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({submission_id: submission.id, upload_id: result.upload_id})});
-    await this.evictMedia(submission.asset_id, true);
-    try {localStorage.removeItem(retryKey);} catch { /* The upload is already committed. */ }
+    this.records.set(published.asset_id, upload.asset);
+    await this.evictMedia(submission.asset_id);
+    this.channel?.postMessage({userId: this.user?.id, assetId: submission.asset_id, publishedAssetId: published.asset_id});
     return published;
   }
   async resolveExportMedia(ids) {
