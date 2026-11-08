@@ -1213,6 +1213,63 @@ async function importSubmissions(files) {
     notify(`${count} video${count === 1 ? '' : 's'} imported${failures.length ? '. ' + failures.join(' · ') : ''}`, !!failures.length);
   });
 }
+
+async function importLibraryFolder(files) {
+  if (!files.length || !state) return;
+  const paths = [...files].map(file => ({file, path: (file.webkitRelativePath || file.name).replaceAll('\\', '/')}));
+  const catalogs = paths.filter(item => /(?:^|\\/)(?:catalog|library)\\.json$/i.test(item.path));
+  if (catalogs.length !== 1) return notify('Select a library folder containing one catalog.json (or library.json) and a media folder.', true);
+  let catalog;
+  try {catalog = JSON.parse(await catalogs[0].file.text());}
+  catch {return notify('The library JSON file could not be read.', true);}
+  if (!Array.isArray(catalog.library) || !Array.isArray(catalog.assets)) return notify('The JSON must contain library and assets arrays.', true);
+  const prefix = catalogs[0].path.slice(0, catalogs[0].path.lastIndexOf('/') + 1);
+  const media = new Map(paths.filter(item => item.path.startsWith(prefix + 'media/') && !item.path.slice(prefix.length + 6).includes('/'))
+    .map(item => [item.path.slice((prefix + 'media/').length), item.file]));
+  const sourceAssets = new Map(catalog.assets.map(asset => [asset.id, asset]));
+  const candidates = [];
+  const errors = [];
+  for (const entry of catalog.library) {
+    const source = sourceAssets.get(entry.asset_id);
+    const filename = source?.filename || source?.name;
+    const file = filename && media.get(filename);
+    if (!entry || !source || !file || !entry.id || !entry.asset_id) {
+      errors.push((entry?.title || entry?.id || 'Unknown clip') + ': missing metadata or media file');
+      continue;
+    }
+    if (state.library.some(saved => saved.id === entry.id)) continue;
+    candidates.push({entry, file});
+  }
+  if (!candidates.length) return notify(errors.length ? errors.slice(0, 3).join(' · ') : 'No new clips to import.', !!errors.length);
+  await work('Importing library folder…', async () => {
+    await saveNow();
+    let imported = 0;
+    for (const {entry, file} of candidates) {
+      try {
+        $('busy-label').textContent = 'Importing library clip ' + (imported + 1) + ' of ' + candidates.length;
+        const asset = await upload(file, 'reference');
+        remember();
+        state.library.push({
+          id: uid(), asset_id: asset.id, title: String(entry.title || file.name).slice(0, 200),
+          description: String(entry.description || ''), tags: Array.isArray(entry.tags) ? entry.tags.filter(tag => typeof tag === 'string') : [],
+          aliases: Array.isArray(entry.aliases) ? entry.aliases.filter(alias => typeof alias === 'string') : [],
+          category: entry.category || 'General feedback', favorite: !!entry.favorite,
+          archived: !!entry.archived, inbox: !!entry.inbox, version: entry.version || 1, used_at: 0
+        });
+        dirty();
+        await saveNow();
+        imported++;
+      } catch (error) {
+        errors.push((entry.title || file.name) + ': ' + error.message);
+        // A failed save may leave an unsaved entry. Do not continue with a dirty workspace.
+        if (savedCount < editCount) break;
+      }
+    }
+    renderLibrary();
+    notify(imported + ' clip(s) imported' + (errors.length ? '; ' + errors.length + ' skipped/failed. ' + errors.slice(0, 2).join(' · ') : '.'), !!errors.length);
+  });
+}
+
 function openLibrary(search = true, target = 'section') {
   libraryTarget = target;
   if (!submission() && !$('library-dialog').open) notify('You can organize the shelf before selecting a student.');
@@ -2585,6 +2642,8 @@ bindClick('download-draft', () => {
 });
 bindClick('cleanup-confirm', cleanSelectedReviews);
 bindClick('library-import', () => beginReferenceImport());
+bindClick('library-bulk-import', () => $('library-folder-import').click());
+$('library-folder-import').addEventListener('change', event => {const files = [...event.target.files]; event.target.value = ''; void importLibraryFolder(files).catch(error => notify(error.message, true));});
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
 bindClick('clip-attach', () => {if (attachLibraryEntry($('clip-video').dataset.asset, $('clip-title').textContent, previewEntry)) {closeDialog($('clip-dialog')); closeDialog($('library-dialog'));}});
 bindClick('clip-edit', () => editLibrary(previewEntry));
