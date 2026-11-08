@@ -938,6 +938,9 @@ function render() {
   if (cloudStorage && isLmsStudent && !state?.session.submission_id && lmsAssignmentContext(state?.session.assignment_id)) {
     renderProgress();
     renderStudentAssignmentLanding();
+    // The video player normally updates the class/unit/assignment breadcrumb.
+    // Empty assignments skip the player, so refresh the breadcrumb explicitly.
+    renderTeacherClassPath();
     updateHint();
     return;
   }
