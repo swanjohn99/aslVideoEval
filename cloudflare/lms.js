@@ -506,7 +506,7 @@ export async function handleLms(req, env, user, path) {
     const body = await req.json();
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
-    await env.DB.batch([statement(env, `UPDATE ${table} SET ${column}=? WHERE id=?`, value, id),
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
@@ -557,7 +557,7 @@ export async function handleLms(req, env, user, path) {
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
     await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.description, 10000), text(body.description, 10000), '', unit.id),
+      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description, 10000), '', unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
