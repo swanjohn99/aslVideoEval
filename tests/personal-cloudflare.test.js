@@ -8,13 +8,13 @@ test('personal accounts land in Review and keep teaching and participating class
     const user = await app.account('both-roles'), owner = await app.account('owner'), classmate = await app.account('classmate');
     const taught = await app.ok('/api/classes', {cookie: user.cookie, body: {name: 'Taught ASL'}}, 201);
     const taughtUnit = await app.ok('/api/units', {cookie: user.cookie, body: {class_id: taught.id, title: 'Unit T'}}, 201);
-    await app.ok('/api/assignments', {cookie: user.cookie, body: {unit_id: taughtUnit.id, title: 'Teach this'}}, 201);
+    await app.ok('/api/assignments', {cookie: user.cookie, body: {unit_id: taughtUnit.id, name: 'Teach this', description: 'Teaching prompt'}}, 201);
     const enrolled = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Enrolled ASL'}}, 201);
     const enrolledUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: enrolled.id, title: 'Unit S'}}, 201);
-    const assignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: enrolledUnit.id, title: 'Submit this'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: enrolledUnit.id, name: 'Submit this', description: 'First prompt'}}, 201);
     const second = await app.ok('/api/classes', {cookie: owner.cookie, body: {name: 'Enrolled ASL 2'}}, 201);
     const secondUnit = await app.ok('/api/units', {cookie: owner.cookie, body: {class_id: second.id, title: 'Unit S 2'}}, 201);
-    const secondAssignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: secondUnit.id, title: 'Submit this too'}}, 201);
+    const secondAssignment = await app.ok('/api/assignments', {cookie: owner.cookie, body: {unit_id: secondUnit.id, name: 'Submit this too', description: 'Second prompt'}}, 201);
     await app.ok(`/api/classes/${enrolled.id}/members`, {cookie: owner.cookie, body: {emails: [user.email, classmate.email]}}, 201);
     await app.ok(`/api/classes/${second.id}/members`, {cookie: owner.cookie, body: {emails: [user.email]}}, 201);
 
@@ -50,14 +50,50 @@ test('personal accounts land in Review and keep teaching and participating class
   } finally {await app.close();}
 });
 
+test('submission and assignment media are available only to the teacher and enrolled participant', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('media-teacher'), student = await app.account('media-student');
+    const outsider = await app.account('media-outsider');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Media class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Media unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie,
+      body: {unit_id: unit.id, name: 'Media assignment', description: 'Record a short video.'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
+    const bytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+    const assignmentVideo = await app.upload(teacher, {kind: 'assignment', assignment_id: assignment.id}, bytes);
+    await app.upload(student, {kind: 'submission', assignment_id: assignment.id}, bytes);
+    const source = await app.db.prepare('SELECT asset_id FROM submissions WHERE assignment_id=?').bind(assignment.id).first();
+    const teacherWorkspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    const studentWorkspace = await app.ok('/api/state?view=participating', {cookie: student.cookie});
+    assert.equal(teacherWorkspace.state.assignments[0].video_asset_id, assignmentVideo.asset.id);
+    assert.equal(studentWorkspace.state.assignments[0].video_asset_id, assignmentVideo.asset.id);
+    for (const assetId of [assignmentVideo.asset.id, source.asset_id]) {
+      for (const actor of [teacher, student]) {
+        const media = await app.api(`/media/${assetId}`, {cookie: actor.cookie});
+        assert.equal(media.status, 200);
+        assert.deepEqual(new Uint8Array(await media.arrayBuffer()), bytes);
+        const head = await app.api(`/media/${assetId}`, {cookie: actor.cookie, method: 'HEAD'});
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.get('Content-Length'), String(bytes.length));
+        const range = await app.api(`/media/${assetId}`, {cookie: actor.cookie, headers: {Range: 'bytes=4-7'}});
+        assert.equal(range.status, 206);
+        assert.equal(range.headers.get('Content-Range'), `bytes 4-7/${bytes.length}`);
+        assert.deepEqual(new Uint8Array(await range.arrayBuffer()), bytes.slice(4, 8));
+      }
+      assert.equal((await app.api(`/media/${assetId}`, {cookie: outsider.cookie})).status, 403);
+    }
+  } finally {await app.close();}
+});
+
 test('publishing replaces the original video and retains no archive copy', async () => {
   const app = await personalCloudflareFixture();
   try {
     const teacher = await app.account('teacher'), student = await app.account('student');
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'ASL'}}, 201);
     const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
-    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Video'}}, 201);
-    const newerAssignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Newer video'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Video', description: 'First prompt'}}, 201);
+    const newerAssignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Newer video', description: 'Second prompt'}}, 201);
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
     await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
     await app.db.prepare('UPDATE submissions SET created_at=? WHERE assignment_id=?').bind(1000, assignment.id).run();
@@ -101,6 +137,8 @@ test('publishing replaces the original video and retains no archive copy', async
     assert.equal(studentView.state.submissions[0].name, 'Class feedback');
     assert.equal(studentView.state.submissions[0].activity_at, publishedAt);
     assert.equal((await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie})).status, 200);
+    assert.equal((await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie, method: 'HEAD'})).status, 200);
+    assert.equal((await app.api(`/media/${evaluated.asset.id}`, {cookie: student.cookie, headers: {Range: 'bytes=0-3'}})).status, 206);
     assert.equal((await app.api(`/media/${originalAssetId}`, {cookie: student.cookie})).status, 403);
     const active = await app.db.prepare('SELECT asset_id,published_asset_id FROM submissions WHERE id=?').bind(saved.id).first();
     assert.equal(active.asset_id, evaluated.asset.id);
@@ -118,7 +156,7 @@ test('an evaluated upload is rejected when feedback changes during rendering', a
     const teacher = await app.account('stale-teacher'), student = await app.account('stale-student');
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'ASL'}}, 201);
     const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
-    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, title: 'Video'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Video', description: 'Sign an introduction'}}, 201);
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
     await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
     let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
