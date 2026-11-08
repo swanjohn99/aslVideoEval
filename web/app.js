@@ -604,7 +604,7 @@ function renderTeacherClassPath() {
   if (cloudStorage && stageActions) {
     // These controls belong to the stage header. Keep them out of the
     // breadcrumb so a video-selection rerender cannot remove them.
-    stageActions.append($('my-submissions'), $('classes-link'), $('student-upload'), $('student-preview').closest('.preview-toggle'));
+    stageActions.append($('classes-link'), $('student-upload'), $('student-preview').closest('.preview-toggle'));
   }
   box.hidden = false;
   box.replaceChildren();
@@ -670,12 +670,9 @@ function renderTeacherClassPath() {
     }
   });
   if (cloudStorage) {
-    $('my-submissions').textContent = 'View all';
     $('classes-link').textContent = 'Classes';
-    $('my-submissions').classList.add('path-open', 'path-action');
     $('classes-link').classList.add('path-open', 'path-action');
     $('student-upload').classList.add('path-open', 'path-action');
-    $('my-submissions').hidden = !isLmsStudent;
     $('classes-link').hidden = false;
     $('student-upload').hidden = !isLmsStudent;
   }
@@ -2326,17 +2323,6 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
-bindClick('my-submissions', () => {
-  if (!allParticipating) {location.assign('/studio?view=participating'); return;}
-  promotedParticipatingAssignment = null;
-  const newest = submissions()[0] || null;
-  state.session.submission_id = newest?.id || null;
-  if (newest) state.session.assignment_id = newest.assignment_id;
-  state.session.feedback_id = newest?.feedback?.[0]?.id || null;
-  selectedAsset = null;
-  window.history.replaceState(null, '', '/studio');
-  render(); viewChanged(); cacheCurrentTeacherAssignment();
-});
 bindClick('studio-view-toggle', async () => {
   if (!cloudStorage || !lmsUser) return;
   const toggle = $('studio-view-toggle');
