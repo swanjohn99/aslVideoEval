@@ -24,6 +24,7 @@ let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
 let submissionMode = false, submissionRenderToken = 0;
+let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
 let libraryFilter = 'recent', libraryTags = new Set(), libraryTarget = 'correction', previewEntry = null, editEntryId = null, newEntryAsset = null;
@@ -503,6 +504,7 @@ function emptySubmissionCard(assignmentId, index = 0) {
     promotedParticipatingAssignment = assignmentId;
     if (context) lmsClassId = context.course.id;
     selectedAsset = null;
+    studentAssignmentDetailsOpen = true;
     render(); viewChanged();
   };
   card.setAttribute('role', 'button');
@@ -635,6 +637,24 @@ function renderTeacherClassPath() {
   const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
     || classes.find(course => course.id === lmsClassId);
   const activeUnit = active?.units.find(unit => unit.assignments.some(item => item.id === state?.session.assignment_id));
+  if (cloudStorage && isLmsStudent && activeUnit && state?.session.assignment_id) {
+    const detailsButton = button(studentAssignmentDetailsOpen || !state.session.submission_id ? 'View video' : 'View assignment', () => {
+      const hasVideo = state.submissions.some(item => item.assignment_id === state.session.assignment_id);
+      if (studentAssignmentDetailsOpen || !state.session.submission_id) {
+        if (!hasVideo) return;
+        studentAssignmentDetailsOpen = false;
+        state.session.submission_id = state.submissions.find(item => item.assignment_id === state.session.assignment_id)?.id || null;
+      } else {
+        studentAssignmentDetailsOpen = true;
+        video.pause();
+      }
+      render(); viewChanged();
+    }, 'quiet small');
+    detailsButton.id = 'view-assignment';
+    detailsButton.disabled = !state.session.submission_id && !state.submissions.some(item => item.assignment_id === state.session.assignment_id);
+    // Added after breadcrumb selectors below, once the path has been built.
+    queueMicrotask(() => {if (box.isConnected && !box.querySelector('#view-assignment')) box.append(detailsButton);});
+  }
   const select = (label, choices, selected, onChange) => {
     const control = element('select', 'path-choice');
     control.setAttribute('aria-label', label);
@@ -649,6 +669,7 @@ function renderTeacherClassPath() {
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
   const changeAssignment = id => {
+    studentAssignmentDetailsOpen = false;
     const assignment = state.assignments.find(item => item.id === id);
     if (!assignment) return;
     state.session.assignment_id = id;
@@ -899,7 +920,7 @@ function renderStudentAssignmentLanding() {
     landing.id = 'student-assignment-landing';
     stage.append(landing);
   }
-  const show = cloudStorage && isLmsStudent && !state?.session.submission_id && !!lmsAssignmentContext(state?.session.assignment_id);
+  const show = cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && !!lmsAssignmentContext(state?.session.assignment_id);
   landing.hidden = !show;
   for (const child of stage.children) {
     if (child !== landing) child.hidden = show;
@@ -935,7 +956,7 @@ function render() {
   $('video-list-panel').hidden = false; $('review-stage').hidden = false;
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
-  if (cloudStorage && isLmsStudent && !state?.session.submission_id && lmsAssignmentContext(state?.session.assignment_id)) {
+  if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
     renderProgress();
     renderStudentAssignmentLanding();
     // The video player normally updates the class/unit/assignment breadcrumb.
@@ -1075,6 +1096,7 @@ function selectSubmission(id) {
   hideCorrection(); video.pause();
   rememberPosition();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
+  studentAssignmentDetailsOpen = false;
   state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
   const context = lmsAssignmentContext(item.assignment_id);
   if (context) lmsClassId = context.course.id;
