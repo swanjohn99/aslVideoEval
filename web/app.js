@@ -417,12 +417,9 @@ function videoListCard(item, index) {
   preview.append(thumbnail,
     element('span', 'video-list-meta', clock(asset?.duration)));
   const exported = exportCount(item) > 0 || evaluatedFolderSelected();
-  const statusLabel = item.evaluated_uploaded ? 'Uploaded' : exported ? 'Exported' : item.status === 'Exported' ? 'Not exported' : item.status;
+  const statusLabel = item.evaluated_uploaded ? 'Uploaded' : exported ? 'Exported' : item.status;
   const status = element('span', `video-list-status${exported ? ' exported' : ''}`, item.cleaned_at && !item.evaluated_uploaded ? 'Cleaned up' : statusLabel);
   preview.append(status);
-  if (!isLmsStudent && item.status !== 'Unreviewed' && !exported && statusLabel !== 'Not exported') {
-    preview.append(element('span', 'video-list-export-warning', 'Not exported'));
-  }
   const details = element('span', 'video-list-details');
   if (displayName) {
     const name = element('span', 'video-list-name', displayName.length > 20 ? `${displayName.slice(0, 19)}…` : displayName);
