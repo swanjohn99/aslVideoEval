@@ -1080,7 +1080,7 @@ function addFeedback() {
   if (markedIn !== null && markedOut !== null && markedOut < markedIn) {notify('Mark an end after the start of the section.', true); return null;}
   const at = position();
   remember(); const start = markedIn ?? at, end = markedOut ?? start;
-  const item = makeFeedback(start, end); submission().feedback.push(item); state.session.feedback_id = item.id;
+  const item = makeFeedback(start, end); item.buffer_seconds = Number($('feedback-buffer').value); submission().feedback.push(item); state.session.feedback_id = item.id;
   markedIn = markedOut = null; state.session.marked_in = state.session.marked_out = null;
   touch(); dirty(); render(); showFeedback(); $('feedback-note').focus(); return item;
 }
