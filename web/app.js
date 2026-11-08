@@ -1217,7 +1217,7 @@ async function importSubmissions(files) {
 async function importLibraryFolder(files) {
   if (!files.length || !state) return;
   const paths = [...files].map(file => ({file, path: (file.webkitRelativePath || file.name).replaceAll('\\', '/')}));
-  const catalogs = paths.filter(item => /(?:^|\\/)(?:catalog|library)\\.json$/i.test(item.path));
+  const catalogs = paths.filter(item => /(?:^|\/)(?:catalog|library)\.json$/i.test(item.path));
   if (catalogs.length !== 1) return notify('Select a library folder containing one catalog.json (or library.json) and a media folder.', true);
   let catalog;
   try {catalog = JSON.parse(await catalogs[0].file.text());}
