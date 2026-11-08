@@ -21,7 +21,7 @@ if (!account) {
 if (!/^[a-f0-9]{32}$/i.test(account)) throw new Error('CLOUDFLARE_ACCOUNT_ID must be a Cloudflare account ID.');
 if (process.env.GITHUB_ENV) await appendFile(process.env.GITHUB_ENV, `CLOUDFLARE_ACCOUNT_ID=${account}\n`);
 
-const bucket = 'clipresponse-videos';
+const bucket = process.env.CLOUDFLARE_R2_BUCKET_NAME || 'clipresponse-videos';
 const base = `/accounts/${account}/r2/buckets/${bucket}`;
 // Fail rather than create a bucket in an unexpected account.
 await api(base);

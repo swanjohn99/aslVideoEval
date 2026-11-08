@@ -15,10 +15,22 @@ const origin = new URL(process.env.CLIPRESPONSE_APP_ORIGIN);
 if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
   throw new Error('CLIPRESPONSE_APP_ORIGIN must be an HTTPS origin with no path, query, credentials, or fragment.');
 }
-if (!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(process.env.GOOGLE_CLIENT_ID)) {
+if (!/^[A-Za-z0-9._-]+\\.apps\\.googleusercontent\\.com$/.test(process.env.GOOGLE_CLIENT_ID)) {
   throw new Error('GOOGLE_CLIENT_ID must be a Google OAuth web client ID ending in .apps.googleusercontent.com.');
 }
 let config = await readFile('wrangler.jsonc', 'utf8');
 for (const [placeholder, value] of Object.entries(required)) config = config.replace(placeholder, () => JSON.stringify(value).slice(1, -1));
-JSON.parse(config); // Fail before migration if the resolved binding configuration is invalid.
-await writeFile('.wrangler.deploy.jsonc', config);
+const resolved = JSON.parse(config);
+if (process.env.CLOUDFLARE_WORKER_NAME) resolved.name = process.env.CLOUDFLARE_WORKER_NAME;
+if (process.env.CLOUDFLARE_D1_DATABASE_NAME) resolved.d1_databases[0].database_name = process.env.CLOUDFLARE_D1_DATABASE_NAME;
+if (process.env.CLOUDFLARE_R2_BUCKET_NAME) resolved.r2_buckets[0].bucket_name = process.env.CLOUDFLARE_R2_BUCKET_NAME;
+if (resolved.name === 'clipresponse-staging') {
+  if (resolved.d1_databases[0].database_name !== 'clipresponse-staging' ||
+      resolved.r2_buckets[0].bucket_name !== 'clipresponse-videos-staging') {
+    throw new Error('Staging must use isolated D1 and R2 resources.');
+  }
+  if (origin.hostname !== 'clipresponse-staging.bronxfragrance.workers.dev') {
+    throw new Error('Staging APP_ORIGIN must match its workers.dev hostname.');
+  }
+}
+await writeFile('.wrangler.deploy.jsonc', JSON.stringify(resolved, null, 2) + '\n');
