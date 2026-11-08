@@ -869,6 +869,15 @@ function renderEditor() {
 }
 function alignSubmissionToFolder() {
   if (!state) return;
+  // A selected empty assignment is intentional, even if other assignments
+  // have submissions in the all-classes sidebar.
+  if (cloudStorage && isLmsStudent && state.session.assignment_id &&
+      !state.submissions.some(item => item.assignment_id === state.session.assignment_id) &&
+      lmsAssignmentContext(state.session.assignment_id)) {
+    state.session.submission_id = null;
+    state.session.feedback_id = null;
+    return;
+  }
   if (submissions().some(item => item.id === state.session.submission_id)) return;
   const next = submissions()[0]?.id || null;
   if (state.session.submission_id === next) return;
