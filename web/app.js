@@ -697,6 +697,7 @@ function renderTeacherClassPath() {
     $('classes-link').classList.add('path-open', 'path-action');
     $('student-upload').classList.add('path-open', 'path-action');
     $('classes-link').hidden = false;
+    $('library-page-link').hidden = !isLmsTeacher;
     $('student-upload').hidden = !isLmsStudent;
   }
   join();
@@ -2554,6 +2555,7 @@ for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('cha
 bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this feedback item? Library clips stay available.')) return; remember(); submission().feedback = submission().feedback.filter(item => item.id !== feedback().id); state.session.feedback_id = submission().feedback[0]?.id || null; touch(); dirty(); render();});
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
+bindClick('library-page-link', () => openLibrary(true, 'correction'));
 $('library-search').addEventListener('input', renderLibrary);
 $('library-tabs').addEventListener('click', event => {
   const tag = event.target.closest('[data-tag]');

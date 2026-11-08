@@ -78,3 +78,13 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 @media(max-width:800px){.workspace,body.sofa .workspace,.workspace.with-feedback,body.sofa .workspace.with-feedback{grid-template-columns:126px minmax(0,1fr)}.video-list-panel{grid-column:1;grid-row:1 / span 2;align-self:start;max-height:calc(100vh - 140px);position:sticky;top:0;padding:12px 6px}.review-stage{grid-column:2;grid-row:1}.feedback-panel{grid-column:2;grid-row:2}.video-list-card{padding:6px}.video-list-card img{display:none}}
 
 #r2-result{overflow-wrap:anywhere}
+
+/* Dedicated teacher library workspace: reuse the existing clip-management controls. */
+#library-dialog.library-page{position:fixed;inset:0;box-sizing:border-box;width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0;padding:clamp(16px,3vw,42px);overflow:auto;box-shadow:none}
+#library-dialog.library-page .dialog-heading{position:sticky;top:0;z-index:3;background:var(--panel);padding-bottom:14px}
+#library-dialog.library-page .library-toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+#library-dialog.library-page #library-search{flex:1;min-width:min(300px,100%)}
+#library-dialog.library-page .library-results[data-view=large]{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+#library-dialog.library-page .library-results[data-view=small]{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+#library-dialog.library-page .library-card{min-width:0}
+@media(max-width:650px){#library-dialog.library-page{padding:16px}#library-dialog.library-page .library-results[data-view=large],#library-dialog.library-page .library-results[data-view=small]{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))}}
