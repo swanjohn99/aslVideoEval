@@ -477,7 +477,7 @@ export async function handleLms(req, env, user, path) {
     await run(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id);
     return json({ok: true});
   }
-  const edit = path.match(/^\\/api\\/(classes|units|assignments)\\/([^/]+)$/);
+  const edit = path.match(/^\/api\/(classes|units|assignments)\/([^/]+)$/);
   if (edit && ['PATCH', 'DELETE'].includes(req.method)) {
     const [, kind, id] = edit;
     const table = kind;
