@@ -24,18 +24,18 @@ function showAuth() {
   if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
 }
 function openText(action, parent, title, assignment = false, current = null) {
-  const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.value || '';
-  $('text-title').textContent = title; $('name-label').hidden = assignment; $('description-label').hidden = !assignment; form.elements.name.required = !assignment; form.elements.description.required = assignment; form.elements.description.value = current?.value || ''; $('text-dialog').showModal();
+  const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.name ?? current?.value ?? '';
+  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; $('text-dialog').showModal();
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
 function assignmentRows(course, unit, view, rowTag = 'div') {
   const fragment = document.createDocumentFragment();
   for (const assignment of unit.assignments) {
     const row = document.createElement(rowTag); row.className = 'assignment-row';
-    const detail = document.createElement('div'); detail.innerHTML = `<p>${escapeHTML(assignment.instructions || assignment.title)}</p>`;
+    const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail, link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,value:assignment.instructions || assignment.title}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
+    row.append(detail, link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
   }
   return fragment;
 }
@@ -123,7 +123,7 @@ $('text-form').onsubmit = async event => {
   event.preventDefault(); const values = fields(event.currentTarget); let path, payload;
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
-  else { path='/api/assignments'; payload={unit_id:values.parent,description:values.description}; }
+  else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description}; }
   try { const id=event.currentTarget.dataset.editId; if(id){path += '/'+encodeURIComponent(id); await request(path,{method:'PATCH',body:JSON.stringify(payload)});} else await request(path,{method:'POST',body:JSON.stringify(payload)}); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
