@@ -1,55 +1,47 @@
-name: Deploy Still to Cloudflare Workers
+name: Promote Still to production
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: still-cloudflare-deploy
+  group: still-cloudflare-production
   cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: production
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
       - run: npm ci
       - run: npm run test:core
       - run: npm run test:cloudflare
       - run: node --test tests/google-auth.test.js
       - run: npm run build:cloudflare
-
-      - name: Prepare personal-account deployment configuration
+      - name: Prepare production deployment configuration
         env:
           CLOUDFLARE_D1_DATABASE_ID: 175c18a6-06b5-45bb-8942-165513837d89
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: node scripts/prepare-cloudflare-config.mjs
-
-      - name: Configure private R2 storage and archive retention
+      - name: Configure private production R2 storage
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.michelle_cloudflare_token }}
         run: node scripts/configure-r2.mjs
-
-      - name: Apply D1 database migrations
+      - name: Apply production D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.michelle_cloudflare_token }}
           command: d1 migrations apply clipresponse-personal --remote --config .wrangler.deploy.jsonc
-
-      - name: Deploy to Cloudflare Workers Static Assets
+      - name: Deploy production Worker
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.michelle_cloudflare_token }}
