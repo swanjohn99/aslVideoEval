@@ -931,7 +931,8 @@ function renderStudentAssignmentLanding() {
   landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
   landing.append(element('h1', '', context.assignment.title || 'Assignment'));
   landing.append(element('h2', '', 'Assignment description'));
-  landing.append(element('p', 'assignment-description', context.assignment.description || 'No description provided.'));
+  landing.append(element('p', 'assignment-description', context.assignment.instructions || context.assignment.description || 'No description provided.'));
+  if (context.assignment.video_asset_id) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
   const actions = element('div', 'stage-actions');
   actions.append(button('Upload video', () => $('student-video-file').click(), 'primary small'));
   const record = button('Record video', () => {
