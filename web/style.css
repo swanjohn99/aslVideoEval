@@ -94,3 +94,7 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .workspace.teacher-empty-workspace,body.sofa .workspace.teacher-empty-workspace{grid-template-columns:minmax(0,1fr)}
 .teacher-empty-classes{grid-column:1/-1;display:flex;align-items:center;justify-content:center;padding:clamp(24px,6vw,72px);min-height:100%;text-align:center}
 .teacher-empty-classes p{max-width:760px;font-size:clamp(1.05rem,2vw,1.35rem);line-height:1.7;color:var(--muted)}
+
+.teacher-empty-classes[hidden]{display:none!important}
+.teacher-empty-classes{flex-direction:column;gap:24px}
+.teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}

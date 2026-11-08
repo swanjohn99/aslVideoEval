@@ -956,8 +956,19 @@ function renderStudentAssignmentLanding() {
 }
 function render() {
   const teacherWithoutClasses = !!(cloudStorage && isLmsTeacher && lmsDashboard && !lmsDashboard.classes_teaching.length);
-  $('teacher-empty-classes').hidden = !teacherWithoutClasses;
+  const viewToggle = $('studio-view-toggle');
+  const welcome = $('teacher-empty-classes');
+  welcome.hidden = !teacherWithoutClasses;
   $('video-path').hidden = teacherWithoutClasses;
+  if (teacherWithoutClasses) {
+    welcome.append(viewToggle);
+    viewToggle.textContent = 'Switch to student mode';
+    viewToggle.setAttribute('aria-label', 'Switch to student mode');
+  } else if (viewToggle.parentElement !== document.querySelector('.topbar')) {
+    document.querySelector('.topbar').insertBefore(viewToggle, $('classes-link'));
+    viewToggle.textContent = isLmsStudent ? 'Student' : 'Teacher';
+    viewToggle.setAttribute('aria-label', `Switch to ${isLmsStudent ? 'Teacher' : 'Student'} view`);
+  }
   if (teacherWithoutClasses) {
     $('submission-view').hidden = true;
     $('video-list-panel').hidden = true;
