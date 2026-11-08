@@ -22,6 +22,7 @@ export function createCameraRecorder({onStateChange = () => {}, onComplete = () 
       const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
         .find(type => MediaRecorder.isTypeSupported(type));
       chunks = []; pausedTotal = elapsed = 0;
+      // Treat a second take as a fresh lifecycle after the previous one is disposed.
       recorder = new MediaRecorder(stream, mime ? {mimeType: mime} : undefined);
       const current = recorder;
       current.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
