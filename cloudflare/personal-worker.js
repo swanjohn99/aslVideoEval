@@ -62,7 +62,18 @@ export default {
     }
     const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
     const assetUrl = new URL(request.url); assetUrl.pathname = path;
-    return env.ASSETS.fetch(new Request(assetUrl, request));
+    const assetResponse = await env.ASSETS.fetch(new Request(assetUrl, request));
+    // Preserve a validated app destination across the Google OAuth round trip.
+    if (url.pathname === '/login' && !request.headers.get('Cookie')?.includes('still_session=')) {
+      const next = safeNext(url.searchParams.get('next'));
+      if (next) {
+        const response = new Response(assetResponse.body, assetResponse);
+        response.headers.append('Set-Cookie', '__Host-still_login_next=' + encodeURIComponent(next) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
+      }
+    }
+    return assetResponse;
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };
