@@ -35,6 +35,7 @@ jobs:
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
         run: node scripts/prepare-cloudflare-config.mjs
       - name: Configure private production R2 storage
         env:

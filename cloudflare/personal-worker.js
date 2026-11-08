@@ -1,5 +1,6 @@
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
+import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
@@ -20,6 +21,12 @@ async function handleApi(req, env, path) {
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== new URL(req.url).origin) throw new HttpError('Requests must come from this website.', 403);
     if (path.startsWith('/api/auth/google/')) return await handleGoogleAuth(req, env, path);
     const user = await actorFor(req, env.DB);
+    if (path === '/api/auth/apps' && req.method === 'GET') {
+      if (!user) throw new HttpError('Sign in is required.', 401);
+      const result = {};
+      for (const id of Object.keys(applications)) result[id] = {role: await appPermission(env.DB, user, id)};
+      return json({apps: result});
+    }
     if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN)});
     if (path === '/api/auth/logout' && req.method === 'POST') {
       const token = req.headers.get('Cookie')?.match(/(?:^|;\s*)still_session=([a-f0-9-]+)/)?.[1];
@@ -41,11 +48,17 @@ async function handleApi(req, env, path) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const app = appFromPath(url.pathname);
+    if (app) {
+      if (!env.DB) return json({error: 'Database unavailable.'}, 503);
+      try { return await routeApplication(request, env, env.DB, await actorFor(request, env.DB)); }
+      catch (error) { console.error('App gateway failure', error); return json({error: 'The application is temporarily unavailable.'}, 503); }
+    }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
     if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
     if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
       const user = env.DB ? await actorFor(request, env.DB) : null;
-      if (user) return Response.redirect(new URL('/studio', request.url), 302);
+      if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
     }
     const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
     const assetUrl = new URL(request.url); assetUrl.pathname = path;
