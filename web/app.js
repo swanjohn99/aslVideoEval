@@ -8,6 +8,7 @@ import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
+import {createCameraRecorder} from './camera-recorder.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -47,6 +48,7 @@ let folderPaths = {source: '', output: ''};
 let notSubmitted = [];
 const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
+let teacherCapture = null;
 let recorderMode = 'submission';
 const viewKeys = ['source_folder', 'assignment_id', 'submission_id', 'feedback_id', 'marked_in', 'marked_out'];
 let windowViewKey = 'still-window-view';
@@ -1520,6 +1522,7 @@ async function importReference(file) {
 function stopCamera() {rec.stream?.getTracks().forEach(track => track.stop()); rec.stream = null; $('camera-video').srcObject = null;}
 function resetRecording() {
   clearInterval(rec.interval); clearTimeout(rec.timeout);
+  teacherCapture?.dispose(); teacherCapture = null;
   if (rec.url) URL.revokeObjectURL(rec.url);
   rec.blob = rec.url = rec.asset = null; rec.elapsed = 0; rec.previewed = false;
   $('recorded-video').pause(); $('recorded-video').removeAttribute('src');
@@ -1551,7 +1554,7 @@ async function prepareCamera() {
     if (!$('recorder-dialog').open) {stopCamera(); return;}
     $('camera-video').srcObject = rec.stream; $('record-start').disabled = false; $('record-start').focus();
     $('recorder-message').textContent = cameraReadyMessage();
-    rec.stream.getVideoTracks()[0].addEventListener('ended', () => {if (rec.phase === 'recording') stopRecording(); notify('Camera disconnected. Your review is preserved.', true);});
+    rec.stream.getVideoTracks()[0].addEventListener('ended', () => {if (['recording', 'paused'].includes(rec.phase)) stopRecording(); notify('Camera disconnected. Your review is preserved.', true);});
   } catch (error) {$('recorder-message').textContent = 'Camera unavailable. Check browser permission or use an existing clip; your review is preserved.'; notify(error.message, true);}
 }
 function cameraReadyMessage() {
@@ -1580,15 +1583,19 @@ async function openRecorder(mode = 'submission') {
   resetRecording(); openDialog('recorder-dialog', 'record-start'); await prepareCamera();
 }
 function setRecorderView() {
-  const preview = rec.phase === 'preview', recording = rec.phase === 'recording', counting = rec.phase === 'countdown';
+  const preview = rec.phase === 'preview', recording = ['recording', 'paused'].includes(rec.phase), counting = rec.phase === 'countdown';
   $('camera-video').hidden = preview; $('recorded-video').hidden = !preview; $('trim-controls').hidden = !preview;
   $('record-details').hidden = !preview;
   $('record-note-field').hidden = recorderMode !== 'submission' || !preview;
   $('camera-options').hidden = preview || recording || counting; $('record-start').hidden = preview || recording || counting;
-  $('record-stop').hidden = !recording; $('record-retake').hidden = !preview; $('record-use').hidden = !preview;
-  $('recording-badge').hidden = !recording; $('countdown-overlay').hidden = !counting;
+  $('record-stop').hidden = true; $('record-pause').hidden = !recording;
+  $('record-pause').textContent = rec.phase === 'paused' ? 'Resume' : 'Pause';
+  $('record-retake').hidden = !preview; $('record-use').hidden = !preview;
+  $('recording-badge').hidden = !recording; $('recording-state').textContent = rec.phase === 'paused' ? 'Paused' : 'Rec'; $('countdown-overlay').hidden = !counting;
   $('record-cancel').textContent = counting ? 'Cancel countdown' : recording ? 'Stop and preview' : 'Cancel';
-  $('record-start').textContent = `Record${state.session.countdown ? ' · ' + state.session.countdown + ' second countdown' : ''}`;
+  $('record-start').textContent = recording ? 'Stop' : 'Record';
+  $('record-start').hidden = preview || counting || rec.phase === 'stopping';
+  $('record-start').disabled = rec.phase === 'stopping';
   $('record-use').textContent = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
   syncRecordSubtitle();
 }
@@ -1600,31 +1607,54 @@ function startCountdown() {
 }
 function startRecording() {
   try {
-    // VP8 recordings remain decodable by WebCodecs across Chrome platforms.
-    const mime = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
-    rec.media = new MediaRecorder(rec.stream, mime ? {mimeType: mime} : undefined);
-    const chunks = []; rec.phase = 'recording'; rec.started = performance.now();
-    rec.media.ondataavailable = event => {if (event.data.size) chunks.push(event.data);};
-    rec.media.onstop = () => {
-      clearInterval(rec.interval); rec.elapsed = (performance.now() - rec.started) / 1000;
-      rec.blob = new Blob(chunks, {type: rec.media.mimeType || 'video/webm'}); rec.url = URL.createObjectURL(rec.blob);
-      rec.phase = 'preview'; stopCamera(); $('recorded-video').src = rec.url;
-      $('trim-start').max = $('trim-end').max = rec.elapsed; $('trim-start').value = 0; $('trim-end').value = rec.elapsed;
-      setRecorderView(); updateTrim(); $('play-trim').focus();
-      $('recorder-message').textContent = 'Starting your preview… You can trim the beginning or end before using this clip.';
-      $('recorded-video').play().catch(() => {
-        if (rec.phase !== 'preview' || rec.previewed) return;
-        const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
-        $('recorder-message').textContent = `Select "Preview selected trim" to watch your recording and enable "${action}".`;
-      });
-    };
-    rec.media.start(1000); setRecorderView(); $('record-stop').focus();
-    rec.interval = setInterval(() => {$('recording-time').textContent = clock((performance.now() - rec.started) / 1000);}, 200);
+    teacherCapture?.dispose();
+    teacherCapture = createCameraRecorder({
+      onStateChange: (status, elapsed) => {
+        if (status === 'recording' || status === 'paused') rec.phase = status;
+        if (status === 'stopping') rec.phase = 'stopping';
+        if (status === 'recording' || status === 'paused') {
+          $('recording-time').textContent = clock(elapsed);
+        }
+        setRecorderView();
+      },
+      onComplete: (blob, elapsed) => {
+        clearInterval(rec.interval);
+        rec.elapsed = elapsed; rec.blob = blob;
+        if (rec.url) URL.revokeObjectURL(rec.url);
+        rec.url = URL.createObjectURL(blob);
+        rec.phase = 'preview'; stopCamera(); $('recorded-video').src = rec.url;
+        $('trim-start').max = $('trim-end').max = rec.elapsed; $('trim-start').value = 0; $('trim-end').value = rec.elapsed;
+        setRecorderView(); updateTrim(); $('play-trim').focus();
+        $('recorder-message').textContent = 'Starting your preview… You can trim the beginning or end before using this clip.';
+        $('recorded-video').play().catch(() => {
+          if (rec.phase !== 'preview' || rec.previewed) return;
+          const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
+          $('recorder-message').textContent = `Select "Preview selected trim" to watch your recording and enable "${action}".`;
+        });
+      },
+      onError: error => {clearInterval(rec.interval); rec.phase = 'camera'; setRecorderView(); notify('Recording failed: ' + error.message, true);},
+    });
+    teacherCapture.start(rec.stream);
+    $('record-start').focus();
+    clearInterval(rec.interval);
+    rec.interval = setInterval(() => {
+      if (['recording', 'paused'].includes(rec.phase)) $('recording-time').textContent = clock(teacherCapture.elapsed);
+    }, 200);
   } catch (error) {rec.phase = 'camera'; setRecorderView(); notify('Recording could not start: ' + error.message, true);}
 }
-function stopRecording() {if (rec.phase === 'recording' && rec.media?.state !== 'inactive') rec.media.stop();}
+function stopRecording() {
+  if (['recording', 'paused'].includes(rec.phase)) teacherCapture?.stop();
+}
+function toggleRecording() {
+  if (['recording', 'paused'].includes(rec.phase)) stopRecording();
+  else if (rec.phase === 'camera') startCountdown();
+}
+function togglePauseRecording() {
+  if (rec.phase === 'recording') teacherCapture?.pause();
+  else if (rec.phase === 'paused') teacherCapture?.resume();
+}
 function cancelRecorder() {
-  if (rec.phase === 'recording') {stopRecording(); return;}
+  if (['recording', 'paused'].includes(rec.phase) || rec.phase === 'stopping') {stopRecording(); return;}
   if (rec.phase === 'countdown') {clearInterval(rec.interval); rec.phase = 'camera'; setRecorderView(); return;}
   if (rec.blob && !confirm('Discard this unaccepted take? Your existing feedback stays intact.')) return;
   resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
@@ -2235,11 +2265,11 @@ function padDispatch(command, argument) {
   if (command === 'back') {
     if (currentDialog() === $('recorder-dialog')) cancelRecorder(); else if (currentDialog()) closeDialog(); else hideFeedback(); return;
   }
-  if (command === 'menu') {if (['recording', 'countdown'].includes(rec.phase)) return notify('Finish recording before checking the server.'); openServer(); return;}
+  if (command === 'menu') {if (['recording', 'paused', 'countdown', 'stopping'].includes(rec.phase)) return notify('Finish recording before checking the server.'); openServer(); return;}
   const modal = currentDialog();
   if (command === 'confirm') {
     if (modal === $('recorder-dialog')) {
-      if (rec.phase === 'recording') stopRecording(); else if (rec.phase === 'countdown') return;
+      if (['recording', 'paused'].includes(rec.phase)) stopRecording(); else if (rec.phase === 'countdown' || rec.phase === 'stopping') return;
       else if (document.activeElement?.tagName === 'BUTTON' && modal.contains(document.activeElement)) document.activeElement.click();
       return;
     }
@@ -2691,7 +2721,7 @@ $('library-form').addEventListener('submit', event => {
 bindClick('archive-library', () => {const entry = state.library.find(item => item.id === editEntryId); if (!entry) return; remember(); entry.archived = !entry.archived; dirty(); closeDialog($('library-edit-dialog')); closeDialog($('clip-dialog')); renderLibrary(); notify(entry.archived ? 'Clip archived. Existing student feedback remains playable.' : 'Clip restored.');});
 bindClick('replace-library-video', () => beginReferenceImport(editEntryId));
 bindClick('delete-library', () => deleteLibraryClip(editEntryId));
-bindClick('record-start', startCountdown); bindClick('record-stop', stopRecording); bindClick('record-cancel', cancelRecorder); bindClick('recorder-close', cancelRecorder); bindClick('record-use', useRecording);
+bindClick('record-start', toggleRecording); bindClick('record-pause', togglePauseRecording); bindClick('record-cancel', cancelRecorder); bindClick('recorder-close', cancelRecorder); bindClick('record-use', useRecording);
 bindClick('record-retake', () => {resetRecording(); prepareCamera();}); $('microphone').addEventListener('change', prepareCamera);
 $('mirror-preview').addEventListener('change', event => {$('camera-video').style.transform = event.target.checked ? 'scaleX(-1)' : '';});
 $('trim-start').addEventListener('input', () => {updateTrim(); $('recorded-video').currentTime = Number($('trim-start').value);}); $('trim-end').addEventListener('input', updateTrim);
