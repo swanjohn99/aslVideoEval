@@ -1,9 +1,19 @@
+import {CloudflareStorage} from './cloudflare-storage.js';
+import {recordStudentSubmission} from './student-recorder.js';
 import {parseLmsPackage} from './lms-import.js';
 
 const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;
+const videoStorage = new CloudflareStorage();
+let assignmentVideoFile = null;
+async function uploadAssignmentVideo(file, assignmentId) {
+  message('Uploading assignment video…');
+  await videoStorage.uploadVideo(file,{kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm'});
+  await refresh(); message('Assignment video uploaded.');
+}
+
 
 async function request(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...(options.headers || {})}});
@@ -25,7 +35,7 @@ function showAuth() {
 }
 function openText(action, parent, title, assignment = false, current = null) {
   const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.name ?? current?.value ?? '';
-  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; $('text-dialog').showModal();
+  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; assignmentVideoFile = null; $('assignment-video-actions').hidden = !assignment; $('assignment-video-status').textContent = current?.video_asset_id ? 'Video attached. Recording or uploading replaces it.' : ''; $('text-dialog').showModal();
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
 function assignmentRows(course, unit, view, rowTag = 'div') {
@@ -35,7 +45,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail, link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
+    row.append(detail); if (view === 'participating' && assignment.video_asset_id) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} row.append(link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
   }
   return fragment;
 }
@@ -105,7 +115,7 @@ function renderDashboard() {
   const taking = $('participating-classes'); taking.replaceChildren(...data.classes_participating.map(renderParticipatingClass));
   if (!data.classes_participating.length) taking.append(empty('Classes added to your email address will appear here.'));
 }
-async function refresh() { data = await request('/api/lms/dashboard'); renderDashboard(); }
+async function refresh() { data = await request('/api/lms/dashboard'); videoStorage.setUser(data.user); renderDashboard(); }
 async function boot() {
   status = await request('/api/auth/status');
   const path = location.pathname;
@@ -124,7 +134,7 @@ $('text-form').onsubmit = async event => {
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description}; }
-  try { const id=event.currentTarget.dataset.editId; if(id){path += '/'+encodeURIComponent(id); await request(path,{method:'PATCH',body:JSON.stringify(payload)});} else await request(path,{method:'POST',body:JSON.stringify(payload)}); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
+  try { const id=event.currentTarget.dataset.editId; let result; if(id){path += '/'+encodeURIComponent(id); result=await request(path,{method:'PATCH',body:JSON.stringify(payload)});} else result=await request(path,{method:'POST',body:JSON.stringify(payload)}); if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,id||result.id); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
 $('import-form').onsubmit = async event => {
@@ -132,5 +142,8 @@ $('import-form').onsubmit = async event => {
   try { const imported=await parseLmsPackage(file,text=>{$('import-status').textContent=text;}); await request('/api/classes/import',{method:'POST',body:JSON.stringify(imported)}); $('import-dialog').close(); await refresh(); message('Classes imported.'); }
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
+$('assignment-video-upload').onclick=()=> $('assignment-video-file').click();
+$('assignment-video-file').onchange=event=>{assignmentVideoFile=event.target.files?.[0]||null; $('assignment-video-status').textContent=assignmentVideoFile ? 'Ready to upload when you save: '+assignmentVideoFile.name : '';};
+$('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; $('assignment-video-status').textContent='Recording ready. Save the assignment to upload it.';},onError:error=>message(error.message,true)});
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
 boot().catch(error => { showAuth(); authMessage(error.message, true); });

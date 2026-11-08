@@ -73,7 +73,8 @@ async function teacherSubmission(env, user, id) {
 async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
-    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
+     EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
       ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id));
   if (view === 'all') {
@@ -82,7 +83,7 @@ async function visibleAssets(env, user, view = 'all') {
   }
   const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
     JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=?`, user.id, user.id));
-  const ids = new Set();
+  const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id IS NOT NULL`, user.id))).map(row=>row.video_asset_id));
   for (const source of submissions) {
     ids.add(source.asset_id);
     if (source.published && source.published_asset_id) ids.add(source.published_asset_id);
@@ -249,11 +250,13 @@ async function saveWorkspace(env, user, body) {
 async function startUpload(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
-  if (!['submission','correction','reference','evaluated'].includes(kind)) throw new HttpError('Invalid video kind.');
+  if (!['submission','correction','reference','evaluated','assignment'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
   let name = filename(body.filename), assignment = null, source = null;
-  if (kind === 'submission') {
+  if (kind === 'assignment') {
+    assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+  } else if (kind === 'submission') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
     if (source?.published || source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
@@ -271,7 +274,7 @@ async function startUpload(env, user, body) {
       if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
-  const prefix = assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
+  const prefix = assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
   const key = `${prefix}/${id}-${name}`;
   const mime = kind === 'evaluated' ? 'video/mp4' : String(body.mime || 'video/mp4').split(';')[0];
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
@@ -362,6 +365,10 @@ async function uploadRoute(req, env, user, path) {
     const current = await ownedUpload(env, user, upload.id);
     if (!['complete','attached'].includes(current.state)) throw new HttpError('The upload was cancelled.', 409);
     if (upload.kind === 'submission') return attachStudent(env, user, current);
+    if (upload.kind === 'assignment') {
+      await assignmentFor(env, user, upload.assignment_id, 'owner');
+      await env.DB.batch([statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=?', upload.asset_id, upload.assignment_id), statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+    }
     if (upload.kind !== 'evaluated') await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
     const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
     return json({upload_id: upload.id, asset: assetView(asset)}, 201);
