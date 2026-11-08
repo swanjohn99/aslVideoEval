@@ -804,7 +804,7 @@ function renderPlayer() {
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
-  $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published;
+  $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published || publishingReviews.has(item.id);
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published;
   $('save-preview').textContent = item?.preview_enabled ? 'Undo' : 'Save';
@@ -815,7 +815,7 @@ function renderPlayer() {
     $('export').hidden = true;
     $('upload-r2').hidden = true;
     $('publish-review').hidden = false;
-    $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !!item?.published;
+    $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !!item?.published || publishingReviews.has(item?.id);
   }
   renderVideoPath();
   $('empty-stage').hidden = !!item;
@@ -1913,31 +1913,24 @@ async function refreshEvaluatedFolder() {
 }
 async function publishCloudReview() {
   const item = submission();
-  if (!item || reviewLocked(item) || !canExport(item)) return;
+  if (!item || reviewLocked(item) || !canExport(item) || publishingReviews.has(item.id)) return;
   publishingReviews.add(item.id);
-  $('publish-review').textContent = 'Preparing…';
   renderPlayer(); renderEditor();
   try {
     await saveNow();
     const renderKey = await storage.fingerprint(item, state.library);
     const composition = await currentComposition(item);
-    $('render-status').hidden = false;
-    $('render-message').textContent = 'Rendering final video in this browser…';
-    const result = await renderExportVideo(composition);
-    const published = await storage.publishReview(item, state.library, result.blob, renderKey, {
-      onProgress: value => {
-        $('render-progress').value = value;
-        $('render-message').textContent = `Uploading final video · ${Math.floor(value * 100)}%`;
-      },
-    });
+    // Publishing is intentionally silent; the Web Worker handles rendering off the UI thread.
+    const result = await renderExportVideo(composition, {showProgress: false});
+    const published = await storage.publishReview(item, state.library, result.blob, renderKey);
     applyWorkspace(await storage.loadWorkspace());
     selectedAsset = null; render();
     if (published.cache_error) {
       await storage.cacheTeacherMedia([published.asset_id], (id, url) => {if (selectedAsset === published.asset_id) {video.src = url; video.load();}});
-      notify('Published. This browser could not save the video locally; it will fetch it when needed.', true);
-    } else notify('Feedback published and video replaced.');
-  } catch (error) {notify(error.message, true);}
-  finally {$('render-status').hidden = true; publishingReviews.delete(item.id); render();}
+      console.warn('Published review was not cached locally:', published.cache_error);
+    }
+  } catch (error) {console.error('Could not publish review:', error);}
+  finally {publishingReviews.delete(item.id); render();}
 }
 
 async function exportFeedback() {
@@ -1993,17 +1986,19 @@ async function currentComposition(item = submission()) {
   const media = await storage.resolveExportMedia(ids);
   return videoComposition(item, assets, state.library, id => media.get(id));
 }
-async function renderExportVideo(composition) {
+async function renderExportVideo(composition, {showProgress = true} = {}) {
   if (renderTask) throw new Error('Wait for the current export to finish rendering, or cancel it first.');
   const task = {controller: new AbortController()};
   renderTask = task;
-  $('render-status').hidden = false; $('render-progress').value = 0;
-  $('render-message').textContent = 'Preparing final export in this browser…';
+  if (showProgress) {
+    $('render-status').hidden = false; $('render-progress').value = 0;
+    $('render-message').textContent = 'Preparing final export in this browser…';
+  }
   try {
-    return await renderVideo(composition, {signal: task.controller.signal, onProgress: value => {
+    return await renderVideo(composition, {signal: task.controller.signal, onProgress: showProgress ? value => {
       $('render-progress').value = value; $('render-message').textContent = `Rendering final export · ${Math.floor(value * 100)}%`;
-    }});
-  } finally {if (renderTask === task) {renderTask = null; $('render-status').hidden = true;}}
+    } : undefined});
+  } finally {if (renderTask === task) {renderTask = null; if (showProgress) $('render-status').hidden = true;}}
 }
 function pausePreview() {
   if (previewPlayback) previewPlayback.playing = false;
