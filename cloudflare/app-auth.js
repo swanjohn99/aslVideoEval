@@ -39,10 +39,11 @@ export async function signAssertion(secret, principal) {
 }
 export async function verifyAssertion(secret, token, signature, request, app, now = Date.now()) {
   if (!secret || secret.length < 32 || !token || !signature || !/^[A-Za-z0-9_-]+$/.test(token) || !/^[A-Za-z0-9_-]+$/.test(signature)) return null;
-  const expected = await hmac(secret, token);
-  // Compare full MAC bytes through constant-time WebCrypto verification.
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['verify']);
-  if (expected.length !== signature.length || !await crypto.subtle.verify('HMAC', key, unb64(signature), encoder.encode(token))) return null;
+  // Compare the MAC with WebCrypto, without a timing-sensitive string comparison.
+  try {
+    const key = await crypto.subtle.importKey('raw', encoder.encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['verify']);
+    if (!await crypto.subtle.verify('HMAC', key, unb64(signature), encoder.encode(token))) return null;
+  } catch { return null; }
   try {
     const claim = JSON.parse(new TextDecoder().decode(unb64(token)));
     if (claim.app !== app || claim.method !== request.method || claim.path !== new URL(request.url).pathname
