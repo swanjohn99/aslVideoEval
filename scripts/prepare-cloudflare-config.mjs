@@ -29,8 +29,8 @@ if (resolved.name === 'clipresponse-staging') {
       resolved.r2_buckets[0].bucket_name !== 'clipresponse-videos-staging') {
     throw new Error('Staging must use isolated D1 and R2 resources.');
   }
-  if (origin.hostname !== 'clipresponse-staging.bronxfragrance.workers.dev') {
-    throw new Error('Staging APP_ORIGIN must match its workers.dev hostname.');
+  if (!origin.hostname.startsWith('clipresponse-staging.') || !origin.hostname.endsWith('.workers.dev')) {
+    throw new Error('Staging APP_ORIGIN must use the clipresponse-staging workers.dev hostname.');
   }
 }
 await writeFile('.wrangler.deploy.jsonc', JSON.stringify(resolved, null, 2) + '\n');
