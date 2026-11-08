@@ -889,7 +889,7 @@ function renderStudentAssignmentLanding() {
     landing.id = 'student-assignment-landing';
     stage.append(landing);
   }
-  const show = cloudStorage && isLmsStudent && !submission() && !!lmsAssignmentContext(state?.session.assignment_id);
+  const show = cloudStorage && isLmsStudent && !state?.session.submission_id && !!lmsAssignmentContext(state?.session.assignment_id);
   landing.hidden = !show;
   for (const child of stage.children) {
     if (child !== landing) child.hidden = show;
@@ -923,8 +923,16 @@ function render() {
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false; $('review-stage').hidden = false;
-  renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();
+  // Show the assignment landing before any video/editor rendering: empty assignments
+  // have no playable submission and must not depend on player initialization.
+  if (cloudStorage && isLmsStudent && !state?.session.submission_id && lmsAssignmentContext(state?.session.assignment_id)) {
+    renderProgress();
+    renderStudentAssignmentLanding();
+    updateHint();
+    return;
+  }
   renderStudentAssignmentLanding();
+  renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();
   if (cloudStorage) {
     const locked = reviewLocked();
     for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !feedback();
@@ -1319,7 +1327,7 @@ function applyWorkspace(data) {
   restoreWindowView();
   assets = new Map(data.assets.map(item => [item.id, item]));
   if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
-  const preserveEmpty = allParticipating && currentAssignment() && !state.session.submission_id;
+  const preserveEmpty = cloudStorage && isLmsStudent && !state.session.submission_id && !!lmsAssignmentContext(state.session.assignment_id);
   if (!submission() && !preserveEmpty) state.session.submission_id = submissions()[0]?.id || null;
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data);
