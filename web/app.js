@@ -604,7 +604,7 @@ function renderTeacherClassPath() {
   if (cloudStorage && stageActions) {
     // These controls belong to the stage header. Keep them out of the
     // breadcrumb so a video-selection rerender cannot remove them.
-    stageActions.append($('classes-link'), $('student-upload'), $('student-preview').closest('.preview-toggle'));
+    stageActions.append($('student-upload'), $('student-preview').closest('.preview-toggle'));
   }
   box.hidden = false;
   box.replaceChildren();
