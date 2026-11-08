@@ -1,9 +1,11 @@
 import {HttpError} from './lms.js';
+import {safeNext} from './app-auth.js';
 
 const encoder = new TextEncoder();
 const lifetime = 10 * 60000;
 const callbackPath = '/api/auth/google/callback';
 const stateCookieName = '__Host-still_google_state';
+const nextCookieName = '__Host-still_login_next';
 const random = () => crypto.randomUUID().replaceAll('-', '');
 const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const digest = async value => base64url(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
@@ -90,7 +92,12 @@ export async function handleGoogleAuth(req, env, path) {
     authorization.search = new URLSearchParams({client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri,
       response_type: 'code', scope: 'openid email profile', state, nonce, prompt: 'select_account',
       code_challenge: await digest(verifier), code_challenge_method: 'S256'}).toString();
-    return new Response(null, {status: 302, headers: {Location: authorization.href, 'Set-Cookie': stateCookie(state, 600), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
+    const headers = new Headers({Location: authorization.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
+    headers.append('Set-Cookie', stateCookie(state, 600));
+    // The login page may have been opened with ?next=; the state cookie still
+    // provides the browser binding for the OAuth callback.
+    if (safeNext(url.searchParams.get('next'))) headers.append('Set-Cookie', nextCookieName + '=' + encodeURIComponent(safeNext(url.searchParams.get('next'))) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+    return new Response(null, {status: 302, headers});
   }
   const state = url.searchParams.get('state');
   const browserState = req.headers.get('Cookie')?.split(';').map(value => value.trim()).find(value => value.startsWith(stateCookieName + '='))?.slice(stateCookieName.length + 1);
@@ -117,6 +124,10 @@ export async function handleGoogleAuth(req, env, path) {
   const identity = await verifyIdentity(tokens.id_token, env, pending.nonce);
   const token = await googleUser(db, identity);
   headers.append('Set-Cookie', `still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`);
-  headers.set('Location', new URL('/studio', req.url).href);
+  const rawNext = req.headers.get('Cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(nextCookieName + '='))?.slice(nextCookieName.length + 1);
+  let next = null;
+  try { next = safeNext(decodeURIComponent(rawNext || '')); } catch {}
+  headers.append('Set-Cookie', nextCookieName + '=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+  headers.set('Location', new URL(next || '/studio', req.url).href);
   return new Response(null, {status: 302, headers});
 }
