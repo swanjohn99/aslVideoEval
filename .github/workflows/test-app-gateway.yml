@@ -1,0 +1,23 @@
+name: Verify shared app gateway
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/app-auth.js'
+      - 'cloudflare/google-auth.js'
+      - 'cloudflare/personal-worker.js'
+      - 'migrations-personal/**'
+      - 'tests/app-auth.test.js'
+      - '.github/workflows/test-app-gateway.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --test tests/app-auth.test.js tests/google-auth.test.js tests/personal-cloudflare.test.js
+      - run: npm run build:cloudflare
