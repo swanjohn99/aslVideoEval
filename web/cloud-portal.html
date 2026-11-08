@@ -84,7 +84,7 @@
     </section>
     <p id="message" role="status" hidden></p>
   </main>
-  <dialog id="text-dialog"><form id="text-form"><h2 id="text-title"></h2><input type="hidden" name="action"><input type="hidden" name="parent"><label>Name<input name="name" required maxlength="200"></label><label id="instructions-label" hidden>Instructions<textarea name="instructions" rows="4"></textarea></label><label id="target-label" hidden>Target sentence or meaning<textarea name="target" rows="3"></textarea></label><div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div></form></dialog>
+  <dialog id="text-dialog"><form id="text-form"><h2 id="text-title"></h2><input type="hidden" name="action"><input type="hidden" name="parent"><label id="name-label">Name<input name="name" required maxlength="200"></label><label id="description-label" hidden>Description<textarea name="description" rows="4" maxlength="10000"></textarea></label><div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div></form></dialog>
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
   <script type="module" src="/cloud-portal.js"></script>
 </body></html>
