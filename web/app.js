@@ -496,17 +496,21 @@ function emptySubmissionCard(assignmentId, index = 0) {
   details.append(element('span', 'video-list-status', 'No submission yet'));
   const context = lmsAssignmentContext(assignmentId);
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
-  const upload = button('Upload', () => {
+  const openAssignment = () => {
     state.session.assignment_id = assignmentId;
     state.session.submission_id = state.session.feedback_id = null;
     promotedParticipatingAssignment = assignmentId;
     if (context) lmsClassId = context.course.id;
     selectedAsset = null;
     render(); viewChanged();
-    $('student-video-file').click();
-  }, 'primary small');
-  upload.disabled = !context;
-  card.append(element('span', 'video-list-count', String(index + 1)), details, upload);
+  };
+  card.setAttribute('role', 'button');
+  card.tabIndex = 0;
+  card.addEventListener('click', openAssignment);
+  card.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openAssignment(); }
+  });
+  card.append(element('span', 'video-list-count', String(index + 1)), details);
   return card;
 }
 
@@ -876,6 +880,34 @@ function alignSubmissionToFolder() {
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
+function renderStudentAssignmentLanding() {
+  const stage = $('review-stage');
+  let landing = $('student-assignment-landing');
+  if (!landing) {
+    landing = element('section', 'student-assignment-landing');
+    landing.id = 'student-assignment-landing';
+    stage.append(landing);
+  }
+  const show = cloudStorage && isLmsStudent && !submission() && !!lmsAssignmentContext(state?.session.assignment_id);
+  landing.hidden = !show;
+  for (const child of stage.children) {
+    if (child !== landing) child.hidden = show;
+  }
+  if (!show) return;
+  const context = lmsAssignmentContext(state.session.assignment_id);
+  landing.replaceChildren();
+  landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
+  landing.append(element('h1', '', context.assignment.title || 'Assignment'));
+  landing.append(element('h2', '', 'Assignment description'));
+  landing.append(element('p', 'assignment-description', context.assignment.description || 'No description provided.'));
+  const actions = element('div', 'stage-actions');
+  actions.append(button('Upload video', () => $('student-video-file').click(), 'primary small'));
+  const record = button('Record video', () => {}, 'quiet small');
+  record.disabled = true;
+  record.title = 'Video recording is coming soon.';
+  actions.append(record);
+  landing.append(actions);
+}
 function render() {
   syncEvaluatedControls();
   if (keepOneSectionClip(state)) dirty();
@@ -884,6 +916,7 @@ function render() {
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false; $('review-stage').hidden = false;
   renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();
+  renderStudentAssignmentLanding();
   if (cloudStorage) {
     const locked = reviewLocked();
     for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !feedback();
