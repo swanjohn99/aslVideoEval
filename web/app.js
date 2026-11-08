@@ -7,6 +7,7 @@ import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
+import {recordStudentSubmission} from './student-recorder.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -902,9 +903,16 @@ function renderStudentAssignmentLanding() {
   landing.append(element('p', 'assignment-description', context.assignment.description || 'No description provided.'));
   const actions = element('div', 'stage-actions');
   actions.append(button('Upload video', () => $('student-video-file').click(), 'primary small'));
-  const record = button('Record video', () => {}, 'quiet small');
-  record.disabled = true;
-  record.title = 'Video recording is coming soon.';
+  const record = button('Record video', () => {
+    const assignmentId = state.session.assignment_id;
+    void recordStudentSubmission({
+      onSubmit: async file => {
+        if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
+        await uploadStudentVideo(file);
+      },
+      onError: error => console.error('Student recording:', error),
+    });
+  }, 'quiet small');
   actions.append(record);
   landing.append(actions);
 }
