@@ -130,7 +130,7 @@ async function classTree(env, user, view) {
     : statement(env, 'SELECT c.* FROM classes c JOIN class_memberships m ON m.class_id=c.id WHERE m.user_id=? ORDER BY c.name', user.id));
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, 'SELECT * FROM units WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title', classIds));
-  const assignments = await rows(statement(env, `SELECT * FROM assignments WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, JSON.stringify(units.map(unit => unit.id))));
+  const assignments = (await rows(statement(env, `SELECT * FROM assignments WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   const memberships = view === 'teaching' ? await rows(statement(env, `SELECT m.*,u.display_name FROM class_memberships m
     LEFT JOIN users u ON u.id=m.user_id WHERE m.class_id IN (SELECT value FROM json_each(?)) ORDER BY m.email`, classIds)) : [];
   const submissions = view === 'participating' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
