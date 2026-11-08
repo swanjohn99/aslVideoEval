@@ -975,7 +975,6 @@ function updateTransport() {
   $('seek').min = timeline?.start ?? 0; $('seek').max = end || 1; $('seek').value = current;
   $('play').textContent = paused ? '▶' : 'Ⅱ';
   $('play').setAttribute('aria-label', showingCorrection ? (paused ? 'Play correction' : 'Pause correction') : (paused ? 'Play video' : 'Pause video'));
-  $('loop').setAttribute('aria-pressed', String(looping));
   const range = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : 'Choose a moment worth revisiting';
   $('range-label').textContent = showingCorrection ? `Signed correction · ${range}` : range;
 }
@@ -2456,7 +2455,6 @@ $('clip-video').addEventListener('timeupdate', () => {
   const end = Number(assets.get($('clip-video').dataset.asset)?.trim_end);
   if (end && $('clip-video').currentTime >= end) $('clip-video').pause();
 });
-bindClick('loop', () => {if (!feedback() || feedback().end <= feedback().start) return notify('Select a marked range before looping.'); looping = !looping; if (looping) seek(feedback().start); updateTransport();});
 bindClick('fullscreen', () => {if (document.fullscreenElement) document.exitFullscreen(); else $('video-shell').requestFullscreen().catch(error => notify(error.message, true));});
 correctionVideo.addEventListener('error', () => {if (showingCorrection && correctionVideo.getAttribute('src')) notify('This correction could not play.', true);});
 correctionVideo.addEventListener('play', () => updateTransport());
