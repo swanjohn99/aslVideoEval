@@ -23,27 +23,33 @@ function showAuth() {
   $('google-sign-in').hidden = !status?.google_configured;
   if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
 }
-function openText(action, parent, title, assignment = false) {
-  const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || '';
-  $('text-title').textContent = title; $('instructions-label').hidden = !assignment; $('target-label').hidden = !assignment; $('text-dialog').showModal();
+function openText(action, parent, title, assignment = false, current = null) {
+  const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.value || '';
+  $('text-title').textContent = title; $('name-label').hidden = assignment; $('description-label').hidden = !assignment; form.elements.name.required = !assignment; form.elements.description.required = assignment; form.elements.description.value = current?.value || ''; $('text-dialog').showModal();
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
 function assignmentRows(course, unit, view, rowTag = 'div') {
   const fragment = document.createDocumentFragment();
   for (const assignment of unit.assignments) {
     const row = document.createElement(rowTag); row.className = 'assignment-row';
-    const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
+    const detail = document.createElement('div'); detail.innerHTML = `<p>${escapeHTML(assignment.instructions || assignment.title)}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail, link); fragment.append(row);
+    row.append(detail, link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,value:assignment.instructions || assignment.title}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
   }
   return fragment;
+}
+function actionButton(label, handler) { const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent=label; button.onclick=handler; return button; }
+function deleteButton(kind,id,locked) {
+ const button=actionButton('Delete',async()=>{ if(!confirm('Delete this '+kind.slice(0,-1)+' and all empty descendants?'))return;
+ try { await request('/api/'+kind+'/'+encodeURIComponent(id),{method:'DELETE'}); await refresh(); message('Deleted.'); } catch(error){message(error.message,true);} });
+ button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: student submissions have existed in this branch.'; return button;
 }
 function renderTeachingClass(course) {
   const card = document.createElement('article'); card.className = 'cloud-class';
   const head = document.createElement('div'); head.className = 'class-head';
   head.innerHTML = `<div><h3>${escapeHTML(course.name)}</h3><small>${course.members.length} participant${course.members.length === 1 ? '' : 's'}</small></div><div class="class-actions"><button class="secondary add-unit">Add unit</button></div>`;
-  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); card.append(head);
+  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name})),deleteButton('classes',course.id,course.units.some(u=>u.assignments.some(a=>a.has_submissions)))); card.append(head);
   const form = document.createElement('form'); form.className = 'member-form';
   form.innerHTML = '<label class="sr-only">Participant email addresses</label><textarea required placeholder="Add email addresses, separated by commas or new lines"></textarea><button>Add to class</button>';
   const note = document.createElement('p'); note.className = 'form-note'; note.textContent = 'No invitation email is sent. Share the ClipResponse signup link with new participants.';
@@ -66,7 +72,7 @@ function renderTeachingClass(course) {
   for (const unit of course.units) {
     const section = document.createElement('section'); section.className = 'cloud-unit';
     const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4><button class="secondary">Add assignment</button>`;
-    title.querySelector('button').onclick = () => openText('assignment', unit.id, 'Add assignment', true); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
+    title.querySelector('button').onclick = () => openText('assignment', unit.id, 'Add assignment', true); title.append(actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})),deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions))); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
   }
   card.append(units); return card;
 }
@@ -117,8 +123,8 @@ $('text-form').onsubmit = async event => {
   event.preventDefault(); const values = fields(event.currentTarget); let path, payload;
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
-  else { path='/api/assignments'; payload={unit_id:values.parent,title:values.name,instructions:values.instructions,target:values.target}; }
-  try { await request(path,{method:'POST',body:JSON.stringify(payload)}); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
+  else { path='/api/assignments'; payload={unit_id:values.parent,description:values.description}; }
+  try { const id=event.currentTarget.dataset.editId; if(id){path += '/'+encodeURIComponent(id); await request(path,{method:'PATCH',body:JSON.stringify(payload)});} else await request(path,{method:'POST',body:JSON.stringify(payload)}); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
 $('import-form').onsubmit = async event => {
