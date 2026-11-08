@@ -15,7 +15,7 @@ const origin = new URL(process.env.CLIPRESPONSE_APP_ORIGIN);
 if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
   throw new Error('CLIPRESPONSE_APP_ORIGIN must be an HTTPS origin with no path, query, credentials, or fragment.');
 }
-if (!/^[A-Za-z0-9._-]+\\.apps\\.googleusercontent\\.com$/.test(process.env.GOOGLE_CLIENT_ID)) {
+if (!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(process.env.GOOGLE_CLIENT_ID)) {
   throw new Error('GOOGLE_CLIENT_ID must be a Google OAuth web client ID ending in .apps.googleusercontent.com.');
 }
 let config = await readFile('wrangler.jsonc', 'utf8');
