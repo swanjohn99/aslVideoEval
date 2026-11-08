@@ -20,7 +20,7 @@ export function videoComposition(submission, assets, library, resolveMedia = id 
     student: media(submission.asset_id),
     feedback: submission.feedback.filter(item => item.note?.trim() || item.clips?.length).map(item => {
       const clip = item.clips?.at(-1);
-      return {id: item.id, start: item.start, end: item.end, note: (item.note || '').trim(),
+      return {id: item.id, start: item.start, end: item.end, buffer_seconds: item.buffer_seconds, note: (item.note || '').trim(),
         clips: clip ? [{asset_id: clip.asset_id, media: media(clip.asset_id), subtitle: clip.subtitle ?? subtitle(clip.library_id)}] : []};
     }),
     correction: submission.correction?.asset_id ? {media: media(submission.correction.asset_id),
