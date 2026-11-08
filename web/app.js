@@ -461,34 +461,55 @@ function renderProgress() {
   const videos = [...submissions(), ...missing.map(item => ({...item, notSubmitted: true}))];
   if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
-  const emptyFirst = allParticipating && promotedParticipatingAssignment
-    && !state.submissions.some(item => item.assignment_id === promotedParticipatingAssignment);
-  const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + Number(emptyFirst)) : videoListCard(item, index + Number(emptyFirst)));
-  list.replaceChildren(...(emptyFirst ? [emptySubmissionCard(), ...cards] : cards));
+  const placeholders = [];
+  if (allParticipating) {
+    for (const course of lmsClassTree?.classes || []) {
+      if (!course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
+      for (const unit of course.units) {
+        if (!unit.assignments.length) placeholders.push(emptyHierarchyCard(`${course.name} › ${unit.title}`, 'No assignments yet'));
+        for (const assignment of unit.assignments) {
+          if (!state.submissions.some(item => item.assignment_id === assignment.id)) {
+            placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
+          }
+        }
+      }
+    }
+  }
+  const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
+  list.replaceChildren(...placeholders, ...cards);
   const archiveIndex = videos.findIndex(item => item.is_archive);
-  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + Number(emptyFirst)]);
-  if (!videos.length && !emptyFirst) list.append(element('p', 'muted', allParticipating ? 'No submissions yet.' : 'No videos in this folder.'));
+  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
+  if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
   updateProgressLabel();
 }
-function emptySubmissionCard() {
-  const selected = state.session.assignment_id === promotedParticipatingAssignment && !state.session.submission_id;
+function emptyHierarchyCard(path, status) {
+  const card = element('div', 'video-list-card empty-submission-card');
+  const details = element('span', 'video-list-details');
+  details.append(element('span', 'video-list-status', status), element('span', 'video-list-context', path));
+  card.append(details);
+  return card;
+}
+function emptySubmissionCard(assignmentId, index = 0) {
+  const selected = state.session.assignment_id === assignmentId && !state.session.submission_id;
   const card = element('div', `video-list-card empty-submission-card${selected ? ' selected' : ''}`);
   const details = element('span', 'video-list-details');
   details.append(element('span', 'video-list-status', 'No submission yet'));
-  const context = lmsAssignmentContext(promotedParticipatingAssignment);
+  const context = lmsAssignmentContext(assignmentId);
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
   const upload = button('Upload', () => {
-    state.session.assignment_id = promotedParticipatingAssignment;
+    state.session.assignment_id = assignmentId;
     state.session.submission_id = state.session.feedback_id = null;
+    promotedParticipatingAssignment = assignmentId;
     if (context) lmsClassId = context.course.id;
     selectedAsset = null;
     render(); viewChanged();
     $('student-video-file').click();
   }, 'primary small');
   upload.disabled = !context;
-  card.append(element('span', 'video-list-count', '1'), details, upload);
+  card.append(element('span', 'video-list-count', String(index + 1)), details, upload);
   return card;
 }
+
 function notSubmittedCard(item, index) {
   const card = element('div', 'video-list-card');
   const details = element('span', 'video-list-details');
