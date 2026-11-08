@@ -477,6 +477,39 @@ export async function handleLms(req, env, user, path) {
     await run(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id);
     return json({ok: true});
   }
+  const edit = path.match(/^\\/api\\/(classes|units|assignments)\\/([^/]+)$/);
+  if (edit && ['PATCH', 'DELETE'].includes(req.method)) {
+    const [, kind, id] = edit;
+    const table = kind;
+    const ownerJoin = kind === 'classes' ? 'classes c' : kind === 'units'
+      ? 'units u JOIN classes c ON c.id=u.class_id'
+      : 'assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id';
+    const idColumn = kind === 'classes' ? 'c.id' : kind === 'units' ? 'u.id' : 'a.id';
+    if (!await first(env, `SELECT 1 FROM ${ownerJoin} WHERE ${idColumn}=? AND c.owner_id=?`, id, user.id))
+      throw new HttpError('This item is unavailable.', 404);
+    if (req.method === 'DELETE') {
+      const protectedSql = kind === 'classes'
+        ? 'SELECT 1 FROM units u JOIN assignments a ON a.unit_id=u.id WHERE u.class_id=? AND a.has_submissions=1'
+        : kind === 'units'
+          ? 'SELECT 1 FROM assignments WHERE unit_id=? AND has_submissions=1'
+          : 'SELECT 1 FROM assignments WHERE id=? AND has_submissions=1';
+      if (await first(env, protectedSql, id)) throw new HttpError('Cannot delete: this branch has received student submissions.', 409);
+      try {
+        await env.DB.batch([statement(env, `DELETE FROM ${table} WHERE id=?`, id),
+          statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+      } catch (error) {
+        if (/student submissions|FOREIGN KEY constraint/i.test(String(error))) throw new HttpError('Cannot delete: this branch contains student submissions or dependent records.', 409);
+        throw error;
+      }
+      return json({ok:true});
+    }
+    const body = await req.json();
+    const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
+    const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
+    await env.DB.batch([statement(env, `UPDATE ${table} SET ${column}=? WHERE id=?`, value, id),
+      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+    return json({ok:true});
+  }
   if (req.method !== 'POST') throw new HttpError('Unknown endpoint.', 404);
   const body = await req.json();
   if (path === '/api/classes/import') {
@@ -524,7 +557,7 @@ export async function handleLms(req, env, user, path) {
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
     await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.title), text(body.instructions || '', 10000, false), text(body.target || '', 10000, false), unit.id),
+      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.description, 10000), text(body.description, 10000), '', unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
