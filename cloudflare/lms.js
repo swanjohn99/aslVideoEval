@@ -156,8 +156,12 @@ async function classTree(env, user, view) {
   }
   return classes;
 }
+async function preferredStudioView(env, user) {
+  const row = await first(env, 'SELECT studio_view FROM users WHERE id=?', user.id);
+  return row?.studio_view === 'participating' ? 'participating' : 'teaching';
+}
 export async function dashboard(env, user) {
-  return {user: {id: user.id, email: user.email, display_name: user.display_name},
+  return {studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name},
     classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating')};
 }
 export async function workspace(env, user, view) {
@@ -447,6 +451,12 @@ export async function serveMedia(req, env, user) {
   return new Response(req.method === 'HEAD' ? null : object.body, {status: range ? 206 : 200, headers});
 }
 export async function handleLms(req, env, user, path) {
+  if (path === '/api/lms/studio-view' && req.method === 'PUT') {
+    const view = (await req.json()).view;
+    if (!['teaching', 'participating'].includes(view)) throw new HttpError('Choose a teaching or participating view.');
+    await run(env, 'UPDATE users SET studio_view=? WHERE id=?', view, user.id);
+    return json({studio_view: view});
+  }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
   if (path === '/api/state') {
     const view = requestedView(req);
