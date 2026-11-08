@@ -624,6 +624,10 @@ async function renderVideoPath() {
   if (!browserStorage) box.append(openFolderButton());
 }
 function renderTeacherClassPath() {
+  if (cloudStorage && isLmsTeacher && !lmsDashboard?.classes_teaching?.length) {
+    $('video-path').hidden = true;
+    return;
+  }
   const box = $('video-path');
   const stageActions = document.querySelector('.stage-actions');
   if (cloudStorage && stageActions) {
@@ -949,6 +953,21 @@ function renderStudentAssignmentLanding() {
   landing.append(actions);
 }
 function render() {
+  const teacherWithoutClasses = !!(cloudStorage && isLmsTeacher && lmsDashboard && !lmsDashboard.classes_teaching.length);
+  $('teacher-empty-classes').hidden = !teacherWithoutClasses;
+  $('video-path').hidden = teacherWithoutClasses;
+  if (teacherWithoutClasses) {
+    $('submission-view').hidden = true;
+    $('video-list-panel').hidden = true;
+    $('review-stage').hidden = true;
+    $('feedback-panel').hidden = true;
+    document.querySelector('.bottom-bar').hidden = true;
+    document.querySelector('.workspace').classList.add('teacher-empty-workspace');
+    video.pause();
+    return;
+  }
+  document.querySelector('.bottom-bar').hidden = false;
+  document.querySelector('.workspace').classList.remove('teacher-empty-workspace');
   syncEvaluatedControls();
   if (keepOneSectionClip(state)) dirty();
   alignSubmissionToFolder(); applyPreferences();
