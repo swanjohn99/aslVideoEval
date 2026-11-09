@@ -1,7 +1,7 @@
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
 import {build} from 'esbuild';
 import {readFile, readdir} from 'node:fs/promises';
-import {resolve, extname} from 'node:path';
+import {resolve, extname, sep} from 'node:path';
 import assert from 'node:assert/strict';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -23,7 +23,7 @@ export async function personalCloudflareFixture({bindings = {}, outboundService}
       const path = new URL(request.url).pathname;
       if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';", {headers: {'Content-Type': 'text/javascript'}});
       const file = resolve(root, 'web', '.' + path);
-      if (!file.startsWith(resolve(root, 'web') + '/')) return new Response(null, {status: 404});
+      if (!file.startsWith(resolve(root, 'web') + sep)) return new Response(null, {status: 404});
       try {return new Response(await readFile(file), {headers: {'Content-Type': types[extname(file)] || 'application/octet-stream'}});}
       catch {return new Response('Not found', {status: 404});}
     }}}));

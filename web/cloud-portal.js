@@ -50,8 +50,15 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
   return fragment;
 }
 function actionButton(label, handler) { const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent=label; button.onclick=handler; return button; }
+function unitFeedbackLink(course, unit, teaching = false) {
+  const link = document.createElement('a'); link.className = 'button secondary unit-feedback-link';
+  link.href = `/feedback?class=${encodeURIComponent(course.id)}&unit=${encodeURIComponent(unit.id)}`;
+  link.textContent = `${teaching ? 'Post / discuss unit videos' : 'Watch / discuss unit videos'} (${unit.feedback_video_count || 0})`;
+  return link;
+}
 function deleteButton(kind,id,locked) {
- const button=actionButton('Delete',async()=>{ if(!confirm('Delete this '+kind.slice(0,-1)+' and all empty descendants?'))return;
+ const button=actionButton('Delete',async()=>{ const label={classes:'class',units:'unit',assignments:'assignment'}[kind];
+ if(!confirm(`Delete this ${label}?${kind === 'assignments' ? '' : ' Its assignments, unit videos, and discussion comments will also be removed.'}`))return;
  try { await request('/api/'+kind+'/'+encodeURIComponent(id),{method:'DELETE'}); await refresh(); message('Deleted.'); } catch(error){message(error.message,true);} });
  button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: student submissions have existed in this branch.'; return button;
 }
@@ -82,7 +89,7 @@ function renderTeachingClass(course) {
   for (const unit of course.units) {
     const section = document.createElement('section'); section.className = 'cloud-unit';
     const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4><button class="secondary">Add assignment</button>`;
-    title.querySelector('button').onclick = () => openText('assignment', unit.id, 'Add assignment', true); title.append(actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})),deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions))); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
+    title.querySelector('button').onclick = () => openText('assignment', unit.id, 'Add assignment', true); title.append(actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})),deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions))); section.append(title, unitFeedbackLink(course, unit, true), assignmentRows(course, unit, 'teaching')); units.append(section);
   }
   card.append(units); return card;
 }
@@ -94,6 +101,7 @@ function renderParticipatingClass(course) {
     const item = document.createElement('li');
     const section = document.createElement('details'); section.className = 'participating-unit'; section.open = true;
     section.innerHTML = `<summary class="hierarchy-summary"><h4 class="hierarchy-heading"><span class="eyebrow">UNIT</span>${escapeHTML(unit.title)}</h4><span class="hierarchy-count">${unit.assignments.length} assignment${unit.assignments.length === 1 ? '' : 's'}</span></summary>`;
+    section.append(unitFeedbackLink(course, unit));
     if (unit.assignments.length) {
       const assignments = document.createElement('ul'); assignments.className = 'participating-assignments';
       assignments.append(assignmentRows(course, unit, 'participating', 'li')); section.append(assignments);

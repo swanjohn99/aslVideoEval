@@ -111,9 +111,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       }
       if (result.asset) {
         this.records.set(result.asset.id, result.asset);
-        // The evaluated MP4 is already in the export cache. Do not duplicate a
-        // potentially 2 GB export in the playback cache before publication.
-        if (details.kind !== 'evaluated') await this.cacheUploadedMedia(result.asset.id, blob);
+        // Evaluations already have an export cache; unit discussions stream
+        // directly from private media URLs. Neither needs a second local copy.
+        if (!['evaluated', 'unit_feedback'].includes(details.kind)) await this.cacheUploadedMedia(result.asset.id, blob);
       }
       return {...result, upload_id: upload.id};
     } catch (error) {

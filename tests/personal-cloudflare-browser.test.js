@@ -4,6 +4,120 @@ import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
 
+test('unit feedback lets teachers post several videos and students discuss precise moments', async () => {
+  const app = await personalCloudflareFixture();
+  let browser;
+  try {
+    const teacher = await app.account('unit-teacher'), student = await app.account('unit-student');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'ASL foundations'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Handshape and movement'}}, 201);
+    const emptyUnit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Next unit'}}, 201);
+    const emptyClass = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Empty class'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
+    browser = await chromium.launch({headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], ...(process.env.ASL_TEST_BROWSER ? {executablePath: process.env.ASL_TEST_BROWSER} : {channel: 'chrome'})});
+    const teacherContext = await browser.newContext({viewport: {width: 1440, height: 1000}});
+    await teacherContext.addCookies([{name: 'still_session', value: teacher.cookie.split('=')[1], url: app.origin}]);
+    const teacherPage = await teacherContext.newPage(), errors = [];
+    teacherPage.on('pageerror', error => errors.push(error.message));
+    await teacherPage.goto(app.origin + '/classes');
+    await teacherPage.locator(`a.unit-feedback-link[href*="unit=${unit.id}"]`).click();
+    await teacherPage.locator('#add-videos').waitFor({state: 'visible'});
+    assert.equal(await teacherPage.locator('#feedback-breadcrumb select').count(), 2);
+    assert.equal(await teacherPage.locator('#feedback-breadcrumb select[aria-label="Assignment"]').count(), 0);
+    const buffer = await readFile(new URL('../data/library/media/1962a3e05c9b40bab9ed5afc50c5c3ea.mp4', import.meta.url));
+    let uploadAttempts = 0;
+    await teacherPage.route('**/api/uploads', async route => {
+      if (++uploadAttempts === 2) {await route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({error: 'Temporary upload failure.'})}); return;}
+      await route.continue();
+    });
+    await teacherPage.locator('#add-videos').click();
+    await teacherPage.locator('#unit-video-files').setInputFiles([
+      {name: 'Example one.mp4', mimeType: 'video/mp4', buffer}, {name: 'Example two.mp4', mimeType: 'video/mp4', buffer},
+    ]);
+    await teacherPage.locator('#post-videos-submit').click();
+    await teacherPage.getByText(/Temporary upload failure.*retry the remaining files/).waitFor();
+    assert.equal(await teacherPage.locator('.video-card').count(), 1);
+    assert.equal(await teacherPage.locator('#unit-video-files').evaluate(input => input.files.length), 1);
+    await teacherPage.locator('#post-videos-submit:not([disabled])').click();
+    await teacherPage.waitForFunction(() => document.querySelectorAll('.video-card').length === 2);
+    await teacherPage.locator('#post-videos-dialog').waitFor({state: 'hidden'});
+    await teacherPage.locator('.video-card').first().click();
+    await teacherPage.waitForFunction(() => document.querySelector('#feedback-video').readyState >= 1);
+    assert.equal(await teacherPage.locator('#feedback-video-title').textContent(), 'Example one');
+    const videoId = new URL(teacherPage.url()).searchParams.get('video');
+    await teacherPage.locator('#feedback-breadcrumb select[aria-label="Unit"]').selectOption(emptyUnit.id);
+    await teacherPage.getByText('No videos posted in this unit yet.', {exact: true}).waitFor();
+    assert.equal(await teacherPage.locator('#comment-body').isDisabled(), true);
+    await teacherPage.locator('#feedback-breadcrumb select[aria-label="Class"]').selectOption(emptyClass.id);
+    await teacherPage.getByText('No units yet', {exact: true}).waitFor();
+    await teacherPage.locator('#feedback-breadcrumb select[aria-label="Class"]').selectOption(course.id);
+    await teacherPage.locator('.video-card').first().waitFor();
+
+    const studentContext = await browser.newContext({viewport: {width: 1440, height: 1000}});
+    await studentContext.addCookies([{name: 'still_session', value: student.cookie.split('=')[1], url: app.origin}]);
+    const page = await studentContext.newPage(); page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${app.origin}/feedback?class=${course.id}&unit=${unit.id}&video=${videoId}`);
+    await page.locator('#comment-body:not([disabled])').waitFor();
+    assert.equal(await page.locator('#teacher-actions').isVisible(), false);
+    assert.equal(await page.locator('.video-card').count(), 2);
+    await page.locator('#feedback-video').evaluate(async video => {await video.play(); video.currentTime = 0.5;});
+    await page.locator('#comment-body').focus();
+    assert.equal(await page.locator('#feedback-video').evaluate(video => video.paused), true);
+    await page.locator('#comment-body').fill('Why does the handshape change here?');
+    await page.locator('.video-card').nth(1).click();
+    await page.locator('#comment-body:not([disabled])').waitFor();
+    assert.equal(await page.locator('#comment-body').inputValue(), '');
+    await page.locator('.video-card').first().click();
+    await page.locator('#comment-body:not([disabled])').waitFor();
+    assert.equal(await page.locator('#comment-body').inputValue(), 'Why does the handshape change here?');
+    await page.locator('#comment-body').press('Enter');
+    await page.locator('.comment-body').getByText('Why does the handshape change here?', {exact: true}).waitFor();
+    const comment = await app.ok(`/api/feedback/videos/${videoId}/comments`, {cookie: student.cookie});
+    assert.ok(comment.comments[0].timestamp >= 0.5 && comment.comments[0].timestamp < 1.5);
+    assert.equal(await page.locator('.timeline-marker').count(), 1);
+    await page.locator('#feedback-video').evaluate(video => video.pause());
+    await page.locator('.comment-timestamp').click();
+    assert.ok(Math.abs(await page.locator('#feedback-video').evaluate(video => video.currentTime) - comment.comments[0].timestamp) < 0.1);
+    await page.locator('.video-card').nth(1).click();
+    await page.locator('#comment-body:not([disabled])').waitFor();
+    assert.equal(await page.locator('.comment').count(), 0);
+    await page.locator('.video-card').first().click();
+    await page.locator('.comment').waitFor();
+    await page.reload();
+    await page.locator('.comment').waitFor();
+    await page.locator('#comment-filter').selectOption('teacher');
+    await page.getByText('No comments match this filter.', {exact: true}).waitFor();
+    await page.locator('#comment-filter').selectOption('all');
+    await page.locator('#feedback-video').evaluate(async video => {
+      await video.play(); await new Promise(resolve => video.requestVideoFrameCallback(resolve)); video.pause();
+    });
+    await page.screenshot({path: 'test-results/unit-feedback-desktop.png', fullPage: true});
+    for (const width of [900, 390]) {
+      await page.setViewportSize({width, height: 900});
+      assert.equal(await page.locator('#feedback-breadcrumb').isVisible(), true);
+      assert.equal(await page.locator('#feedback-video-list').isVisible(), true);
+      assert.equal(await page.locator('#comment-body').isVisible(), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    await page.screenshot({path: 'test-results/unit-feedback-mobile.png', fullPage: true});
+    await teacherPage.locator('#refresh-comments').click();
+    await teacherPage.locator('.comment').waitFor();
+    await teacherPage.locator('.comment-footer').getByRole('button', {name: 'Delete'}).click();
+    await teacherPage.locator('.comment').waitFor({state: 'hidden'});
+    await teacherPage.locator('#record-video').click();
+    await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor();
+    await teacherPage.getByRole('button', {name: 'Start recording', exact: true}).click();
+    await teacherPage.waitForTimeout(1100);
+    assert.equal(await teacherPage.getByRole('button', {name: 'Stop recording', exact: true}).isVisible(), true,
+      await teacherPage.locator('.student-record-dialog').textContent());
+    await teacherPage.getByRole('button', {name: 'Stop recording', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Submit video', exact: true}).click();
+    await teacherPage.waitForFunction(() => document.querySelectorAll('.video-card').length === 3);
+    await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor({state: 'hidden'});
+    assert.deepEqual(errors, []);
+  } finally {await browser?.close(); await app.close();}
+});
+
 test('Google is the only login action and cancellation offers another attempt', async () => {
   const app = await personalCloudflareFixture({bindings: {GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret', APP_ORIGIN: 'https://personal.test'}});
   let browser;

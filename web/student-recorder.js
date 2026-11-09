@@ -2,11 +2,11 @@ import {Input, ALL_FORMATS, BlobSource} from './vendor/mediabunny.mjs';
 
 // Camera capture uses the browser's hardware-backed recorder; Mediabunny
 // inspects the resulting container before it is accepted for submission.
-export async function recordStudentSubmission({onSubmit, onError}) {
+export async function recordStudentSubmission({onSubmit, onError, title = 'Record assignment video'}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog';
   dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:var(--surface,#fff);color:var(--text,#222)';
-  const heading = document.createElement('h2'); heading.textContent = 'Record assignment video';
+  const heading = document.createElement('h2'); heading.textContent = title;
   const status = document.createElement('p'); status.setAttribute('role','status'); status.textContent = 'Requesting camera access…';
   const preview = document.createElement('video'); preview.autoplay = true; preview.muted = true; preview.playsInline = true;
   preview.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';
@@ -64,16 +64,18 @@ export async function recordStudentSubmission({onSubmit, onError}) {
     catch(e) {status.textContent = 'Upload failed: ' + e.message;submit.disabled=false;retake.disabled=false;onError?.(e);}
   });
   makeButton('Cancel', close);
+  start.disabled = true;
   stop.hidden = retake.hidden = submit.hidden = true;
   dialog.append(heading,status,preview,controls); document.body.append(dialog);dialog.showModal();
   async function openCamera() {
     stopTracks();
+    start.disabled = true;
     try {
       if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder) throw new Error('Recording requires HTTPS and a browser with camera recording support.');
       stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:true});
       if(closed) {stopTracks();return;}
       preview.controls = false;preview.muted = true;preview.srcObject = stream;await preview.play().catch(()=>{});
-      start.hidden=false;status.textContent='Position your face and hands in the frame, then start recording.';
+      start.hidden=false;start.disabled=false;status.textContent='Position your face and hands in the frame, then start recording.';
       stream.getVideoTracks()[0]?.addEventListener('ended',()=>{if(recorder?.state==='recording') recorder.stop();status.textContent='Camera disconnected.';});
     } catch(e) {status.textContent = 'Camera unavailable: ' + e.message;start.hidden=true;onError?.(e);}
   }

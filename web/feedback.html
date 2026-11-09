@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Unit feedback · ClipResponse</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/feedback.css">
+</head>
+<body>
+  <header class="feedback-topbar">
+    <a class="brand" href="/classes"><span class="brand-mark" aria-hidden="true">▶</span><span>ClipResponse<small>UNIT FEEDBACK</small></span></a>
+    <nav id="feedback-breadcrumb" aria-label="Feedback breadcrumb"></nav>
+    <nav class="page-links" aria-label="Main navigation"><a href="/classes">Classes</a><a href="/studio">Review studio</a></nav>
+  </header>
+  <p id="feedback-status" role="status" aria-live="polite">Loading your classes…</p>
+  <main id="feedback-workspace" class="feedback-workspace" hidden>
+    <aside class="video-panel" aria-labelledby="videos-heading">
+      <div class="panel-heading"><div><p class="eyebrow">WATCH & DISCUSS</p><h2 id="videos-heading">Unit videos <span id="video-count" class="count">0</span></h2></div></div>
+      <div id="teacher-actions" class="teacher-actions" hidden><button id="add-videos" class="primary">+ Post videos</button><button id="record-video">Record video</button></div>
+      <div id="feedback-video-list" class="video-list"></div>
+      <p class="panel-note">Choose a video to explore the class discussion.</p>
+    </aside>
+    <section class="watch-panel" aria-labelledby="feedback-video-title">
+      <div class="watch-heading"><div><p id="unit-label" class="eyebrow">UNIT FEEDBACK</p><h1 id="feedback-video-title">Choose a video</h1></div><button id="remove-video" class="danger" hidden>Remove video</button></div>
+      <div class="player-shell"><video id="feedback-video" controls playsinline preload="metadata" hidden></video><div id="feedback-empty" class="empty-state"><span aria-hidden="true">▷</span><h2>A space to watch closely.</h2><p>Your teacher’s unit videos will appear here.</p></div></div>
+      <div id="timeline-controls" hidden>
+        <div class="playback-summary"><span><b id="current-time">00:00</b> / <span id="video-duration">00:00</span></span><label class="speed-label">Speed <select id="playback-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label></div>
+        <input id="feedback-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Video timeline">
+        <div id="comment-markers" class="comment-markers" role="group" aria-label="Comments on timeline"></div>
+        <p class="timeline-hint"><span aria-hidden="true">●</span> Select a marker or comment time to jump to that moment.</p>
+      </div>
+      <div class="discussion-note"><strong>Notice something? Start a conversation.</strong><p>Pause on a sign, ask a question, or share what you see. Your comment stays connected to that moment.</p></div>
+    </section>
+    <aside class="comments-panel" aria-labelledby="comments-heading">
+      <div class="panel-heading"><div><p class="eyebrow">CLASS DISCUSSION</p><h2 id="comments-heading">Comments <span id="comment-count" class="count">0</span></h2></div><button id="refresh-comments" class="text-button">Refresh</button></div>
+      <div class="comment-filter"><label>Show <select id="comment-filter" aria-label="Filter comments"><option value="all">All comments</option><option value="mine">My comments</option><option value="teacher">Teacher comments</option></select></label><span>Timeline order</span></div>
+      <div id="feedback-comments" class="comments-list" aria-label="Timestamped comments"></div>
+      <form id="comment-form">
+        <div class="composer-heading"><label for="comment-body">Add a comment</label><button id="capture-time" type="button" title="Use the current playback time">At <span id="comment-time">00:00</span></button></div>
+        <textarea id="comment-body" maxlength="5000" rows="4" required placeholder="What do you notice at this moment?" aria-describedby="composer-help" disabled></textarea>
+        <p id="composer-help">Visible to everyone in this class. Enter to post · Shift + Enter for a new line.</p>
+        <button id="post-comment" class="primary" disabled>Post comment</button>
+      </form>
+    </aside>
+  </main>
+  <dialog id="post-videos-dialog"><form id="post-videos-form">
+    <p class="eyebrow">SHARE WITH YOUR CLASS</p><h2>Post unit videos</h2>
+    <p>Each video gets its own timeline discussion. You can post several videos at once.</p>
+    <label>Videos<input id="unit-video-files" type="file" accept="video/*" multiple required></label>
+    <label>Title (optional, for a single video)<input id="unit-video-title" maxlength="200" placeholder="For multiple videos, file names become titles"></label>
+    <p id="upload-status" role="status" aria-live="polite">Videos up to 2 GB each.</p>
+    <div class="dialog-actions"><button id="cancel-post-videos" type="button">Cancel</button><button id="post-videos-submit" class="primary">Post videos</button></div>
+  </form></dialog>
+  <script type="module" src="/feedback.js"></script>
+</body>
+</html>

@@ -1,6 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+import {scheduledCleanup} from '../cloudflare/lms.js';
+
+test('unit feedback supports multiple videos, shared timeline comments, moderation and revoked access', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('discussion-teacher'), student = await app.account('discussion-student');
+    const peer = await app.account('discussion-peer'), outsider = await app.account('discussion-outsider');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Discussion class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit without assignments'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email, peer.email]}}, 201);
+    const first = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'First example'});
+    const second = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'Second example'});
+    await app.ok(`/api/uploads/${first.upload_id}/complete`, {cookie: teacher.cookie, method: 'POST'}, 201);
+    let list = await app.ok(`/api/units/${unit.id}/feedback`, {cookie: student.cookie});
+    assert.deepEqual(list.videos.map(video => video.title).sort(), ['First example', 'Second example']);
+    assert.equal(list.can_post_videos, false);
+    assert.equal(list.videos[0].duration, 3);
+    const teacherDashboard = await app.ok('/api/lms/dashboard', {cookie: teacher.cookie});
+    assert.equal(teacherDashboard.classes_teaching[0].units[0].feedback_video_count, 2);
+    const videoId = first.upload_id, commentPath = `/api/feedback/videos/${videoId}/comments`;
+    assert.equal((await app.api(`/media/${first.asset.id}`, {cookie: peer.cookie, headers: {Range: 'bytes=0-3'}})).status, 206);
+    assert.equal((await app.api(`/media/${first.asset.id}`, {cookie: outsider.cookie})).status, 403);
+    assert.equal((await app.api(`/api/units/${unit.id}/feedback`, {cookie: outsider.cookie})).status, 403);
+    assert.equal((await app.api(commentPath, {cookie: outsider.cookie})).status, 403);
+    assert.equal((await app.api(commentPath)).status, 401);
+    assert.equal((await app.api('/api/uploads', {cookie: student.cookie, body: {kind: 'unit_feedback', unit_id: unit.id,
+      title: 'Not allowed', filename: 'test.mp4', size: 12, metadata: {duration: 3, width: 160, height: 120}}})).status, 403);
+    const late = await app.ok(commentPath, {cookie: student.cookie, body: {timestamp: 2.75, body: 'What changes here?'}}, 201);
+    await app.ok(commentPath, {cookie: teacher.cookie, body: {timestamp: 0.25, body: 'Notice the handshape.'}}, 201);
+    for (const body of [{timestamp: -1, body: 'Bad'}, {timestamp: 3.01, body: 'Bad'}, {timestamp: '1', body: 'Bad'},
+      {timestamp: null, body: 'Bad'}, {timestamp: 1, body: ' '}, {timestamp: 1, body: 'x'.repeat(5001)}]) {
+      assert.equal((await app.api(commentPath, {cookie: student.cookie, body})).status, 400);
+    }
+    const discussion = await app.ok(commentPath, {cookie: peer.cookie});
+    assert.deepEqual(discussion.comments.map(comment => comment.timestamp), [0.25, 2.75]);
+    assert.equal(discussion.comments[0].is_teacher, true);
+    assert.equal(discussion.comments[1].can_delete, false);
+    assert.equal(discussion.comments[1].author_name, 'discussion-student');
+    assert.deepEqual((await app.ok(`/api/feedback/videos/${second.upload_id}/comments`, {cookie: student.cookie})).comments, []);
+    list = await app.ok(`/api/units/${unit.id}/feedback`, {cookie: student.cookie});
+    assert.equal(list.videos.find(video => video.id === videoId).comment_count, 2);
+    assert.equal((await app.api(`${commentPath}/${late.id}`, {cookie: peer.cookie, method: 'DELETE'})).status, 403);
+    await app.ok(`${commentPath}/${late.id}`, {cookie: student.cookie, method: 'DELETE'});
+    const moderated = await app.ok(commentPath, {cookie: peer.cookie, body: {timestamp: 1, body: 'Please remove'}}, 201);
+    await app.ok(`${commentPath}/${moderated.id}`, {cookie: teacher.cookie, method: 'DELETE'});
+    assert.equal((await app.api(`/api/feedback/videos/${videoId}`, {cookie: student.cookie, method: 'DELETE'})).status, 403);
+    const membership = await app.db.prepare('SELECT id FROM class_memberships WHERE class_id=? AND user_id=?').bind(course.id, student.id).first();
+    await app.ok(`/api/classes/${course.id}/members/${membership.id}`, {cookie: teacher.cookie, method: 'DELETE'});
+    assert.equal((await app.api(commentPath, {cookie: student.cookie})).status, 403);
+    assert.equal((await app.api(commentPath, {cookie: student.cookie, body: {timestamp: 0, body: 'Revoked'}})).status, 403);
+    assert.equal((await app.api(`/media/${first.asset.id}`, {cookie: student.cookie, method: 'HEAD'})).status, 403);
+    await app.ok(`/api/feedback/videos/${videoId}`, {cookie: teacher.cookie, method: 'DELETE'});
+    assert.equal((await app.api(`/media/${first.asset.id}`, {cookie: teacher.cookie})).status, 403);
+    assert.equal((await app.api(`/api/uploads/${videoId}/complete`, {cookie: teacher.cookie, method: 'POST'})).status, 409);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS count FROM unit_feedback_comments WHERE video_id=?').bind(videoId).first()).count, 0);
+    // Units without assignment submissions can be deleted; videos and discussions cascade and queue objects for cleanup.
+    await app.ok(`/api/units/${unit.id}`, {cookie: teacher.cookie, method: 'DELETE'});
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS count FROM object_deletions').first()).count, 2);
+    await scheduledCleanup({DB: app.db, VIDEOS: await app.mf.getR2Bucket('VIDEOS')});
+    assert.equal((await app.db.prepare("SELECT COUNT(*) AS count FROM assets WHERE kind='unit_feedback'").first()).count, 0);
+  } finally {await app.close();}
+});
 
 test('personal accounts land in Review and keep teaching and participating classes separate', async () => {
   const app = await personalCloudflareFixture();
