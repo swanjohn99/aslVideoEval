@@ -36,6 +36,7 @@ test('unit feedback lets teachers post several videos and students discuss preci
     ]);
     await teacherPage.locator('#post-videos-submit').click();
     await teacherPage.getByText(/Temporary upload failure.*retry the remaining files/).waitFor();
+    await teacherPage.waitForFunction(() => document.querySelectorAll('.video-card').length === 1);
     assert.equal(await teacherPage.locator('.video-card').count(), 1);
     assert.equal(await teacherPage.locator('#unit-video-files').evaluate(input => input.files.length), 1);
     await teacherPage.locator('#post-videos-submit:not([disabled])').click();
@@ -106,11 +107,13 @@ test('unit feedback lets teachers post several videos and students discuss preci
     await teacherPage.locator('.comment').waitFor({state: 'hidden'});
     await teacherPage.locator('#record-video').click();
     await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor();
-    await teacherPage.getByRole('button', {name: 'Start recording', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Record', exact: true}).click();
     await teacherPage.waitForTimeout(1100);
-    assert.equal(await teacherPage.getByRole('button', {name: 'Stop recording', exact: true}).isVisible(), true,
+    assert.equal(await teacherPage.getByRole('button', {name: 'Stop', exact: true}).isVisible(), true,
       await teacherPage.locator('.student-record-dialog').textContent());
-    await teacherPage.getByRole('button', {name: 'Stop recording', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Pause', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Resume', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Stop', exact: true}).click();
     await teacherPage.getByRole('button', {name: 'Submit video', exact: true}).click();
     await teacherPage.waitForFunction(() => document.querySelectorAll('.video-card').length === 3);
     await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor({state: 'hidden'});

@@ -89,3 +89,12 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 #library-dialog.library-page .library-results[data-view=small]{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
 #library-dialog.library-page .library-card{min-width:0}
 @media(max-width:650px){#library-dialog.library-page{padding:16px}#library-dialog.library-page .library-results[data-view=large],#library-dialog.library-page .library-results[data-view=small]{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))}}
+
+/* Teacher onboarding when no classes have been created. */
+.workspace.teacher-empty-workspace,body.sofa .workspace.teacher-empty-workspace{grid-template-columns:minmax(0,1fr)}
+.teacher-empty-classes{grid-column:1/-1;display:flex;align-items:center;justify-content:center;padding:clamp(24px,6vw,72px);min-height:100%;text-align:center}
+.teacher-empty-classes p{max-width:760px;font-size:clamp(1.05rem,2vw,1.35rem);line-height:1.7;color:var(--muted)}
+
+.teacher-empty-classes[hidden]{display:none!important}
+.teacher-empty-classes{flex-direction:column;gap:24px}
+.teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}
