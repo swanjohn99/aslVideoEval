@@ -45,7 +45,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       const pendingCache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
       const pendingRequest = new Request(new URL('/pending-submissions/' + encodeURIComponent(headers.get('X-Assignment-Id')), location.origin));
       await pendingCache.put(pendingRequest, new Response(options.body, {headers: {
-        'Content-Type': options.body.type || 'video/mp4', 'X-Filename': headers.get('X-Filename') || 'submission.mp4'}}));
+        'Content-Type': options.body.type || 'video/mp4', 'X-Filename': headers.get('X-Filename') || 'submission.mp4',
+        'X-Evaluation-Attempt-Id': headers.get('X-Evaluation-Attempt-Id') || '',
+        'X-Evaluation-Manifest': headers.get('X-Evaluation-Manifest') || ''}}));
       const dialog = document.createElement('dialog'), controller = new AbortController();
       const title = document.createElement('h2'); title.textContent = 'Upload your video';
       const message = document.createElement('p'); message.textContent = 'Preparing your video. The existing submission stays active until upload finishes.';
@@ -56,7 +58,8 @@ export class CloudflareStorage extends CloudCacheStorage {
       dialog.append(title, message, progress, cancel); document.body.append(dialog); dialog.showModal();
       try {
         const result = await this.uploadVideo(options.body, {kind: 'submission', assignment_id: headers.get('X-Assignment-Id'),
-          filename: decodeURIComponent(headers.get('X-Filename') || 'submission.mp4')},
+          filename: decodeURIComponent(headers.get('X-Filename') || 'submission.mp4'),
+          evaluation_attempt_id: headers.get('X-Evaluation-Attempt-Id') || undefined},
         {signal: options.signal || controller.signal, onProgress: value => {
           progress.value = value;
           message.textContent = value < 1 ? `Uploading video · ${Math.floor(value * 100)}%` : 'Verifying and saving your submission…';
@@ -78,8 +81,24 @@ export class CloudflareStorage extends CloudCacheStorage {
   async pendingSubmission(assignmentId) {
     const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
     const response = await cache.match(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
-    return response ? new File([await response.blob()], decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4'),
-      {type: response.headers.get('Content-Type') || 'video/mp4'}) : null;
+    if (!response) return null;
+    const file = new File([await response.blob()], decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4'),
+      {type: response.headers.get('Content-Type') || 'video/mp4'});
+    file.evaluationAttemptId = response.headers.get('X-Evaluation-Attempt-Id') || null;
+    try {file.evaluationManifest = JSON.parse(decodeURIComponent(response.headers.get('X-Evaluation-Manifest') || ''));} catch {}
+    return file;
+  }
+  async savePendingEvaluation(assignmentId, file) {
+    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
+    const request = new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin));
+    await cache.put(request, new Response(file, {headers:{'Content-Type':file.type || 'video/webm',
+      'X-Filename':encodeURIComponent(file.name || 'timed-evaluation.webm'),
+      'X-Evaluation-Attempt-Id':file.evaluationAttemptId || '',
+      'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {}))}}));
+  }
+  async clearPendingEvaluation(assignmentId) {
+    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
+    return cache.delete(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
   }
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
     if (!blob.size || blob.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');

@@ -200,6 +200,9 @@ async function classTree(env, user, view) {
     ev.filename AS evaluated_filename FROM submissions s JOIN assets v ON v.id=s.asset_id
     LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id) WHERE s.participant_id=?`, user.id)) : [];
   const byAssignment = new Map(submissions.map(source => [source.assignment_id, source]));
+  const attempts = view === 'participating' ? await rows(statement(env,
+    'SELECT id,assignment_id,status,started_at,submitted_at FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
+  const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
   for (const course of classes) {
     delete course.owner_id;
     course.relationship = view;
@@ -210,7 +213,7 @@ async function classTree(env, user, view) {
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
         if (view !== 'participating') return assignment;
         const source = byAssignment.get(assignment.id);
-        return {...assignment, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
+        return {...assignment, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
           evaluated_asset_id: source.published ? source.published_asset_id : null,
           published: !!source.published, locked: !!source.submission_locked,
@@ -325,6 +328,14 @@ async function startUpload(env, user, body) {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
     if (source?.published || source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
+    if (body.evaluation_attempt_id) {
+      const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
+        String(body.evaluation_attempt_id || ''), assignment.id, user.id);
+      if (!attempt || attempt.status !== 'started') throw new HttpError('This timed evaluation attempt is unavailable. Ask your teacher to reset it.', 409);
+    } else if (assignment.extra_time_seconds !== null || await first(env,
+      "SELECT 1 FROM evaluation_attempts WHERE assignment_id=? AND participant_id=? AND status='started'", assignment.id, user.id)) {
+      throw new HttpError('Use Start evaluation for this timed assignment.', 409);
+    }
     const suffix = name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0] || '.mp4';
     name = filename(`${user.display_name}_${user.email}`.slice(0, 220) + suffix);
   } else {
@@ -345,10 +356,11 @@ async function startUpload(env, user, body) {
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
   const multipart = await env.VIDEOS.createMultipartUpload(key, {httpMetadata: {contentType: mime}});
   try {
-    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
+    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
     multipart.uploadId, name, mime, body.size, JSON.stringify(details), kind === 'evaluated' ? source.render_key : null,
-    source?.asset_id || null, source?.version ?? null, Date.now(), unit?.id || null, videoTitle);
+    source?.asset_id || null, source?.version ?? null, Date.now(), unit?.id || null, videoTitle,
+    kind === 'submission' ? body.evaluation_attempt_id || null : null);
   } catch (error) {await multipart.abort().catch(() => {}); throw error;}
   return json({id, part_size: PART_SIZE}, 201);
 }
@@ -367,22 +379,31 @@ function insertAsset(env, upload) {
 async function attachStudent(env, user, upload) {
   if (upload.state === 'attached') return json(await dashboard(env, user), 201);
   const assignment = await assignmentFor(env, user, upload.assignment_id, 'member');
+  if (upload.evaluation_attempt_id) {
+    const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
+      upload.evaluation_attempt_id || '', assignment.id, user.id);
+    if (!attempt || attempt.status !== 'started') throw new HttpError('This timed evaluation attempt is no longer active.', 409);
+  } else if (assignment.extra_time_seconds !== null) throw new HttpError('This timed evaluation requires an evaluation attempt.', 409);
   await teacherState(env, assignment.owner_id);
   const key = await reviewFingerprint({id: upload.id, asset_id: upload.asset_id, feedback: []},
     new Map([[upload.asset_id, {...parse(upload.metadata_json), id: upload.asset_id}]]), []);
   const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=?)';
   const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at)
-    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached')) AND ${upload.submission_id
+    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND participant_id=? AND status='started')) AND ${upload.submission_id
     ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND version=?)'
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
     ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
       review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
       WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.id=? AND submissions.version=?`,
   upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.id,
+  upload.evaluation_attempt_id, upload.evaluation_attempt_id, user.id,
   ...(upload.submission_id ? [upload.submission_id, upload.expected_version] : [upload.assignment_id, user.id]),
   upload.submission_id || '', upload.expected_version ?? -1),
   statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1`, assignment.owner_id),
   statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${guard}`, upload.id, upload.id, upload.asset_id)];
+  if (upload.evaluation_attempt_id) batch.push(statement(env, `UPDATE evaluation_attempts SET status='submitted',submitted_at=?
+    WHERE id=? AND participant_id=? AND status='started' AND ${guard}`, Date.now(), upload.evaluation_attempt_id, user.id, upload.id, upload.asset_id));
   if (upload.source_asset_id) batch.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
     SELECT object_key,? FROM assets WHERE id=? AND ${guard}`, Date.now(), upload.source_asset_id, upload.id, upload.asset_id));
   await env.DB.batch(batch);
@@ -552,6 +573,41 @@ export async function handleLms(req, env, user, path) {
   if (upload) return upload;
   if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
+  const attemptsRoute = path.match(/^\/api\/assignments\/([^/]+)\/evaluation-attempts(?:\/([^/]+))?$/);
+  if (attemptsRoute) {
+    const assignmentId = attemptsRoute[1], attemptId = attemptsRoute[2];
+    if (req.method === 'POST' && !attemptId) {
+      const assignment = await assignmentFor(env, user, assignmentId, 'member');
+      if (assignment.extra_time_seconds === null || !assignment.video_asset_id) throw new HttpError('This assignment is not a timed evaluation.', 409);
+      const existingSubmission = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
+      if (existingSubmission?.published || existingSubmission?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
+      const body = await req.json(), requestId = text(body.request_id, 100);
+      const media = await first(env, 'SELECT metadata_json FROM assets WHERE id=?', assignment.video_asset_id);
+      const duration = Number(parse(media?.metadata_json).duration);
+      if (!(duration > 0)) throw new HttpError('The assignment video duration is unavailable.', 409);
+      const id = uid();
+      await run(env, `INSERT OR IGNORE INTO evaluation_attempts(id,request_id,assignment_id,participant_id,teacher_asset_id,teacher_duration,extra_time_seconds,started_at)
+        VALUES(?,?,?,?,?,?,?,?)`, id, requestId, assignment.id, user.id, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now());
+      const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
+      if (attempt?.request_id !== requestId) throw new HttpError('This evaluation has already been started. Ask your teacher to reset it.', 409);
+      return json({attempt: {id: attempt.id, status: attempt.status, teacher_asset_id: attempt.teacher_asset_id,
+        teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds, started_at: attempt.started_at}}, 201);
+    }
+    const assignment = await assignmentFor(env, user, assignmentId, 'owner');
+    if (req.method === 'GET' && !attemptId) {
+      const attempts = await rows(statement(env, `SELECT e.id,e.status,e.started_at,e.submitted_at,u.display_name,u.email
+        FROM evaluation_attempts e JOIN users u ON u.id=e.participant_id WHERE e.assignment_id=? ORDER BY e.started_at DESC`, assignment.id));
+      return json({attempts});
+    }
+    if (req.method === 'DELETE' && attemptId) {
+      const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?', attemptId, assignment.id);
+      if (!attempt) throw new HttpError('This evaluation attempt is no longer available.', 404);
+      await env.DB.batch([statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
+        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id)]);
+      return json({ok: true});
+    }
+    throw new HttpError('Unsupported evaluation attempt action.', 405);
+  }
   const membership = path.match(/^\/api\/classes\/([^/]+)\/members\/([^/]+)$/);
   if (membership && req.method === 'DELETE') {
     if (!await first(env, 'SELECT 1 FROM classes WHERE id=? AND owner_id=?', membership[1], user.id)) throw new HttpError('This class is unavailable.', 403);
@@ -589,7 +645,13 @@ export async function handleLms(req, env, user, path) {
     const body = await req.json();
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, id] : [value, id])),
+    let extraTime = null;
+    if (kind === 'assignments') {
+      extraTime = body.extra_time_seconds === null || body.extra_time_seconds === undefined || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds);
+      if (extraTime !== null && (!Number.isInteger(extraTime) || extraTime < 0 || extraTime > 3600)) throw new HttpError('Extra time must be a whole number from 0 to 3600 seconds.');
+      if (extraTime !== null && !await first(env, 'SELECT 1 FROM assignments WHERE id=? AND video_asset_id IS NOT NULL', id)) throw new HttpError('Upload an assignment video before enabling a timed evaluation.', 409);
+    }
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }

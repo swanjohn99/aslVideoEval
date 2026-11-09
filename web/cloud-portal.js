@@ -33,9 +33,30 @@ function showAuth() {
   $('google-sign-in').hidden = !status?.google_configured;
   if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
 }
+async function loadEvaluationAttempts(assignmentId) {
+  const section = $('evaluation-attempts'), list = $('evaluation-attempt-list');
+  section.hidden = false; list.textContent = 'Loading attempts…';
+  try {
+    const result = await request(`/api/assignments/${encodeURIComponent(assignmentId)}/evaluation-attempts`);
+    list.replaceChildren();
+    if (!result.attempts.length) {list.append(empty('No student has started this evaluation.')); return;}
+    for (const attempt of result.attempts) {
+      const row = document.createElement('div'); row.className = 'member evaluation-attempt';
+      const detail = document.createElement('span');
+      detail.innerHTML = `<strong>${escapeHTML(attempt.display_name || attempt.email)}</strong><br><small>${escapeHTML(attempt.email)} · ${escapeHTML(attempt.status)}</small>`;
+      const reset = actionButton('Reset attempt', async () => {
+        reset.disabled = true;
+        try {await request(`/api/assignments/${encodeURIComponent(assignmentId)}/evaluation-attempts/${encodeURIComponent(attempt.id)}`, {method:'DELETE'}); await loadEvaluationAttempts(assignmentId); message('Evaluation attempt reset.');}
+        catch (error) {reset.disabled = false; message(error.message, true);}
+      });
+      reset.classList.add('danger'); row.append(detail, reset); list.append(row);
+    }
+  } catch (error) {list.textContent = error.message;}
+}
 function openText(action, parent, title, assignment = false, current = null) {
   const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.name ?? current?.value ?? '';
-  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; assignmentVideoFile = null; $('assignment-video-actions').hidden = !assignment; $('assignment-video-status').textContent = current?.video_asset_id ? 'Video attached. Recording or uploading replaces it.' : ''; $('text-dialog').showModal();
+  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; assignmentVideoFile = null; $('assignment-video-actions').hidden = !assignment; $('assignment-video-status').textContent = current?.video_asset_id ? 'Video attached. Recording or uploading replaces it.' : ''; $('assignment-extra-time').value = current?.extra_time_seconds ?? ''; $('assignment-extra-time').disabled = assignment && !current?.video_asset_id; $('evaluation-attempts').hidden = true; $('evaluation-attempt-list').replaceChildren(); $('text-dialog').showModal();
+  if (assignment && current?.id) void loadEvaluationAttempts(current.id);
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
 function assignmentRows(course, unit, view, rowTag = 'div') {
@@ -45,7 +66,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail); if (view === 'participating' && assignment.video_asset_id) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} row.append(link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
+    row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; row.append(link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
   }
   return fragment;
 }
@@ -141,8 +162,14 @@ $('text-form').onsubmit = async event => {
   event.preventDefault(); const values = fields(event.currentTarget); let path, payload;
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
-  else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description}; }
-  try { const id=event.currentTarget.dataset.editId; let result; if(id){path += '/'+encodeURIComponent(id); result=await request(path,{method:'PATCH',body:JSON.stringify(payload)});} else result=await request(path,{method:'POST',body:JSON.stringify(payload)}); if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,id||result.id); $('text-dialog').close(); await refresh(); message('Saved.'); } catch(error) { message(error.message,true); }
+  else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:values.extra_time_seconds == null || values.extra_time_seconds === '' ? null : Number(values.extra_time_seconds)}; }
+  try {
+    const id=event.currentTarget.dataset.editId; let result, assignmentId=id;
+    if (!id) {const initial = values.action === 'assignment' ? {...payload, extra_time_seconds:null} : payload; result=await request(path,{method:'POST',body:JSON.stringify(initial)}); assignmentId=result.id;}
+    if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,assignmentId);
+    if(id || values.action === 'assignment') {const editPath=id ? path+'/'+encodeURIComponent(id) : '/api/assignments/'+encodeURIComponent(assignmentId); await request(editPath,{method:'PATCH',body:JSON.stringify(payload)});}
+    $('text-dialog').close(); await refresh(); message('Saved.');
+  } catch(error) { message(error.message,true); }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
 $('import-form').onsubmit = async event => {
@@ -151,7 +178,7 @@ $('import-form').onsubmit = async event => {
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
 $('assignment-video-upload').onclick=()=> $('assignment-video-file').click();
-$('assignment-video-file').onchange=event=>{assignmentVideoFile=event.target.files?.[0]||null; $('assignment-video-status').textContent=assignmentVideoFile ? 'Ready to upload when you save: '+assignmentVideoFile.name : '';};
-$('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; $('assignment-video-status').textContent='Recording ready. Save the assignment to upload it.';},onError:error=>message(error.message,true)});
+$('assignment-video-file').onchange=event=>{assignmentVideoFile=event.target.files?.[0]||null; if(assignmentVideoFile)$('assignment-extra-time').disabled=false; $('assignment-video-status').textContent=assignmentVideoFile ? 'Ready to upload when you save: '+assignmentVideoFile.name : '';};
+$('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; $('assignment-extra-time').disabled=false; $('assignment-video-status').textContent='Recording ready. Save the assignment to upload it.';},onError:error=>message(error.message,true)});
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
 boot().catch(error => { showAuth(); authMessage(error.message, true); });

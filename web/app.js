@@ -9,6 +9,7 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createCameraRecorder} from './camera-recorder.js';
+import {startTimedEvaluation} from './timed-evaluation.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -790,8 +791,8 @@ async function renderPendingStudentUpload() {
     if (!box) {box = element('div'); box.id = 'pending-cloud-upload'; $('source-note').after(box);}
     box.replaceChildren(); box.hidden = !file;
     if (!file) return;
-    box.append(element('p', '', 'Your video is saved on this device and waiting to upload.'));
-    const retry = button('Retry upload', () => uploadStudentVideo(file), 'small');
+    box.append(element('p', '', file.evaluationAttemptId ? 'Your completed timed evaluation is saved on this device and waiting to upload.' : 'Your video is saved on this device and waiting to upload.'));
+    const retry = button('Retry upload', () => uploadStudentVideo(file, file.evaluationAttemptId), 'small');
     retry.disabled = $('student-upload').disabled;
     box.append(retry, videoActions({filename: file.name, getBlob: async () => file, notify}));
   } catch (error) {console.warn('Pending student video:', error.message);}
@@ -836,6 +837,8 @@ function renderPlayer() {
   if (isLmsStudent) {
     const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
     const closed = !!original?.published || !!original?.submission_locked || !!original?.evaluated_asset_id;
+    const timed = currentAssignment()?.extra_time_seconds !== null && currentAssignment()?.extra_time_seconds !== undefined;
+    $('student-upload').hidden = timed;
     $('student-upload').disabled = closed || !currentAssignment();
     $('student-upload').textContent = closed ? 'Upload closed' : 'Upload';
     $('student-upload').title = closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
@@ -938,8 +941,39 @@ function renderStudentAssignmentLanding() {
   landing.append(element('h1', '', context.assignment.title || 'Assignment'));
   landing.append(element('h2', '', 'Assignment description'));
   landing.append(element('p', 'assignment-description', context.assignment.instructions || context.assignment.description || 'No description provided.'));
-  if (context.assignment.video_asset_id) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
+  const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
+  if (context.assignment.video_asset_id && !timed) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
   const actions = element('div', 'stage-actions');
+  if (timed) {
+    const attempt = context.assignment.evaluation_attempt;
+    if (attempt) {
+      landing.append(element('p', 'timed-attempt-status', attempt.status === 'submitted'
+        ? 'Your timed evaluation has been submitted.'
+        : 'This evaluation has already been started. A saved combined video can be retried below; otherwise ask your teacher to reset the attempt.'));
+      if (attempt.status === 'started') {
+        const assignmentId = context.assignment.id;
+        void storage.pendingSubmission(assignmentId).then(file => {
+          if (!file?.evaluationAttemptId || state?.session.assignment_id !== assignmentId || !landing.isConnected) return;
+          const retry = button('Retry saved evaluation upload', () => uploadStudentVideo(file, file.evaluationAttemptId), 'primary small');
+          actions.append(retry);
+        }).catch(error => console.warn('Timed evaluation recovery:', error.message));
+      }
+    }
+    else {
+      const start = button('Start evaluation', () => {
+        let claimed = false;
+        start.disabled = true;
+        void startTimedEvaluation({assignment:context.assignment, storage,
+          onClaim: attempt => {claimed = true; context.assignment.evaluation_attempt = attempt; start.textContent='Evaluation started';},
+          onSubmit: (file, attemptId) => uploadStudentVideo(file, attemptId),
+          onCancel: () => {start.disabled=false;},
+          onError: error => {if (!claimed) start.disabled=false; console.error('Timed evaluation:', error);},
+        }).catch(error => {start.disabled=false; notify(error.message, true);});
+      }, 'primary small');
+      actions.append(start);
+    }
+    landing.append(actions); return;
+  }
   actions.append(button('Upload video', () => $('student-video-file').click(), 'primary small'));
   const record = button('Record video', () => {
     const assignmentId = state.session.assignment_id;
@@ -1222,7 +1256,7 @@ async function upload(file, kind) {
   const asset = await storage.saveAsset(file, kind, state.session.source_folder || '');
   assets.set(asset.id, asset); if (asset.warning) notify(asset.warning, true); return asset;
 }
-async function uploadStudentVideo(file) {
+async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAttemptId || null) {
   if (!isLmsStudent || !file || !currentAssignment()) return;
   const assignmentId = currentAssignment().id;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
@@ -1230,14 +1264,17 @@ async function uploadStudentVideo(file) {
     notify('This assignment is closed for uploads.', true);
     return;
   }
-  if (existing && !confirm('Replace your existing video submission? A successful upload clears its previous teacher feedback.')) return;
+  if (existing && !evaluationAttemptId && !confirm('Replace your existing video submission? A successful upload clears its previous teacher feedback.')) return;
+  let uploadFailure = null;
   await work('Uploading your video…', async () => {
-    await storage.request('/api/student/submit', {
+    try {await storage.request('/api/student/submit', {
       method: 'POST',
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
         'X-Assignment-Id': assignmentId,
         'X-Filename': encodeURIComponent(file.name || 'submission.mp4'),
+        ...(evaluationAttemptId ? {'X-Evaluation-Attempt-Id':evaluationAttemptId,
+          'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {}))} : {}),
       },
       body: file,
     });
@@ -1251,9 +1288,11 @@ async function uploadStudentVideo(file) {
     if (submitted) await storage.cacheUploadedMedia(submitted.asset_id, file);
     selectedAsset = null;
     render(); viewChanged(); cacheCurrentTeacherAssignment();
-    notify('Video submitted and saved in this browser.');
+    notify('Video submitted and saved in this browser.');}
+    catch (error) {uploadFailure = error; throw error;}
   });
   void renderPendingStudentUpload();
+  if (uploadFailure && evaluationAttemptId) throw uploadFailure;
 }
 async function importSubmissions(files) {
   await work('Importing your videos…', async () => {

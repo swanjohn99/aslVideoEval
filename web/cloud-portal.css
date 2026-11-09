@@ -73,6 +73,9 @@ body.cloud-portal {
 .cloud-portal .unit-title button { flex-shrink: 0; }
 .cloud-portal .heading h1 { font-size: clamp(1.65rem, 3vw, 2.2rem); font-weight: 650; }
 .cloud-portal .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.cloud-portal #evaluation-attempts { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid #dbe4ed; }
+.cloud-portal #evaluation-attempts h3 { margin: 0 0 .6rem; font-size: 1rem; }
+.cloud-portal .evaluation-attempt { margin-top: .45rem; }
 .participating-class > .hierarchy-summary { font-size: 1.25rem; }
 .hierarchy-summary { display: flex; align-items: center; gap: .75rem; min-height: 48px; cursor: pointer; list-style: none; border-radius: 8px; padding: .5rem; }
 .hierarchy-summary::-webkit-details-marker { display: none; }

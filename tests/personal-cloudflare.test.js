@@ -239,3 +239,55 @@ test('an evaluated upload is rejected when feedback changes during rendering', a
     assert.equal((await app.ok('/api/state?view=participating', {cookie: student.cookie})).state.submissions[0].published, false);
   } finally {await app.close();}
 });
+
+test('timed evaluations enforce one idempotent start, authorized upload and teacher reset', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('timed-teacher'), student = await app.account('timed-student');
+    const outsider = await app.account('timed-outsider');
+    const course = await app.ok('/api/classes', {cookie:teacher.cookie, body:{name:'Timed class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie:teacher.cookie, body:{class_id:course.id,title:'Timed unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie:teacher.cookie,
+      body:{unit_id:unit.id,name:'Timed assignment',description:'Respond once.'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie:teacher.cookie, body:{emails:[student.email]}}, 201);
+    const teacherVideo = await app.upload(teacher, {kind:'assignment',assignment_id:assignment.id});
+    await app.ok(`/api/assignments/${assignment.id}`, {cookie:teacher.cookie, method:'PATCH',
+      body:{name:'Timed assignment',description:'Respond once.',extra_time_seconds:5}});
+
+    const studentDashboard = await app.ok('/api/lms/dashboard', {cookie:student.cookie});
+    const timed = studentDashboard.classes_participating[0].units[0].assignments[0];
+    assert.equal(timed.extra_time_seconds, 5);
+    assert.equal(timed.video_asset_id, teacherVideo.asset.id);
+    assert.equal(timed.evaluation_attempt, null);
+    assert.equal((await app.api('/api/uploads', {cookie:student.cookie, body:{kind:'submission',assignment_id:assignment.id,
+      filename:'bypass.mp4',mime:'video/mp4',size:12,metadata:{duration:3,width:160,height:120}}})).status, 409);
+    assert.equal((await app.api(`/api/assignments/${assignment.id}/evaluation-attempts`, {cookie:outsider.cookie,
+      body:{request_id:'outsider-start'}})).status, 403);
+
+    const path = `/api/assignments/${assignment.id}/evaluation-attempts`;
+    const first = await app.ok(path, {cookie:student.cookie, body:{request_id:'student-start'}}, 201);
+    const retry = await app.ok(path, {cookie:student.cookie, body:{request_id:'student-start'}}, 201);
+    assert.equal(retry.attempt.id, first.attempt.id);
+    assert.equal(first.attempt.teacher_asset_id, teacherVideo.asset.id);
+    assert.equal(first.attempt.extra_time_seconds, 5);
+    assert.equal((await app.api(path, {cookie:student.cookie, body:{request_id:'second-start'}})).status, 409);
+    let attempts = await app.ok(path, {cookie:teacher.cookie});
+    assert.deepEqual(attempts.attempts.map(row => [row.email,row.status]), [[student.email,'started']]);
+
+    await app.upload(student, {kind:'submission',assignment_id:assignment.id,evaluation_attempt_id:first.attempt.id});
+    attempts = await app.ok(path, {cookie:teacher.cookie});
+    assert.equal(attempts.attempts[0].status, 'submitted');
+    assert.equal((await app.api('/api/uploads', {cookie:student.cookie, body:{kind:'submission',assignment_id:assignment.id,
+      evaluation_attempt_id:first.attempt.id,filename:'again.mp4',mime:'video/mp4',size:12,
+      metadata:{duration:3,width:160,height:120}}})).status, 409);
+    await app.ok(`${path}/${first.attempt.id}`, {cookie:teacher.cookie, method:'DELETE'});
+    assert.deepEqual((await app.ok(path, {cookie:teacher.cookie})).attempts, []);
+    const fresh = await app.ok(path, {cookie:student.cookie, body:{request_id:'reset-start'}}, 201);
+    assert.notEqual(fresh.attempt.id, first.attempt.id);
+    const staleUpload = await app.ok('/api/uploads', {cookie:student.cookie, body:{kind:'submission',assignment_id:assignment.id,
+      evaluation_attempt_id:fresh.attempt.id,filename:'stale.mp4',mime:'video/mp4',size:12,
+      metadata:{duration:3,width:160,height:120}}}, 201);
+    await app.ok(`${path}/${fresh.attempt.id}`, {cookie:teacher.cookie, method:'DELETE'});
+    assert.equal((await app.api(`/api/uploads/${staleUpload.id}/complete`, {cookie:student.cookie, method:'POST'})).status, 409);
+  } finally {await app.close();}
+});
