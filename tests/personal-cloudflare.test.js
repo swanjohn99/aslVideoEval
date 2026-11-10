@@ -14,6 +14,11 @@ test('unit feedback supports multiple videos, shared timeline comments, moderati
     const first = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'First example'});
     const second = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'Second example'});
     await app.ok(`/api/uploads/${first.upload_id}/complete`, {cookie: teacher.cookie, method: 'POST'}, 201);
+    const studentWorkspace = await app.ok('/api/state?view=participating', {cookie: student.cookie});
+    assert.equal(studentWorkspace.unit_videos.some(video => video.id === first.upload_id), true);
+    assert.equal(studentWorkspace.assets.some(asset => asset.id === first.asset.id), true);
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).unit_videos.every(video => video.unit_id === unit.id), true);
+    assert.deepEqual((await app.ok('/api/state?view=participating', {cookie: outsider.cookie})).unit_videos, []);
     let list = await app.ok(`/api/units/${unit.id}/feedback`, {cookie: student.cookie});
     assert.deepEqual(list.videos.map(video => video.title).sort(), ['First example', 'Second example']);
     assert.equal(list.can_post_videos, false);
@@ -86,6 +91,12 @@ test('personal accounts land in Review and keep teaching and participating class
     const login = await app.api('/login', {cookie: user.cookie, redirect: 'manual'});
     assert.equal(login.status, 302);
     assert.equal(new URL(login.headers.get('location')).pathname, '/studio');
+    const legacyFeedback = await app.api('/feedback?class=class-1&unit=unit-1&video=video-1', {cookie: user.cookie, redirect: 'manual'});
+    assert.equal(legacyFeedback.status, 302);
+    const legacyTarget = new URL(legacyFeedback.headers.get('location'));
+    assert.equal(legacyTarget.pathname, '/studio');
+    assert.equal(legacyTarget.searchParams.get('view'), 'participating');
+    assert.equal(legacyTarget.searchParams.get('unit_video'), 'video-1');
     const dashboard = await app.ok('/api/lms/dashboard', {cookie: user.cookie});
     assert.deepEqual(dashboard.classes_teaching.map(row => row.name), ['Taught ASL']);
     assert.deepEqual(dashboard.classes_participating.map(row => row.name), ['Enrolled ASL', 'Enrolled ASL 2']);

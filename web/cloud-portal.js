@@ -73,7 +73,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
 function actionButton(label, handler) { const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent=label; button.onclick=handler; return button; }
 function unitFeedbackLink(course, unit, teaching = false) {
   const link = document.createElement('a'); link.className = 'button secondary unit-feedback-link';
-  link.href = `/feedback?class=${encodeURIComponent(course.id)}&unit=${encodeURIComponent(unit.id)}`;
+  link.href = `/studio?view=${encodeURIComponent(course.relationship || (teaching ? 'teaching' : 'participating'))}&class=${encodeURIComponent(course.id)}&unit=${encodeURIComponent(unit.id)}`;
   link.textContent = `${teaching ? 'Post / discuss unit videos' : 'Watch / discuss unit videos'} (${unit.feedback_video_count || 0})`;
   return link;
 }

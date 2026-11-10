@@ -10,6 +10,7 @@ import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
+import {mountUnitDiscussion} from './unit-discussion.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -25,6 +26,7 @@ let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
+let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
@@ -392,7 +394,9 @@ function videoListCard(item, index) {
     const url = new URL(asset?.comment || '');
     if (url.protocol === 'http:' || url.protocol === 'https:') commentUrl = url.href;
   } catch {}
-  const card = element(commentUrl ? 'a' : 'button', `video-list-card${submission()?.id === item.id ? ' selected' : ''}`);
+  const selected = !unitDiscussionContext && submission()?.id === item.id;
+  const card = element(commentUrl ? 'a' : 'button', `video-list-card${selected ? ' selected' : ''}`);
+  card.dataset.entryId = item.id;
   card.addEventListener('click', event => {
     if (commentUrl && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
     event.preventDefault();
@@ -403,10 +407,10 @@ function videoListCard(item, index) {
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
     card.title = `${displayName || item.context || 'Video'} · Ctrl-click or right-click to open linked URL`;
-    if (submission()?.id === item.id) card.setAttribute('aria-current', 'true');
+    if (selected) card.setAttribute('aria-current', 'true');
   } else {
     card.type = 'button';
-    card.setAttribute('aria-pressed', String(submission()?.id === item.id));
+    card.setAttribute('aria-pressed', String(selected));
   }
   const thumbnail = element('img');
   thumbnail.alt = '';
@@ -451,6 +455,23 @@ function videoListCard(item, index) {
     }, notify}));
   return row;
 }
+function unitVideoCard(item, index) {
+  const card = element('button', `video-list-card unit-video-card${selectedUnitVideo?.id === item.id ? ' selected' : ''}`);
+  card.dataset.entryId = item.id;
+  card.type = 'button'; card.setAttribute('aria-pressed', String(selectedUnitVideo?.id === item.id));
+  card.addEventListener('click', () => selectUnitVideo(item.id));
+  const asset = assets.get(item.asset_id);
+  const thumbnail = element('img'); thumbnail.alt = ''; thumbnail.loading = 'lazy';
+  void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
+  thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
+  const preview = element('span', 'video-list-preview');
+  preview.append(thumbnail, element('span', 'video-list-meta', clock(asset?.duration || item.duration)));
+  const details = element('span', 'video-list-details');
+  const title = element('span', 'video-list-name', item.title || 'Unit video'); title.title = item.title || 'Unit video';
+  details.append(title, element('span', 'unit-video-label', 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
+  card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
+  return card;
+}
 function updateProgressLabel() {
   if (isLmsStudent) {
     $('review-progress').textContent = 'Student review · your pace';
@@ -461,6 +482,12 @@ function updateProgressLabel() {
 }
 function renderProgress() {
   const list = $('video-list');
+  const scrollTop = list.scrollTop;
+  const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
+  const restoreListPosition = () => {
+    list.scrollTop = scrollTop;
+    if (focusedId) list.querySelector(`[data-entry-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll: true});
+  };
   const submittedNames = new Set(submissions().map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...submissions(), ...missing.map(item => ({...item, notSubmitted: true}))];
@@ -471,7 +498,7 @@ function renderProgress() {
     for (const course of lmsClassTree?.classes || []) {
       if (!course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
       for (const unit of course.units) {
-        if (!unit.assignments.length) placeholders.push(emptyHierarchyCard(`${course.name} › ${unit.title}`, 'No assignments yet'));
+        if (!unit.assignments.length && !unitVideos.some(item => item.unit_id === unit.id)) placeholders.push(emptyHierarchyCard(`${course.name} › ${unit.title}`, 'No assignments yet'));
         for (const assignment of unit.assignments) {
           if (!state.submissions.some(item => item.assignment_id === assignment.id)) {
             placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
@@ -480,11 +507,23 @@ function renderProgress() {
       }
     }
   }
-  const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
-  list.replaceChildren(...placeholders, ...cards);
-  const archiveIndex = videos.findIndex(item => item.is_archive);
+  if (!unitVideos.length) {
+    const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
+    list.replaceChildren(...placeholders, ...cards);
+    const archiveIndex = videos.findIndex(item => item.is_archive);
+    if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
+    if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
+    restoreListPosition(); updateProgressLabel(); return;
+  }
+  const actual = [...videos.filter(item => !item.notSubmitted).map(item => ({type: 'submission', item, activity: Number(item.activity_at) || 0})),
+    ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))].sort((a, b) => b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id)));
+  const cards = actual.map(({type, item}, index) => type === 'unit' ? unitVideoCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
+  const missingCards = videos.filter(item => item.notSubmitted).map((item, index) => notSubmittedCard(item, index + placeholders.length + actual.length));
+  list.replaceChildren(...placeholders, ...cards, ...missingCards);
+  restoreListPosition();
+  const archiveIndex = actual.findIndex(entry => entry.type === 'submission' && entry.item.is_archive);
   if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
-  if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
+  if (!videos.length && !unitVideos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
   updateProgressLabel();
 }
 function emptyHierarchyCard(path, status) {
@@ -495,19 +534,25 @@ function emptyHierarchyCard(path, status) {
   return card;
 }
 function emptySubmissionCard(assignmentId, index = 0) {
-  const selected = state.session.assignment_id === assignmentId && !state.session.submission_id;
+  const selected = !unitDiscussionContext && state.session.assignment_id === assignmentId && !state.session.submission_id;
   const card = element('div', `video-list-card empty-submission-card${selected ? ' selected' : ''}`);
   const details = element('span', 'video-list-details');
   details.append(element('span', 'video-list-status', 'No submission yet'));
   const context = lmsAssignmentContext(assignmentId);
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
   const openAssignment = () => {
+    selectedUnitVideo = null; unitDiscussionContext = null;
+    requestedUnitVideoId = requestedUnitId = null;
     state.session.assignment_id = assignmentId;
     state.session.submission_id = state.session.feedback_id = null;
     promotedParticipatingAssignment = assignmentId;
     if (context) lmsClassId = context.course.id;
     selectedAsset = null;
     studentAssignmentDetailsOpen = true;
+    if (context && cloudStorage) {
+      if (allParticipating) historyReplace('/studio');
+      else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: assignmentId}); historyReplace(`/studio?${query}`);}
+    }
     render(); viewChanged();
   };
   card.setAttribute('role', 'button');
@@ -641,6 +686,31 @@ function renderTeacherClassPath() {
   box.hidden = false;
   box.replaceChildren();
   const classes = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
+  if (unitDiscussionContext) {
+    const course = classes.find(item => item.id === unitDiscussionContext.course.id) || unitDiscussionContext.course;
+    const unit = course.units.find(item => item.id === unitDiscussionContext.unit.id) || unitDiscussionContext.unit;
+    const select = (label, choices, selected, onChange) => {
+      const control = element('select', 'path-choice'); control.setAttribute('aria-label', label);
+      for (const [id, title] of choices) {const option = element('option', '', title); option.value = id; control.append(option);}
+      control.value = selected || ''; control.addEventListener('change', () => void onChange(control.value)); box.append(control);
+    };
+    select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.id, id => {
+      const next = classes.find(item => item.id === id); if (next?.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
+      lmsClassId = next.id;
+      const firstUnit = next.units.find(item => item.id === unit.id) || next.units[0];
+      if (firstUnit) selectUnitContext(next, firstUnit);
+      else {
+        unitDiscussionContext = null; selectedUnitVideo = null; studentAssignmentDetailsOpen = false;
+        requestedUnitVideoId = requestedUnitId = null;
+        state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
+        historyReplace(`/studio?view=${storage.view}&class=${encodeURIComponent(next.id)}`); render();
+      }
+    });
+    box.append(element('span', 'path-separator', '›'));
+    select('Unit', course.units.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, course.units.find(item => item.id === id)));
+    $('student-upload').hidden = true;
+    return;
+  }
   const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
     || classes.find(course => course.id === lmsClassId);
   const activeUnit = active?.units.find(unit => unit.assignments.some(item => item.id === state?.session.assignment_id));
@@ -676,6 +746,8 @@ function renderTeacherClassPath() {
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
   const changeAssignment = id => {
+    selectedUnitVideo = null; unitDiscussionContext = null;
+    requestedUnitVideoId = requestedUnitId = null;
     studentAssignmentDetailsOpen = false;
     const assignment = state.assignments.find(item => item.id === id);
     if (!assignment) return;
@@ -687,8 +759,13 @@ function renderTeacherClassPath() {
     if (entry) lmsClassId = entry.id;
     if (allParticipating) promotedParticipatingAssignment = id;
     viewChanged();
-    if (cloudStorage) window.history.replaceState(null, '', allParticipating ? '/studio'
-      : `/studio?view=${storage.view}&class=${encodeURIComponent(lmsClassId)}&assignment=${encodeURIComponent(id)}`);
+    if (cloudStorage) {
+      const context = lmsAssignmentContext(id);
+      if (context) {
+        if (allParticipating) historyReplace('/studio');
+        else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
+      }
+    }
     render();
     cacheCurrentTeacherAssignment();
   };
@@ -995,6 +1072,7 @@ function render() {
   welcome.hidden = !teacherWithoutClasses;
   $('video-path').hidden = teacherWithoutClasses;
   if (teacherWithoutClasses) {
+    if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
     welcome.append(viewToggle);
     viewToggle.textContent = 'Switch to student mode';
     viewToggle.setAttribute('aria-label', 'Switch to student mode');
@@ -1007,6 +1085,7 @@ function render() {
     $('submission-view').hidden = true;
     $('video-list-panel').hidden = true;
     $('review-stage').hidden = true;
+    $('unit-discussion').hidden = true;
     $('feedback-panel').hidden = true;
     document.querySelector('.bottom-bar').hidden = true;
     document.querySelector('.workspace').classList.add('teacher-empty-workspace');
@@ -1020,7 +1099,17 @@ function render() {
   alignSubmissionToFolder(); applyPreferences();
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
-  $('video-list-panel').hidden = false; $('review-stage').hidden = false;
+  $('video-list-panel').hidden = false;
+  const workspace = document.querySelector('.workspace');
+  workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
+  if (unitDiscussionContext) {
+    $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
+    renderProgress(); renderTeacherClassPath(); renderUnitDiscussion(); updateHint();
+    return;
+  }
+  if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+  $('unit-discussion').hidden = true;
+  $('review-stage').hidden = false;
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
   if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
@@ -1042,6 +1131,41 @@ function render() {
     $('student-preview').disabled ||= locked;
   }
 }
+function renderUnitDiscussion() {
+  if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+  const root = $('unit-discussion'), {course, unit} = unitDiscussionContext;
+  unitDiscussion = mountUnitDiscussion(root, {entry: selectedUnitVideo, unit, isTeacher: !!isLmsTeacher, userId: lmsUser?.id,
+    onChanged: async preferred => {
+      const data = await storage.loadWorkspace(); unitVideos = data.unit_videos || [];
+      for (const asset of data.assets) assets.set(asset.id, asset);
+      const stillInUnit = unitDiscussionContext?.unit.id === unit.id;
+      if (!stillInUnit) {renderProgress(); return;}
+      const next = unitVideos.find(item => item.id === selectedUnitVideo?.id) || unitVideos.find(item => item.id === preferred?.id) || unitVideos.find(item => item.unit_id === unit.id) || null;
+      selectedUnitVideo = next; unitDiscussionContext = {course, unit}; requestedUnitVideoId = next?.id || null; requestedUnitId = unit.id;
+      const query = new URLSearchParams({view: storage.view, class: course.id, unit: unit.id}); if (next) query.set('unit_video', next.id);
+      historyReplace(`/studio?${query}`); render();
+    }});
+}
+function selectUnitVideo(id) {
+  const item = unitVideos.find(row => row.id === id); if (!item) return;
+  video.pause(); correctionVideo.pause(); pausePreview();
+  const course = (lmsClassTree?.classes || []).find(row => row.id === item.class_id) || allLmsClasses().find(row => row.id === item.class_id);
+  const unit = course?.units.find(row => row.id === item.unit_id);
+  if (!course || !unit) return;
+  selectedUnitVideo = item; unitDiscussionContext = {course, unit}; lmsClassId = course.id; requestedUnitId = unit.id; requestedUnitVideoId = item.id;
+  const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id, unit_video: item.id});
+  historyReplace(`/studio?${query}`);
+  render();
+}
+function selectUnitContext(course, unit) {
+  if (!course || !unit) return;
+  const firstVideo = unitVideos.find(item => item.unit_id === unit.id);
+  selectedUnitVideo = firstVideo || null; unitDiscussionContext = {course, unit}; lmsClassId = course.id; requestedUnitId = unit.id; requestedUnitVideoId = firstVideo?.id || null;
+  const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id});
+  if (firstVideo) query.set('unit_video', firstVideo.id);
+  historyReplace(`/studio?${query}`); render();
+}
+function historyReplace(url) {window.history.replaceState(null, '', url);}
 function setSubmissionMode(enabled) {
   if (!isLmsTeacher) return;
   submissionMode = enabled;
@@ -1160,13 +1284,21 @@ function playPause() {
   if (video.paused) video.play().catch(error => notify('Video could not play: ' + error.message, true)); else video.pause();
 }
 function selectSubmission(id) {
+  selectedUnitVideo = null; unitDiscussionContext = null;
+  requestedUnitVideoId = requestedUnitId = null;
   hideCorrection(); video.pause();
   rememberPosition();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
   studentAssignmentDetailsOpen = false;
   state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
   const context = lmsAssignmentContext(item.assignment_id);
-  if (context) lmsClassId = context.course.id;
+  if (context) {
+    lmsClassId = context.course.id;
+    if (cloudStorage) {
+      if (allParticipating) historyReplace('/studio');
+      else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: item.assignment_id}); historyReplace(`/studio?${query}`);}
+    }
+  }
   state.session.marked_in = state.session.marked_out = null;
   selectedAsset = null; render(); viewChanged(); cacheCurrentTeacherAssignment();
 }
@@ -1488,6 +1620,18 @@ function beginReferenceImport(replaceId = null) {
 function applyWorkspace(data) {
   const assetId = selectedAsset;
   state = data.state; revision = data.revision;
+  unitVideos = data.unit_videos || [];
+  if (requestedUnitVideoId) selectedUnitVideo = unitVideos.find(item => item.id === requestedUnitVideoId) || null;
+  else if (selectedUnitVideo) selectedUnitVideo = unitVideos.find(item => item.id === selectedUnitVideo.id) || null;
+  if (selectedUnitVideo) {
+    const course = (lmsClassTree?.classes || []).find(item => item.id === selectedUnitVideo.class_id);
+    const unit = course?.units.find(item => item.id === selectedUnitVideo.unit_id);
+    if (course && unit) unitDiscussionContext = {course, unit};
+  } else if (requestedUnitId) {
+    const course = (lmsClassTree?.classes || []).find(item => item.id === lmsClassId);
+    const unit = course?.units.find(item => item.id === requestedUnitId);
+    if (course && unit) unitDiscussionContext = {course, unit};
+  }
   restoreWindowView();
   assets = new Map(data.assets.map(item => [item.id, item]));
   if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
@@ -2331,6 +2475,12 @@ function padDispatch(command, argument) {
   }
   if (command === 'menu') {if (['recording', 'paused', 'countdown', 'stopping'].includes(rec.phase)) return notify('Finish recording before checking the server.'); openServer(); return;}
   const modal = currentDialog();
+  if (!modal && unitDiscussionContext && ['confirm', 'seek'].includes(command)) {
+    const activePlayer = $('unit-discussion').querySelector('video');
+    if (command === 'confirm') {if (activePlayer.paused) void activePlayer.play().catch(() => {}); else activePlayer.pause();}
+    else activePlayer.currentTime = Math.max(0, activePlayer.currentTime + argument);
+    return;
+  }
   if (command === 'confirm') {
     if (modal === $('recorder-dialog')) {
       if (['recording', 'paused'].includes(rec.phase)) stopRecording(); else if (rec.phase === 'countdown' || rec.phase === 'stopping') return;
@@ -2352,6 +2502,10 @@ function padDispatch(command, argument) {
 }
 function navigateController({vertical, horizontal}) {
   const modal = currentDialog();
+  if (!modal && unitDiscussionContext && horizontal) {
+    const activePlayer = $('unit-discussion').querySelector('video');
+    activePlayer.currentTime = Math.max(0, activePlayer.currentTime + horizontal * .1); return;
+  }
   if (!modal && horizontal) {seek(position() + horizontal * .1); return;}
   const scope = modal || document.querySelector('.workspace');
   const active = document.activeElement;
@@ -2419,6 +2573,7 @@ async function loadLmsContext() {
       if (cloudStorage) {
         const params = new URLSearchParams(location.search);
         const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
+        requestedUnitVideoId = params.get('unit_video'); requestedUnitId = params.get('unit');
         const preferredView = lmsDashboard.studio_view === 'participating' ? 'participating' : 'teaching';
         const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
         const resolvedView = explicitView || preferredView;
@@ -2441,7 +2596,12 @@ async function loadLmsContext() {
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
         lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-        if (allParticipating) window.history.replaceState(null, '', '/studio');
+        if (allParticipating && (requestedUnitVideoId || requestedUnitId)) {
+          const next = new URLSearchParams({view: storage.view, class: requestedClass || '', unit: requestedUnitId || ''});
+          if (requestedUnitVideoId) next.set('unit_video', requestedUnitVideoId);
+          window.history.replaceState(null, '', `/studio?${next}`);
+          lmsClassId = requestedClass || null;
+        } else if (allParticipating) window.history.replaceState(null, '', '/studio');
         else if (params.get('view') !== storage.view) {
           params.set('view', storage.view);
           if (lmsClassId) params.set('class', lmsClassId);
@@ -2520,13 +2680,24 @@ async function boot() {
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
+    unitVideos = data.unit_videos || [];
+    selectedUnitVideo = requestedUnitVideoId ? unitVideos.find(item => item.id === requestedUnitVideoId) || null : null;
+    if (selectedUnitVideo) {
+      const course = (lmsClassTree?.classes || []).find(item => item.id === selectedUnitVideo.class_id);
+      const unit = course?.units.find(item => item.id === selectedUnitVideo.unit_id);
+      if (course && unit) unitDiscussionContext = {course, unit};
+    } else if (requestedUnitId) {
+      const course = (lmsClassTree?.classes || []).find(item => item.id === lmsClassId);
+      const unit = course?.units.find(item => item.id === requestedUnitId);
+      if (course && unit) unitDiscussionContext = {course, unit};
+    }
     if (browserStorage) {
       $('reconnect-folder').hidden = !(storage.folders.root && !storage.folders.folder);
       $('download-draft').hidden = !storage.pendingDraft;
     }
     restoreWindowView();
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
-    const requestedAssignment = cloudStorage ? lmsRequestedAssignment : new URLSearchParams(location.search).get('assignment');
+    const requestedAssignment = cloudStorage ? (allParticipating ? new URLSearchParams(location.search).get('assignment') : lmsRequestedAssignment) : new URLSearchParams(location.search).get('assignment');
     if (requestedAssignment && state.assignments.some(item => item.id === requestedAssignment)) {
       state.session.source_folder = '';
       state.session.assignment_id = requestedAssignment;
@@ -2548,8 +2719,9 @@ async function boot() {
     const selectedLmsClass = allLmsClasses().find(course => course.id === lmsClassId);
     if (!allParticipating && !currentAssignment() && (!cloudStorage || !selectedLmsClass || selectedLmsClass.units.some(unit => unit.assignments.length))) state.session.assignment_id = state.assignments[0]?.id || null;
     if (allParticipating) {
-      promotedParticipatingAssignment = null;
-      const newest = submissions()[0] || null;
+      promotedParticipatingAssignment = requestedAssignment || null;
+      const newest = (requestedAssignment && state.assignments.some(item => item.id === requestedAssignment)
+        ? state.submissions.find(item => item.assignment_id === requestedAssignment) : null) || submissions()[0] || null;
       state.session.submission_id = newest?.id || null;
       if (newest) state.session.assignment_id = newest.assignment_id;
     } else if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
@@ -2559,7 +2731,11 @@ async function boot() {
     if (cloudStorage) {
       const assignment = state.session.assignment_id ? `&assignment=${encodeURIComponent(state.session.assignment_id)}` : '';
       const suffix = allParticipating ? '' : `${lmsClassId ? `&class=${encodeURIComponent(lmsClassId)}` : ''}${assignment}`;
-      window.history.replaceState(null, '', allParticipating ? '/studio' : `/studio?view=${storage.view}${suffix}`);
+      if (unitDiscussionContext) {
+        const query = new URLSearchParams({view: storage.view, class: unitDiscussionContext.course.id, unit: unitDiscussionContext.unit.id});
+        if (selectedUnitVideo) query.set('unit_video', selectedUnitVideo.id);
+        window.history.replaceState(null, '', `/studio?${query}`);
+      } else window.history.replaceState(null, '', allParticipating ? '/studio' : `/studio?view=${storage.view}${suffix}`);
     }
     scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
     cacheCurrentTeacherAssignment();
@@ -2814,6 +2990,12 @@ document.addEventListener('keydown', event => {
     if (event.key.startsWith('Arrow')) {event.preventDefault(); navigateController({vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0, horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0});}
     if (event.key === 'Escape' && modal === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();} return;
   }
+  if (unitDiscussionContext && [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !event.target.closest('button')) {
+    const activePlayer = $('unit-discussion').querySelector('video');
+    if (event.key === ' ') {event.preventDefault(); if (activePlayer.paused) void activePlayer.play().catch(() => {}); else activePlayer.pause();}
+    else {event.preventDefault(); activePlayer.currentTime = Math.max(0, activePlayer.currentTime + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 5 : 0.1));}
+    return;
+  }
   if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
   if (event.key === ' ' && event.target.closest('button')) return;
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
@@ -2852,7 +3034,8 @@ async function refreshCloudWorkspace() {
     const fresh = await storage.loadWorkspace();
     if (savedCount < editCount || renderTask || publishingReviews.size || rec.phase !== 'idle') return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, item.archive_expires_at]));
-    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions)) {
+    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at]));
+    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) || unitVideoShape(fresh.unit_videos) !== unitVideoShape(unitVideos)) {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();

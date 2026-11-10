@@ -154,8 +154,11 @@ async function visibleAssets(env, user, view = 'all') {
       if (review.correction) ids.add(review.correction.asset_id);
     }
   }
-  return rows(statement(env, `SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))
+  const ordinary = await rows(statement(env, `SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))
     AND (archive_expires_at IS NULL OR archive_expires_at>?) AND archive_deleted_at IS NULL`, JSON.stringify([...ids]), Date.now()));
+  const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
+    JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
+  return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
 function publicCorrection(clip) {
   if (!clip) return undefined;
@@ -174,9 +177,9 @@ function submissionView(row, view) {
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
+    activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
     ...(view === 'participating' ? {
       context: [row.course_name, row.unit_title, row.assignment_title].filter(Boolean).join(' › '),
-      activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
     } : {}),
     ...(view === 'teaching' || published ? {evaluated_asset_id: row.evaluated_asset_id} : {})};
   if (view === 'teaching' && !published) return {...review, ...base, feedback: review.feedback || []};
@@ -241,7 +244,15 @@ export async function workspace(env, user, view) {
     JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}
     ${view === 'participating' ? 'ORDER BY MAX(s.created_at,COALESCE(s.published_at,0)) DESC,s.id' : ''}`, user.id));
   const submissions = sources.map(source => submissionView(source, view));
-  return {revision: saved?.revision || 0, state: {assignments, submissions,
+  const unitVideos = await rows(statement(env, `SELECT f.*,a.filename,a.mime,a.size,a.metadata_json,
+    u.class_id,u.title AS unit_title,c.name AS course_name,
+    (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
+    FROM unit_feedback_videos f JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
+    ORDER BY f.created_at DESC,f.id`, user.id));
+  const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
+    asset: {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'}}));
+  return {revision: saved?.revision || 0, unit_videos: publicUnitVideos, state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
       ...parse(saved?.session_json), source_folder: ''}}, assets: records.map(assetView),

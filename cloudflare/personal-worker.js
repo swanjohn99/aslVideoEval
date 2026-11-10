@@ -4,7 +4,7 @@ import {applications, appPermission, appFromPath, routeApplication, safeNext} fr
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/classes': '/cloud-portal.html', '/studio': '/index.html', '/student': '/index.html', '/feedback': '/feedback.html',
+  '/classes': '/cloud-portal.html', '/studio': '/index.html', '/student': '/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
 export const sessionCookie = (token, maxAge) => `still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
@@ -48,6 +48,13 @@ async function handleApi(req, env, path) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/feedback') {
+      const params = new URLSearchParams();
+      for (const key of ['view','class','unit']) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));
+      if (!params.has('view')) params.set('view', 'participating');
+      const video = url.searchParams.get('video'); if (video) params.set('unit_video', video);
+      return Response.redirect(new URL('/studio' + (params.size ? '?' + params : ''), request.url), 302);
+    }
     const app = appFromPath(url.pathname);
     if (app) {
       if (!env.DB) return json({error: 'Database unavailable.'}, 503);
