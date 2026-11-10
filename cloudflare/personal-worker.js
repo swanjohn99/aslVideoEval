@@ -4,7 +4,7 @@ import {applications, appPermission, appFromPath, routeApplication, safeNext} fr
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/classes': '/cloud-portal.html', '/studio': '/index.html', '/student': '/index.html',
+  '/classes': '/cloud-portal.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
 export const sessionCookie = (token, maxAge) => `still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
