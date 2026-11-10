@@ -1071,7 +1071,20 @@ function renderStudentAssignmentLanding() {
     void mountStudentQuiz(quizRoot, context.assignment);
     return;
   }
-  if (context.assignment.video_asset_id && !timed) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
+  if (context.assignment.video_asset_id && !timed) {
+    const assetId = context.assignment.video_asset_id;
+    const lessonVideo = document.createElement('video');
+    lessonVideo.controls = true;
+    lessonVideo.preload = 'metadata';
+    lessonVideo.playsInline = true;
+    lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
+    landing.append(lessonVideo);
+    // Media elements must only receive local blob URLs; never stream /media directly.
+    // The storage layer downloads once into Chrome CacheStorage, then creates a local URL.
+    void storage.cacheTeacherMedia([assetId], (id, url) => {
+      if (id === assetId && lessonVideo.isConnected && url) lessonVideo.src = url;
+    });
+  }
   const actions = element('div', 'stage-actions');
   if (timed) {
     const attempt = context.assignment.evaluation_attempt;
