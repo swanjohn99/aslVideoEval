@@ -10,7 +10,8 @@ import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
-import {mountUnitDiscussion} from './unit-discussion.js';\nimport {mountStudentQuiz} from './quiz-student.js';
+import {mountUnitDiscussion} from './unit-discussion.js';
+import {mountStudentQuiz} from './quiz-student.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -1056,7 +1057,13 @@ function renderStudentAssignmentLanding() {
   landing.append(element('h2', '', 'Assignment description'));
   landing.append(element('p', 'assignment-description', context.assignment.instructions || context.assignment.description || 'No description provided.'));
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
-  if (context.assignment.quiz_question_count > 0) {\n    const quizRoot = element('section', 'student-quiz-root');\n    landing.append(quizRoot);\n    void mountStudentQuiz(quizRoot, context.assignment);\n    return;\n  }\n  if (context.assignment.video_asset_id && !timed) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
+  if (context.assignment.quiz_question_count > 0) {
+    const quizRoot = element('section', 'student-quiz-root');
+    landing.append(quizRoot);
+    void mountStudentQuiz(quizRoot, context.assignment);
+    return;
+  }
+  if (context.assignment.video_asset_id && !timed) { const lessonVideo=document.createElement('video'); lessonVideo.controls=true; lessonVideo.preload='metadata'; lessonVideo.playsInline=true; lessonVideo.src='/media/'+encodeURIComponent(context.assignment.video_asset_id); lessonVideo.style.cssText='display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111'; landing.append(lessonVideo); }
   const actions = element('div', 'stage-actions');
   if (timed) {
     const attempt = context.assignment.evaluation_attempt;
