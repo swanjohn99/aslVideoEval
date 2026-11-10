@@ -130,7 +130,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         this.records.set(result.asset.id, result.asset);
         // Evaluations already have an export cache; unit discussions stream
         // directly from private media URLs. Neither needs a second local copy.
-        if (!['evaluated', 'unit_feedback'].includes(details.kind)) await this.cacheUploadedMedia(result.asset.id, blob);
+        if (!['evaluated', 'unit_feedback', 'unit_comment'].includes(details.kind)) await this.cacheUploadedMedia(result.asset.id, blob);
       }
       return {...result, upload_id: upload.id};
     } catch (error) {

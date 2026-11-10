@@ -115,9 +115,22 @@ async function unitFeedbackRoute(req, env, user, path) {
   if (isComments && !match[2] && req.method === 'POST') {
     const body = await req.json(), duration = parse(video.metadata_json).duration;
     if (!Number.isFinite(body.timestamp) || body.timestamp < 0 || (!video.youtube_video_id && body.timestamp > duration)) throw new HttpError('Choose a timestamp within this video.');
-    const id = uid(), content = text(body.body, 5000);
-    await run(env, 'INSERT INTO unit_feedback_comments(id,video_id,author_id,timestamp,body,created_at) VALUES(?,?,?,?,?,?)',
-      id, video.id, user.id, body.timestamp, content, Date.now());
+    const assetId = body.asset_id || null;
+    if (assetId && typeof assetId !== 'string') throw new HttpError('Choose a valid video attachment.');
+    const attachment = assetId && await first(env, `SELECT id FROM uploads WHERE asset_id=? AND feedback_video_id=?
+      AND owner_id=? AND kind='unit_comment' AND state='complete'`, assetId, video.id, user.id);
+    if (assetId && !attachment) throw new HttpError('This video attachment is unavailable or already posted.', 409);
+    const id = uid(), content = text(body.body?.trim() || (attachment ? 'Video feedback' : body.body), 5000);
+    if (attachment) {
+      await env.DB.batch([
+        statement(env, 'INSERT INTO unit_feedback_comments(id,video_id,author_id,timestamp,body,created_at,asset_id) VALUES(?,?,?,?,?,?,?)',
+          id, video.id, user.id, body.timestamp, content, Date.now(), assetId),
+        statement(env, "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'", attachment.id),
+      ]);
+    } else {
+      await run(env, 'INSERT INTO unit_feedback_comments(id,video_id,author_id,timestamp,body,created_at) VALUES(?,?,?,?,?,?)',
+        id, video.id, user.id, body.timestamp, content, Date.now());
+    }
     return json({id}, 201);
   }
   if (isComments && match[2] && req.method === 'DELETE') {
@@ -147,7 +160,10 @@ async function visibleAssets(env, user, view = 'all') {
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
       JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? OR
       EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`, user.id, user.id));
-    return [...new Map([...teaching, ...participating, ...unitVideos].map(asset => [asset.id, asset])).values()];
+    const commentVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_comments cm ON cm.asset_id=a.id
+      JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
+      WHERE c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`, user.id, user.id));
+    return [...new Map([...teaching, ...participating, ...unitVideos, ...commentVideos].map(asset => [asset.id, asset])).values()];
   }
   const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
     JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=?`, user.id, user.id));
@@ -333,13 +349,16 @@ async function saveWorkspace(env, user, body) {
 async function startUpload(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
-  if (!['submission','correction','reference','evaluated','assignment','unit_feedback'].includes(kind)) throw new HttpError('Invalid video kind.');
+  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
-  let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null;
+  let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null, commentVideo = null;
   if (kind === 'unit_feedback') {
     unit = await unitFor(env, user, body.unit_id, true);
     videoTitle = text(body.title || name);
+  } else if (kind === 'unit_comment') {
+    commentVideo = await feedbackVideoFor(env, user, body.feedback_video_id);
+    unit = await unitFor(env, user, commentVideo.unit_id);
   } else if (kind === 'assignment') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
   } else if (kind === 'submission') {
@@ -368,17 +387,17 @@ async function startUpload(env, user, body) {
       if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
-  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/feedback` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
+  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
   const key = `${prefix}/${id}-${name}`;
   const mime = kind === 'evaluated' ? 'video/mp4' : String(body.mime || 'video/mp4').split(';')[0];
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
   const multipart = await env.VIDEOS.createMultipartUpload(key, {httpMetadata: {contentType: mime}});
   try {
-    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
+    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id,feedback_video_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
     multipart.uploadId, name, mime, body.size, JSON.stringify(details), kind === 'evaluated' ? source.render_key : null,
     source?.asset_id || null, source?.version ?? null, Date.now(), unit?.id || null, videoTitle,
-    kind === 'submission' ? body.evaluation_attempt_id || null : null);
+    kind === 'submission' ? body.evaluation_attempt_id || null : null, commentVideo?.id || null);
   } catch (error) {await multipart.abort().catch(() => {}); throw error;}
   return json({id, part_size: PART_SIZE}, 201);
 }
@@ -386,6 +405,7 @@ async function ownedUpload(env, user, id) {
   const upload = await first(env, 'SELECT * FROM uploads WHERE id=? AND owner_id=?', id, user.id);
   if (!upload) throw new HttpError('This upload is unavailable.', 404);
   if (upload.kind === 'unit_feedback') await unitFor(env, user, upload.unit_id, true);
+  if (upload.kind === 'unit_comment') await feedbackVideoFor(env, user, upload.feedback_video_id);
   if (upload.assignment_id) await assignmentFor(env, user, upload.assignment_id, upload.kind === 'submission' ? 'member' : 'owner');
   if (upload.state === 'aborted') throw new HttpError('This upload was cancelled.', 409);
   return upload;
@@ -482,7 +502,8 @@ async function uploadRoute(req, env, user, path) {
       await assignmentFor(env, user, upload.assignment_id, 'owner');
       await env.DB.batch([statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=?', upload.asset_id, upload.assignment_id), statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     }
-    if (upload.kind !== 'evaluated') await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
+    // Comment media remains claimable until the parent comment is posted.
+    if (!['evaluated', 'unit_comment'].includes(upload.kind)) await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
     const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
     return json({upload_id: upload.id, asset: assetView(asset)}, 201);
   }
@@ -906,6 +927,7 @@ export async function scheduledCleanup(env) {
     try {
       const retained = await first(env, `SELECT 1 FROM assets v WHERE v.object_key=? AND (
         EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=v.id) OR
+        EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=v.id) OR
         EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=v.id OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id) OR
         EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=v.id) OR
         EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);

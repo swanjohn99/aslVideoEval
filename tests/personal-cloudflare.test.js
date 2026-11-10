@@ -390,3 +390,49 @@ test('timestamped video quizzes hide answer keys and persist sequential student 
     assert.equal(stored.answer,'0');
   } finally {await app.close();}
 });
+
+test('unit discussion comment videos have member-only playback and are deleted with the comment', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('video-comment-teacher');
+    const student = await app.account('video-comment-student');
+    const peer = await app.account('video-comment-peer');
+    const outsider = await app.account('video-comment-outsider');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Video commentary'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Conversation'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email, peer.email]}}, 201);
+    const source = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'Teacher demonstration'});
+    const other = await app.upload(teacher, {kind: 'unit_feedback', unit_id: unit.id, title: 'Another demonstration'});
+    const commentsPath = `/api/feedback/videos/${source.upload_id}/comments`;
+    const asset = await app.upload(student, {kind: 'unit_comment', feedback_video_id: source.upload_id});
+    const stored = await app.db.prepare('SELECT state,feedback_video_id FROM uploads WHERE asset_id=?').bind(asset.asset.id).first();
+    assert.equal(stored.state, 'complete');
+    assert.equal(stored.feedback_video_id, source.upload_id);
+    assert.equal((await app.api(`/media/${asset.asset.id}`, {cookie: peer.cookie})).status, 403);
+    assert.equal((await app.api('/api/uploads', {cookie: outsider.cookie, body: {kind: 'unit_comment',
+      feedback_video_id: source.upload_id, filename: 'attachment.mp4', size: 12,
+      metadata: {duration: 3, width: 160, height: 120}}})).status, 403);
+    assert.equal((await app.api(`/api/feedback/videos/${other.upload_id}/comments`, {cookie: student.cookie,
+      body: {timestamp: 1, body: 'Wrong video', asset_id: asset.asset.id}})).status, 409);
+    assert.equal((await app.api(commentsPath, {cookie: peer.cookie,
+      body: {timestamp: 1, body: 'Not my upload', asset_id: asset.asset.id}})).status, 409);
+    const posted = await app.ok(commentsPath, {cookie: student.cookie,
+      body: {timestamp: 1, body: '', asset_id: asset.asset.id}}, 201);
+    const list = await app.ok(commentsPath, {cookie: teacher.cookie});
+    assert.equal(list.comments[0].asset_id, asset.asset.id);
+    assert.equal(list.comments[0].body, 'Video feedback');
+    assert.equal((await app.db.prepare('SELECT state FROM uploads WHERE asset_id=?').bind(asset.asset.id).first()).state, 'attached');
+    assert.equal((await app.api(`/media/${asset.asset.id}`, {cookie: teacher.cookie, headers: {Range: 'bytes=0-3'}})).status, 206);
+    assert.equal((await app.api(`/media/${asset.asset.id}`, {cookie: peer.cookie, method: 'HEAD'})).status, 200);
+    assert.equal((await app.api(`/media/${asset.asset.id}`, {cookie: outsider.cookie, method: 'HEAD'})).status, 403);
+    assert.equal((await app.api(commentsPath, {cookie: student.cookie,
+      body: {timestamp: 2, body: 'Duplicated media', asset_id: asset.asset.id}})).status, 409);
+    await app.ok(`${commentsPath}/${posted.id}`, {cookie: teacher.cookie, method: 'DELETE'});
+    assert.equal((await app.api(`/media/${asset.asset.id}`, {cookie: student.cookie})).status, 403);
+    const queued = await app.db.prepare('SELECT object_key FROM object_deletions WHERE object_key=(SELECT object_key FROM assets WHERE id=?)')
+      .bind(asset.asset.id).first();
+    assert.ok(queued, 'Deleted comment media should be queued for R2 cleanup');
+    const withoutVideo = await app.ok(commentsPath, {cookie: student.cookie, body: {timestamp: 1, body: 'Text still works'}}, 201);
+    assert.ok(withoutVideo.id);
+  } finally {await app.close();}
+});

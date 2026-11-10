@@ -149,3 +149,8 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .unit-discussion .unit-comments.feedback-panel{display:flex;flex-direction:column;padding:18px}
 .unit-discussion .unit-comments .unit-comment-list{min-height:80px}
 @media(max-width:800px){.unit-discussion .unit-player.video-shell{min-height:220px}.unit-discussion .unit-watch.review-stage{padding:12px}}
+
+/* Unit comment video attachments use the same dialog as assignment recording. */
+.unit-video-compose{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.unit-video-compose .unit-video-selected{min-width:0;flex:1 1 100%;font-size:.72rem;color:var(--muted);overflow-wrap:anywhere}
+.unit-play-feedback{display:block;margin:8px 0;color:var(--mint);border-color:#637c68}
