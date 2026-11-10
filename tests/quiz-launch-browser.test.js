@@ -48,7 +48,7 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
     await page.locator('#text-form [name="description"]').fill('Please answer the video checkpoints.');
     const quizButton=page.locator('#create-quiz');
     assert.equal(await quizButton.isEnabled(),false,'quiz requires a video');
-    await page.locator('#assignment-video-file').setInputFiles({name:'new-question.mp4',mimeType:'video/mp4',buffer:source});
+    await page.locator('#assignment-video-file').setInputFiles({name:'new-question.mp4',mimeType:'video/mp4',buffer:Buffer.from(source)});
     await quizButton.waitFor({state:'visible'});
     await page.waitForFunction(() => !document.getElementById('create-quiz').disabled,{timeout:20000});
     await quizButton.click();
