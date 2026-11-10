@@ -1,7 +1,7 @@
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 
 // Cloudflare D1 accounts and review metadata; private videos live in R2.
-const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html','/studio':'/index.html'};
+const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html','/studio':'/index.html','/quiz':'/quiz.html'};
 const encoder = new TextEncoder();
 const PBKDF2_ITERATIONS = 100000;
 const hex = bytes => [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
