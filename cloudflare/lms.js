@@ -609,6 +609,7 @@ export async function handleLms(req, env, user, path) {
       }
       if ((req.method !== 'POST' || questionId) && (req.method !== 'PATCH' || !questionId))
         throw new HttpError('Unsupported quiz question action.', 405);
+      if (assignment.extra_time_seconds !== null) throw new HttpError('Timed evaluations cannot contain video quiz questions.', 409);
       if (!assignment.video_asset_id) throw new HttpError('Upload a video before adding quiz questions.', 409);
       const media = await first(env, 'SELECT metadata_json FROM assets WHERE id=?', assignment.video_asset_id);
       const duration = Number(parse(media?.metadata_json).duration);
