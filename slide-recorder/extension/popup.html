@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Slides Camera Arranger</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">WINDOW ARRANGER</p>
+      <h1>Slides and Camera</h1>
+      <p class="notice">Select a presentation and start the camera view. Record, pause, layout, and exit buttons appear below the camera view.</p>
+      <p id="authorization-status" class="authorization-note" role="status">Open this extension while the presentation you want to record is active, then select Start.</p>
+
+      <section class="arrangement" aria-labelledby="arrangement-title">
+        <h2 id="arrangement-title">Camera and presentation</h2>
+        <div class="start-row">
+          <label for="recorder-tabs"><span>Recorder page</span><select id="recorder-tabs"></select></label>
+          <label for="arrange-slide-tabs"><span>Presentation tab</span><select id="arrange-slide-tabs"></select></label>
+          <button id="start" class="primary">Start</button>
+        </div>
+        <div class="row"><button id="realign">Realign</button><button id="restore" class="secondary">Restore presentation tab</button></div>
+        <p id="arrangement-status" role="status">Looking for recorder and web page tabs…</p>
+      </section>
+
+      <section class="shortcuts" aria-labelledby="shortcuts-title">
+        <div class="section-heading"><h2 id="shortcuts-title">Optional keyboard shortcuts</h2></div>
+        <dl class="shortcut-list">
+          <div><dt>Focus presentation · page 50% · camera 50%</dt><dd>Ctrl Shift 1 · Mac Control Shift A</dd></div>
+          <div><dt>Focus presentation · page 65% · camera 35%</dt><dd>Ctrl Shift 2 · Mac Control Shift S</dd></div>
+          <div><dt>Focus presentation · page 75% · camera 25%</dt><dd>Ctrl Shift 3 · Mac Control Shift D</dd></div>
+          <div><dt>Focus presentation · page only</dt><dd>Ctrl Shift 4 · Mac Control Shift F</dd></div>
+          <div><dt>Start / stop</dt><dd>Ctrl Shift Space</dd></div>
+          <div><dt>Pause / resume</dt><dd>Ctrl Shift X</dd></div>
+        </dl>
+        <p id="shortcut-status" class="shortcut-note" role="status">Start arranges the selected presentation; use the recorder dock or these optional shortcuts afterward.</p>
+      </section>
+    </main>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>
