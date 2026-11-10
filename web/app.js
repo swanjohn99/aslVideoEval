@@ -443,8 +443,11 @@ function videoListCard(item, index) {
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   const row = element('div', 'video-card-row');
+  const assignment = isLmsStudent ? lmsAssignmentContext(item.assignment_id)?.assignment : null;
+  // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
+  const isTimedSubmission = assignment?.extra_time_seconds != null;
   row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
-    onReplace: isLmsStudent && !item.is_archive && !item.published && !item.submission_locked && !item.evaluated_asset_id
+    onReplace: isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.evaluated_asset_id
       ? () => {selectSubmission(item.id); $('student-video-file').click();} : null,
     getBlob: async () => {
       if (cloudStorage) return storage.videoBlob(item.asset_id);
