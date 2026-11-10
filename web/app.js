@@ -1068,7 +1068,7 @@ function renderStudentAssignmentLanding() {
   if (context.assignment.quiz_question_count > 0) {
     const quizRoot = element('section', 'student-quiz-root');
     landing.append(quizRoot);
-    void mountStudentQuiz(quizRoot, context.assignment);
+    void mountStudentQuiz(quizRoot, context.assignment, storage);
     return;
   }
   if (context.assignment.video_asset_id && !timed) {
