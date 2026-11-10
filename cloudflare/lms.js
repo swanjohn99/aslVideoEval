@@ -204,7 +204,7 @@ async function classTree(env, user, view) {
     LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id) WHERE s.participant_id=?`, user.id)) : [];
   const byAssignment = new Map(submissions.map(source => [source.assignment_id, source]));
   const attempts = view === 'participating' ? await rows(statement(env,
-    'SELECT id,assignment_id,status,started_at,submitted_at FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
+    'SELECT id,assignment_id,status,started_at,submitted_at,attempt_count FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
   const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
   for (const course of classes) {
     delete course.owner_id;
@@ -596,17 +596,30 @@ export async function handleLms(req, env, user, path) {
       const media = await first(env, 'SELECT metadata_json FROM assets WHERE id=?', assignment.video_asset_id);
       const duration = Number(parse(media?.metadata_json).duration);
       if (!(duration > 0)) throw new HttpError('The assignment video duration is unavailable.', 409);
-      const id = uid();
-      await run(env, `INSERT OR IGNORE INTO evaluation_attempts(id,request_id,assignment_id,participant_id,teacher_asset_id,teacher_duration,extra_time_seconds,started_at)
-        VALUES(?,?,?,?,?,?,?,?)`, id, requestId, assignment.id, user.id, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now());
+      const limit = Number(assignment.max_attempts) || 1;
+      const previous = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
+      if (!previous) {
+        await run(env, `INSERT OR IGNORE INTO evaluation_attempts(id,request_id,assignment_id,participant_id,teacher_asset_id,teacher_duration,extra_time_seconds,started_at,attempt_count)
+          VALUES(?,?,?,?,?,?,?,?,1)`, uid(), requestId, assignment.id, user.id, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now());
+      } else if (previous.request_id !== requestId) {
+        if (previous.status !== 'submitted') throw new HttpError('Your evaluation is already in progress. Finish it or ask your teacher to reset it.', 409);
+        if (previous.attempt_count >= limit) throw new HttpError('You have used all allowed attempts for this assignment.', 409);
+        // Rotate the attempt ID so stale uploads from a prior recording cannot attach to the new attempt.
+        await run(env, `UPDATE evaluation_attempts SET id=?,request_id=?,teacher_asset_id=?,teacher_duration=?,extra_time_seconds=?,
+          status='started',started_at=?,submitted_at=NULL,attempt_count=attempt_count+1
+          WHERE assignment_id=? AND participant_id=? AND id=? AND status='submitted' AND attempt_count<?`,
+          uid(), requestId, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now(),
+          assignment.id, user.id, previous.id, limit);
+      }
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-      if (attempt?.request_id !== requestId) throw new HttpError('This evaluation has already been started. Ask your teacher to reset it.', 409);
+      if (attempt?.request_id !== requestId) throw new HttpError('The evaluation attempt has changed. Refresh and try again.', 409);
       return json({attempt: {id: attempt.id, status: attempt.status, teacher_asset_id: attempt.teacher_asset_id,
-        teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds, started_at: attempt.started_at}}, 201);
+        teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds, started_at: attempt.started_at,
+        attempt_count: attempt.attempt_count, max_attempts: limit}}, 201);
     }
     const assignment = await assignmentFor(env, user, assignmentId, 'owner');
     if (req.method === 'GET' && !attemptId) {
-      const attempts = await rows(statement(env, `SELECT e.id,e.status,e.started_at,e.submitted_at,u.display_name,u.email
+      const attempts = await rows(statement(env, `SELECT e.id,e.status,e.started_at,e.submitted_at,e.attempt_count,u.display_name,u.email
         FROM evaluation_attempts e JOIN users u ON u.id=e.participant_id WHERE e.assignment_id=? ORDER BY e.started_at DESC`, assignment.id));
       return json({attempts});
     }
@@ -672,13 +685,16 @@ export async function handleLms(req, env, user, path) {
     const body = await req.json();
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
-    let extraTime = null;
+    let extraTime = null, maxAttempts = 1;
     if (kind === 'assignments') {
+      maxAttempts = body.max_attempts === undefined ? 1 : Number(body.max_attempts);
+      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
+        throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
       extraTime = body.extra_time_seconds === null || body.extra_time_seconds === undefined || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds);
       if (extraTime !== null && (!Number.isInteger(extraTime) || extraTime < 0 || extraTime > 3600)) throw new HttpError('Extra time must be a whole number from 0 to 3600 seconds.');
       if (extraTime !== null && !await first(env, 'SELECT 1 FROM assignments WHERE id=? AND video_asset_id IS NOT NULL', id)) throw new HttpError('Upload an assignment video before enabling a timed evaluation.', 409);
     }
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, id] : [value, id])),
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=?,max_attempts=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, extraTime === null ? 1 : maxAttempts, id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
