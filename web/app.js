@@ -870,9 +870,34 @@ async function renderPendingStudentUpload() {
     if (!file) return;
     box.append(element('p', '', file.evaluationAttemptId ? 'Your completed timed evaluation is saved on this device and waiting to upload.' : 'Your video is saved on this device and waiting to upload.'));
     const retry = button('Retry upload', () => uploadStudentVideo(file, file.evaluationAttemptId), 'small');
-    retry.disabled = $('student-upload').disabled;
+    retry.disabled = !file.evaluationAttemptId && $('student-upload').disabled;
     box.append(retry, videoActions({filename: file.name, getBlob: async () => file, notify}));
   } catch (error) {console.warn('Pending student video:', error.message);}
+}
+function isTimedStudentAssignment() {
+  const assignment = currentAssignment();
+  return !!(isLmsStudent && assignment && assignment.extra_time_seconds != null);
+}
+function syncStudentUploadControls() {
+  if (!isLmsStudent) return;
+  const assignment = currentAssignment();
+  const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
+  const closed = !!(original?.published || original?.submission_locked || original?.evaluated_asset_id);
+  const timed = isTimedStudentAssignment();
+  const disabled = !assignment || closed || timed;
+  const reason = timed ? 'Timed assignment: use Start evaluation instead of uploading a video.'
+    : closed ? 'This assignment is closed for uploads.'
+    : !assignment ? 'Choose an assignment before uploading.' : 'Upload or replace your assignment video.';
+  for (const id of ['student-upload', 'empty-import']) {
+    const button = $(id);
+    button.disabled = disabled;
+    button.title = reason;
+    button.setAttribute('aria-disabled', String(disabled));
+  }
+  $('student-upload').hidden = false;
+  $('student-upload').textContent = timed ? 'Upload disabled (timed)' : closed ? 'Upload closed' : 'Upload';
+  $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
+  $('student-video-file').disabled = disabled;
 }
 function renderPlayer() {
   const item = submission(), asset = assets.get(item?.asset_id);
@@ -912,14 +937,7 @@ function renderPlayer() {
   $('add-feedback').disabled = !enabled || reviewLocked(item);
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
-    const original = state.submissions.find(row => row.assignment_id === state.session.assignment_id && !row.id.endsWith('-evaluated'));
-    const closed = !!original?.published || !!original?.submission_locked || !!original?.evaluated_asset_id;
-    const timed = currentAssignment()?.extra_time_seconds !== null && currentAssignment()?.extra_time_seconds !== undefined;
-    $('student-upload').hidden = timed;
-    $('student-upload').disabled = closed || !currentAssignment();
-    $('student-upload').textContent = closed ? 'Upload closed' : 'Upload';
-    $('student-upload').title = closed ? 'This assignment is closed for uploads.' : 'Upload or replace your assignment video.';
-    $('empty-import').textContent = 'Upload your video';
+    syncStudentUploadControls();
     void renderPendingStudentUpload();
   }
   labelExportButtons();
@@ -1023,6 +1041,13 @@ function renderStudentAssignmentLanding() {
   const actions = element('div', 'stage-actions');
   if (timed) {
     const attempt = context.assignment.evaluation_attempt;
+    if (!attempt) {
+      // A teacher reset invalidates any pending recording from the previous attempt.
+      const assignmentId = context.assignment.id;
+      void storage.pendingSubmission(assignmentId).then(file => {
+        if (file?.evaluationAttemptId) return storage.clearPendingEvaluation(assignmentId);
+      }).catch(error => console.warn('Could not clear prior timed recording:', error.message));
+    }
     if (attempt) {
       landing.append(element('p', 'timed-attempt-status', attempt.status === 'submitted'
         ? 'Your timed evaluation has been submitted.'
@@ -1095,6 +1120,7 @@ function render() {
   document.querySelector('.bottom-bar').hidden = false;
   document.querySelector('.workspace').classList.remove('teacher-empty-workspace');
   syncEvaluatedControls();
+  syncStudentUploadControls();
   if (keepOneSectionClip(state)) dirty();
   alignSubmissionToFolder(); applyPreferences();
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
@@ -1390,6 +1416,10 @@ async function upload(file, kind) {
 }
 async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAttemptId || null) {
   if (!isLmsStudent || !file || !currentAssignment()) return;
+  if (isTimedStudentAssignment() && !evaluationAttemptId) {
+    notify('Timed assignments must be completed using Start evaluation. Ordinary video uploads are disabled.', true);
+    return;
+  }
   const assignmentId = currentAssignment().id;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (existing?.published || existing?.submission_locked || existing?.evaluated_asset_id) {
@@ -2886,14 +2916,28 @@ $('speed').addEventListener('change', event => {
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback);
-bindClick('student-upload', () => {if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
+// Refresh the student studio when a teacher reset changes the active attempt.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !isLmsStudent || !cloudStorage || !state?.session.assignment_id) return;
+  const activeId = state.session.assignment_id;
+  const before = lmsAssignmentContext(activeId)?.assignment?.evaluation_attempt?.id || null;
+  void fetch('/api/lms/dashboard', {credentials: 'same-origin', cache: 'no-store'})
+    .then(response => response.ok ? response.json() : null)
+    .then(dashboard => {
+      if (!dashboard || state?.session.assignment_id !== activeId) return;
+      const next = dashboard.classes_participating.flatMap(course => course.units.flatMap(unit => unit.assignments))
+        .find(item => item.id === activeId);
+      if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
+    }).catch(error => console.warn('Could not check evaluation reset:', error.message));
+});
+bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
 $('student-video-file').addEventListener('change', event => {
   const file = event.target.files[0]; event.target.value = '';
   if (file) uploadStudentVideo(file);
 });
 bindClick('empty-import', () => {
   if (isLmsTeacher) return;
-  if (isLmsStudent) {$('student-upload').click(); return;}
+  if (isLmsStudent) {syncStudentUploadControls(); if (!$('empty-import').disabled) $('student-upload').click(); return;}
   browserStorage ? browseForVideo() : $('video-import').click();
 });
 bindClick('video-folders', () => {if (!isLmsTeacher && !isLmsStudent) browseForVideo();});

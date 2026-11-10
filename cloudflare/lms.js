@@ -196,7 +196,7 @@ async function classTree(env, user, view) {
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT * FROM assignments WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,v.filename AS video_filename FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   const memberships = view === 'teaching' ? await rows(statement(env, `SELECT m.*,u.display_name FROM class_memberships m
     LEFT JOIN users u ON u.id=m.user_id WHERE m.class_id IN (SELECT value FROM json_each(?)) ORDER BY m.email`, classIds)) : [];
   const submissions = view === 'participating' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
@@ -613,9 +613,25 @@ export async function handleLms(req, env, user, path) {
     if (req.method === 'DELETE' && attemptId) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?', attemptId, assignment.id);
       if (!attempt) throw new HttpError('This evaluation attempt is no longer available.', 404);
-      await env.DB.batch([statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
-        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id)]);
-      return json({ok: true});
+      // Reset removes the student's entire submission, not only the attempt flag.
+      // Queue unique media objects for the existing reference-aware R2 cleanup.
+      const previous = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id);
+      const mediaIds = new Set([previous?.asset_id, previous?.evaluated_asset_id, previous?.published_asset_id,
+        ...(previous ? [ ...(parse(previous.review_json).feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)),
+          parse(previous.review_json).correction?.asset_id ] : [])].filter(Boolean));
+      const removedMedia = [...mediaIds].filter(Boolean);
+      const now = Date.now();
+      const batch = [
+        statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
+        ...removedMedia.map(id => statement(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) SELECT object_key,? FROM assets WHERE id=?', now, id)),
+        statement(env, 'DELETE FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id),
+        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
+      ];
+      await env.DB.batch(batch);
+      // Media cleanup also checks other live references before deleting an object.
+      if (env.VIDEOS) await scheduledCleanup(env).catch(error => console.error('Reset media cleanup will retry', error));
+      return json({ok: true, removed_submission: !!previous});
     }
     throw new HttpError('Unsupported evaluation attempt action.', 405);
   }
