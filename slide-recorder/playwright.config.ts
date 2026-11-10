@@ -1,0 +1,14 @@
+import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: true,
+  reporter: 'list',
+  use: { baseURL: 'http://127.0.0.1:4173', channel: 'chrome', headless: true },
+  webServer: {
+    command: process.env.PLAYWRIGHT_PREVIEW === '1' ? 'npm run preview' : 'npm run dev',
+    url: 'http://127.0.0.1:4173',
+    reuseExistingServer: !process.env.CI,
+    timeout: 30_000,
+  },
+});
