@@ -291,7 +291,12 @@ test('manifest uses document-start content scripts and restores the authorized f
     'http://127.0.0.1/*',
     'https://www.hudsongetaways.com/sliderecorder',
     'https://www.hudsongetaways.com/sliderecorder/*',
+    'https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder',
+    'https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder/*',
+    'https://lms.visiblyed.com/slide-recorder',
+    'https://lms.visiblyed.com/slide-recorder/*',
   ]);
+  assert.deepEqual(manifest.content_scripts[1].exclude_matches, manifest.content_scripts[0].matches);
   assert.equal(manifest.content_scripts[0].all_frames, undefined);
   assert.equal(manifest.content_scripts[0].run_at, 'document_start');
   assert.deepEqual(manifest.content_scripts[0].js, ['bridge.js']);
