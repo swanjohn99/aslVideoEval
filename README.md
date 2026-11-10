@@ -63,6 +63,8 @@ Cloudflare publication and browser-folder exports render in the browser with the
 
 ## Repository layout
 
+- `extension/` — Chrome extension for local Slide Recorder window arrangement and shortcuts (load unpacked in Chrome)
+- `slide-recorder/` — local-only slide/camera recording web app served at `/slide-recorder/`; MP4 files download to the computer (no R2 upload)
 - `cloudflare/` — Worker API, authentication, D1, and R2 integration
 - `web/` — shared browser UI and storage adapters
 - `migrations/` and `migrations-personal/` — D1 migrations

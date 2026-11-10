@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
-    "test:extension": "node --test extension/*.test.js",
+    "test:extension": "node --test ../extension/*.test.js",
     "test:launcher": "node --test scripts/*.test.mjs",
     "test:e2e": "playwright test",
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",

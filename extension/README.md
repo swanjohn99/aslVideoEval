@@ -4,7 +4,7 @@ Use this Manifest V3 extension with the ClipResponse Slide Recorder or the local
 
 ## Install and use
 
-1. Open the recorder, then load this `extension` directory with **Load unpacked** at `chrome://extensions`.
+1. Open the recorder, then use **Load unpacked** at `chrome://extensions` and select the repository's root `extension/` folder.
 2. Refresh the recorder so its content script can register a unique recorder session.
 3. Enable the camera, activate the page you want to record, and open the extension popup.
 4. Select the recorder and page, then choose **Start**. This arranges the page, opens camera view, and reveals the recorder's persistent control dock.
@@ -41,7 +41,7 @@ If a recorder is unavailable, a small nonintrusive notice appears in the focused
 
 ## Permissions and scope
 
-The extension uses `tabs` for the explicit page/recorder selection, `activeTab` for Chrome's per-tab command invocation grant, `tabCapture` for recording the arranged page, and `storage` for arrangement and session state. Static content scripts are present on HTTP(S) pages, but keyboard capture is enabled only for the selected arranged tab. The recorder bridge accepts only loopback HTTP recorder pages and the published `/sliderecorder` path.
+The extension uses `tabs` for the explicit page/recorder selection, `activeTab` for Chrome's per-tab command invocation grant, `tabCapture` for recording the arranged page, and `storage` for arrangement and session state. Static content scripts are present on HTTP(S) pages, but keyboard capture is enabled only for the selected arranged tab. The recorder bridge accepts only loopback HTTP development pages, the legacy Hudson Getaways `/sliderecorder` path, and ClipResponse's `/slide-recorder` on staging and production.
 
 After updating the unpacked extension, reload it and refresh both the recorder and arranged page so their content-script contexts match.
 
