@@ -16,7 +16,7 @@ function updateTimedControls() {
   toggle.disabled = !hasVideo;
   toggle.textContent = timedAssignmentEnabled ? 'Use as Regular Assignment' : 'Turn into a Timed Assignment';
   toggle.setAttribute('aria-pressed', String(timedAssignmentEnabled));
-  $('assignment-extra-time').disabled = !timedAssignmentEnabled;
+  $('assignment-extra-time').disabled = false;
   $('assignment-timing-note').textContent = !hasVideo ? 'Upload or record a video to enable timed assignments.' : timedAssignmentEnabled ? 'Time allowed: video duration plus the extra seconds entered.' : 'Regular assignment';
 }
 function showAssignmentPreview(file = null, assetId = '', filename = '') {
