@@ -20,7 +20,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.view = new URLSearchParams(globalThis.location?.search || '').get('view');
     this.records = new Map();
     this.revokedMedia = new Set();
-    this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
+    this.channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
     this.channel?.addEventListener('message', event => {
       if (event.data.userId === this.user?.id && event.data.assetId) {
         void this.evictMedia(event.data.assetId);
