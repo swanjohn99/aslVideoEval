@@ -203,7 +203,7 @@ async function classTree(env, user, view) {
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,v.filename AS video_filename FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   const memberships = view === 'teaching' ? await rows(statement(env, `SELECT m.*,u.display_name FROM class_memberships m
     LEFT JOIN users u ON u.id=m.user_id WHERE m.class_id IN (SELECT value FROM json_each(?)) ORDER BY m.email`, classIds)) : [];
   const submissions = view === 'participating' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
@@ -578,6 +578,83 @@ export async function handleLms(req, env, user, path) {
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
+
+  // Quiz questions share the assignment's class membership permissions. Correct choices
+  // and editing controls never leave this endpoint for student accounts.
+  const quizRoute = path.match(/^\/api\/assignments\/([^/]+)\/quiz(?:\/(questions|answers)(?:\/([^/]+))?)?$/);
+  if (quizRoute) {
+    const assignment = await assignmentFor(env, user, quizRoute[1]);
+    const owner = assignment.owner_id === user.id;
+    const section = quizRoute[2] || '';
+    const questionId = quizRoute[3] || '';
+    if (!section && req.method === 'GET') {
+      const found = await rows(statement(env, 'SELECT q.*,(SELECT COUNT(*) FROM quiz_answers a WHERE a.question_id=q.id) AS answer_count FROM quiz_questions q WHERE q.assignment_id=? ORDER BY q.at_seconds,q.created_at,q.id', assignment.id));
+      const answers = owner ? [] : await rows(statement(env, 'SELECT a.question_id FROM quiz_answers a JOIN quiz_questions q ON q.id=a.question_id WHERE q.assignment_id=? AND a.participant_id=?', assignment.id, user.id));
+      return json({assignment_id: assignment.id, video_asset_id: assignment.video_asset_id,
+        questions: found.map(row => ({id: row.id, at_seconds: row.at_seconds,
+          question_type: row.question_type, prompt: row.prompt, options: parse(row.options_json),
+          ...(owner ? {correct_option: row.correct_option, answer_count: row.answer_count} : {})})),
+        answered_question_ids: answers.map(row => row.question_id)});
+    }
+    if (section === 'questions') {
+      if (!owner) throw new HttpError('Only the class teacher can edit quiz questions.', 403);
+      const previous = questionId ? await first(env, 'SELECT * FROM quiz_questions WHERE id=? AND assignment_id=?', questionId, assignment.id) : null;
+      if (questionId && !previous) throw new HttpError('Quiz question not found.', 404);
+      if (questionId && await first(env, 'SELECT 1 FROM quiz_answers WHERE question_id=?', questionId))
+        throw new HttpError('This question already has student answers and cannot be changed or removed.', 409);
+      if (req.method === 'DELETE' && questionId) {
+        await env.DB.batch([statement(env, 'DELETE FROM quiz_questions WHERE id=? AND assignment_id=?', questionId, assignment.id),
+          statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+        return json({ok: true});
+      }
+      if ((req.method !== 'POST' || questionId) && (req.method !== 'PATCH' || !questionId))
+        throw new HttpError('Unsupported quiz question action.', 405);
+      if (!assignment.video_asset_id) throw new HttpError('Upload a video before adding quiz questions.', 409);
+      const media = await first(env, 'SELECT metadata_json FROM assets WHERE id=?', assignment.video_asset_id);
+      const duration = Number(parse(media?.metadata_json).duration);
+      if (!(duration > 0)) throw new HttpError('The video duration is unavailable.', 409);
+      const body = await req.json();
+      const at = Number(body.at_seconds);
+      if (!Number.isFinite(at) || at < 0 || at > duration) throw new HttpError('Choose a timestamp within the video.');
+      const type = body.question_type;
+      if (!['multiple_choice', 'open_ended'].includes(type)) throw new HttpError('Choose a valid question type.');
+      const prompt = text(body.prompt, 2000);
+      const choices = type === 'multiple_choice' ? body.options : [];
+      if (type === 'multiple_choice' && (!Array.isArray(choices) || choices.length < 2 || choices.length > 6))
+        throw new HttpError('Multiple-choice questions need between two and six options.');
+      const options = type === 'multiple_choice' ? choices.map(choice => text(choice, 300)) : [];
+      const correct = type === 'multiple_choice' ? Number(body.correct_option) : null;
+      if (type === 'multiple_choice' && (!Number.isInteger(correct) || correct < 0 || correct >= options.length))
+        throw new HttpError('Select one correct answer.');
+      const id = questionId || uid();
+      await env.DB.batch([statement(env, questionId
+        ? 'UPDATE quiz_questions SET at_seconds=?,question_type=?,prompt=?,options_json=?,correct_option=? WHERE id=? AND assignment_id=?'
+        : 'INSERT INTO quiz_questions(at_seconds,question_type,prompt,options_json,correct_option,id,assignment_id,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        at, type, prompt, JSON.stringify(options), correct, id, assignment.id, ...(questionId ? [] : [Date.now()])),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+      return json({id}, questionId ? 200 : 201);
+    }
+    if (section === 'answers' && !questionId && req.method === 'POST') {
+      if (owner) throw new HttpError('Open student mode to answer this quiz.', 403);
+      const body = await req.json();
+      const next = await first(env, 'SELECT q.* FROM quiz_questions q WHERE q.assignment_id=? AND NOT EXISTS(SELECT 1 FROM quiz_answers a WHERE a.question_id=q.id AND a.participant_id=?) ORDER BY q.at_seconds,q.created_at,q.id LIMIT 1', assignment.id, user.id);
+      if (!next || next.id !== body.question_id) throw new HttpError('Answer the next unanswered question before continuing.', 409);
+      let answer;
+      if (next.question_type === 'multiple_choice') {
+        const index = Number(body.answer), choices = parse(next.options_json);
+        if (!Number.isInteger(index) || index < 0 || index >= choices.length)
+          throw new HttpError('Select one answer.');
+        answer = String(index);
+      } else {
+        answer = text(body.answer, 3000);
+      }
+      const result = await run(env, 'INSERT OR IGNORE INTO quiz_answers(question_id,participant_id,answer,answered_at) VALUES(?,?,?,?)', next.id, user.id, answer, Date.now());
+      if (!changes(result)) throw new HttpError('This question was already answered.', 409);
+      return json({ok: true, question_id: next.id}, 201);
+    }
+    throw new HttpError('Unsupported quiz action.', 405);
+  }
+
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
   if (path === '/api/state') {
