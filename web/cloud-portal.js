@@ -68,8 +68,9 @@ async function loadEvaluationAttempts(assignmentId) {
       const detail = document.createElement('span');
       detail.innerHTML = `<strong>${escapeHTML(attempt.display_name || attempt.email)}</strong><br><small>${escapeHTML(attempt.email)} · ${escapeHTML(attempt.status)}</small>`;
       const reset = actionButton('Reset attempt', async () => {
+        if (!confirm('Permanently delete this student’s timed submission and reset their evaluation? They will be able to record again. This cannot be undone.')) return;
         reset.disabled = true;
-        try {await request(`/api/assignments/${encodeURIComponent(assignmentId)}/evaluation-attempts/${encodeURIComponent(attempt.id)}`, {method:'DELETE'}); await loadEvaluationAttempts(assignmentId); message('Evaluation attempt reset.');}
+        try {await request(`/api/assignments/${encodeURIComponent(assignmentId)}/evaluation-attempts/${encodeURIComponent(attempt.id)}`, {method:'DELETE'}); await loadEvaluationAttempts(assignmentId); message('Submission permanently deleted. Student can start a new evaluation.');}
         catch (error) {reset.disabled = false; message(error.message, true);}
       });
       reset.classList.add('danger'); row.append(detail, reset); list.append(row);
