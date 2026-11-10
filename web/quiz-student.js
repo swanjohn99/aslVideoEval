@@ -1,0 +1,176 @@
+import {nextUnansweredQuestion, clampQuizSeek} from './quiz-core.js';
+
+const clock = seconds => {
+  const total = Math.floor(Math.max(0, Number(seconds) || 0));
+  return String(Math.floor(total / 60)).padStart(2,'0') + ':' + String(total % 60).padStart(2,'0');
+};
+async function quizRequest(path, options = {}) {
+  const response = await fetch(path, {credentials:'same-origin', ...options,
+    headers:{'Content-Type':'application/json', ...(options.headers || {})}});
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not save your answer.');
+  return result;
+}
+
+// This mounts inside the existing Student studio's assignment details. The
+// native video controls and original seek bar are intentionally not exposed.
+export async function mountStudentQuiz(root, assignment) {
+  root.textContent = 'Loading video quiz…';
+  const endpoint = '/api/assignments/' + encodeURIComponent(assignment.id) + '/quiz';
+  let payload;
+  try {payload = await quizRequest(endpoint);}
+  catch (error) {if (root.isConnected) root.textContent = error.message;return;}
+  if (!root.isConnected) return;
+  const questions = payload.questions;
+  const answered = new Set(payload.answered_question_ids);
+  if (!questions.length || !payload.video_asset_id) {
+    root.textContent = 'This video quiz is not ready yet. Please check again later.';
+    return;
+  }
+  root.innerHTML = `
+    <div class="student-quiz-layout">
+      <section class="student-quiz-player" aria-label="Video quiz">
+        <video class="student-quiz-video" playsinline preload="metadata" aria-label="Lesson video"></video>
+        <div class="student-quiz-bar">
+          <div class="student-quiz-time"><span data-time>00:00</span><span data-duration>00:00</span></div>
+          <input class="student-quiz-slider" type="range" min="0" max="1" step=".05" value="0" aria-label="Video progress, limited to the next question">
+          <div class="student-quiz-markers" aria-label="Video question checkpoints"></div>
+          <div class="student-quiz-actions"><button type="button" data-play>▶ Play</button><span class="student-quiz-status" data-status>Answer each checkpoint to continue.</span></div>
+        </div>
+      </section>
+      <aside class="student-quiz-panel" aria-label="Video quiz questions">
+        <div class="question-heading">VIDEO QUIZ</div><h2>Questions</h2><div data-question></div><div class="student-quiz-list" data-list></div>
+      </aside>
+    </div>`;
+  const player = root.querySelector('video');
+  const seek = root.querySelector('input[type=range]');
+  const play = root.querySelector('[data-play]');
+  const time = root.querySelector('[data-time]');
+  const durationLabel = root.querySelector('[data-duration]');
+  const note = root.querySelector('[data-status]');
+  const questionRoot = root.querySelector('[data-question]');
+  const listRoot = root.querySelector('[data-list]');
+  const markers = root.querySelector('.student-quiz-markers');
+  let duration = 0, showing = '', answering = false;
+
+  function next() {return nextUnansweredQuestion(questions, answered);}
+  function displayList() {
+    listRoot.replaceChildren();
+    for (const q of questions) {
+      const line = document.createElement('div');
+      line.className = answered.has(q.id) ? 'complete' : '';
+      line.textContent = (answered.has(q.id) ? '✓ ' : '● ') + clock(q.at_seconds) + ' · ' + q.prompt;
+      listRoot.append(line);
+    }
+    markers.replaceChildren();
+    for (const q of questions) {
+      const marker = document.createElement('span');
+      marker.className = 'student-quiz-marker' + (answered.has(q.id) ? ' answered' : '');
+      marker.style.left = (100 * q.at_seconds / (duration || 1)) + '%';
+      marker.title = clock(q.at_seconds) + ' · ' + q.prompt;
+      markers.append(marker);
+    }
+  }
+  function message(value, error = false) {
+    note.textContent = value;
+    note.classList.toggle('student-quiz-notice',error);
+  }
+  function renderPanel(force = false) {
+    const pending = next();
+    const atCheckpoint = pending && player.currentTime >= pending.at_seconds - 0.06;
+    const key = atCheckpoint ? pending.id : pending ? 'upcoming:' + pending.id : 'finished';
+    if (!force && key === showing) return;
+    showing = key;
+    questionRoot.replaceChildren();
+    if (!pending) {
+      const complete = document.createElement('p');
+      complete.textContent = 'All questions answered. You can watch the rest of the video or replay any earlier section.';
+      questionRoot.append(complete); return;
+    }
+    if (!atCheckpoint) {
+      const upcoming = document.createElement('p');
+      upcoming.textContent = 'Next question at ' + clock(pending.at_seconds) + '. Watch the video to unlock it.';
+      questionRoot.append(upcoming);return;
+    }
+    player.pause();
+    const label = document.createElement('p'); label.className = 'question-heading';
+    label.textContent = 'QUESTION AT ' + clock(pending.at_seconds);
+    const prompt = document.createElement('p');prompt.textContent = pending.prompt;
+    const form = document.createElement('form');
+    form.setAttribute('aria-label','Answer quiz question');
+    let field;
+    if (pending.question_type === 'multiple_choice') {
+      field = document.createElement('div');
+      pending.options.forEach((option, index) => {
+        const row = document.createElement('label');row.className='student-quiz-choice';
+        const radio = document.createElement('input');
+        radio.type='radio';radio.name='quiz-answer';radio.value=String(index);radio.required=true;
+        const text = document.createElement('span');text.textContent=option;
+        row.append(radio,text);field.append(row);
+      });
+    } else {
+      field = document.createElement('textarea');
+      field.required=true;field.maxLength=3000;field.placeholder='Write your answer…';
+    }
+    const button = document.createElement('button');button.type='submit';button.textContent='Submit answer';
+    button.className='primary';form.append(field,button);
+    form.addEventListener('submit',async event => {
+      event.preventDefault();if(answering)return;
+      const answer = pending.question_type==='multiple_choice'
+        ? form.querySelector('input:checked')?.value : field.value.trim();
+      if (answer === undefined || answer === '') {message('Please answer the question.',true);return;}
+      button.disabled=true;answering=true;
+      try {
+        await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify({question_id:pending.id,answer})});
+        if(!root.isConnected)return;
+        answered.add(pending.id);displayList();showing='';
+        message('Answer saved. Continue playing when you are ready.');
+        renderPanel(true);
+      } catch(error) {message(error.message,true);button.disabled=false;}
+      finally {answering=false;}
+    });
+    questionRoot.append(label,prompt,form);
+  }
+  function enforceCheckpoint() {
+    if (!root.isConnected) {player.pause();return;}
+    const pending = next();
+    const limit = clampQuizSeek(player.currentTime,pending,duration);
+    if (pending && player.currentTime >= pending.at_seconds - 0.04) {
+      if (Math.abs(player.currentTime - limit) > 0.02) player.currentTime=limit;
+      player.pause();
+      message('Answer the question to unlock the next section.');
+    } else if (player.currentTime > limit + 0.02) {
+      player.currentTime=limit;player.pause();
+    }
+    time.textContent=clock(player.currentTime);
+    seek.value=String(Math.min(duration,player.currentTime));
+    play.textContent=player.paused ? '▶ Play' : 'Ⅱ Pause';
+    renderPanel();
+  }
+  player.addEventListener('loadedmetadata',() => {
+    duration=Number.isFinite(player.duration) ? player.duration : 0;
+    seek.max=String(duration || 1);durationLabel.textContent=clock(duration);
+    displayList();enforceCheckpoint();
+  });
+  player.addEventListener('timeupdate',enforceCheckpoint);
+  player.addEventListener('seeking',enforceCheckpoint);
+  player.addEventListener('play',enforceCheckpoint);
+  player.addEventListener('pause',() => {play.textContent='▶ Play';});
+  play.onclick=() => {
+    if(!player.paused) {player.pause();return;}
+    const pending=next();
+    if(pending && player.currentTime>=pending.at_seconds-0.04) {
+      enforceCheckpoint();return;
+    }
+    player.play().catch(error=>message(error.message,true));
+  };
+  seek.oninput=() => {
+    const requested=Number(seek.value);
+    const target=clampQuizSeek(requested,next(),duration);
+    player.currentTime=target;
+    if(target<requested) message('Answer the next question before skipping ahead.');
+    enforceCheckpoint();
+  };
+  player.src='/media/'+encodeURIComponent(payload.video_asset_id);
+  displayList();renderPanel(true);
+}
