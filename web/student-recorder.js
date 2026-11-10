@@ -1,13 +1,55 @@
 import {createCameraRecorder} from './camera-recorder.js';
 import {inspectVideoBlob} from './media-inspection.js';
 
-// Camera capture uses the browser's hardware-backed recorder; Mediabunny
-// inspects the resulting container before it is accepted for submission.
-export async function recordStudentSubmission({onSubmit, onError, title = 'Record assignment video'}) {
+// Recording and feedback playback share one popup style.
+function createVideoDialog(title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog';
   dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:var(--surface,#fff);color:var(--text,#222)';
   const heading = document.createElement('h2'); heading.textContent = title;
+  dialog.append(heading);
+  return dialog;
+}
+
+// Preview an uploaded file locally, or play an authorized comment attachment.
+export function openVideoPopup({file, src, title = 'Video feedback', onUse}) {
+  const dialog = createVideoDialog(title);
+  const video = document.createElement('video');
+  video.controls = true; video.playsInline = true; video.preload = 'metadata';
+  video.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';
+  const localUrl = file ? URL.createObjectURL(file) : null;
+  video.src = localUrl || src;
+  const controls = document.createElement('div');
+  controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
+  if (onUse) {
+    const use = document.createElement('button');
+    use.type = 'button'; use.className = 'primary'; use.textContent = 'Use video';
+    use.onclick = async () => {
+      use.disabled = true;
+      try {await onUse(file); dialog.close();}
+      catch (error) {use.disabled = false; use.textContent = error.message || 'Try again';}
+    };
+    controls.append(use);
+  }
+  const close = document.createElement('button');
+  close.type = 'button'; close.textContent = onUse ? 'Cancel' : 'Close';
+  close.onclick = () => dialog.close();
+  controls.append(close);
+  dialog.addEventListener('close', () => {
+    video.pause(); video.removeAttribute('src'); video.load();
+    if (localUrl) URL.revokeObjectURL(localUrl);
+    dialog.remove();
+  }, {once: true});
+  dialog.append(video, controls);
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+// Camera capture uses the browser's hardware-backed recorder; Mediabunny
+// inspects the resulting container before it is accepted for submission.
+export async function recordStudentSubmission({onSubmit, onError, title = 'Record assignment video'}) {
+  const dialog = createVideoDialog(title);
   const status = document.createElement('p'); status.setAttribute('role','status'); status.textContent = 'Requesting camera access…';
   const preview = document.createElement('video'); preview.autoplay = true; preview.muted = true; preview.playsInline = true;
   preview.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';
@@ -87,7 +129,7 @@ export async function recordStudentSubmission({onSubmit, onError, title = 'Recor
   makeButton('Cancel', close);
   start.disabled = true;
   pause.hidden = retake.hidden = submit.hidden = true;
-  dialog.append(heading,status,preview,controls); document.body.append(dialog);dialog.showModal();
+  dialog.append(status,preview,controls); document.body.append(dialog);dialog.showModal();
   async function openCamera() {
     stopTracks();
     start.disabled = true;
