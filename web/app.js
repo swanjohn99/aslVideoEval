@@ -1048,6 +1048,9 @@ function renderStudentAssignmentLanding() {
         if (file?.evaluationAttemptId) return storage.clearPendingEvaluation(assignmentId);
       }).catch(error => console.warn('Could not clear prior timed recording:', error.message));
     }
+    const maxAttempts = Math.max(1, Number(context.assignment.max_attempts) || 1);
+    const usedAttempts = Number(attempt?.attempt_count) || 0;
+    landing.append(element('p', 'timed-attempt-count', `Attempts used: ${usedAttempts} of ${maxAttempts}`));
     if (attempt) {
       landing.append(element('p', 'timed-attempt-status', attempt.status === 'submitted'
         ? 'Your timed evaluation has been submitted.'
@@ -1073,6 +1076,18 @@ function renderStudentAssignmentLanding() {
         }).catch(error => {start.disabled=false; notify(error.message, true);});
       }, 'primary small');
       actions.append(start);
+    }
+    if (attempt?.status === 'submitted' && usedAttempts < maxAttempts) {
+      const another = button('Start next attempt', () => {
+        another.disabled = true;
+        void startTimedEvaluation({assignment:context.assignment, storage,
+          onClaim: next => {context.assignment.evaluation_attempt = next; another.textContent='Evaluation started';},
+          onSubmit: (file, attemptId) => uploadStudentVideo(file, attemptId),
+          onCancel: () => {another.disabled = false;},
+          onError: error => {another.disabled = false; notify(error.message, true);},
+        }).catch(error => {another.disabled = false; notify(error.message, true);});
+      }, 'primary small');
+      actions.append(another);
     }
     landing.append(actions); return;
   }
