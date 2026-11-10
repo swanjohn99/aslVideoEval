@@ -119,3 +119,18 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .timed-end{font-size:clamp(1.7rem,5vw,4rem);color:#fff}
 .timed-actions{display:flex;flex-wrap:wrap;gap:10px}.timed-status,.timed-attempt-status{color:var(--warm)}
 @media(max-width:700px){.timed-live{grid-template-columns:1fr 1fr;gap:6px}.timed-evaluation-dialog{padding:12px}.timed-live h3{font-size:.72rem}.timed-actions button{flex:1}}
+
+
+/* Teaching video mode uses the same visual playback vocabulary as evaluation,
+   while its feedback action focuses the non-destructive comment panel. */
+.unit-discussion .unit-watch.review-stage{padding:10px 14px}
+.unit-discussion .unit-watch .stage-heading{flex:0 0 auto;margin-bottom:8px}
+.unit-discussion .unit-watch .stage-heading h1{font-size:1.65rem}
+.unit-discussion .unit-player.video-shell{flex:1 1 auto;min-height:0;aspect-ratio:16/9;width:100%;background:#0b1110}
+.unit-discussion .unit-player.video-shell video{width:100%;height:100%;max-height:100%;object-fit:contain}
+.unit-discussion .unit-controls{flex:0 0 auto;display:flex;justify-content:flex-start;padding-top:6px}
+.unit-discussion .unit-controls .playback-main{display:flex;flex-wrap:wrap;gap:4px}
+.unit-discussion .unit-timeline{flex:0 0 auto;margin-top:8px}
+.unit-discussion .unit-comments.feedback-panel{display:flex;flex-direction:column;padding:18px}
+.unit-discussion .unit-comments .unit-comment-list{min-height:80px}
+@media(max-width:800px){.unit-discussion .unit-player.video-shell{min-height:220px}.unit-discussion .unit-watch.review-stage{padding:12px}}
