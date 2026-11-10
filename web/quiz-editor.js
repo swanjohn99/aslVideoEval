@@ -149,7 +149,7 @@ async function boot() {
   $('quiz-empty').hidden = !!assignment.video_asset_id;
   $('add-quiz').disabled = !assignment.video_asset_id;
   if (assignment.video_asset_id) {
-    video.src = '/media/' + encodeURIComponent(assignment.video_asset_id);
+    video.src = await assetStorage.cachedPlaybackUrl(assignment.video_asset_id);
     video.load();
   }
   await refreshQuestions();
@@ -191,7 +191,7 @@ $('quiz-upload').onchange = async event => {
     await assetStorage.uploadVideo(file,{kind:'assignment',assignment_id:assignment.id,filename:file.name || 'quiz-video.webm'});
     const dash = await api('/api/lms/dashboard');
     assignment = dash.classes_teaching.flatMap(c=>c.units.flatMap(u=>u.assignments)).find(a=>a.id===assignmentId);
-    video.src='/media/'+encodeURIComponent(assignment.video_asset_id);
+    video.src=await assetStorage.cachedPlaybackUrl(assignment.video_asset_id);
     video.load();$('quiz-empty').hidden=true;$('add-quiz').disabled=false;
     status('Video uploaded. Add questions at any timestamp.');
   } catch(error) {status(error.message,true);}
