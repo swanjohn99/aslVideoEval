@@ -71,7 +71,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     const plan = evaluationOutputPlan(teacherSize, studentSize), recorderConfig = await supportedRecorder(plan);
 
     dialog.innerHTML = `<form method="dialog" class="timed-evaluation-content"><h2>Start evaluation?</h2><p class="timed-warning"></p><div class="timed-live"><section><h3>Teacher video</h3><div class="timed-video-slot teacher-slot"></div></section><section><h3>Your camera</h3><div class="timed-video-slot camera-slot"></div></section></div><p class="timed-status" role="status">Camera and assignment video are ready.</p><div class="timed-actions"><button value="no" type="button">No</button><button value="yes" type="button" class="primary">Yes, start evaluation</button><button class="stop-extra danger" type="button" hidden>Stop recording</button></div></form>`;
-    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Your combined video submits automatically. You have one attempt. You can stop recording only during the extra time.`;
+    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Your combined video submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.`;
     dialog.querySelector('.teacher-slot').append(teacher); dialog.querySelector('.camera-slot').append(camera);
     document.body.append(dialog); dialog.showModal();
     dialog.addEventListener('cancel', event => {if (active) event.preventDefault(); else {cleanup(); onCancel();}});
@@ -81,7 +81,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     yes.onclick = async () => {
       let attempt = null;
       yes.disabled = no.disabled = true;
-      const status = dialog.querySelector('.timed-status'); status.textContent = 'Securing your one evaluation attempt…';
+      const status = dialog.querySelector('.timed-status'); status.textContent = 'Securing your evaluation attempt…';
       try {
         audioContext = new AudioContext(); await audioContext.resume();
         teacher.muted = true; await teacher.play(); teacher.pause(); teacher.currentTime = 0; teacher.muted = false;
