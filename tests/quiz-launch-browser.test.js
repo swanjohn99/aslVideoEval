@@ -40,6 +40,32 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
     }
     await page.locator('#quiz-title').waitFor();
     assert.equal(await page.locator('#quiz-title').textContent(),'Video quiz task');
+
+    // Reproduce the Create assignment + new local upload workflow.
+    await page.goto(app.origin+'/classes');
+    await page.getByRole('button',{name:'Add assignment'}).click();
+    await page.locator('#text-form [name="name"]').fill('New quiz task');
+    await page.locator('#text-form [name="description"]').fill('Please answer the video checkpoints.');
+    const quizButton=page.locator('#create-quiz');
+    assert.equal(await quizButton.isEnabled(),false,'quiz requires a video');
+    await page.locator('#assignment-video-file').setInputFiles({name:'new-question.mp4',mimeType:'video/mp4',buffer:source});
+    await quizButton.waitFor({state:'visible'});
+    await page.waitForFunction(() => !document.getElementById('create-quiz').disabled,{timeout:20000});
+    await quizButton.click();
+    try {await page.waitForURL(url=>url.pathname==='/quiz' && !!url.searchParams.get('assignment'),{timeout:20000});}
+    catch(error) {
+      const state=await page.evaluate(()=>({
+        currentUrl:location.href,open:document.querySelector('#text-dialog').open,
+        valid:document.querySelector('#text-form').checkValidity(),
+        invalid:[...document.querySelector('#text-form').elements].filter(x=>x.willValidate&&!x.validity.valid).map(x=>({name:x.name,id:x.id,message:x.validationMessage})),
+        message:document.querySelector('#message').textContent,
+        note:document.querySelector('#assignment-quiz-note').textContent,
+        videoStatus:document.querySelector('#assignment-video-status').textContent,
+      }));
+      throw new Error('Quiz editor failed for new video: '+JSON.stringify({state,errors,cause:String(error)}));
+    }
+    await page.locator('#quiz-title').waitFor();
+    assert.equal(await page.locator('#quiz-title').textContent(),'New quiz task');
     assert.deepEqual(errors,[]);
   } finally {await browser?.close();await app.close();}
 });
