@@ -26,6 +26,13 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
     const button=page.locator('#create-quiz');
     await button.waitFor({state:'visible'});
     assert.equal(await button.isEnabled(),true,'saved video should enable Create quiz');
+    // Dashboard refreshes should never be prerequisites for navigating to the quiz.
+    const refreshFailure = async route => {
+      if (new URL(page.url()).pathname === '/classes') {
+        await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Dashboard refresh temporarily unavailable.'})});
+      } else await route.continue();
+    };
+    await page.route('**/api/lms/dashboard', refreshFailure);
     await button.click();
     try {await page.waitForURL(url=>url.pathname==='/quiz' && url.searchParams.get('assignment')===assignment.id,{timeout:12000});}
     catch(error) {
@@ -40,6 +47,7 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
     }
     await page.locator('#quiz-title').waitFor();
     assert.equal(await page.locator('#quiz-title').textContent(),'Video quiz task');
+    await page.unroute('**/api/lms/dashboard', refreshFailure);
 
     // Reproduce the Create assignment + new local upload workflow.
     await page.goto(app.origin+'/classes');
