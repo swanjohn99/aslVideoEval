@@ -437,7 +437,9 @@ function videoListCard(item, index) {
     name.title = displayName;
     details.append(name);
   }
-  if (item.context) details.append(element('span', 'video-list-context', item.context));
+  const teacherContext = cloudStorage && isLmsTeacher ? lmsAssignmentContext(item.assignment_id) : null;
+  if (teacherContext) details.append(element('span', 'video-list-context', [teacherContext.course.name, teacherContext.unit.title, teacherContext.assignment.title].join(' › ')));
+  else if (item.context) details.append(element('span', 'video-list-context', item.context));
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   const row = element('div', 'video-card-row');
@@ -490,10 +492,15 @@ function renderProgress() {
     list.scrollTop = scrollTop;
     if (focusedId) list.querySelector(`[data-entry-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll: true});
   };
+  // The teacher sidebar is an inbox across assignments; the player and breadcrumb
+  // can still focus on a single assignment. Include timed evaluation submissions.
+  const sidebarSubmissions = cloudStorage && isLmsTeacher ? state.submissions : submissions();
   const submittedNames = new Set(submissions().map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
-  const videos = [...submissions(), ...missing.map(item => ({...item, notSubmitted: true}))];
-  if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
+  const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
+  if (cloudStorage && isLmsTeacher) videos.sort((a, b) => (Number(b.activity_at) || 0) - (Number(a.activity_at) || 0)
+    || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
+  else if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   const placeholders = [];
   if (allParticipating) {
