@@ -964,6 +964,13 @@ function renderStudentAssignmentLanding() {
   const actions = element('div', 'stage-actions');
   if (timed) {
     const attempt = context.assignment.evaluation_attempt;
+    if (!attempt) {
+      // A teacher reset invalidates any pending recording from the previous attempt.
+      const assignmentId = context.assignment.id;
+      void storage.pendingSubmission(assignmentId).then(file => {
+        if (file?.evaluationAttemptId) return storage.clearPendingEvaluation(assignmentId);
+      }).catch(error => console.warn('Could not clear prior timed recording:', error.message));
+    }
     if (attempt) {
       landing.append(element('p', 'timed-attempt-status', attempt.status === 'submitted'
         ? 'Your timed evaluation has been submitted.'
