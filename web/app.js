@@ -111,7 +111,9 @@ function restoreWindowView(view = windowSession ? {session: windowSession, posit
 }
 
 const currentAssignment = () => state?.assignments.find(item => item.id === state.session.assignment_id);
-const visibleSubmission = item => allParticipating || visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
+// Cloudflare teacher submissions belong to assignments, not the local folder hierarchy.
+// Timed-evaluation recordings stored in R2 must be visible even without a local source path.
+const visibleSubmission = item => allParticipating || (cloudStorage && isLmsTeacher) || visibleInSelectedFolder(item, assets.get(item.asset_id), state.session.source_folder || '', currentAssignment()?.demo);
 function participatingOrder(a, b) {
   const promoted = id => Number(id === promotedParticipatingAssignment);
   return promoted(b.assignment_id) - promoted(a.assignment_id)
