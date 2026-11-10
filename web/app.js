@@ -864,6 +864,11 @@ async function renderPendingStudentUpload() {
   try {
     const file = await storage.pendingSubmission(assignmentId);
     if (token !== pendingUploadRender || assignmentId !== currentAssignment()?.id) return;
+    const currentAttempt = lmsAssignmentContext(assignmentId)?.assignment.evaluation_attempt;
+    if (file?.evaluationAttemptId && (currentAttempt?.id !== file.evaluationAttemptId || currentAttempt.status !== 'started')) {
+      await storage.clearPendingEvaluation(assignmentId);
+      return;
+    }
     let box = $('pending-cloud-upload');
     if (!box) {box = element('div'); box.id = 'pending-cloud-upload'; $('source-note').after(box);}
     box.replaceChildren(); box.hidden = !file;
@@ -1024,13 +1029,15 @@ function renderStudentAssignmentLanding() {
     landing.id = 'student-assignment-landing';
     stage.append(landing);
   }
-  const show = cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && !!lmsAssignmentContext(state?.session.assignment_id);
+  const selectedAssignment = lmsAssignmentContext(state?.session.assignment_id);
+  const show = cloudStorage && isLmsStudent &&
+    (studentAssignmentDetailsOpen || !state?.session.submission_id) && !!selectedAssignment;
   landing.hidden = !show;
   for (const child of stage.children) {
     if (child !== landing) child.hidden = show;
   }
   if (!show) return;
-  const context = lmsAssignmentContext(state.session.assignment_id);
+  const context = selectedAssignment;
   landing.replaceChildren();
   landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
   landing.append(element('h1', '', context.assignment.title || 'Assignment'));
@@ -1054,40 +1061,35 @@ function renderStudentAssignmentLanding() {
     if (attempt) {
       landing.append(element('p', 'timed-attempt-status', attempt.status === 'submitted'
         ? 'Your timed evaluation has been submitted.'
-        : 'This evaluation has already been started. A saved combined video can be retried below; otherwise ask your teacher to reset the attempt.'));
+        : 'Your evaluation was started. Retry a saved upload below, or start a new attempt if any remain.'));
       if (attempt.status === 'started') {
         const assignmentId = context.assignment.id;
         void storage.pendingSubmission(assignmentId).then(file => {
-          if (!file?.evaluationAttemptId || state?.session.assignment_id !== assignmentId || !landing.isConnected) return;
+          if (file?.evaluationAttemptId !== context.assignment.evaluation_attempt?.id ||
+              state?.session.assignment_id !== assignmentId || !landing.isConnected) return;
           const retry = button('Retry saved evaluation upload', () => uploadStudentVideo(file, file.evaluationAttemptId), 'primary small');
           actions.append(retry);
         }).catch(error => console.warn('Timed evaluation recovery:', error.message));
       }
     }
-    else {
+    if (usedAttempts < maxAttempts && !context.assignment.submission?.published && !context.assignment.submission?.locked) {
       const start = button('Start evaluation', () => {
-        let claimed = false;
         start.disabled = true;
         void startTimedEvaluation({assignment:context.assignment, storage,
-          onClaim: attempt => {claimed = true; context.assignment.evaluation_attempt = attempt; start.textContent='Evaluation started';},
+          onClaim: async (next, removedAssetIds) => {
+            context.assignment.evaluation_attempt = next;
+            context.assignment.submission = null;
+            await storage.clearPendingEvaluation(context.assignment.id);
+            for (const id of removedAssetIds) await storage.evictMedia(id);
+            await refreshLmsNavigation();
+            const fresh = await storage.loadWorkspace(); applyWorkspace(fresh); render(); viewChanged();
+          },
           onSubmit: (file, attemptId) => uploadStudentVideo(file, attemptId),
           onCancel: () => {start.disabled=false;},
-          onError: error => {if (!claimed) start.disabled=false; console.error('Timed evaluation:', error);},
+          onError: error => {start.disabled=false; console.error('Timed evaluation:', error); void refreshCloudWorkspace();},
         }).catch(error => {start.disabled=false; notify(error.message, true);});
       }, 'primary small');
       actions.append(start);
-    }
-    if (attempt?.status === 'submitted' && usedAttempts < maxAttempts) {
-      const another = button('Start next attempt', () => {
-        another.disabled = true;
-        void startTimedEvaluation({assignment:context.assignment, storage,
-          onClaim: next => {context.assignment.evaluation_attempt = next; another.textContent='Evaluation started';},
-          onSubmit: (file, attemptId) => uploadStudentVideo(file, attemptId),
-          onCancel: () => {another.disabled = false;},
-          onError: error => {another.disabled = false; notify(error.message, true);},
-        }).catch(error => {another.disabled = false; notify(error.message, true);});
-      }, 'primary small');
-      actions.append(another);
     }
     landing.append(actions); return;
   }

@@ -302,3 +302,35 @@ test('timed evaluations enforce one idempotent start, authorized upload and teac
     assert.equal((await app.api(`/api/uploads/${staleUpload.id}/complete`, {cookie:student.cookie, method:'POST'})).status, 409);
   } finally {await app.close();}
 });
+
+test('timed attempts replace started and submitted recordings up to the configured limit', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('repeat-teacher'), student = await app.account('repeat-student');
+    const course = await app.ok('/api/classes', {cookie:teacher.cookie, body:{name:'Repeat class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie:teacher.cookie, body:{class_id:course.id,title:'Repeat unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie:teacher.cookie,
+      body:{unit_id:unit.id,name:'Repeat assignment',description:'Respond.'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie:teacher.cookie, body:{emails:[student.email]}}, 201);
+    await app.upload(teacher, {kind:'assignment',assignment_id:assignment.id});
+    await app.ok(`/api/assignments/${assignment.id}`, {cookie:teacher.cookie, method:'PATCH',
+      body:{name:'Repeat assignment',description:'Respond.',extra_time_seconds:2,max_attempts:3}});
+    const path = `/api/assignments/${assignment.id}/evaluation-attempts`;
+    const first = await app.ok(path, {cookie:student.cookie, body:{request_id:'first'}}, 201);
+    const stale = await app.ok('/api/uploads', {cookie:student.cookie, body:{kind:'submission',assignment_id:assignment.id,
+      evaluation_attempt_id:first.attempt.id,filename:'stale.mp4',mime:'video/mp4',size:12,
+      metadata:{duration:3,width:160,height:120}}}, 201);
+    const second = await app.ok(path, {cookie:student.cookie, body:{request_id:'second'}}, 201);
+    assert.equal(second.attempt.attempt_count, 2);
+    assert.notEqual(second.attempt.id, first.attempt.id);
+    assert.equal((await app.api(`/api/uploads/${stale.id}/complete`, {cookie:student.cookie, method:'POST'})).status, 409);
+    await app.upload(student, {kind:'submission',assignment_id:assignment.id,evaluation_attempt_id:second.attempt.id});
+    const priorAssetId = (await app.ok('/api/state?view=participating', {cookie:student.cookie})).state.submissions[0].asset_id;
+    const third = await app.ok(path, {cookie:student.cookie, body:{request_id:'third'}}, 201);
+    assert.equal(third.attempt.attempt_count, 3);
+    assert.ok(third.removed_asset_ids.includes(priorAssetId));
+    assert.equal((await app.ok('/api/state?view=participating', {cookie:student.cookie})).state.submissions.length, 0);
+    assert.equal((await app.api(path, {cookie:student.cookie, body:{request_id:'fourth'}})).status, 409);
+    assert.equal((await app.ok(path, {cookie:student.cookie, body:{request_id:'third'}}, 201)).attempt.id, third.attempt.id);
+  } finally {await app.close();}
+});

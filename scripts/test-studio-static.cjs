@@ -236,9 +236,9 @@ const server = http.createServer((req, res) => {
     await page.locator('#editor-record').click();
     await page.waitForFunction(() => !!document.querySelector('#camera-video').srcObject);
     await page.locator('#record-start').click();
-    await page.locator('#record-stop').waitFor({state: 'visible'});
+    await page.getByRole('button', {name: 'Stop', exact: true}).waitFor({state: 'visible'});
     await page.waitForTimeout(1200);
-    await page.locator('#record-stop').click();
+    await page.getByRole('button', {name: 'Stop', exact: true}).click();
     await page.locator('#record-use').waitFor({state: 'visible'});
     await page.locator('#recorded-video').evaluate(video => video.play().catch(() => {}));
     await page.waitForFunction(() => !document.querySelector('#record-use').disabled);

@@ -25,7 +25,8 @@ test('Studio mixes unit videos with submissions and supports timestamped unit di
     const teacherPage = await teacherContext.newPage(), errors = [];
     teacherPage.on('pageerror', error => errors.push(error.message));
     await teacherPage.goto(app.origin + '/classes');
-    await teacherPage.locator(`a.unit-feedback-link[href*="unit=${unit.id}"]`).click();
+    assert.equal(await teacherPage.getByRole('link', {name: /Post \/ discuss unit videos/}).count(), 0);
+    await teacherPage.goto(`${app.origin}/studio?view=teaching&class=${course.id}&unit=${unit.id}`);
     await teacherPage.locator('#unit-discussion').waitFor({state: 'visible'});
     assert.equal(await teacherPage.locator('#video-path select').count(), 2);
     assert.equal(await teacherPage.locator('#video-path select[aria-label="Assignment"]').count(), 0);
@@ -222,7 +223,7 @@ test('timed evaluation prepares locally, consumes Yes once and uploads a combine
     const source = new Uint8Array(await readFile(new URL('../data/library/media/1962a3e05c9b40bab9ed5afc50c5c3ea.mp4', import.meta.url)));
     await app.upload(teacher, {kind:'assignment',assignment_id:assignment.id}, source);
     await app.ok(`/api/assignments/${assignment.id}`, {cookie:teacher.cookie, method:'PATCH',
-      body:{name:'Timed browser assignment',description:'Watch and respond.',extra_time_seconds:1}});
+      body:{name:'Timed browser assignment',description:'Watch and respond.',extra_time_seconds:3,max_attempts:2}});
     browser = await chromium.launch({headless:true, args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'],
       ...(process.env.ASL_TEST_BROWSER ? {executablePath:process.env.ASL_TEST_BROWSER} : {channel:'chrome'})});
     const teacherContext = await browser.newContext({viewport:{width:1200,height:900}});
@@ -230,7 +231,7 @@ test('timed evaluation prepares locally, consumes Yes once and uploads a combine
     const teacherPage = await teacherContext.newPage(); await teacherPage.goto(app.origin + '/classes');
     let teacherRow = teacherPage.locator('.assignment-row').filter({hasText:'Timed browser assignment'});
     await teacherRow.getByRole('button', {name:'Edit'}).click();
-    assert.equal(await teacherPage.locator('#assignment-extra-time').inputValue(), '1');
+    assert.equal(await teacherPage.locator('#assignment-extra-time').inputValue(), '3');
     await teacherPage.locator('#text-dialog').getByRole('button', {name:'Cancel'}).click();
     const context = await browser.newContext({viewport:{width:1200,height:900}});
     await context.addCookies([{name:'still_session',value:student.cookie.split('=')[1],url:app.origin}]);
@@ -259,8 +260,12 @@ test('timed evaluation prepares locally, consumes Yes once and uploads a combine
         studentWidth:settings.width,studentHeight:settings.height};
     });
     await page.getByRole('button', {name:'Yes, start evaluation'}).click();
+    const stop = dialog.getByRole('button', {name:'Stop recording'});
+    await stop.waitFor();
+    assert.equal(await stop.isDisabled(), true);
     await page.getByText('The End', {exact:true}).waitFor({timeout:20000});
-    await page.getByRole('button', {name:'Stop recording'}).waitFor();
+    assert.equal(await stop.isEnabled(), true);
+    await stop.click();
     await page.locator('.timed-evaluation-dialog').waitFor({state:'detached',timeout:45000});
     const workspace = await app.ok('/api/state?view=participating', {cookie:student.cookie});
     assert.equal(workspace.state.submissions.length, 1);
@@ -269,7 +274,15 @@ test('timed evaluation prepares locally, consumes Yes once and uploads a combine
     const outputHeight = Math.ceil(Math.max(dimensions.teacherHeight, dimensions.studentHeight) / 2) * 2;
     assert.equal(asset.width, paneWidth * 2);
     assert.equal(asset.height, outputHeight);
-    assert.ok(asset.duration >= dimensions.teacherDuration - .5 && asset.duration <= dimensions.teacherDuration + 2);
+    assert.ok(asset.duration >= dimensions.teacherDuration - .5 && asset.duration <= dimensions.teacherDuration + 4);
+    await page.goto(app.origin + `/studio?view=participating&assignment=${assignment.id}`);
+    const nextStart = page.getByRole('button', {name:'Start evaluation'});
+    if (!await nextStart.isVisible()) await page.locator('#view-assignment').click();
+    await nextStart.waitFor();
+    await nextStart.click();
+    assert.match(await page.locator('.timed-warning').textContent(), /deletes your previous recording/);
+    await page.getByRole('button', {name:'No', exact:true}).click();
+    assert.equal((await app.ok('/api/state?view=participating', {cookie:student.cookie})).state.submissions.length, 1);
     const hasAudio = await page.evaluate(async assetId => {
       const response = await fetch('/media/' + encodeURIComponent(assetId));
       const {Input, BlobSource, ALL_FORMATS} = await import('/vendor/mediabunny.mjs');

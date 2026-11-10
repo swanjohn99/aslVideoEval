@@ -45,10 +45,12 @@ async function supportedRecorder(plan) {
 }
 
 export async function startTimedEvaluation({assignment, storage, onClaim, onSubmit, onCancel = () => {}, onError = () => {}}) {
-  let stream, teacherUrl, audioContext, animation = 0, deadline = 0, ticker = 0, active = false;
+  let stream, composedStream, recorder, teacherUrl, audioContext, animation = 0, deadline = 0, ticker = 0, stopTimer = 0, active = false;
   const dialog = document.createElement('dialog'); dialog.className = 'timed-evaluation-dialog';
   const cleanup = () => {
-    active = false; cancelAnimationFrame(animation); clearInterval(ticker);
+    active = false; cancelAnimationFrame(animation); clearInterval(ticker); clearTimeout(stopTimer);
+    if (recorder?.state !== 'inactive') recorder?.stop();
+    composedStream?.getTracks().forEach(track => track.stop());
     stream?.getTracks().forEach(track => track.stop());
     if (teacherUrl) URL.revokeObjectURL(teacherUrl);
     audioContext?.close().catch(() => {});
@@ -71,7 +73,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     const plan = evaluationOutputPlan(teacherSize, studentSize), recorderConfig = await supportedRecorder(plan);
 
     dialog.innerHTML = `<form method="dialog" class="timed-evaluation-content"><h2>Start evaluation?</h2><p class="timed-warning"></p><div class="timed-live"><section><h3>Teacher video</h3><div class="timed-video-slot teacher-slot"></div></section><section><h3>Your camera</h3><div class="timed-video-slot camera-slot"></div></section></div><p class="timed-status" role="status">Camera and assignment video are ready.</p><div class="timed-actions"><button value="no" type="button">No</button><button value="yes" type="button" class="primary">Yes, start evaluation</button><button class="stop-extra danger" type="button" hidden>Stop recording</button></div></form>`;
-    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Your combined video submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.`;
+    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Your combined video submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.${assignment.evaluation_attempt ? ' Starting again deletes your previous recording.' : ''}`;
     dialog.querySelector('.teacher-slot').append(teacher); dialog.querySelector('.camera-slot').append(camera);
     document.body.append(dialog); dialog.showModal();
     dialog.addEventListener('cancel', event => {if (active) event.preventDefault(); else {cleanup(); onCancel();}});
@@ -87,7 +89,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
         teacher.muted = true; await teacher.play(); teacher.pause(); teacher.currentTime = 0; teacher.muted = false;
         const result = await storage.request(`/api/assignments/${encodeURIComponent(assignment.id)}/evaluation-attempts`, {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:requestId})});
-        attempt = result.attempt; onClaim?.(attempt);
+        attempt = result.attempt; await onClaim?.(attempt, result.removed_asset_ids || []);
         active = true; dialog.classList.add('is-active'); yes.hidden = no.hidden = true;
         const canvas = document.createElement('canvas'); canvas.width = plan.width; canvas.height = plan.height;
         const context = canvas.getContext('2d', {alpha:false});
@@ -102,29 +104,38 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
         const mix = audioContext.createMediaStreamDestination();
         const teacherAudio = audioContext.createMediaElementSource(teacher); teacherAudio.connect(mix); teacherAudio.connect(audioContext.destination);
         if (stream.getAudioTracks().length) audioContext.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(mix);
-        const composed = canvas.captureStream(plan.frameRate);
-        for (const track of mix.stream.getAudioTracks()) composed.addTrack(track);
-        const chunks = [], recorder = new MediaRecorder(composed, {mimeType:recorderConfig.mime, videoBitsPerSecond:recorderConfig.bitrate});
+        composedStream = canvas.captureStream(plan.frameRate);
+        for (const track of mix.stream.getAudioTracks()) composedStream.addTrack(track);
+        const chunks = []; recorder = new MediaRecorder(composedStream, {mimeType:recorderConfig.mime, videoBitsPerSecond:recorderConfig.bitrate});
         const completed = new Promise((resolve, reject) => {
           recorder.ondataavailable = event => {if (event.data?.size) chunks.push(event.data);};
           recorder.onerror = event => reject(event.error || new Error('Combined recording failed.'));
           recorder.onstop = () => resolve(new Blob(chunks, {type:recorder.mimeType || recorderConfig.mime}));
         });
-        const stop = () => {if (recorder.state !== 'inactive') recorder.stop();};
-        dialog.querySelector('.stop-extra').onclick = stop;
-        teacher.currentTime = 0; recorder.start(1000); await teacher.play();
+        const stopButton = dialog.querySelector('.stop-extra');
+        const stop = () => {clearTimeout(stopTimer); stopButton.disabled = true; if (recorder.state !== 'inactive') recorder.stop();};
+        stopButton.onclick = stop; stopButton.hidden = false; stopButton.disabled = true;
+        let teacherFinished = false;
+        const finishTeacher = () => {
+          if (teacherFinished) return;
+          teacherFinished = true;
+          clearTimeout(stopTimer);
+          teacher.pause();
+          const slot = dialog.querySelector('.teacher-slot'); slot.replaceChildren();
+          const end = document.createElement('strong'); end.className = 'timed-end'; end.textContent = 'The End'; slot.append(end);
+          stopButton.disabled = attempt.extra_time_seconds <= 0;
+          status.textContent = attempt.extra_time_seconds > 0 ? `${attempt.extra_time_seconds} extra seconds remaining` : 'Finishing recording…';
+          stopTimer = setTimeout(stop, attempt.extra_time_seconds * 1000);
+        };
+        teacher.addEventListener('ended', finishTeacher, {once:true});
+        teacher.currentTime = 0; recorder.start(1000);
+        stopTimer = setTimeout(finishTeacher, teacher.duration * 1000 + 1000);
+        await teacher.play();
         deadline = performance.now() + teacher.duration * 1000 + attempt.extra_time_seconds * 1000;
         status.textContent = 'Evaluation in progress';
         ticker = setInterval(() => {status.textContent = `Recording · ${Math.max(0, Math.ceil((deadline - performance.now()) / 1000))} seconds remaining`;}, 200);
-        teacher.addEventListener('ended', () => {
-          const slot = dialog.querySelector('.teacher-slot'); slot.replaceChildren();
-          const end = document.createElement('strong'); end.className = 'timed-end'; end.textContent = 'The End'; slot.append(end);
-          dialog.querySelector('.stop-extra').hidden = attempt.extra_time_seconds <= 0;
-          status.textContent = attempt.extra_time_seconds > 0 ? `${attempt.extra_time_seconds} extra seconds remaining` : 'Finishing recording…';
-          setTimeout(stop, attempt.extra_time_seconds * 1000);
-        }, {once:true});
         const blob = await completed;
-        active = false; clearInterval(ticker); cancelAnimationFrame(animation); composed.getTracks().forEach(track => track.stop());
+        active = false; clearInterval(ticker); clearTimeout(stopTimer); cancelAnimationFrame(animation); composedStream.getTracks().forEach(track => track.stop()); composedStream = null;
         stream.getTracks().forEach(track => track.stop()); await audioContext.close().catch(() => {}); audioContext = null;
         status.textContent = 'Saving and uploading your combined video…'; dialog.querySelector('.stop-extra').hidden = true;
         const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
@@ -141,7 +152,9 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
           dialog.querySelector('.timed-actions').append(retry); onError(error, true);
         }
       } catch (error) {
-        active = false; cancelAnimationFrame(animation); clearInterval(ticker); teacher.pause();
+        active = false; cancelAnimationFrame(animation); clearInterval(ticker); clearTimeout(stopTimer); teacher.pause();
+        if (recorder?.state !== 'inactive') recorder?.stop();
+        composedStream?.getTracks().forEach(track => track.stop()); composedStream = null;
         await audioContext?.close().catch(() => {}); audioContext = null;
         if (attempt) {
           stream.getTracks().forEach(track => track.stop()); yes.hidden = no.hidden = true;

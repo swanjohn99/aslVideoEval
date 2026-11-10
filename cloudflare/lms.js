@@ -6,6 +6,7 @@ const PART_SIZE = 10 * 1024 ** 2;
 const uid = () => crypto.randomUUID();
 const json = (data, status = 200) => Response.json(data, {status, headers: {'Cache-Control': 'private, no-store'}});
 const parse = value => JSON.parse(value || '{}');
+function youtubeId(value) { let url; try { url = new URL(String(value || '')); } catch { throw new HttpError('Enter a valid YouTube video link.'); } if (!['youtube.com','www.youtube.com','m.youtube.com','youtu.be','www.youtube-nocookie.com'].includes(url.hostname)) throw new HttpError('Enter a valid YouTube video link.'); const id = url.hostname.endsWith('youtu.be') ? url.pathname.split('/').filter(Boolean)[0] : url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:embed|shorts)\/([^/]+)/)?.[1]; if (!/^[A-Za-z0-9_-]{11}$/.test(id || '')) throw new HttpError('Enter a valid YouTube video link.'); return id; }
 const rows = async statement => (await statement.all()).results;
 const statement = (env, sql, ...args) => env.DB.prepare(sql).bind(...args);
 const first = (env, sql, ...args) => statement(env, sql, ...args).first();
@@ -74,7 +75,7 @@ async function unitFor(env, user, id, ownerOnly = false) {
   return unit;
 }
 async function feedbackVideoFor(env, user, id, ownerOnly = false) {
-  const video = await first(env, `SELECT f.*,a.metadata_json FROM unit_feedback_videos f JOIN assets a ON a.id=f.asset_id WHERE f.id=?`, id);
+  const video = await first(env, `SELECT f.*,a.metadata_json FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.id=?`, id);
   if (!video) throw new HttpError('This feedback video is no longer available.', 404);
   const unit = await unitFor(env, user, video.unit_id, ownerOnly);
   return {...video, owner_id: unit.owner_id};
@@ -85,12 +86,18 @@ async function unitFeedbackRoute(req, env, user, path) {
     const unit = await unitFor(env, user, unitMatch[1]);
     const videos = await rows(statement(env, `SELECT f.*,a.metadata_json,
       (SELECT COUNT(*) FROM unit_feedback_comments c WHERE c.video_id=f.id) AS comment_count
-      FROM unit_feedback_videos f JOIN assets a ON a.id=f.asset_id WHERE f.unit_id=? ORDER BY f.created_at,f.id`, unit.id));
+      FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.unit_id=? ORDER BY f.created_at,f.id`, unit.id));
     return json({unit: {id: unit.id, title: unit.title, class_id: unit.class_id, class_name: unit.class_name},
       can_post_videos: unit.owner_id === user.id,
       videos: videos.map(({metadata_json, ...video}) => ({...video, ...parse(metadata_json)}))});
   }
   const match = path.match(/^\/api\/feedback\/videos\/([^/]+)(?:\/comments(?:\/([^/]+))?)?$/);
+  if (unitMatch && req.method === 'POST') {
+    const unit = await unitFor(env, user, unitMatch[1], true), body = await req.json();
+    const videoId = youtubeId(body.url), title = text(body.title || 'YouTube video', 200), id = uid();
+    await run(env, 'INSERT INTO unit_feedback_videos(id,unit_id,youtube_video_id,title,created_at) VALUES(?,?,?,?,?)', id, unit.id, videoId, title, Date.now());
+    return json({id}, 201);
+  }
   if (!match) return null;
   const video = await feedbackVideoFor(env, user, match[1]);
   const isComments = path.includes('/comments');
@@ -107,7 +114,7 @@ async function unitFeedbackRoute(req, env, user, path) {
   }
   if (isComments && !match[2] && req.method === 'POST') {
     const body = await req.json(), duration = parse(video.metadata_json).duration;
-    if (!Number.isFinite(body.timestamp) || body.timestamp < 0 || body.timestamp > duration) throw new HttpError('Choose a timestamp within this video.');
+    if (!Number.isFinite(body.timestamp) || body.timestamp < 0 || (!video.youtube_video_id && body.timestamp > duration)) throw new HttpError('Choose a timestamp within this video.');
     const id = uid(), content = text(body.body, 5000);
     await run(env, 'INSERT INTO unit_feedback_comments(id,video_id,author_id,timestamp,body,created_at) VALUES(?,?,?,?,?,?)',
       id, video.id, user.id, body.timestamp, content, Date.now());
@@ -247,11 +254,11 @@ export async function workspace(env, user, view) {
   const unitVideos = await rows(statement(env, `SELECT f.*,a.filename,a.mime,a.size,a.metadata_json,
     u.class_id,u.title AS unit_title,c.name AS course_name,
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
-    FROM unit_feedback_videos f JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
+    FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
     WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
-    asset: {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'}}));
+    asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
   return {revision: saved?.revision || 0, unit_videos: publicUnitVideos, state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -598,24 +605,41 @@ export async function handleLms(req, env, user, path) {
       if (!(duration > 0)) throw new HttpError('The assignment video duration is unavailable.', 409);
       const limit = Number(assignment.max_attempts) || 1;
       const previous = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
+      let removedMedia = [];
       if (!previous) {
         await run(env, `INSERT OR IGNORE INTO evaluation_attempts(id,request_id,assignment_id,participant_id,teacher_asset_id,teacher_duration,extra_time_seconds,started_at,attempt_count)
           VALUES(?,?,?,?,?,?,?,?,1)`, uid(), requestId, assignment.id, user.id, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now());
       } else if (previous.request_id !== requestId) {
-        if (previous.status !== 'submitted') throw new HttpError('Your evaluation is already in progress. Finish it or ask your teacher to reset it.', 409);
         if (previous.attempt_count >= limit) throw new HttpError('You have used all allowed attempts for this assignment.', 409);
-        // Rotate the attempt ID so stale uploads from a prior recording cannot attach to the new attempt.
-        await run(env, `UPDATE evaluation_attempts SET id=?,request_id=?,teacher_asset_id=?,teacher_duration=?,extra_time_seconds=?,
+        const mediaIds = new Set([existingSubmission?.asset_id, existingSubmission?.evaluated_asset_id, existingSubmission?.published_asset_id,
+          ...(existingSubmission ? [...(parse(existingSubmission.review_json).feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)),
+            parse(existingSubmission.review_json).correction?.asset_id] : [])].filter(Boolean));
+        const candidateMedia = [...mediaIds];
+        const nextId = uid(), now = Date.now();
+        const claim = `EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND request_id=? AND assignment_id=? AND participant_id=?)`;
+        await env.DB.batch([
+          statement(env, `UPDATE evaluation_attempts SET id=?,request_id=?,teacher_asset_id=?,teacher_duration=?,extra_time_seconds=?,
           status='started',started_at=?,submitted_at=NULL,attempt_count=attempt_count+1
-          WHERE assignment_id=? AND participant_id=? AND id=? AND status='submitted' AND attempt_count<?`,
-          uid(), requestId, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now(),
-          assignment.id, user.id, previous.id, limit);
+          WHERE assignment_id=? AND participant_id=? AND id=? AND request_id=? AND attempt_count<?`,
+          nextId, requestId, assignment.video_asset_id, duration, assignment.extra_time_seconds, now,
+          assignment.id, user.id, previous.id, previous.request_id, limit),
+          statement(env, `UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete') AND ${claim}`,
+            previous.id, nextId, requestId, assignment.id, user.id),
+          ...candidateMedia.map(id => statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+            SELECT object_key,? FROM assets WHERE id=? AND ${claim}`, now, id, nextId, requestId, assignment.id, user.id)),
+          statement(env, `DELETE FROM submissions WHERE assignment_id=? AND participant_id=? AND ${claim}`,
+            assignment.id, user.id, nextId, requestId, assignment.id, user.id),
+          statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${claim}`,
+            user.id, nextId, requestId, assignment.id, user.id),
+        ]);
+        removedMedia = candidateMedia;
       }
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
       if (attempt?.request_id !== requestId) throw new HttpError('The evaluation attempt has changed. Refresh and try again.', 409);
+      if (removedMedia.length && env.VIDEOS) await scheduledCleanup(env).catch(error => console.error('Attempt media cleanup will retry', error));
       return json({attempt: {id: attempt.id, status: attempt.status, teacher_asset_id: attempt.teacher_asset_id,
         teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds, started_at: attempt.started_at,
-        attempt_count: attempt.attempt_count, max_attempts: limit}}, 201);
+        attempt_count: attempt.attempt_count, max_attempts: limit}, removed_asset_ids: removedMedia}, 201);
     }
     const assignment = await assignmentFor(env, user, assignmentId, 'owner');
     if (req.method === 'GET' && !attemptId) {
@@ -692,6 +716,7 @@ export async function handleLms(req, env, user, path) {
         throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
       extraTime = body.extra_time_seconds === null || body.extra_time_seconds === undefined || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds);
       if (extraTime !== null && (!Number.isInteger(extraTime) || extraTime < 0 || extraTime > 3600)) throw new HttpError('Extra time must be a whole number from 0 to 3600 seconds.');
+      if (extraTime !== null && body.youtube_video_id) throw new HttpError('Remove the YouTube resource before enabling a timed evaluation.');
       if (extraTime !== null && !await first(env, 'SELECT 1 FROM assignments WHERE id=? AND video_asset_id IS NOT NULL', id)) throw new HttpError('Upload an assignment video before enabling a timed evaluation.', 409);
     }
     await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=?,max_attempts=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, extraTime === null ? 1 : maxAttempts, id] : [value, id])),

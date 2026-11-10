@@ -170,7 +170,7 @@ function renderTeachingClass(course) {
     const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4>`;
     const actions = document.createElement('div'); actions.className = 'unit-actions';
     actions.append(actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)), actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})), deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions)));
-    title.append(actions); section.append(title, unitFeedbackLink(course, unit, true), assignmentRows(course, unit, 'teaching')); units.append(section);
+    title.append(actions); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
   }
   card.append(units); return card;
 }
