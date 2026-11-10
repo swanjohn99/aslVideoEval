@@ -2740,6 +2740,20 @@ $('speed').addEventListener('change', event => {
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback);
+// Refresh the student studio when a teacher reset changes the active attempt.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !isLmsStudent || !cloudStorage || !state?.session.assignment_id) return;
+  const activeId = state.session.assignment_id;
+  const before = lmsAssignmentContext(activeId)?.assignment?.evaluation_attempt?.id || null;
+  void fetch('/api/lms/dashboard', {credentials: 'same-origin', cache: 'no-store'})
+    .then(response => response.ok ? response.json() : null)
+    .then(dashboard => {
+      if (!dashboard || state?.session.assignment_id !== activeId) return;
+      const next = dashboard.classes_participating.flatMap(course => course.units.flatMap(unit => unit.assignments))
+        .find(item => item.id === activeId);
+      if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
+    }).catch(error => console.warn('Could not check evaluation reset:', error.message));
+});
 bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
 $('student-video-file').addEventListener('change', event => {
   const file = event.target.files[0]; event.target.value = '';
