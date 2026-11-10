@@ -66,7 +66,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; row.append(link); if (view === 'teaching') { row.append(actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds}))); row.append(deleteButton('assignments', assignment.id, !!assignment.has_submissions)); } fragment.append(row);
+    row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; if (view === 'teaching') { const actions = document.createElement('div'); actions.className = 'assignment-actions'; actions.append(link, actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds})), deleteButton('assignments', assignment.id, !!assignment.has_submissions)); row.append(actions); } else row.append(link); fragment.append(row);
   }
   return fragment;
 }
@@ -109,8 +109,10 @@ function renderTeachingClass(course) {
   const units = document.createElement('div'); units.className = 'unit-list';
   for (const unit of course.units) {
     const section = document.createElement('section'); section.className = 'cloud-unit';
-    const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4><button class="secondary">Add assignment</button>`;
-    title.querySelector('button').onclick = () => openText('assignment', unit.id, 'Add assignment', true); title.append(actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})),deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions))); section.append(title, unitFeedbackLink(course, unit, true), assignmentRows(course, unit, 'teaching')); units.append(section);
+    const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4>`;
+    const actions = document.createElement('div'); actions.className = 'unit-actions';
+    actions.append(actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)), actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})), deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions)));
+    title.append(actions); section.append(title, unitFeedbackLink(course, unit, true), assignmentRows(course, unit, 'teaching')); units.append(section);
   }
   card.append(units); return card;
 }
