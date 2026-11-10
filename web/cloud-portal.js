@@ -10,6 +10,7 @@ const videoStorage = new CloudflareStorage();
 let assignmentVideoFile = null;
 let assignmentPreviewUrl = null;
 let timedAssignmentEnabled = false;
+let quizRedirectPending = false;
 function updateTimedControls() {
   const hasVideo = Boolean(assignmentVideoFile || $('text-form').dataset.videoAssetId);
   const toggle = $('assignment-timed-toggle');
@@ -19,6 +20,7 @@ function updateTimedControls() {
   $('assignment-extra-time').disabled = false;
   $('assignment-attempts-label').hidden = !timedAssignmentEnabled;
   $('assignment-max-attempts').disabled = !timedAssignmentEnabled;
+  $('create-quiz').disabled = timedAssignmentEnabled;
   $('assignment-timing-note').textContent = !hasVideo ? 'Upload or record a video to enable timed assignments.' : timedAssignmentEnabled ? 'Time allowed: video duration plus the extra seconds entered.' : 'Regular assignment';
 }
 function showAssignmentPreview(file = null, assetId = '', filename = '') {
@@ -124,7 +126,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
-    row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; if (view === 'teaching') { const actions = document.createElement('div'); actions.className = 'assignment-actions'; actions.append(link, actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds,max_attempts:assignment.max_attempts,video_filename:assignment.video_filename})), deleteButton('assignments', assignment.id, !!assignment.has_submissions)); row.append(actions); } else row.append(link); fragment.append(row);
+    row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null && !assignment.quiz_question_count) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';video.src='/media/'+encodeURIComponent(assignment.video_asset_id);row.append(video);} if (view === 'participating' && assignment.quiz_question_count) link.textContent = 'Take quiz'; if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; if (view === 'teaching') { const actions = document.createElement('div'); actions.className = 'assignment-actions'; actions.append(link, actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds,max_attempts:assignment.max_attempts,video_filename:assignment.video_filename})), deleteButton('assignments', assignment.id, !!assignment.has_submissions)); if (assignment.extra_time_seconds === null) actions.append(actionButton(assignment.quiz_question_count ? 'Edit quiz' : 'Create quiz', () => { location.assign('/quiz?assignment=' + encodeURIComponent(assignment.id)); })); row.append(actions); } else row.append(link); fragment.append(row);
   }
   return fragment;
 }
@@ -233,7 +235,11 @@ $('text-form').onsubmit = async event => {
     if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,assignmentId);
     if(values.action==='unit' && assignmentVideoFile) await uploadUnitVideo(assignmentVideoFile,assignmentId);
     if(id || values.action === 'assignment') {const editPath=id ? path+'/'+encodeURIComponent(id) : '/api/assignments/'+encodeURIComponent(assignmentId); await request(editPath,{method:'PATCH',body:JSON.stringify(payload)});}
-    $('text-dialog').close(); await refresh(); message('Saved.');
+    const openQuiz = quizRedirectPending && values.action === 'assignment';
+    quizRedirectPending = false;
+    $('text-dialog').close(); await refresh();
+    if (openQuiz) { location.assign('/quiz?assignment=' + encodeURIComponent(assignmentId)); return; }
+    message('Saved.');
   } catch(error) { message(error.message,true); }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
@@ -246,6 +252,14 @@ $('assignment-video-upload').onclick=()=> $('assignment-video-file').click();
 $('assignment-video-file').onchange=event=>{assignmentVideoFile=event.target.files?.[0]||null; showAssignmentPreview(assignmentVideoFile, $('text-form').dataset.videoAssetId); $('assignment-video-status').textContent=assignmentVideoFile ? 'Ready to upload when you save: '+assignmentVideoFile.name : '';};
 $('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; showAssignmentPreview(file); $('assignment-video-status').textContent='Recording ready. Save to upload the video.';},onError:error=>message(error.message,true)});
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=!timedAssignmentEnabled;updateTimedControls();};
+$('create-quiz').onclick = () => {
+  const form = $('text-form');
+  if (!form.reportValidity()) return;
+  if (timedAssignmentEnabled) {message('Timed evaluations cannot also be video quizzes.', true);return;}
+
+  quizRedirectPending = true;
+  form.requestSubmit();
+};
 $('text-dialog').addEventListener('close',()=>{showAssignmentPreview();assignmentVideoFile=null;});
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
 boot().catch(error => { showAuth(); authMessage(error.message, true); });

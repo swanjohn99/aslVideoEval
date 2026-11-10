@@ -334,3 +334,59 @@ test('timed attempts replace started and submitted recordings up to the configur
     assert.equal((await app.ok(path, {cookie:student.cookie, body:{request_id:'third'}}, 201)).attempt.id, third.attempt.id);
   } finally {await app.close();}
 });
+
+
+test('timestamped video quizzes hide answer keys and persist sequential student answers', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('quiz-teacher');
+    const student = await app.account('quiz-student');
+    const outsider = await app.account('quiz-outsider');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name:'Quiz class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie,
+      body: {class_id:course.id,title:'Unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie,
+      body: {unit_id:unit.id,name:'Video quiz',description:'Answer as you watch.'}}, 201);
+    await app.ok('/api/classes/' + course.id + '/members', {cookie: teacher.cookie,body:{emails:[student.email]}},201);
+    await app.upload(teacher, {kind:'assignment',assignment_id:assignment.id});
+    const endpoint = '/api/assignments/' + assignment.id + '/quiz';
+    assert.equal((await app.api(endpoint, {cookie:outsider.cookie})).status,403);
+    assert.equal((await app.api(endpoint)).status,401);
+    assert.equal((await app.api(endpoint+'/questions', {cookie:student.cookie,body:{
+      at_seconds:1,question_type:'open_ended',prompt:'No permission'
+    }})).status,403);
+    assert.equal((await app.api(endpoint+'/questions', {cookie:teacher.cookie,body:{
+      at_seconds:8,question_type:'open_ended',prompt:'Outside the video'
+    }})).status,400);
+    const first = await app.ok(endpoint+'/questions', {cookie:teacher.cookie,body:{
+      at_seconds:1,question_type:'multiple_choice',prompt:'What do you see?',
+      options:['A','B'],correct_option:1
+    }},201);
+    const second = await app.ok(endpoint+'/questions', {cookie:teacher.cookie,body:{
+      at_seconds:2,question_type:'open_ended',prompt:'Explain the final sign.'
+    }},201);
+    const ownerQuiz = await app.ok(endpoint,{cookie:teacher.cookie});
+    assert.equal(ownerQuiz.questions[0].correct_option,1);
+    const studentQuiz = await app.ok(endpoint,{cookie:student.cookie});
+    assert.equal(studentQuiz.questions[0].correct_option,undefined);
+    assert.equal(studentQuiz.questions[0].answer_count,undefined);
+    assert.equal(studentQuiz.questions.length,2);
+    const tree=await app.ok('/api/lms/dashboard',{cookie:student.cookie});
+    assert.equal(tree.classes_participating[0].units[0].assignments[0].quiz_question_count,2);
+    assert.equal((await app.api(endpoint+'/answers',{cookie:student.cookie,body:{
+      question_id:second.id,answer:'Skip ahead'
+    }})).status,409);
+    assert.equal((await app.api(endpoint+'/answers',{cookie:student.cookie,body:{
+      question_id:first.id,answer:9
+    }})).status,400);
+    await app.ok(endpoint+'/answers',{cookie:student.cookie,body:{question_id:first.id,answer:0}},201);
+    assert.equal((await app.api(endpoint+'/answers',{cookie:student.cookie,body:{
+      question_id:first.id,answer:1
+    }})).status,409);
+    assert.equal((await app.api(endpoint+'/questions/'+first.id,{cookie:teacher.cookie,method:'DELETE'})).status,409);
+    await app.ok(endpoint+'/answers',{cookie:student.cookie,body:{question_id:second.id,answer:'An explanation'}},201);
+    assert.deepEqual((await app.ok(endpoint,{cookie:student.cookie})).answered_question_ids.sort(),[first.id,second.id].sort());
+    const stored=await app.db.prepare('SELECT answer FROM quiz_answers WHERE question_id=? AND participant_id=?').bind(first.id,student.id).first();
+    assert.equal(stored.answer,'0');
+  } finally {await app.close();}
+});

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipResponse · Video quiz editor</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/quiz.css">
+</head>
+<body>
+<header class="quiz-topbar">
+  <a href="/classes" class="back-link">← Classes</a>
+  <div><strong>ClipResponse</strong><span class="subtitle">TEACHER QUIZ EDITOR</span></div>
+  <span id="save-status" role="status"></span>
+</header>
+<main class="quiz-workspace">
+  <section class="quiz-stage" aria-label="Video quiz preview">
+    <p class="eyebrow" id="quiz-context">ASSIGNMENT</p><h1 id="quiz-title">Video quiz</h1>
+    <p id="quiz-description"></p>
+    <div class="quiz-video-frame"><video id="quiz-video" playsinline preload="metadata" aria-label="Assignment video"></video><div id="quiz-empty" hidden>No video attached. Upload an assignment video to begin.</div></div>
+    <div class="quiz-transport">
+      <div class="quiz-times"><span id="quiz-time">00:00</span><span id="quiz-duration">00:00</span></div>
+      <input id="quiz-seek" aria-label="Video position" type="range" min="0" max="1" value="0" step=".05">
+      <div id="quiz-markers" class="quiz-markers" aria-label="Question timestamps"></div>
+      <div class="quiz-actions"><button id="quiz-play" type="button">▶ Play</button><button id="add-quiz" class="primary" type="button">+ Add quiz</button><label class="secondary file-button">Upload / replace video <input id="quiz-upload" type="file" accept="video/*" hidden></label></div>
+    </div>
+    <p class="hint">Pause at a moment, then select Add quiz. The original video is never modified.</p>
+  </section>
+  <aside class="quiz-side-panel" aria-label="Quiz questions">
+    <div class="side-head"><span class="eyebrow">CHECKPOINT QUESTIONS</span><h2>Video questions</h2><p>Students pause here and answer before continuing.</p></div>
+    <form id="question-form" hidden>
+      <div class="editor-title"><h3 id="editor-heading">Add question</h3><button id="cancel-question" type="button">Cancel</button></div>
+      <label>Pause at (seconds)<input id="question-time" type="number" min="0" step=".05" required></label>
+      <label>Question<textarea id="question-prompt" rows="3" maxlength="2000" required placeholder="Ask the student about what they just watched"></textarea></label>
+      <label>Answer type<select id="question-type"><option value="multiple_choice">Multiple choice</option><option value="open_ended">Open-ended response</option></select></label>
+      <div id="multiple-choice-fields"><div id="question-options"></div><button type="button" id="add-option" class="secondary">+ Add option</button><label>Correct answer<select id="correct-option" aria-label="Correct answer"></select></label></div>
+      <p class="hint">Open-ended responses are saved for teacher review; multiple-choice questions have a designated correct answer.</p>
+      <div class="editor-actions"><button class="primary" type="submit">Save question</button><button id="delete-question" type="button" class="danger" hidden>Delete</button></div>
+    </form>
+    <div id="question-list" class="question-list"><p>Loading questions…</p></div>
+  </aside>
+</main>
+<script type="module" src="/quiz-editor.js"></script>
+</body></html>
