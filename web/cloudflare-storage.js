@@ -17,7 +17,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   constructor() {
     super();
     this.mode = 'cloudflare';
-    this.view = new URLSearchParams(location.search).get('view');
+    this.view = new URLSearchParams(globalThis.location?.search || '').get('view');
     this.records = new Map();
     this.revokedMedia = new Set();
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
