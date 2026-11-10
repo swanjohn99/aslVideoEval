@@ -5,6 +5,7 @@ import {applications, appPermission, appFromPath, routeApplication, safeNext} fr
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
   '/classes': '/cloud-portal.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
+  '/slide-recorder': '/slide-recorder/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
 export const sessionCookie = (token, maxAge) => `still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
@@ -54,6 +55,19 @@ export default {
       if (!params.has('view')) params.set('view', 'participating');
       const video = url.searchParams.get('video'); if (video) params.set('unit_video', video);
       return Response.redirect(new URL('/studio' + (params.size ? '?' + params : ''), request.url), 302);
+    }
+    // Local-only recorder: Google session required, no R2 / child Worker usage.
+    const recorderPath = url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/');
+    if (recorderPath) {
+      const user = env.DB ? await actorFor(request, env.DB) : null;
+      if (!user) {
+        const page = ['/slide-recorder', '/slide-recorder/', '/slide-recorder/index.html'].includes(url.pathname);
+        return page
+          ? Response.redirect(new URL('/login?next=' + encodeURIComponent('/slide-recorder/'), url.origin), 302)
+          : json({error: 'Sign in is required.'}, 401);
+      }
+      if (!['GET', 'HEAD'].includes(request.method)) return json({error: 'Method not allowed.'}, 405, {Allow: 'GET, HEAD'});
+      if (url.pathname === '/slide-recorder') return Response.redirect(new URL('/slide-recorder/', url.origin), 308);
     }
     const app = appFromPath(url.pathname);
     if (app) {

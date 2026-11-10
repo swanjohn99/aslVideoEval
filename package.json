@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/quiz-core.test.js",
-    "test:cloudflare": "node --test tests/cloudflare-worker.test.js",
+    "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js",
     "test:personal": "node --test tests/personal-cloudflare.test.js tests/personal-cloudflare-browser.test.js",
     "test:hosted": "node scripts/test-studio-static.cjs",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "build:video": "node scripts/build-video-vendor.mjs",
     "test:cloudflare:integration": "node --test --test-timeout=60000 tests/cloudflare-integration.test.js",
     "test:cloudflare:browser": "node --test --test-timeout=180000 tests/cloudflare-browser.test.js",
-    "build:cloudflare": "node scripts/build-cloudflare.mjs"
+    "build:cloudflare": "npm run build:slide-recorder && node scripts/build-cloudflare.mjs",
+    "build:slide-recorder": "npm ci --prefix slide-recorder && npm run typecheck --prefix slide-recorder && npm run test --prefix slide-recorder && npm run test:extension --prefix slide-recorder && npm run build --prefix slide-recorder"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
