@@ -123,3 +123,8 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media (max-width: 760px) {
   .cloud-portal .unit-actions, .cloud-portal .assignment-actions { justify-content: flex-start; }
 }
+
+/* Assignment quiz entry is a secondary action immediately below video recording/upload. */
+.assignment-quiz-controls { margin: .65rem 0 .5rem; }
+.assignment-quiz-controls .form-note { margin: .4rem 0 0; }
+.assignment-quiz-controls button:disabled { opacity: .45; cursor: not-allowed; }
