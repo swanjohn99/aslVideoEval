@@ -57,6 +57,8 @@ test('Google sign-in creates a verified account, links pending classes, and star
     const attempt = await app.begin(), response = await app.finish(attempt);
     assert.equal(response.status, 302, await response.clone().text());
     assert.equal(new URL(response.headers.get('location')).pathname, '/studio');
+    assert.match(response.headers.getSetCookie().find(value => value.startsWith('still_session=')),
+      /HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=604800/);
     const cookie = sessionCookie(response), status = await app.ok('/api/auth/status', {cookie});
     assert.equal(status.user.email, 'learner@gmail.com');
     assert.equal(status.user.display_name, 'Google Learner');
@@ -65,7 +67,9 @@ test('Google sign-in creates a verified account, links pending classes, and star
     const again = await app.finish(await app.begin());
     assert.equal((await app.ok('/api/auth/status', {cookie: sessionCookie(again)})).user.id, status.user.id);
     assert.equal((await app.finish(attempt)).status, 400, 'a completed callback cannot be replayed');
-    assert.equal((await app.api('/api/auth/logout', {cookie, body: {}})).status, 204);
+    const logout = await app.api('/api/auth/logout', {cookie, body: {}});
+    assert.equal(logout.status, 204);
+    assert.match(logout.headers.get('Set-Cookie'), /^still_session=;.*Max-Age=0/);
     assert.equal((await app.ok('/api/auth/status', {cookie})).user, null);
   } finally {await app.close();}
 });

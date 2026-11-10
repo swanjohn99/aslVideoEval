@@ -1,5 +1,6 @@
 import {HttpError} from './lms.js';
 import {safeNext} from './app-auth.js';
+import {sessionCookie} from './session.js';
 
 const encoder = new TextEncoder();
 const lifetime = 10 * 60000;
@@ -123,7 +124,7 @@ export async function handleGoogleAuth(req, env, path) {
   } catch { throw new HttpError('Google sign-in could not finish. Please start again.', 401); }
   const identity = await verifyIdentity(tokens.id_token, env, pending.nonce);
   const token = await googleUser(db, identity);
-  headers.append('Set-Cookie', `still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`);
+  headers.append('Set-Cookie', sessionCookie(token));
   const rawNext = req.headers.get('Cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(nextCookieName + '='))?.slice(nextCookieName.length + 1);
   let next = null;
   try { next = safeNext(decodeURIComponent(rawNext || '')); } catch {}

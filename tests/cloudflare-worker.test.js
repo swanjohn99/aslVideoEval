@@ -261,6 +261,12 @@ test('administrator setup stays within the Cloudflare PBKDF2 limit and creates a
     setup_required: false,
     user: {id: [...db.users.keys()][0], username: 'admin', display_name: 'Administrator', role: 'admin', must_change_password: false},
   });
+
+  const logout = await api(db, '/api/auth/logout', {cookie: sessionCookie(response), body: {}});
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('Set-Cookie'), /^still_session=;.*Max-Age=0/);
+  assert.equal(db.sessions.size, 0);
+  assert.equal((await (await api(db, '/api/auth/status', {cookie: sessionCookie(response)})).json()).user, null);
 });
 
 test('concurrent setup requests create exactly one administrator', async () => {

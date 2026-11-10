@@ -1,5 +1,5 @@
-import {Input, ALL_FORMATS, BlobSource} from './vendor/mediabunny.mjs';
 import {createCameraRecorder} from './camera-recorder.js';
+import {inspectVideoBlob} from './media-inspection.js';
 
 // Camera capture uses the browser's hardware-backed recorder; Mediabunny
 // inspects the resulting container before it is accepted for submission.
@@ -34,11 +34,12 @@ export async function recordStudentSubmission({onSubmit, onError, title = 'Recor
       if (closed) return;
       stopTracks();
       try {
-        const input = new Input({formats:ALL_FORMATS,source:new BlobSource(blob)});
-        const track = await input.getPrimaryVideoTrack();
-        if (!track || !await track.canDecode()) throw new Error('The recorded video cannot be decoded by this browser.');
-        const duration = await input.computeDuration();
-        if (!(duration > 0)) throw new Error('The recording is empty.');
+        const duration = await inspectVideoBlob(blob, async ({input, track}) => {
+          if (!track || !await track.canDecode()) throw new Error('The recorded video cannot be decoded by this browser.');
+          const value = await input.computeDuration();
+          if (!(value > 0)) throw new Error('The recording is empty.');
+          return value;
+        });
         const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
         file = new File([blob], 'asl-submission.' + extension, {type:blob.type});
         if (url) URL.revokeObjectURL(url);

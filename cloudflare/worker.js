@@ -1,4 +1,5 @@
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
+import {actorFor, deleteSession, sessionCookie} from './session.js';
 
 // Cloudflare D1 accounts and review metadata; private videos live in R2.
 const routes = {'/':'/lms.html','/admin':'/lms.html','/teacher':'/lms.html','/login':'/lms.html','/setup':'/lms.html','/student':'/index.html','/studio':'/index.html','/quiz':'/quiz.html'};
@@ -16,14 +17,7 @@ async function passwordHash(password,salt) {
 class PasswordHashError extends Error {}
 const random=()=>crypto.randomUUID();
 const json=(body,status=200,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
-const cookie=(token,maxAge)=>`still_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 function publicUser(u){return u&&{id:u.id,username:u.username,display_name:u.display_name,role:u.role,must_change_password:!!u.must_change_password};}
-async function actorFor(req,db){
-  const token=req.headers.get('Cookie')?.match(/(?:^|;\s*)still_session=([a-f0-9-]+)/)?.[1];
-  if(!token)return null;
-  const s=await db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?').bind(token,Date.now()).first();
-  return s||null;
-}
 async function session(db,user){
   const token=random();
   await db.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(token,user.id,Date.now()+7*86400000).run();
@@ -53,19 +47,18 @@ async function handleApi(req,env,path){
       ]);
       if(results[0].meta.changes!==1)return json({error:'Setup already completed.'},409);
       const u={id,username,display_name:name,role:'admin',must_change_password:0};
-      return json({user:publicUser(u)},201,{'Set-Cookie':cookie(token,604800)});
+      return json({user:publicUser(u)},201,{'Set-Cookie':sessionCookie(token)});
     }
     if(path==='/api/auth/login'&&method==='POST'){
       const b=await req.json(),u=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE').bind(String(b.username||'')).first();
       // Hash a dummy password when username is missing to reduce account enumeration timing.
       const hash=await passwordHash(String(b.password||''),u?.salt||'missing-user');
       if(!u||hash!==u.password_hash)return json({error:'Invalid username or password.'},401);
-      return json({user:publicUser(u)},200,{'Set-Cookie':cookie(await session(db,u),604800)});
+      return json({user:publicUser(u)},200,{'Set-Cookie':sessionCookie(await session(db,u))});
     }
     if(path==='/api/auth/logout'&&method==='POST'){
-      const token=req.headers.get('Cookie')?.match(/(?:^|;\s*)still_session=([a-f0-9-]+)/)?.[1];
-      if(token)await db.prepare('DELETE FROM sessions WHERE id=?').bind(token).run();
-      return new Response(null,{status:204,headers:{'Set-Cookie':cookie('',0),'Cache-Control':'no-store'}});
+      await deleteSession(req,db);
+      return new Response(null,{status:204,headers:{'Set-Cookie':sessionCookie('',0),'Cache-Control':'no-store'}});
     }
     if(!user)return json({error:'Sign in is required.'},401);
     if(path==='/api/auth/change-password'&&method==='POST'){

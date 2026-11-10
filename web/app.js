@@ -125,6 +125,12 @@ const submissions = () => {
   const visible = state?.submissions.filter(item => (allParticipating || item.assignment_id === state.session.assignment_id) && visibleSubmission(item)) || [];
   return allParticipating ? [...visible].sort(participatingOrder) : visible;
 };
+function buildSubmissionView() {
+  const visibleSubmissions = submissions();
+  const selectedSubmission = visibleSubmissions.find(item => item.id === state.session.submission_id) || null;
+  const selectedFeedback = selectedSubmission?.feedback.find(item => item.id === state.session.feedback_id) || null;
+  return {submissions: visibleSubmissions, submission: selectedSubmission, feedback: selectedFeedback};
+}
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
 const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.read_only || publishingReviews.has(item?.id));
 const feedback = () => submission()?.feedback.find(item => item.id === state.session.feedback_id);
@@ -134,8 +140,8 @@ const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 's
 const evaluatedDisabledControls = new Map();
 const cleanedDisabledControls = new Map();
 const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', /* 'mark-in', 'mark-out', */ 'add-feedback', 'export', 'remove-feedback', 'editor-record', 'editor-library']);
-function syncCleanedControls() {
-  const cleaned = !!submission()?.cleaned_at;
+function syncCleanedControls(item = submission()) {
+  const cleaned = !!item?.cleaned_at;
   for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
   if (!cleaned) {
     for (const [node, disabled] of cleanedDisabledControls) node.disabled = disabled;
@@ -152,8 +158,8 @@ function syncCleanedControls() {
 function allowedInEvaluatedFolder(node) {
   return evaluatedPlaybackControls.has(node.id) || node.matches('.video-list-card') || !!node.closest('#video-path') || node.id === 'server' || !!node.closest('#server-dialog');
 }
-function syncEvaluatedControls() {
-  syncCleanedControls();
+function syncEvaluatedControls(item) {
+  syncCleanedControls(item);
   const locked = evaluatedFolderSelected();
   $('evaluated-warning').hidden = !locked;
   if (!locked) {
@@ -169,7 +175,7 @@ function syncEvaluatedControls() {
   }
 }
 // Keep asynchronous status updates and newly rendered controls read-only too.
-new MutationObserver(syncEvaluatedControls).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled']});
+new MutationObserver(() => syncEvaluatedControls()).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled']});
 for (const type of ['click', 'input', 'change', 'submit', 'pointerdown']) {
   document.addEventListener(type, event => {
     if (!evaluatedFolderSelected()) return;
@@ -480,15 +486,15 @@ function unitVideoCard(item, index) {
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   return card;
 }
-function updateProgressLabel() {
+function updateProgressLabel(view = buildSubmissionView()) {
   if (isLmsStudent) {
     $('review-progress').textContent = 'Student review · your pace';
     return;
   }
-  const complete = submissions().filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
-  $('review-progress').textContent = submissions().length ? `${complete} of ${submissions().length} reviews ready · your pace` : 'Manual review · your pace';
+  const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
+  $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
-function renderProgress() {
+function renderProgress(view = buildSubmissionView()) {
   const list = $('video-list');
   const scrollTop = list.scrollTop;
   const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
@@ -498,8 +504,8 @@ function renderProgress() {
   };
   // The teacher sidebar is an inbox across assignments; the player and breadcrumb
   // can still focus on a single assignment. Include timed evaluation submissions.
-  const sidebarSubmissions = cloudStorage && isLmsTeacher ? state.submissions : submissions();
-  const submittedNames = new Set(submissions().map(item => normalize(item.name)));
+  const sidebarSubmissions = cloudStorage && isLmsTeacher ? state.submissions : view.submissions;
+  const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
   if (cloudStorage && isLmsTeacher) videos.sort((a, b) => (Number(b.activity_at) || 0) - (Number(a.activity_at) || 0)
@@ -508,12 +514,13 @@ function renderProgress() {
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   const placeholders = [];
   if (allParticipating) {
+    const submittedAssignmentIds = new Set(state.submissions.map(item => item.assignment_id));
     for (const course of lmsClassTree?.classes || []) {
       if (!course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
       for (const unit of course.units) {
         if (!unit.assignments.length && !unitVideos.some(item => item.unit_id === unit.id)) placeholders.push(emptyHierarchyCard(`${course.name} › ${unit.title}`, 'No assignments yet'));
         for (const assignment of unit.assignments) {
-          if (!state.submissions.some(item => item.assignment_id === assignment.id)) {
+          if (!submittedAssignmentIds.has(assignment.id)) {
             placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
           }
         }
@@ -526,7 +533,7 @@ function renderProgress() {
     const archiveIndex = videos.findIndex(item => item.is_archive);
     if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
     if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
-    restoreListPosition(); updateProgressLabel(); return;
+    restoreListPosition(); updateProgressLabel(view); return;
   }
   const actual = [...videos.filter(item => !item.notSubmitted).map(item => ({type: 'submission', item, activity: Number(item.activity_at) || 0})),
     ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))].sort((a, b) => b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id)));
@@ -537,7 +544,7 @@ function renderProgress() {
   const archiveIndex = actual.findIndex(entry => entry.type === 'submission' && entry.item.is_archive);
   if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
   if (!videos.length && !unitVideos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
-  updateProgressLabel();
+  updateProgressLabel(view);
 }
 function emptyHierarchyCard(path, status) {
   const card = element('div', 'video-list-card empty-submission-card');
@@ -644,14 +651,14 @@ async function folderChildren(path) {
   if (!folderChoices.has(path)) folderChoices.set(path, storage.listFolders(path).catch(error => {folderChoices.delete(path); throw error;}));
   return (await folderChoices.get(path)).folders;
 }
-async function renderVideoPath() {
+async function renderVideoPath(item = submission()) {
   if (isLmsTeacher || isLmsStudent) {renderTeacherClassPath(); return;}
   if (browserStorage) {renderBrowserVideoPath().catch(error => notify(error.message, true)); return;}
   const box = $('video-path');
   const token = ++pathRenderToken;
   const path = videoPathParts();
   if (!path) {
-    box.textContent = pathUnderVideo(assets.get(submission()?.asset_id)?.source_path || '') || state?.session.source_folder || '';
+    box.textContent = pathUnderVideo(assets.get(item?.asset_id)?.source_path || '') || state?.session.source_folder || '';
     if (state?.session.source_folder && !browserStorage) box.append(openFolderButton());
     return;
   }
@@ -917,8 +924,8 @@ function syncStudentUploadControls() {
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   $('student-video-file').disabled = disabled;
 }
-function renderPlayer() {
-  const item = submission(), asset = assets.get(item?.asset_id);
+function renderPlayer(view = buildSubmissionView()) {
+  const item = view.submission, asset = assets.get(item?.asset_id);
   const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
@@ -938,7 +945,7 @@ function renderPlayer() {
     $('publish-review').hidden = false;
     $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !!item?.published || publishingReviews.has(item?.id);
   }
-  renderVideoPath();
+  renderVideoPath(item);
   $('empty-stage').hidden = !!item;
   $('cleaned-stage').hidden = !item?.cleaned_at;
   $('cleaned-video').href = item?.cleaned_at ? '/evaluated-video/' + encodeURIComponent(item.id) : '#';
@@ -980,19 +987,19 @@ function renderPlayer() {
   syncStudentPreview(true);
   syncCorrectionControl();
 }
-function renderSections() {
+function renderSections(view = buildSubmissionView()) {
   $('timeline-markers').replaceChildren();
-  for (const item of [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start)) {
+  for (const item of [...(view.submission?.feedback || [])].sort((a, b) => a.start - b.start)) {
     const label = `${clock(item.start)}${item.end > item.start ? '–' + clock(item.end) : ''}`;
     const marker = button(label, () => selectFeedback(item.id));
-    marker.setAttribute('aria-pressed', String(feedback()?.id === item.id));
+    marker.setAttribute('aria-pressed', String(view.feedback?.id === item.id));
     $('timeline-markers').append(marker);
   }
   requestAnimationFrame(fitSofa);
 }
-function renderEditor() {
+function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
-  const item = feedback(); $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
+  const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
   if (!item) return;
   $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
   $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
@@ -1004,10 +1011,10 @@ function renderEditor() {
     const actions = element('div', 'row');
     actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)), button(saved ? 'Edit title and tags' : 'Save to library', () => editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id)), button('Remove', () => {remember(); item.clips = []; touch(); dirty(); render();}));
     card.append(actions); $('attached-clips').append(card);
-  } else $('attached-clips').append(element('p', 'muted', submission()?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
+  } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
-  syncCleanedControls();
-  const replace = willReplaceSectionClip();
+  syncCleanedControls(view.submission);
+  const replace = !!item.clips?.length;
   $('editor-record').textContent = replace ? 'Replace recording' : 'Record';
   $('editor-library').textContent = replace ? 'Replace clip' : 'Find clip';
 }
@@ -1022,15 +1029,16 @@ function alignSubmissionToFolder() {
     state.session.feedback_id = null;
     return;
   }
-  if (submissions().some(item => item.id === state.session.submission_id)) return;
-  const next = submissions()[0]?.id || null;
+  const visibleSubmissions = submissions();
+  if (visibleSubmissions.some(item => item.id === state.session.submission_id)) return;
+  const next = visibleSubmissions[0]?.id || null;
   if (state.session.submission_id === next) return;
   const previous = state.submissions.find(item => item.id === state.session.submission_id);
   if (previous && selectedAsset === previous.asset_id && video.readyState >= 1) {
     previous.position = Math.max(0, video.currentTime || 0); localPositions[previous.id] = previous.position;
   }
   state.session.submission_id = next;
-  state.session.feedback_id = submissions()[0]?.feedback?.[0]?.id || null;
+  state.session.feedback_id = visibleSubmissions[0]?.feedback?.[0]?.id || null;
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
@@ -1159,6 +1167,7 @@ function render() {
   syncStudentUploadControls();
   if (keepOneSectionClip(state)) dirty();
   alignSubmissionToFolder(); applyPreferences();
+  const view = buildSubmissionView();
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false;
@@ -1166,7 +1175,7 @@ function render() {
   workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
   if (unitDiscussionContext) {
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
-    renderProgress(); renderTeacherClassPath(); renderUnitDiscussion(); updateHint();
+    renderProgress(view); renderTeacherClassPath(); renderUnitDiscussion(); updateHint();
     return;
   }
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
@@ -1175,7 +1184,7 @@ function render() {
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
   if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
-    renderProgress();
+    renderProgress(view);
     renderStudentAssignmentLanding();
     // The video player normally updates the class/unit/assignment breadcrumb.
     // Empty assignments skip the player, so refresh the breadcrumb explicitly.
@@ -1184,10 +1193,10 @@ function render() {
     return;
   }
   renderStudentAssignmentLanding();
-  renderProgress(); renderPlayer(); renderSections(); renderEditor(); updateHint(); syncEvaluatedControls();
+  renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
-    const locked = reviewLocked();
-    for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !feedback();
+    const locked = reviewLocked(view.submission);
+    for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !view.feedback;
     for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = locked;
     if (locked) hideFeedback();
     $('student-preview').disabled ||= locked;

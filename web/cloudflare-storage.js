@@ -2,17 +2,15 @@ import {trimVideo} from './video-trimmer.js';
 import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
+import {inspectVideoBlob} from './media-inspection.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
   // Read the container timestamps with the same library used by the renderer.
-  const {Input, BlobSource, ALL_FORMATS} = await import('./vendor/mediabunny.mjs');
-  const input = new Input({source: new BlobSource(blob), formats: ALL_FORMATS});
-  try {
-    const track = await input.getPrimaryVideoTrack();
+  return inspectVideoBlob(blob, async ({input, track}) => {
     if (!track) throw new Error('Choose a file containing a video track.');
     return {duration: await input.computeDuration(), width: await track.getDisplayWidth(), height: await track.getDisplayHeight()};
-  } finally {input.dispose();}
+  });
 }
 
 export class CloudflareStorage extends CloudCacheStorage {
