@@ -687,7 +687,7 @@ export async function handleLms(req, env, user, path) {
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
     let extraTime = null, maxAttempts = 1;
     if (kind === 'assignments') {
-      maxAttempts = body.max_attempts === undefined ? 1 : Number(body.max_attempts);
+      maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
         throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
       extraTime = body.extra_time_seconds === null || body.extra_time_seconds === undefined || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds);
