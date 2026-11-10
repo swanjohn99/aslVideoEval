@@ -602,9 +602,25 @@ export async function handleLms(req, env, user, path) {
     if (req.method === 'DELETE' && attemptId) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?', attemptId, assignment.id);
       if (!attempt) throw new HttpError('This evaluation attempt is no longer available.', 404);
-      await env.DB.batch([statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
-        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id)]);
-      return json({ok: true});
+      // Reset removes the student's entire submission, not only the attempt flag.
+      // Queue unique media objects for the existing reference-aware R2 cleanup.
+      const previous = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id);
+      const mediaIds = new Set([previous?.asset_id, previous?.evaluated_asset_id, previous?.published_asset_id,
+        ...(previous ? [ ...(parse(previous.review_json).feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)),
+          parse(previous.review_json).correction?.asset_id ] : [])].filter(Boolean));
+      const removedMedia = [...mediaIds].filter(Boolean);
+      const now = Date.now();
+      const batch = [
+        statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
+        ...removedMedia.map(id => statement(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) SELECT object_key,? FROM assets WHERE id=?', now, id)),
+        statement(env, 'DELETE FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id),
+        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
+      ];
+      await env.DB.batch(batch);
+      // Media cleanup also checks other live references before deleting an object.
+      if (env.VIDEOS) await scheduledCleanup(env).catch(error => console.error('Reset media cleanup will retry', error));
+      return json({ok: true, removed_submission: !!previous});
     }
     throw new HttpError('Unsupported evaluation attempt action.', 405);
   }
