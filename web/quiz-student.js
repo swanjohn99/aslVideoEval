@@ -14,7 +14,7 @@ async function quizRequest(path, options = {}) {
 
 // This mounts inside the existing Student studio's assignment details. The
 // native video controls and original seek bar are intentionally not exposed.
-export async function mountStudentQuiz(root, assignment) {
+export async function mountStudentQuiz(root, assignment, storage) {
   root.textContent = 'Loading video quiz…';
   const endpoint = '/api/assignments/' + encodeURIComponent(assignment.id) + '/quiz';
   let payload;
@@ -171,6 +171,12 @@ export async function mountStudentQuiz(root, assignment) {
     if(target<requested) message('Answer the next question before skipping ahead.');
     enforceCheckpoint();
   };
-  player.src='/media/'+encodeURIComponent(payload.video_asset_id);
+  try {
+    const localUrl = await storage.cachedPlaybackUrl(payload.video_asset_id);
+    if (!root.isConnected) return;
+    player.src = localUrl;
+  } catch (error) {
+    if (root.isConnected) message('Video could not be loaded into browser storage: ' + error.message, true);
+  }
   displayList();renderPanel(true);
 }
