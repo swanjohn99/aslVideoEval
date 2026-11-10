@@ -1,0 +1,89 @@
+{
+  "manifest_version": 3,
+  "name": "Slides Camera Arranger",
+  "version": "2.2.2",
+  "description": "Arrange an interactive web page beside the camera and relay layout and recording shortcuts.",
+  "minimum_chrome_version": "127",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "tabCapture",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Start page and camera view",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "select-layout-1": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+1",
+        "mac": "MacCtrl+Shift+A"
+      },
+      "description": "Set 50/50 layout and focus the presentation"
+    },
+    "select-layout-4": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+4",
+        "mac": "MacCtrl+Shift+F"
+      },
+      "description": "Set page-only layout and focus the presentation"
+    },
+    "recording-start-stop": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Space",
+        "mac": "MacCtrl+Shift+Space"
+      },
+      "description": "Authorize, start, or stop the recorder"
+    },
+    "recording-pause-resume": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+X",
+        "mac": "MacCtrl+Shift+X"
+      },
+      "description": "Pause or resume the recorder"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*",
+        "https://www.hudsongetaways.com/sliderecorder",
+        "https://www.hudsongetaways.com/sliderecorder/*",
+        "https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder",
+        "https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder/*",
+        "https://lms.visiblyed.com/slide-recorder",
+        "https://lms.visiblyed.com/slide-recorder/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "http://127.0.0.1/*",
+        "https://www.hudsongetaways.com/sliderecorder",
+        "https://www.hudsongetaways.com/sliderecorder/*",
+        "https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder",
+        "https://clipresponse-staging.michelle-boruah.workers.dev/slide-recorder/*",
+        "https://lms.visiblyed.com/slide-recorder",
+        "https://lms.visiblyed.com/slide-recorder/*"
+      ],
+      "js": [
+        "layout-keys.js"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "run_at": "document_start"
+    }
+  ]
+}
