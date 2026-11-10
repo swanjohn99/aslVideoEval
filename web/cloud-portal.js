@@ -62,9 +62,13 @@ async function uploadUnitVideo(file, unitId) {
 }
 
 async function uploadAssignmentVideo(file, assignmentId) {
-  message('Uploading assignment video…');
-  await videoStorage.uploadVideo(file,{kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm'});
-  await refresh(); message('Assignment video uploaded.');
+  $('assignment-video-status').textContent = 'Uploading assignment video…';
+  await videoStorage.uploadVideo(file, {
+    kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm',
+  }, {onProgress: progress => {
+    $('assignment-video-status').textContent = 'Uploading assignment video… ' + Math.round(progress * 100) + '%';
+  }});
+  $('assignment-video-status').textContent = 'Video uploaded. Saving assignment…';
 }
 
 
@@ -274,7 +278,11 @@ async function boot() {
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
 $('add-class').onclick = () => openText('class', '', 'Create class');
 $('text-form').onsubmit = async event => {
-  event.preventDefault(); const values = fields(event.currentTarget); let path, payload;
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.dataset.saving === 'true') return;
+  const values = fields(form), openQuiz = quizRedirectPending && values.action === 'assignment';
+  let path, payload;
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1}; }
@@ -282,18 +290,46 @@ $('text-form').onsubmit = async event => {
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
+  const saveButton = form.querySelector('.actions button:last-child');
+  form.dataset.saving = 'true';
+  saveButton.disabled = true;
+  $('create-quiz').disabled = true;
+  if (openQuiz) $('assignment-video-status').textContent = assignmentVideoFile
+    ? 'Saving the assignment and uploading its video before opening the quiz editor…'
+    : 'Saving the assignment before opening the quiz editor…';
   try {
-    const id=event.currentTarget.dataset.editId; let result, assignmentId=id;
-    if (!id) {const initial = values.action === 'assignment' ? {...payload, extra_time_seconds:null} : payload; result=await request(path,{method:'POST',body:JSON.stringify(initial)}); assignmentId=result.id;}
-    if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,assignmentId);
-    if(values.action==='unit' && assignmentVideoFile) await uploadUnitVideo(assignmentVideoFile,assignmentId);
-    if(id || values.action === 'assignment') {const editPath=id ? path+'/'+encodeURIComponent(id) : '/api/assignments/'+encodeURIComponent(assignmentId); await request(editPath,{method:'PATCH',body:JSON.stringify(payload)});}
-    const openQuiz = quizRedirectPending && values.action === 'assignment';
+    const id = form.dataset.editId;
+    let result, assignmentId = id;
+    if (!id) {
+      const initial = values.action === 'assignment' ? {...payload, extra_time_seconds:null} : payload;
+      result = await request(path, {method:'POST',body:JSON.stringify(initial)});
+      assignmentId = result.id;
+    }
+    if (values.action === 'assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile, assignmentId);
+    if (values.action === 'unit' && assignmentVideoFile) await uploadUnitVideo(assignmentVideoFile, assignmentId);
+    if (id || values.action === 'assignment') {
+      const editPath = id ? path + '/' + encodeURIComponent(id) : '/api/assignments/' + encodeURIComponent(assignmentId);
+      await request(editPath, {method:'PATCH',body:JSON.stringify(payload)});
+    }
     quizRedirectPending = false;
-    $('text-dialog').close(); await refresh();
-    if (openQuiz) { location.assign('/quiz?assignment=' + encodeURIComponent(assignmentId)); return; }
+    if (openQuiz) {
+      // Do not refresh the Classes dashboard: a failure here used to prevent navigation.
+      $('assignment-video-status').textContent = 'Opening quiz editor…';
+      location.assign('/quiz?assignment=' + encodeURIComponent(assignmentId));
+      return;
+    }
+    $('text-dialog').close();
+    await refresh();
     message('Saved.');
-  } catch(error) { quizRedirectPending = false; message(error.message,true); }
+  } catch(error) {
+    quizRedirectPending = false;
+    if (openQuiz) $('assignment-video-status').textContent = 'Could not open quiz: ' + error.message;
+    message(error.message, true);
+  } finally {
+    delete form.dataset.saving;
+    saveButton.disabled = false;
+    updateTimedControls();
+  }
 };
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
 $('import-form').onsubmit = async event => {
@@ -313,9 +349,13 @@ $('assignment-video-record').onclick=()=>void recordStudentSubmission({
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=!timedAssignmentEnabled;updateTimedControls();};
 $('create-quiz').onclick = () => {
   const form = $('text-form');
-  if (!form.reportValidity()) return;
-  if ($('create-quiz').disabled || timedAssignmentEnabled) return;
+  if (form.dataset.saving === 'true' || $('create-quiz').disabled || timedAssignmentEnabled) return;
+  if (!form.reportValidity()) {
+    $('assignment-video-status').textContent = 'Complete the highlighted assignment fields before opening the quiz editor.';
+    return;
+  }
   quizRedirectPending = true;
+  $('assignment-video-status').textContent = 'Preparing quiz editor…';
   form.requestSubmit();
 };
 $('text-dialog').addEventListener('close',()=>{
