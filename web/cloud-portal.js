@@ -30,7 +30,13 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   if (file) { assignmentPreviewUrl = URL.createObjectURL(file); video.src = assignmentPreviewUrl; }
   else if (assetId) video.src = '/media/' + encodeURIComponent(assetId);
   $('assignment-preview-filename').textContent = file?.name || filename || (assetId ? 'Attached video' : '');
-  updateTimedControls();
+  if (!$('assignment-evaluation-controls').hidden) updateTimedControls();
+}
+
+async function uploadUnitVideo(file, unitId) {
+  message('Uploading teaching video…');
+  await videoStorage.uploadVideo(file, {kind:'unit_feedback',unit_id:unitId,title:(file.name || 'Unit video').replace(/\.[^.]+$/, '').slice(0,200),filename:file.name || 'unit-video.webm'});
+  message('Unit teaching video posted.');
 }
 
 async function uploadAssignmentVideo(file, assignmentId) {
@@ -80,8 +86,34 @@ async function loadEvaluationAttempts(assignmentId) {
   } catch (error) {list.textContent = error.message;}
 }
 function openText(action, parent, title, assignment = false, current = null) {
-  const form = $('text-form'); form.reset(); form.elements.action.value = action; form.elements.parent.value = parent || ''; form.dataset.editId = current?.id || ''; form.elements.name.value = current?.name ?? current?.value ?? '';
-  $('text-title').textContent = title; $('name-label').hidden = false; $('description-label').hidden = !assignment; form.elements.name.required = true; form.elements.description.required = assignment; form.elements.description.value = current?.description || ''; assignmentVideoFile = null; form.dataset.videoAssetId = current?.video_asset_id || ''; timedAssignmentEnabled = assignment && current?.extra_time_seconds != null; $('assignment-video-actions').hidden = !assignment; $('assignment-video-status').textContent = current?.video_asset_id ? 'Video attached. Recording or uploading replaces it.' : ''; $('assignment-extra-time').value = current?.extra_time_seconds ?? '0'; $('assignment-max-attempts').value = current?.max_attempts ?? 1; showAssignmentPreview(null, assignment ? current?.video_asset_id : '', current?.video_filename); $('evaluation-attempts').hidden = true; $('evaluation-attempt-list').replaceChildren(); $('text-dialog').showModal();
+  const form = $('text-form');
+  const unit = action === 'unit';
+  const hasVideoControls = assignment || unit;
+  form.reset();
+  form.elements.action.value = action;
+  form.elements.parent.value = parent || '';
+  form.dataset.editId = current?.id || '';
+  form.elements.name.value = current?.name ?? current?.value ?? '';
+  $('text-title').textContent = title;
+  $('name-label').hidden = false;
+  $('description-label').hidden = !assignment;
+  form.elements.name.required = true;
+  form.elements.description.required = assignment;
+  form.elements.description.value = current?.description || '';
+  assignmentVideoFile = null;
+  form.dataset.videoAssetId = assignment ? (current?.video_asset_id || '') : '';
+  timedAssignmentEnabled = assignment && current?.extra_time_seconds != null;
+  $('assignment-video-actions').hidden = !hasVideoControls;
+  $('assignment-evaluation-controls').hidden = !assignment;
+  $('assignment-video-status').textContent = assignment && current?.video_asset_id
+    ? 'Video attached. Recording or uploading replaces it.'
+    : unit ? 'Teaching videos are available to students in the unit discussion. Uploading or recording posts a new video.' : '';
+  $('assignment-extra-time').value = current?.extra_time_seconds ?? '0';
+  $('assignment-max-attempts').value = current?.max_attempts ?? 1;
+  showAssignmentPreview(null, assignment ? current?.video_asset_id : '', current?.video_filename);
+  $('evaluation-attempts').hidden = true;
+  $('evaluation-attempt-list').replaceChildren();
+  $('text-dialog').showModal();
   if (assignment && current?.id) void loadEvaluationAttempts(current.id);
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
@@ -199,6 +231,7 @@ $('text-form').onsubmit = async event => {
     const id=event.currentTarget.dataset.editId; let result, assignmentId=id;
     if (!id) {const initial = values.action === 'assignment' ? {...payload, extra_time_seconds:null} : payload; result=await request(path,{method:'POST',body:JSON.stringify(initial)}); assignmentId=result.id;}
     if(values.action==='assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile,assignmentId);
+    if(values.action==='unit' && assignmentVideoFile) await uploadUnitVideo(assignmentVideoFile,assignmentId);
     if(id || values.action === 'assignment') {const editPath=id ? path+'/'+encodeURIComponent(id) : '/api/assignments/'+encodeURIComponent(assignmentId); await request(editPath,{method:'PATCH',body:JSON.stringify(payload)});}
     $('text-dialog').close(); await refresh(); message('Saved.');
   } catch(error) { message(error.message,true); }
@@ -211,7 +244,7 @@ $('import-form').onsubmit = async event => {
 };
 $('assignment-video-upload').onclick=()=> $('assignment-video-file').click();
 $('assignment-video-file').onchange=event=>{assignmentVideoFile=event.target.files?.[0]||null; showAssignmentPreview(assignmentVideoFile, $('text-form').dataset.videoAssetId); $('assignment-video-status').textContent=assignmentVideoFile ? 'Ready to upload when you save: '+assignmentVideoFile.name : '';};
-$('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; showAssignmentPreview(file); $('assignment-video-status').textContent='Recording ready. Save the assignment to upload it.';},onError:error=>message(error.message,true)});
+$('assignment-video-record').onclick=()=>void recordStudentSubmission({onSubmit:async file=>{assignmentVideoFile=file; showAssignmentPreview(file); $('assignment-video-status').textContent='Recording ready. Save to upload the video.';},onError:error=>message(error.message,true)});
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=!timedAssignmentEnabled;updateTimedControls();};
 $('text-dialog').addEventListener('close',()=>{showAssignmentPreview();assignmentVideoFile=null;});
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
