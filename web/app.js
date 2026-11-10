@@ -1456,6 +1456,17 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       body: file,
     });
     const data = await readWorkspace();
+    // Refresh server-owned attempt status/count after upload, so the next allowed
+    // attempt is available immediately without forcing a page reload.
+    if (evaluationAttemptId) {
+      try {
+        const response = await fetch('/api/lms/dashboard', {credentials:'same-origin',cache:'no-store'});
+        if (response.ok) {
+          lmsDashboard = await response.json();
+          lmsClassTree = {classes:lmsDashboard.classes_participating};
+        }
+      } catch (error) {console.warn('Could not refresh attempt count:', error.message);}
+    }
     state.session.assignment_id = assignmentId;
     applyWorkspace(data);
     state.session.assignment_id = assignmentId;
