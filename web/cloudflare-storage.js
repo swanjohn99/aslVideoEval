@@ -190,6 +190,23 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return response.blob();
   }
+  async cachedPlaybackUrl(id) {
+    if (this.mediaUrls.has(id)) {
+      await this.authorizeMedia(id);
+      return this.mediaUrls.get(id);
+    }
+    if (!this.mediaDownloads.has(id)) {
+      const pending = (async () => {
+        const blob = await this.videoBlob(id);
+        return this.cacheUploadedMedia(id, blob);
+      })();
+      this.mediaDownloads.set(id, pending);
+      void pending.finally(() => {
+        if (this.mediaDownloads.get(id) === pending) this.mediaDownloads.delete(id);
+      }).catch(() => {});
+    }
+    return this.mediaDownloads.get(id);
+  }
   async cacheTeacherMedia(ids, onCached = () => {}) {
     const pending = [...new Set(ids.filter(Boolean))];
     let cursor = 0;
@@ -197,9 +214,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       while (cursor < pending.length) {
         const id = pending[cursor++];
         try {
-          if (this.mediaUrls.has(id)) await this.authorizeMedia(id);
-          else await this.cacheUploadedMedia(id, await this.videoBlob(id));
-          onCached(id, this.mediaUrls.get(id));
+          onCached(id, await this.cachedPlaybackUrl(id));
         } catch (error) {console.warn(error.message);}
       }
     };
