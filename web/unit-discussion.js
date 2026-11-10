@@ -18,7 +18,7 @@ async function request(path, options = {}) {
 
 export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onChanged}) {
   let selected = entry, selectedUnit = unit, comments = [], requestId = 0, posting = false, uploading = false, initialized = false, commentDrafts = drafts;
-  root.innerHTML = `<div class="unit-watch"><header><div><span class="eyebrow">UNIT VIDEO · POSTED BY TEACHER</span><h1 data-title></h1></div><label class="unit-speed">Speed<select data-speed aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><div class="unit-actions" data-actions></div></header><div class="unit-player"><video playsinline preload="metadata" controls aria-label="Unit video"></video><div class="unit-empty" hidden>Choose a unit video from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="teacher">Teacher comments</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div></form></aside>`;
+  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">UNIT VIDEO · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Unit video"></video><div class="unit-empty" hidden>Choose a unit video from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><label class="speed-label">Speed<select data-speed aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.5">2.5×</option><option value="3">3×</option></select></label><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="teacher">Teacher comments</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div></form></aside>`;
   const $ = selector => root.querySelector(selector);
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
   const draft = () => {
@@ -27,12 +27,14 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     return commentDrafts.get(selected.id);
   };
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
-  const seek = timestamp => {player.currentTime = timestamp; updateTimeline();};
+  const seek = timestamp => {if (!selected || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
+  const updatePlayback = () => {const button = $("[data-play]"); button.textContent = player.paused ? "▶" : "❚❚"; button.setAttribute("aria-label", player.paused ? "Play video" : "Pause video");};
   function updateTimeline() {
     const duration = Number.isFinite(player.duration) ? player.duration : Number(selected?.duration) || 0;
     $('[data-current]').textContent = time(player.currentTime);
     $('[data-duration]').textContent = time(duration);
     range.max = duration || 1; range.value = player.currentTime || 0;
+    updatePlayback();
     $('[data-capture]').textContent = `Capture ${time(draft()?.captured ? draft().timestamp : player.currentTime)}`;
     $('[data-captured]').textContent = draft()?.captured ? 'Timestamp captured' : '';
     $('[data-submit]').disabled = posting || !draft()?.body.trim();
@@ -101,6 +103,13 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     finally {uploading = false; const upload = $('[data-actions] button'); if (upload) upload.textContent = $('[data-files]').files.length ? 'Retry remaining video' : 'Post videos';}
   }
   player.addEventListener('timeupdate', updateTimeline); player.addEventListener('loadedmetadata', updateTimeline); player.addEventListener('durationchange', updateTimeline);
+  player.addEventListener("play", updatePlayback); player.addEventListener("pause", updatePlayback);
+  $("[data-play]").onclick = () => {if (!selected) return; if (player.paused) void player.play().catch(error => say(error.message, true)); else player.pause();};
+  $("[data-back]").onclick = () => seek((player.currentTime || 0) - 0.1);
+  $("[data-forward]").onclick = () => seek((player.currentTime || 0) + 0.1);
+  $("[data-fullscreen]").onclick = () => {const target = $(".unit-player"); if (document.fullscreenElement) void document.exitFullscreen(); else void target.requestFullscreen().catch(error => say(error.message, true));};
+  $("[data-feedback]").onclick = () => {const panel = $(".unit-comments"); panel.scrollIntoView({behavior: "smooth", block: "nearest"}); $("#unit-comment-body").focus({preventScroll: true});};
+  player.ondblclick = () => $("[data-fullscreen]").click();
   range.oninput = () => seek(Number(range.value));
   $('[data-speed]').value = String(playbackSpeed); $('[data-speed]').onchange = event => {playbackSpeed = Number(event.target.value); player.playbackRate = playbackSpeed;};
   $('[data-refresh]').onclick = () => void loadComments();
@@ -116,5 +125,5 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     catch (error) {say(error.message, true);} finally {posting = false; updateTimeline();}
   };
   void choose(entry);
-  return {player, destroy() {++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); root.replaceChildren();}};
+  return {player, destroy() {++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }
