@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: still-cloudflare-staging
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   deploy:
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npm run test:core
+      - run: timeout 120s npm run test:core
       - run: npm run test:cloudflare
       - run: node --test tests/personal-cloudflare.test.js
       - run: node --test tests/app-auth.test.js
