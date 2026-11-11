@@ -3026,29 +3026,38 @@ document.addEventListener('visibilitychange', () => {
 });
 function currentBreadcrumbUploadAssignment() {
   if (!cloudStorage || !isLmsTeacher || unitDiscussionContext) return null;
-  const assignmentId = document.querySelector('#video-path select[aria-label="Assignment"]')?.value;
-  if (!assignmentId) return null;
-  const context = lmsAssignmentContext(assignmentId);
-  const assignment = context?.assignment;
-  if (!context || context.course.relationship !== 'teaching' || !assignment ||
-      assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) return null;
-  return assignment;
+  // Read the actual breadcrumb selection instead of relying on saved studio
+  // session state or a possibly stale lmsClassTree.
+  const breadcrumb = $('video-path');
+  const classId = breadcrumb.querySelector('select[aria-label="Class"]')?.value;
+  const unitId = breadcrumb.querySelector('select[aria-label="Unit"]')?.value;
+  const assignmentId = breadcrumb.querySelector('select[aria-label="Assignment"]')?.value;
+  if (!classId || !unitId || !assignmentId) return null;
+  const course = (lmsDashboard?.classes_teaching || []).find(item => item.id === classId);
+  const unit = course?.units.find(item => item.id === unitId);
+  const assignment = unit?.assignments.find(item => item.id === assignmentId);
+  return assignment || null;
 }
 function updateTeacherUploadVisibility() {
-  const container = $('assignment-inbox');
   const isTeacherReview = cloudStorage && isLmsTeacher && !unitDiscussionContext;
-  container.hidden = !isTeacherReview;
-  const upload = $('assignment-inbox-upload');
-  const assignment = isTeacherReview ? currentBreadcrumbUploadAssignment() : null;
-  upload.disabled = !assignment;
-  upload.title = assignment
-    ? `Upload student videos to ${lmsAssignmentContext(assignment.id)?.assignment.title || 'the selected assignment'}`
-    : 'Select a regular assignment in the Class › Unit › Assignment breadcrumb to upload student videos';
+  $('assignment-inbox').hidden = !isTeacherReview;
+  const button = $('assignment-inbox-upload');
+  // Never permanently disable this control based on a transient breadcrumb
+  // render: the click handler validates the current selection.
+  button.disabled = !isTeacherReview;
+  button.title = 'Upload student videos to the assignment shown in the breadcrumb';
 }
 let selectedTeacherUploadAssignmentId = null;
 bindClick('assignment-inbox-upload', () => {
   const assignment = currentBreadcrumbUploadAssignment();
-  if (!assignment) return;
+  if (!assignment) {
+    notify('Select an assignment in the Class › Unit › Assignment breadcrumb first.', true);
+    return;
+  }
+  if (assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) {
+    notify('Upload student vids is only available for regular assignments, not timed assignments or quizzes.', true);
+    return;
+  }
   selectedTeacherUploadAssignmentId = assignment.id;
   $('assignment-inbox-files').click();
 });
@@ -3056,7 +3065,11 @@ $('assignment-inbox-files').addEventListener('change', event => {
   const files = [...event.target.files]; event.target.value = '';
   const assignmentId = selectedTeacherUploadAssignmentId;
   selectedTeacherUploadAssignmentId = null;
-  if (!files.length || currentBreadcrumbUploadAssignment()?.id !== assignmentId) return;
+  if (!files.length) return;
+  if (currentBreadcrumbUploadAssignment()?.id !== assignmentId) {
+    notify('The selected assignment changed. Select files again for the current assignment.', true);
+    return;
+  }
   void work('Uploading assignment videos…', async () => {
     let completed = 0;
     const errors = [];
