@@ -496,10 +496,9 @@ function updateProgressLabel(view = buildSubmissionView()) {
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
 function renderProgress(view = buildSubmissionView()) {
-  // Keep the teacher upload action discoverable even when the session has no
-  // assignment selected (e.g. a fresh teacher view). The click handler prompts for
-  // the destination assignment in that case. Unit teaching has its own context.
-  $('assignment-inbox').hidden = !(cloudStorage && isLmsTeacher && !unitDiscussionContext);
+  // The upload target is the assignment displayed in the active breadcrumb,
+  // never a remembered assignment from another view.
+  updateTeacherUploadVisibility();
   const list = $('video-list');
   const scrollTop = list.scrollTop;
   const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
@@ -734,6 +733,7 @@ function renderTeacherClassPath() {
     box.append(element('span', 'path-separator', '›'));
     select('Unit', course.units.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, course.units.find(item => item.id === id)));
     $('student-upload').hidden = true;
+    updateTeacherUploadVisibility();
     return;
   }
   const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
@@ -796,6 +796,7 @@ function renderTeacherClassPath() {
   };
   if (!classes.length) {
     box.append(element('span', 'muted', 'No classes yet'));
+    updateTeacherUploadVisibility();
     return;
   }
   const courseChoices = classes.map(course => [course.id, `${course.name} — ${course.relationship === 'teaching' ? 'Teacher' : 'Student'}`]);
@@ -836,6 +837,7 @@ function renderTeacherClassPath() {
   const fallbackUnit = units[0];
   if (!fallbackUnit) {
     box.append(element('span', 'muted', course.units.length ? 'No assignments yet' : 'No units yet'));
+    updateTeacherUploadVisibility();
     return;
   }
   select('Unit', units.map(unit => [unit.id, unit.title]), activeUnit?.id || fallbackUnit?.id, unitId => {
@@ -846,6 +848,7 @@ function renderTeacherClassPath() {
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
+  updateTeacherUploadVisibility();
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {
@@ -3004,36 +3007,22 @@ document.addEventListener('visibilitychange', () => {
       if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
     }).catch(error => console.warn('Could not check evaluation reset:', error.message));
 });
-function eligibleTeacherUploadAssignments() {
-  return (lmsDashboard?.classes_teaching || []).flatMap(course =>
-    course.units.flatMap(unit => unit.assignments
-      .filter(item => item.extra_time_seconds == null && !Number(item.quiz_question_count || 0))
-      .map(assignment => ({assignment, label: [course.name, unit.title, assignment.title].join(' › ')}))));
-}
-function chooseTeacherUploadAssignment() {
+function currentBreadcrumbUploadAssignment() {
   if (!cloudStorage || !isLmsTeacher || unitDiscussionContext) return null;
-  const choices = eligibleTeacherUploadAssignments();
-  const currentId = state?.session.assignment_id;
-  if (currentId) {
-    const selected = choices.find(item => item.assignment.id === currentId);
-    if (selected) return selected.assignment;
-  }
-  if (!choices.length) {notify('Create a regular assignment before uploading student videos.', true); return null;}
-  if (choices.length === 1) return choices[0].assignment;
-  // No active regular assignment: let the teacher explicitly choose its destination.
-  const answer = window.prompt('Upload student videos to which assignment?\\n' +
-    choices.map((item, index) => `${index + 1}. ${item.label}`).join('\\n') +
-    '\\nEnter an assignment number:');
-  if (answer == null) return null;
-  const number = Number(answer.trim());
-  if (!Number.isInteger(number) || number < 1 || number > choices.length) {
-    notify('Choose a valid assignment number.', true); return null;
-  }
-  return choices[number - 1].assignment;
+  const assignmentId = document.querySelector('#video-path select[aria-label="Assignment"]')?.value;
+  if (!assignmentId) return null;
+  const context = lmsAssignmentContext(assignmentId);
+  const assignment = context?.assignment;
+  if (!context || context.course.relationship !== 'teaching' || !assignment ||
+      assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) return null;
+  return assignment;
+}
+function updateTeacherUploadVisibility() {
+  $('assignment-inbox').hidden = !currentBreadcrumbUploadAssignment();
 }
 let selectedTeacherUploadAssignmentId = null;
 bindClick('assignment-inbox-upload', () => {
-  const assignment = chooseTeacherUploadAssignment();
+  const assignment = currentBreadcrumbUploadAssignment();
   if (!assignment) return;
   selectedTeacherUploadAssignmentId = assignment.id;
   $('assignment-inbox-files').click();
@@ -3042,8 +3031,7 @@ $('assignment-inbox-files').addEventListener('change', event => {
   const files = [...event.target.files]; event.target.value = '';
   const assignmentId = selectedTeacherUploadAssignmentId;
   selectedTeacherUploadAssignmentId = null;
-  if (!files.length || !cloudStorage || !isLmsTeacher || !assignmentId ||
-      !eligibleTeacherUploadAssignments().some(item => item.assignment.id === assignmentId)) return;
+  if (!files.length || currentBreadcrumbUploadAssignment()?.id !== assignmentId) return;
   void work('Uploading assignment videos…', async () => {
     let completed = 0;
     const errors = [];
