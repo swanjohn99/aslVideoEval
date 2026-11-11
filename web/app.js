@@ -496,8 +496,8 @@ function updateProgressLabel(view = buildSubmissionView()) {
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
 function renderProgress(view = buildSubmissionView()) {
-  // The upload target is the assignment displayed in the active breadcrumb,
-  // never a remembered assignment from another view.
+  // Keep the control present while the breadcrumb is being rebuilt.
+  // Its enabled state is refreshed after the assignment selector is mounted.
   updateTeacherUploadVisibility();
   const list = $('video-list');
   const scrollTop = list.scrollTop;
@@ -3018,7 +3018,15 @@ function currentBreadcrumbUploadAssignment() {
   return assignment;
 }
 function updateTeacherUploadVisibility() {
-  $('assignment-inbox').hidden = !currentBreadcrumbUploadAssignment();
+  const container = $('assignment-inbox');
+  const isTeacherReview = cloudStorage && isLmsTeacher && !unitDiscussionContext;
+  container.hidden = !isTeacherReview;
+  const upload = $('assignment-inbox-upload');
+  const assignment = isTeacherReview ? currentBreadcrumbUploadAssignment() : null;
+  upload.disabled = !assignment;
+  upload.title = assignment
+    ? `Upload student videos to ${lmsAssignmentContext(assignment.id)?.assignment.title || 'the selected assignment'}`
+    : 'Select a regular assignment in the Class › Unit › Assignment breadcrumb to upload student videos';
 }
 let selectedTeacherUploadAssignmentId = null;
 bindClick('assignment-inbox-upload', () => {
