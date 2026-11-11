@@ -496,12 +496,10 @@ function updateProgressLabel(view = buildSubmissionView()) {
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
 function renderProgress(view = buildSubmissionView()) {
-  const assignment = currentAssignment();
-  // Unit teaching videos have only a Class › Unit breadcrumb. A previously selected
-  // assignment can remain in session state, but it must not expose its upload inbox.
-  $('assignment-inbox').hidden = !(cloudStorage && isLmsTeacher && !unitDiscussionContext && !!assignment &&
-    !!lmsAssignmentContext(assignment.id) &&
-    assignment.extra_time_seconds == null && !Number(assignment.quiz_question_count || 0));
+  // Keep the teacher upload action discoverable even when the session has no
+  // assignment selected (e.g. a fresh teacher view). The click handler prompts for
+  // the destination assignment in that case. Unit teaching has its own context.
+  $('assignment-inbox').hidden = !(cloudStorage && isLmsTeacher && !unitDiscussionContext);
   const list = $('video-list');
   const scrollTop = list.scrollTop;
   const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
@@ -3006,19 +3004,53 @@ document.addEventListener('visibilitychange', () => {
       if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
     }).catch(error => console.warn('Could not check evaluation reset:', error.message));
 });
-bindClick('assignment-inbox-upload', () => $('assignment-inbox-files').click());
+function eligibleTeacherUploadAssignments() {
+  return (lmsDashboard?.classes_teaching || []).flatMap(course =>
+    course.units.flatMap(unit => unit.assignments
+      .filter(item => item.extra_time_seconds == null && !Number(item.quiz_question_count || 0))
+      .map(assignment => ({assignment, label: [course.name, unit.title, assignment.title].join(' › ')}))));
+}
+function chooseTeacherUploadAssignment() {
+  if (!cloudStorage || !isLmsTeacher || unitDiscussionContext) return null;
+  const choices = eligibleTeacherUploadAssignments();
+  const currentId = state?.session.assignment_id;
+  if (currentId) {
+    const selected = choices.find(item => item.assignment.id === currentId);
+    if (selected) return selected.assignment;
+  }
+  if (!choices.length) {notify('Create a regular assignment before uploading student videos.', true); return null;}
+  if (choices.length === 1) return choices[0].assignment;
+  // No active regular assignment: let the teacher explicitly choose its destination.
+  const answer = window.prompt('Upload student videos to which assignment?\\n' +
+    choices.map((item, index) => `${index + 1}. ${item.label}`).join('\\n') +
+    '\\nEnter an assignment number:');
+  if (answer == null) return null;
+  const number = Number(answer.trim());
+  if (!Number.isInteger(number) || number < 1 || number > choices.length) {
+    notify('Choose a valid assignment number.', true); return null;
+  }
+  return choices[number - 1].assignment;
+}
+let selectedTeacherUploadAssignmentId = null;
+bindClick('assignment-inbox-upload', () => {
+  const assignment = chooseTeacherUploadAssignment();
+  if (!assignment) return;
+  selectedTeacherUploadAssignmentId = assignment.id;
+  $('assignment-inbox-files').click();
+});
 $('assignment-inbox-files').addEventListener('change', event => {
   const files = [...event.target.files]; event.target.value = '';
-  const assignment = currentAssignment();
-  if (!files.length || !cloudStorage || !isLmsTeacher || !assignment ||
-      assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) return;
+  const assignmentId = selectedTeacherUploadAssignmentId;
+  selectedTeacherUploadAssignmentId = null;
+  if (!files.length || !cloudStorage || !isLmsTeacher || !assignmentId ||
+      !eligibleTeacherUploadAssignments().some(item => item.assignment.id === assignmentId)) return;
   void work('Uploading assignment videos…', async () => {
     let completed = 0;
     const errors = [];
     for (const file of files) {
       if (!file.type.startsWith('video/')) {errors.push(`${file.name}: not a video`); continue;}
       try {
-        await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignment.id, filename: file.name});
+        await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignmentId, filename: file.name});
         completed++;
       } catch (error) {errors.push(`${file.name}: ${error.message}`);}
     }
