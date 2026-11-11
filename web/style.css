@@ -68,7 +68,10 @@ button.studio-view-toggle[aria-busy=true]{opacity:.65;cursor:wait}
 .workspace,body.sofa .workspace{grid-template-columns:220px minmax(0,1fr)}
 .workspace.with-feedback,body.sofa .workspace.with-feedback{grid-template-columns:220px minmax(0,1fr) minmax(270px,300px)}
 .video-list-panel{min-width:0;min-height:0;padding:18px 12px;background:#19211f;border-right:1px solid var(--line);overflow-y:auto;overscroll-behavior:contain}
-.video-list-panel h2{font-size:.85rem;font-weight:600;margin:0 4px 12px}
+.video-list-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 4px 12px}
+.video-list-panel .video-list-heading h2{font-size:.85rem;font-weight:600;margin:0}
+.video-list-heading #assignment-inbox:not([hidden]){display:flex;align-items:center;min-width:0}
+.video-list-heading #assignment-inbox-upload{font-size:.65rem;line-height:1.15;padding:6px 7px;white-space:normal;text-align:center}
 .video-list{display:grid;align-content:start;gap:6px}
 .video-list-card{display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:8px;text-align:left;background:transparent;border-color:transparent}
 .video-list-card.selected{background:var(--soft);border-color:#789682}
