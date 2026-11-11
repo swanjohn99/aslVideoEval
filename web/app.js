@@ -3011,14 +3011,19 @@ $('assignment-inbox-files').addEventListener('change', event => {
       assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) return;
   void work('Uploading assignment videos…', async () => {
     let completed = 0;
+    const errors = [];
     for (const file of files) {
-      if (!file.type.startsWith('video/')) {notify(`Skipped non-video file: ${file.name}`, true); continue;}
-      await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignment.id, filename: file.name});
-      completed++;
+      if (!file.type.startsWith('video/')) {errors.push(`${file.name}: not a video`); continue;}
+      try {
+        await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignment.id, filename: file.name});
+        completed++;
+      } catch (error) {errors.push(`${file.name}: ${error.message}`);}
     }
-    const fresh = await storage.loadWorkspace();
-    applyWorkspace(fresh);
-    notify(`${completed} video${completed === 1 ? '' : 's'} added to the assignment.`);
+    if (completed) {
+      const fresh = await storage.loadWorkspace();
+      applyWorkspace(fresh);
+    }
+    notify(`${completed} video${completed === 1 ? '' : 's'} added to the assignment.${errors.length ? ` ${errors.length} failed: ${errors.slice(0, 3).join('; ')}` : ''}`, !!errors.length);
   });
 });
 bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
