@@ -50,6 +50,7 @@ let previewOverlays = [], previewTail = null, previewKey = '', previewWaiting = 
 let previewPlayback = null, previewSeeking = false;
 let folderPaths = {source: '', output: ''};
 let notSubmitted = [];
+let assignmentInboxLoaded = null, assignmentInboxVideos = [], assignmentInboxRequest = 0;
 const exportJobs = new Map();
 let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
 let teacherCapture = null;
@@ -494,7 +495,54 @@ function updateProgressLabel(view = buildSubmissionView()) {
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
+async function reloadAssignmentInbox(assignmentId) {
+  const requestId = ++assignmentInboxRequest;
+  try {
+    const response = await storage.request(`/api/assignments/${encodeURIComponent(assignmentId)}/generic-videos`);
+    if (requestId !== assignmentInboxRequest || currentAssignment()?.id !== assignmentId) return;
+    assignmentInboxVideos = response.videos || [];
+    renderAssignmentInbox();
+  } catch (error) {
+    if (requestId === assignmentInboxRequest) notify(error.message, true);
+  }
+}
+function renderAssignmentInbox() {
+  const panel = $('assignment-inbox');
+  if (!panel) return;
+  const assignment = currentAssignment();
+  const eligible = cloudStorage && isLmsTeacher && !!assignment &&
+    assignment.extra_time_seconds == null && !Number(assignment.quiz_question_count || 0);
+  panel.hidden = !eligible;
+  if (!eligible) {assignmentInboxLoaded = null; assignmentInboxVideos = []; ++assignmentInboxRequest; return;}
+  if (assignmentInboxLoaded !== assignment.id) {
+    assignmentInboxLoaded = assignment.id;
+    assignmentInboxVideos = [];
+    void reloadAssignmentInbox(assignment.id);
+  }
+  const list = $('assignment-inbox-list');
+  list.replaceChildren();
+  if (!assignmentInboxVideos.length) return;
+  list.append(element('p', 'muted', 'Assignment inbox · not linked to students'));
+  for (const item of assignmentInboxVideos) {
+    const play = button(item.filename, async () => {
+      try {
+        const url = await storage.cachedPlaybackUrl(item.asset_id);
+        const preview = document.createElement('dialog');
+        const player = document.createElement('video');
+        player.controls = true; player.playsInline = true; player.src = url;
+        player.style.cssText = 'max-width:min(85vw,900px);max-height:75vh;display:block';
+        const close = button('Close', () => preview.close());
+        preview.append(player, close); document.body.append(preview);
+        preview.addEventListener('close', () => {player.pause(); preview.remove();}, {once: true});
+        preview.showModal();
+      } catch (error) {notify(error.message, true);}
+    }, 'quiet small');
+    play.title = item.filename;
+    list.append(play);
+  }
+}
 function renderProgress(view = buildSubmissionView()) {
+  renderAssignmentInbox();
   const list = $('video-list');
   const scrollTop = list.scrollTop;
   const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
@@ -2998,6 +3046,23 @@ document.addEventListener('visibilitychange', () => {
         .find(item => item.id === activeId);
       if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
     }).catch(error => console.warn('Could not check evaluation reset:', error.message));
+});
+bindClick('assignment-inbox-upload', () => $('assignment-inbox-files').click());
+$('assignment-inbox-files').addEventListener('change', event => {
+  const files = [...event.target.files]; event.target.value = '';
+  const assignment = currentAssignment();
+  if (!files.length || !cloudStorage || !isLmsTeacher || !assignment ||
+      assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) return;
+  void work('Uploading assignment videos…', async () => {
+    let completed = 0;
+    for (const file of files) {
+      if (!file.type.startsWith('video/')) {notify(`Skipped non-video file: ${file.name}`, true); continue;}
+      await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignment.id, filename: file.name});
+      completed++;
+    }
+    await reloadAssignmentInbox(assignment.id);
+    notify(`${completed} video${completed === 1 ? '' : 's'} added to the assignment inbox.`);
+  });
 });
 bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
 $('student-video-file').addEventListener('change', event => {
