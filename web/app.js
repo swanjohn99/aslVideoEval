@@ -495,6 +495,17 @@ function updateProgressLabel(view = buildSubmissionView()) {
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
+// Keep teacher submissions together by assignment, then show the latest activity first.
+function teacherSubmissionOrder(a, b) {
+  const contextA = lmsAssignmentContext(a.assignment_id);
+  const contextB = lmsAssignmentContext(b.assignment_id);
+  const labelA = contextA ? [contextA.course.name, contextA.unit.title, contextA.assignment.title].join(' › ') : String(a.assignment_id || '');
+  const labelB = contextB ? [contextB.course.name, contextB.unit.title, contextB.assignment.title].join(' › ') : String(b.assignment_id || '');
+  return labelA.localeCompare(labelB, undefined, {numeric: true, sensitivity: 'base'})
+    || String(a.assignment_id || '').localeCompare(String(b.assignment_id || ''))
+    || (Number(b.activity_at || b.created_at) || 0) - (Number(a.activity_at || a.created_at) || 0)
+    || String(a.id).localeCompare(String(b.id));
+}
 function renderProgress(view = buildSubmissionView()) {
   // Keep the control present while the breadcrumb is being rebuilt.
   // Its enabled state is refreshed after the assignment selector is mounted.
@@ -512,8 +523,7 @@ function renderProgress(view = buildSubmissionView()) {
   const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
-  if (cloudStorage && isLmsTeacher) videos.sort((a, b) => (Number(b.activity_at) || 0) - (Number(a.activity_at) || 0)
-    || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
+  if (cloudStorage && isLmsTeacher) videos.sort(teacherSubmissionOrder);
   else if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   const placeholders = [];
@@ -540,7 +550,14 @@ function renderProgress(view = buildSubmissionView()) {
     restoreListPosition(); updateProgressLabel(view); return;
   }
   const actual = [...videos.filter(item => !item.notSubmitted).map(item => ({type: 'submission', item, activity: Number(item.activity_at) || 0})),
-    ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))].sort((a, b) => b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id)));
+    ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))].sort((a, b) => {
+      if (cloudStorage && isLmsTeacher) {
+        // Assignment submissions are grouped first; unit teaching videos follow.
+        if (a.type !== b.type) return a.type === 'submission' ? -1 : 1;
+        if (a.type === 'submission') return teacherSubmissionOrder(a.item, b.item);
+      }
+      return b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id));
+    });
   const cards = actual.map(({type, item}, index) => type === 'unit' ? unitVideoCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
   const missingCards = videos.filter(item => item.notSubmitted).map((item, index) => notSubmittedCard(item, index + placeholders.length + actual.length));
   list.replaceChildren(...placeholders, ...cards, ...missingCards);
