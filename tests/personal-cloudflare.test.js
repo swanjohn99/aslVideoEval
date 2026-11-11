@@ -388,6 +388,17 @@ test('timestamped video quizzes hide answer keys and persist sequential student 
     assert.deepEqual((await app.ok(endpoint,{cookie:student.cookie})).answered_question_ids.sort(),[first.id,second.id].sort());
     const stored=await app.db.prepare('SELECT answer FROM quiz_answers WHERE question_id=? AND participant_id=?').bind(first.id,student.id).first();
     assert.equal(stored.answer,'0');
+    // Teacher answer sheet uses personal-account email identities, not legacy usernames.
+    assert.equal((await app.api(endpoint+'/answers',{cookie:student.cookie,method:'GET'})).status,403);
+    assert.equal((await app.api(endpoint+'/answers',{cookie:outsider.cookie,method:'GET'})).status,403);
+    const sheet = await app.ok(endpoint+'/answers',{cookie:teacher.cookie,method:'GET'});
+    assert.equal(sheet.students.length,1);
+    assert.ok(sheet.students[0].name);
+    assert.equal(sheet.students[0].correct,0);
+    assert.equal(sheet.students[0].wrong,1);
+    assert.equal(sheet.students[0].ungraded,1);
+    assert.equal(sheet.students[0].answers.find(a=>a.question_id===first.id).correct,false);
+    assert.equal(sheet.students[0].answers.find(a=>a.question_id===second.id).correct,null);
   } finally {await app.close();}
 });
 

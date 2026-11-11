@@ -665,7 +665,7 @@ export async function handleLms(req, env, user, path) {
     if (section === 'answers' && !questionId && req.method === 'GET') {
       if (!owner) throw new HttpError('Only the class teacher can view the answer sheet.', 403);
       const questions = await rows(statement(env, 'SELECT id,at_seconds,prompt,question_type,options_json,correct_option FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id', assignment.id));
-      const submitted = await rows(statement(env, `SELECT qa.question_id,qa.participant_id,qa.answer,qa.answered_at,u.display_name,u.username
+      const submitted = await rows(statement(env, `SELECT qa.question_id,qa.participant_id,qa.answer,qa.answered_at,u.display_name,u.email
         FROM quiz_answers qa JOIN quiz_questions q ON q.id=qa.question_id
         JOIN users u ON u.id=qa.participant_id WHERE q.assignment_id=? ORDER BY u.display_name,qa.answered_at`, assignment.id));
       const participants = new Map();
@@ -673,7 +673,7 @@ export async function handleLms(req, env, user, path) {
       for (const entry of submitted) {
         let participant = participants.get(entry.participant_id);
         if (!participant) {
-          participant = {id:entry.participant_id,name:entry.display_name || entry.username || 'Student',correct:0,wrong:0,ungraded:0,answers:[]};
+          participant = {id:entry.participant_id,name:entry.display_name || entry.email || 'Student',correct:0,wrong:0,ungraded:0,answers:[]};
           participants.set(entry.participant_id, participant);
         }
         const question = byQuestion.get(entry.question_id);
