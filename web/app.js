@@ -12,6 +12,7 @@ import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
+import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 const browserStorage = storage.mode === 'browser';
@@ -29,6 +30,26 @@ let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAss
 let allParticipating = false, promotedParticipatingAssignment = null;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
+let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
+function clearTeacherQuizSheet() {
+  if (!activeTeacherQuizId) return;
+  $('teacher-quiz-sheet')?.remove();
+  for (const [child, wasHidden] of hiddenTeacherQuizStage) child.hidden = wasHidden;
+  hiddenTeacherQuizStage = [];
+  activeTeacherQuizId = null;
+}
+function showTeacherQuizSheet(assignment) {
+  const stage = $('review-stage');
+  if (activeTeacherQuizId === assignment.id && $('teacher-quiz-sheet')?.isConnected) return;
+  clearTeacherQuizSheet();
+  hiddenTeacherQuizStage = [...stage.children].map(child => [child, child.hidden]);
+  for (const [child] of hiddenTeacherQuizStage) child.hidden = true;
+  const sheet = element('section', 'teacher-quiz-sheet'); sheet.id = 'teacher-quiz-sheet';
+  sheet.style.cssText = 'padding:20px;overflow:auto;max-height:75vh;width:100%';
+  stage.append(sheet);
+  activeTeacherQuizId = assignment.id;
+  void mountTeacherQuizAnswers(sheet, assignment);
+}
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
@@ -527,6 +548,13 @@ function renderProgress(view = buildSubmissionView()) {
   else if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   const placeholders = [];
+  if (cloudStorage && isLmsTeacher) {
+    for (const course of lmsClassTree?.classes || []) for (const unit of course.units || []) {
+      for (const assignment of unit.assignments || []) {
+        if (Number(assignment.quiz_question_count || 0) > 0) placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
+      }
+    }
+  }
   if (allParticipating) {
     const submittedAssignmentIds = new Set(state.submissions.map(item => item.assignment_id));
     for (const course of lmsClassTree?.classes || []) {
@@ -578,8 +606,9 @@ function emptySubmissionCard(assignmentId, index = 0) {
   const selected = !unitDiscussionContext && state.session.assignment_id === assignmentId && !state.session.submission_id;
   const card = element('div', `video-list-card empty-submission-card${selected ? ' selected' : ''}`);
   const details = element('span', 'video-list-details');
-  details.append(element('span', 'video-list-status', 'No submission yet'));
   const context = lmsAssignmentContext(assignmentId);
+  const isQuiz = Number(context?.assignment.quiz_question_count || 0) > 0;
+  details.append(element('span', 'video-list-status', isQuiz ? 'Quiz' : 'No submission yet'));
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
   const openAssignment = () => {
     selectedUnitVideo = null; unitDiscussionContext = null;
@@ -1212,6 +1241,7 @@ function render() {
   const workspace = document.querySelector('.workspace');
   workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
   if (unitDiscussionContext) {
+    clearTeacherQuizSheet();
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
     renderProgress(view); renderTeacherClassPath(); renderUnitDiscussion(); updateHint();
     return;
@@ -1230,6 +1260,14 @@ function render() {
     updateHint();
     return;
   }
+  const selectedQuiz = cloudStorage && isLmsTeacher ? lmsAssignmentContext(state?.session.assignment_id)?.assignment : null;
+  if (selectedQuiz && Number(selectedQuiz.quiz_question_count || 0) > 0) {
+    video.pause(); correctionVideo.pause();
+    $('feedback-panel').hidden = true;
+    renderProgress(view); renderTeacherClassPath(); showTeacherQuizSheet(selectedQuiz); updateHint();
+    return;
+  }
+  clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {

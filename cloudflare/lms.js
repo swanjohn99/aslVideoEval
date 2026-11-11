@@ -662,6 +662,33 @@ export async function handleLms(req, env, user, path) {
           ...(owner ? {correct_option: row.correct_option, answer_count: row.answer_count} : {})})),
         answered_question_ids: answers.map(row => row.question_id)});
     }
+    if (section === 'answers' && !questionId && req.method === 'GET') {
+      if (!owner) throw new HttpError('Only the class teacher can view the answer sheet.', 403);
+      const questions = await rows(statement(env, 'SELECT id,at_seconds,prompt,question_type,options_json,correct_option FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id', assignment.id));
+      const submitted = await rows(statement(env, `SELECT qa.question_id,qa.participant_id,qa.answer,qa.answered_at,u.display_name,u.username
+        FROM quiz_answers qa JOIN quiz_questions q ON q.id=qa.question_id
+        JOIN users u ON u.id=qa.participant_id WHERE q.assignment_id=? ORDER BY u.display_name,qa.answered_at`, assignment.id));
+      const participants = new Map();
+      const byQuestion = new Map(questions.map(q => [q.id, q]));
+      for (const entry of submitted) {
+        let participant = participants.get(entry.participant_id);
+        if (!participant) {
+          participant = {id:entry.participant_id,name:entry.display_name || entry.username || 'Student',correct:0,wrong:0,ungraded:0,answers:[]};
+          participants.set(entry.participant_id, participant);
+        }
+        const question = byQuestion.get(entry.question_id);
+        if (!question) continue;
+        const correct = question.question_type === 'multiple_choice' ? Number(entry.answer) === Number(question.correct_option) : null;
+        if (correct === true) participant.correct++;
+        else if (correct === false) participant.wrong++;
+        else participant.ungraded++;
+        participant.answers.push({question_id:entry.question_id,answer:entry.answer,correct,answered_at:entry.answered_at});
+      }
+      return json({assignment_id:assignment.id,questions:questions.map(q=>({
+        id:q.id,at_seconds:q.at_seconds,prompt:q.prompt,question_type:q.question_type,
+        options:parse(q.options_json),correct_option:q.correct_option
+      })),students:[...participants.values()]});
+    }
     if (section === 'questions') {
       if (!owner) throw new HttpError('Only the class teacher can edit quiz questions.', 403);
       const previous = questionId ? await first(env, 'SELECT * FROM quiz_questions WHERE id=? AND assignment_id=?', questionId, assignment.id) : null;
