@@ -144,17 +144,28 @@ async function unitFeedbackRoute(req, env, user, path) {
 }
 async function teacherSubmission(env, user, id) {
   const submission = await first(env, 'SELECT * FROM submissions WHERE id=?', id);
-  if (!submission) throw new HttpError('This submission is no longer available.', 409);
-  await assignmentFor(env, user, submission.assignment_id, 'owner');
-  return submission;
+  if (submission) {
+    await assignmentFor(env, user, submission.assignment_id, 'owner');
+    return submission;
+  }
+  const generic = await first(env, 'SELECT * FROM assignment_inbox_reviews WHERE id=?', id);
+  if (!generic) throw new HttpError('This submission is no longer available.', 409);
+  await assignmentFor(env, user, generic.assignment_id, 'owner');
+  return {...generic, participant_id: generic.teacher_id, generic: true};
 }
 async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id
+      JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
+      (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
+    EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j
+      JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+      WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
-      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
@@ -195,7 +206,8 @@ function submissionView(row, view) {
   const review = parse(row.review_json), published = !!row.published;
   const rendered = published && !!row.published_asset_id;
   const base = {id: row.id, assignment_id: row.assignment_id, student_id: row.participant_id,
-    name: view === 'participating' ? rendered ? 'Class feedback' : 'Your upload' : row.participant_name,
+    ...(row.generic ? {generic: true} : {}),
+    name: row.generic ? row.participant_name : view === 'participating' ? rendered ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : review.status || 'Unreviewed', position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
@@ -266,6 +278,13 @@ export async function workspace(env, user, view) {
     JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}
     ${view === 'participating' ? 'ORDER BY MAX(s.created_at,COALESCE(s.published_at,0)) DESC,s.id' : ''}`, user.id));
+  if (view === 'teaching') {
+    const inbox = await rows(statement(env, `SELECT g.*,g.teacher_id AS participant_id,g.filename AS participant_name,
+      c.name AS course_name,u.title AS unit_title,a.title AS assignment_title
+      FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id
+      JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
+    sources.push(...inbox.map(row => ({...row,generic: true})));
+  }
   const submissions = sources.map(source => submissionView(source, view));
   const unitVideos = await rows(statement(env, `SELECT f.*,a.filename,a.mime,a.size,a.metadata_json,
     u.class_id,u.title AS unit_title,c.name AS course_name,
@@ -318,8 +337,10 @@ async function saveWorkspace(env, user, body) {
   }
   const existing = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
     JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
-  const byId = new Map(existing.map(row => [row.id, row]));
-  if (state.submissions.length !== existing.length || new Set(state.submissions.map(row => row.id)).size !== existing.length) throw new HttpError('Submissions changed. Reload the assignment.', 409);
+  const generic = await rows(statement(env, `SELECT g.* FROM assignment_inbox_reviews g
+    JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
+  const byId = new Map([...existing, ...generic.map(row => ({...row,participant_id: row.teacher_id,generic: true}))].map(row => [row.id, row]));
+  if (state.submissions.length !== byId.size || new Set(state.submissions.map(row => row.id)).size !== byId.size) throw new HttpError('Submissions changed. Reload the assignment.', 409);
   const token = uid(), revision = current.revision + 1;
   const updates = [];
   const batch = [statement(env, `UPDATE workspace_states SET revision=?,library_json=?,session_json=?,write_token=? WHERE user_id=? AND revision=?`,
@@ -334,14 +355,21 @@ async function saveWorkspace(env, user, body) {
     const safe = {status: review.status, feedback: review.feedback, correction: review.correction,
       position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || '',
       preview_enabled: review.preview_enabled === true};
-    updates.push({id: source.id, review_json: JSON.stringify(safe), render_key: renderKey});
+    updates.push({id: source.id, generic: !!source.generic, review_json: JSON.stringify(safe), render_key: renderKey});
   }
   batch.push(statement(env, `UPDATE submissions SET
     review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
     render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id), version=version+1
     WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
     AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-    JSON.stringify(updates), JSON.stringify(updates), JSON.stringify(updates), user.id, token));
+    JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), user.id, token));
+  batch.push(statement(env, `UPDATE assignment_inbox_reviews SET
+    review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
+    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
+    version=version+1 WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
+    AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
+    JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)),
+    JSON.stringify(updates.filter(row => row.generic)), user.id, token));
   const result = await env.DB.batch(batch);
   if (!changes(result[0])) throw new HttpError('This workspace changed. Reload before saving.', 409);
   return json({revision});
@@ -349,7 +377,7 @@ async function saveWorkspace(env, user, body) {
 async function startUpload(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
-  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment'].includes(kind)) throw new HttpError('Invalid video kind.');
+  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
   let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null, commentVideo = null;
@@ -359,8 +387,12 @@ async function startUpload(env, user, body) {
   } else if (kind === 'unit_comment') {
     commentVideo = await feedbackVideoFor(env, user, body.feedback_video_id);
     unit = await unitFor(env, user, commentVideo.unit_id);
-  } else if (kind === 'assignment') {
+  } else if (kind === 'assignment' || kind === 'assignment_inbox') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    if (kind === 'assignment_inbox' && (assignment.extra_time_seconds !== null ||
+      await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', assignment.id))) {
+      throw new HttpError('The teacher video inbox is only for regular assignments.', 409);
+    }
   } else if (kind === 'submission') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
@@ -387,7 +419,7 @@ async function startUpload(env, user, body) {
       if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
-  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
+  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'assignment_inbox' ? 'generic-inbox' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
   const key = `${prefix}/${id}-${name}`;
   const mime = kind === 'evaluated' ? 'video/mp4' : String(body.mime || 'video/mp4').split(';')[0];
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
@@ -498,6 +530,18 @@ async function uploadRoute(req, env, user, path) {
       statement(env, "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'", upload.id)]);
       if (!await first(env, 'SELECT 1 FROM unit_feedback_videos WHERE id=?', upload.id)) throw new HttpError('This feedback video was removed.', 409);
     }
+    if (upload.kind === 'assignment_inbox') {
+      const assignment = await assignmentFor(env, user, upload.assignment_id, 'owner');
+      if (assignment.extra_time_seconds !== null || await first(env,
+        'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', assignment.id)) {
+        throw new HttpError('The teacher inbox is only available for regular assignments.', 409);
+      }
+      await env.DB.batch([statement(env, `INSERT OR IGNORE INTO assignment_inbox_reviews
+        (id,assignment_id,teacher_id,filename,asset_id,render_key,created_at)
+        SELECT id,assignment_id,owner_id,filename,asset_id,'initial',created_at
+        FROM uploads WHERE id=? AND kind='assignment_inbox' AND state IN ('complete','attached')`, upload.id),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+    }
     if (upload.kind === 'assignment') {
       await assignmentFor(env, user, upload.assignment_id, 'owner');
       await env.DB.batch([statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=?', upload.asset_id, upload.assignment_id), statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
@@ -533,10 +577,11 @@ async function publish(env, user, body) {
   if (!evaluation || evaluation.size !== upload.size || !saved.feedback?.every(row => row.note?.trim() || row.clips?.length)
     || !(saved.feedback?.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id)) throw new HttpError('The evaluated upload or completed review is not ready.');
   const token = uid(), publishedAt = Date.now();
-  const publicationGuard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND publish_id=?)';
+  const table = source.generic ? 'assignment_inbox_reviews' : 'submissions';
+  const publicationGuard = `EXISTS(SELECT 1 FROM ${table} WHERE id=? AND publish_id=?)`;
   try {
     const result = await env.DB.batch([
-      statement(env, `UPDATE submissions SET asset_id=?,published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,published_at=?,version=version+1 WHERE id=? AND published=0
+      statement(env, `UPDATE ${table} SET asset_id=?,published=1,submission_locked=1,published_asset_id=?,evaluated_asset_id=?,publish_id=?,published_at=?,version=version+1 WHERE id=? AND published=0
         AND asset_id=? AND render_key=? AND version=?`,
       upload.asset_id, upload.asset_id, upload.asset_id, token, publishedAt, source.id, source.asset_id, source.render_key, source.version),
       statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${publicationGuard}`, user.id, source.id, token),
@@ -549,7 +594,7 @@ async function publish(env, user, body) {
       throw new HttpError('The review changed during publication. Reload and retry.', 409);
     }
   } catch (error) {
-    const committed = await first(env, 'SELECT 1 FROM submissions WHERE id=? AND publish_id=?', source.id, token);
+    const committed = await first(env, `SELECT 1 FROM ${table} WHERE id=? AND publish_id=?`, source.id, token);
     if (!committed) throw error;
     return json({published: true, asset_id: upload.asset_id});
   }
@@ -686,6 +731,14 @@ export async function handleLms(req, env, user, path) {
     if (req.method === 'POST') throw new HttpError('Participating workspaces are read-only except for video submissions.', 403);
   }
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
+  const inboxRoute = path.match(/^\/api\/assignments\/([^/]+)\/generic-videos$/);
+  if (inboxRoute && req.method === 'GET') {
+    await assignmentFor(env, user, inboxRoute[1], 'owner');
+    const videos = await rows(statement(env, `SELECT up.id,up.asset_id,up.filename,up.created_at
+      FROM uploads up WHERE up.assignment_id=? AND up.kind='assignment_inbox' AND up.state='attached'
+      ORDER BY up.created_at DESC,up.id DESC`, inboxRoute[1]));
+    return json({videos});
+  }
   const upload = await uploadRoute(req, env, user, path);
   if (upload) return upload;
   if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
@@ -929,8 +982,10 @@ export async function scheduledCleanup(env) {
         EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=v.id) OR
         EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=v.id) OR
         EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=v.id OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id) OR
+        EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id) OR
         EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=v.id) OR
-        EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);
+        EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id) OR
+        EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);
       if (retained) continue;
       await env.VIDEOS.delete(entry.object_key);
       await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
