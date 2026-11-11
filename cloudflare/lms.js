@@ -152,9 +152,11 @@ async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM uploads up JOIN assignments a ON a.id=up.assignment_id JOIN units u ON u.id=a.unit_id
+      JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND up.asset_id=v.id AND up.kind='assignment_inbox' AND up.state='attached') OR
      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
-      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
@@ -349,7 +351,7 @@ async function saveWorkspace(env, user, body) {
 async function startUpload(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
-  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment'].includes(kind)) throw new HttpError('Invalid video kind.');
+  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
   let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null, commentVideo = null;
@@ -359,8 +361,12 @@ async function startUpload(env, user, body) {
   } else if (kind === 'unit_comment') {
     commentVideo = await feedbackVideoFor(env, user, body.feedback_video_id);
     unit = await unitFor(env, user, commentVideo.unit_id);
-  } else if (kind === 'assignment') {
+  } else if (kind === 'assignment' || kind === 'assignment_inbox') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    if (kind === 'assignment_inbox' && (assignment.extra_time_seconds !== null ||
+      await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', assignment.id))) {
+      throw new HttpError('The teacher video inbox is only for regular assignments.', 409);
+    }
   } else if (kind === 'submission') {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
@@ -387,7 +393,7 @@ async function startUpload(env, user, body) {
       if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
-  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
+  const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'assignment_inbox' ? 'generic-inbox' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
   const key = `${prefix}/${id}-${name}`;
   const mime = kind === 'evaluated' ? 'video/mp4' : String(body.mime || 'video/mp4').split(';')[0];
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
@@ -686,6 +692,14 @@ export async function handleLms(req, env, user, path) {
     if (req.method === 'POST') throw new HttpError('Participating workspaces are read-only except for video submissions.', 403);
   }
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
+  const inboxRoute = path.match(/^\/api\/assignments\/([^/]+)\/generic-videos$/);
+  if (inboxRoute && req.method === 'GET') {
+    await assignmentFor(env, user, inboxRoute[1], 'owner');
+    const videos = await rows(statement(env, `SELECT up.id,up.asset_id,up.filename,up.created_at
+      FROM uploads up WHERE up.assignment_id=? AND up.kind='assignment_inbox' AND up.state='attached'
+      ORDER BY up.created_at DESC,up.id DESC`, inboxRoute[1]));
+    return json({videos});
+  }
   const upload = await uploadRoute(req, env, user, path);
   if (upload) return upload;
   if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
