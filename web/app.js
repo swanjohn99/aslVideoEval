@@ -497,7 +497,10 @@ function updateProgressLabel(view = buildSubmissionView()) {
 }
 function renderProgress(view = buildSubmissionView()) {
   const assignment = currentAssignment();
-  $('assignment-inbox').hidden = !(cloudStorage && isLmsTeacher && !!assignment &&
+  // Unit teaching videos have only a Class › Unit breadcrumb. A previously selected
+  // assignment can remain in session state, but it must not expose its upload inbox.
+  $('assignment-inbox').hidden = !(cloudStorage && isLmsTeacher && !unitDiscussionContext && !!assignment &&
+    !!lmsAssignmentContext(assignment.id) &&
     assignment.extra_time_seconds == null && !Number(assignment.quiz_question_count || 0));
   const list = $('video-list');
   const scrollTop = list.scrollTop;
