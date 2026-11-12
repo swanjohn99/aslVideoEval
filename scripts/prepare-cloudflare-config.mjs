@@ -28,6 +28,10 @@ if (process.env.RECORDER_WORKER_NAME) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(process.env.RECORDER_WORKER_NAME)) throw new Error('Invalid RECORDER_WORKER_NAME.');
   resolved.services = [{binding: 'RECORDER', service: process.env.RECORDER_WORKER_NAME}];
 }
+// Nonsecret settings are injected into the Worker config; credential values remain Worker secrets.
+for (const name of ['MICROSOFT_CLIENT_ID','MICROSOFT_TENANT_ID','AWS_SES_REGION','SES_FROM_EMAIL']) {
+  if (process.env[name]) resolved.vars[name] = process.env[name];
+}
 if (resolved.name === 'clipresponse-staging') {
   if (resolved.d1_databases[0].database_name !== 'clipresponse-staging' ||
       resolved.r2_buckets[0].bucket_name !== 'clipresponse-videos-staging') {
