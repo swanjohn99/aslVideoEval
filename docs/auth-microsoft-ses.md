@@ -23,7 +23,7 @@ Microsoft identity is based on the signed issuer and subject, **not** on an emai
 
 Magic tokens are random, stored in D1 only as SHA-256 hashes, expire in 10 minutes, and are consumed atomically once. The implementation rate limits requests by IP and email.
 
-**Caution:** Email security scanners can prefetch GET links. Before public launch, change the verification link into a confirmation page requiring an explicit user-initiated POST. This implementation is scaffolding, not production-hardened authentication.
+The verification URL displays a confirmation page. A user-initiated POST consumes the token, so ordinary email link scanners do not consume it just by fetching the link. Complete security and integration testing before a public launch.
 
 ## GitHub environments
 
@@ -36,7 +36,7 @@ Neither Microsoft nor SES credentials belong in `wrangler.jsonc` or Git commits.
 - `GET /api/auth/microsoft/start`
 - `GET /api/auth/microsoft/callback`
 - `POST /api/auth/magic/request` (JSON `{ "email": "student@example.edu" }`)
-- `GET /api/auth/magic/verify?token=...`
+- `GET /api/auth/magic/verify?token=...` shows confirmation; `POST /api/auth/magic/verify` consumes the token
 - `GET /api/auth/status` adds `microsoft_configured` and `magic_configured`
 
 The script does not create an Entra app registration, SES identity, or IAM principal.
