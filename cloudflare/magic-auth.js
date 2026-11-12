@@ -21,6 +21,20 @@ export async function handleMagicAuth(request,env,path) {
   if(path==='/api/auth/magic/verify' && request.method==='GET') {
     const token=new URL(request.url).searchParams.get('token') || '';
     if(!/^[a-zA-Z0-9_-]{40,80}$/.test(token)) throw new HttpError('This link is invalid or expired.',400);
+    // Explicit confirmation avoids email-security scanners consuming links by GET.
+    const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+      <meta name="viewport" content="width=device-width,initial-scale=1"><title>ClipResponse sign in</title></head>
+      <body style="font:16px system-ui;max-width:30rem;margin:5rem auto;padding:1rem">
+      <h1>Sign in to ClipResponse</h1><p>Confirm that you want to sign in on this device.</p>
+      <form action="/api/auth/magic/verify" method="POST">
+      <input type="hidden" name="token" value="${token}"><button type="submit" style="padding:.8rem 1.5rem">Sign in</button>
+      </form></body></html>`;
+    return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+  }
+  if(path==='/api/auth/magic/verify' && request.method==='POST') {
+    const input=await request.formData();
+    const token=String(input.get('token')||'');
+    if(!/^[a-zA-Z0-9_-]{40,80}$/.test(token)) throw new HttpError('This link is invalid or expired.',400);
     const record=await db.prepare('DELETE FROM magic_links WHERE token_hash=? RETURNING *').bind(await digest(token)).first();
     if(!record || record.expires_at<=Date.now()) throw new HttpError('This link is invalid or expired.',400);
     const user=await emailAccount(db,record.email);
