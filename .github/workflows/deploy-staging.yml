@@ -27,7 +27,7 @@ jobs:
       - run: npm run test:cloudflare
       - run: node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js
       - run: node --test tests/app-auth.test.js
-      - run: node --test tests/google-auth.test.js
+      - run: node --test tests/google-auth.test.js tests/magic-auth.test.js
       - run: npm run build:cloudflare
       - name: Prepare isolated staging configuration
         env:
