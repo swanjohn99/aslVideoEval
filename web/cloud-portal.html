@@ -28,6 +28,12 @@
           <h2 id="login-heading">Sign in to ClipResponse</h2>
           <p class="login-intro">Open your courses, review student videos, and reuse saved feedback.</p>
           <a id="google-sign-in" class="google-sign-in" href="/api/auth/google/start" hidden><span class="google-mark" aria-hidden="true">G</span><span>Continue with Google</span><span aria-hidden="true">→</span></a>
+          <a id="microsoft-sign-in" class="google-sign-in" href="/api/auth/microsoft/start" hidden><span aria-hidden="true">▦</span><span>Continue with Microsoft</span><span aria-hidden="true">→</span></a>
+          <form id="magic-sign-in" hidden>
+            <label for="magic-email">Or sign in with an email link</label>
+            <input id="magic-email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="you@example.edu">
+            <button type="submit">Email me a sign-in link</button>
+          </form>
           <p class="session-note"><span aria-hidden="true">●</span> New here? Your account is created the first time you sign in.</p>
           <p id="auth-message" class="status" role="status" aria-live="polite"></p>
         </aside>
