@@ -92,7 +92,9 @@ function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('account-actions').hidden = true;
   document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
   $('google-sign-in').hidden = !status?.google_configured;
-  if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
+  $('microsoft-sign-in').hidden = !status?.microsoft_configured;
+  $('magic-sign-in').hidden = !status?.magic_configured;
+  if (!status?.google_configured && !status?.microsoft_configured && !status?.magic_configured) authMessage('Sign-in is not configured yet. Please check back soon.');
 }
 async function loadEvaluationAttempts(assignmentId) {
   const section = $('evaluation-attempts'), list = $('evaluation-attempt-list');
@@ -372,3 +374,16 @@ $('text-dialog').addEventListener('close',()=>{
 });
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
 boot().catch(error => { showAuth(); authMessage(error.message, true); });
+
+
+// Passwordless email sign-in: only show completion after the API accepts the request.
+$('magic-sign-in')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form=event.currentTarget, submit=form.querySelector('button[type="submit"]');
+  submit.disabled=true;
+  try {
+    const result=await request('/api/auth/magic/request',{method:'POST',body:JSON.stringify({email:$('magic-email').value})});
+    authMessage(result.message || 'Check your email for a sign-in link.');
+  } catch(error) { authMessage(error.message,true); }
+  finally {submit.disabled=false;}
+});
