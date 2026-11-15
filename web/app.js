@@ -651,11 +651,14 @@ function renderProgress(view = buildSubmissionView()) {
       }
     }
   }
+  const teacherSidebar = cloudStorage && isLmsTeacher;
+  const leadingPlaceholders = teacherSidebar ? [] : placeholders;
+  const trailingPlaceholders = teacherSidebar ? placeholders : [];
   if (!unitVideos.length) {
-    const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
-    list.replaceChildren(...placeholders, ...cards);
+    const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + leadingPlaceholders.length) : videoListCard(item, index + leadingPlaceholders.length));
+    list.replaceChildren(...leadingPlaceholders, ...cards, ...trailingPlaceholders);
     const archiveIndex = videos.findIndex(item => item.is_archive);
-    if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
+    if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + leadingPlaceholders.length]);
     if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
     restoreListPosition(); updateProgressLabel(view); return;
   }
@@ -668,12 +671,12 @@ function renderProgress(view = buildSubmissionView()) {
       }
       return b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id));
     });
-  const cards = actual.map(({type, item}, index) => type === 'unit' ? unitVideoCard(item, index + placeholders.length) : videoListCard(item, index + placeholders.length));
-  const missingCards = videos.filter(item => item.notSubmitted).map((item, index) => notSubmittedCard(item, index + placeholders.length + actual.length));
-  list.replaceChildren(...placeholders, ...cards, ...missingCards);
+  const cards = actual.map(({type, item}, index) => type === 'unit' ? unitVideoCard(item, index + leadingPlaceholders.length) : videoListCard(item, index + leadingPlaceholders.length));
+  const missingCards = videos.filter(item => item.notSubmitted).map((item, index) => notSubmittedCard(item, index + leadingPlaceholders.length + actual.length));
+  list.replaceChildren(...leadingPlaceholders, ...cards, ...missingCards, ...trailingPlaceholders);
   restoreListPosition();
   const archiveIndex = actual.findIndex(entry => entry.type === 'submission' && entry.item.is_archive);
-  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + placeholders.length]);
+  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + leadingPlaceholders.length]);
   if (!videos.length && !unitVideos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
   updateProgressLabel(view);
 }
