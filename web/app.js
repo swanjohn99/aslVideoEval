@@ -439,7 +439,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
       applyWorkspace(fresh);
       state.session.assignment_id = currentAssignmentId;
       render();
-      notify('A teacher has started reviewing your videos. Replace is no longer available.', true);
+      notify(`A teacher has started reviewing your videos. ${reRecord ? 'Re-Record' : 'Replace'} is no longer available.`, true);
       return;
     }
     const item = state.submissions.find(row => row.id === submissionId);
@@ -447,7 +447,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
       const fresh = await readWorkspace();
       applyWorkspace(fresh);
       render();
-      notify('This video can no longer be replaced.', true);
+      notify(`This video can no longer be ${reRecord ? 're-recorded' : 'replaced'}.`, true);
       return;
     }
     selectSubmission(submissionId);
@@ -534,7 +534,10 @@ function videoListCard(item, index) {
   const assignment = isLmsStudent ? lmsAssignmentContext(item.assignment_id)?.assignment : null;
   // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
   const isTimedSubmission = assignment?.extra_time_seconds != null;
-  const canReplace = isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id;
+  // The review lock is student-wide: a Save on ANY submission disables both
+  // replacement methods across ALL of the student's video cards.
+  const studentReviewStarted = isLmsStudent && state.submissions.some(submission => submission.in_progress_locked);
+  const canReplace = isLmsStudent && !studentReviewStarted && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id;
   row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
     onReplace: canReplace ? () => {void checkReplaceBeforeUpload(item.id);} : null,
     onReRecord: canReplace ? () => {void checkReplaceBeforeUpload(item.id, true);} : null,
