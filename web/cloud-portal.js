@@ -92,7 +92,8 @@ function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('account-actions').hidden = true;
   document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
   $('google-sign-in').hidden = !status?.google_configured;
-  if (!status?.google_configured) authMessage('Google sign-in is not configured yet. Please check back soon.');
+  $('microsoft-sign-in').hidden = !status?.microsoft_configured;
+  if (!status?.google_configured && !status?.microsoft_configured) authMessage('Sign-in is not configured yet. Please check back soon.');
 }
 async function loadEvaluationAttempts(assignmentId) {
   const section = $('evaluation-attempts'), list = $('evaluation-attempt-list');
@@ -275,7 +276,7 @@ async function boot() {
   const path = location.pathname;
   if (!status.user) {
     showAuth();
-    if (new URLSearchParams(location.search).get('error') === 'google_cancelled') authMessage('Sign-in was cancelled. You can try again.');
+    if (['google_cancelled', 'microsoft_cancelled'].includes(new URLSearchParams(location.search).get('error'))) authMessage('Sign-in was cancelled. You can try again.');
     return;
   }
   if (path === '/' || path === '/login') { location.replace('/studio'); return; }
