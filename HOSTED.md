@@ -43,8 +43,30 @@ MP4 export uses the browser's WebCodecs implementation. Large reviews can exceed
 
 The checked-in `web/runtime-config.js` selects `browser` mode. The production build writes a separate `dist/runtime-config.js` that selects `cloudflare` mode.
 
-The static integration command is:
+## Manual production release check
 
-```sh
-npm run test:hosted
-```
+Before promoting a candidate revision to production, a person must test the browser-folder edition in a current desktop Chrome or Edge browser. Serve `web/` over HTTPS or localhost and use disposable folders with existing sample videos. This manual check covers browser media processing and File System Access behavior that the deployment runner cannot exercise faithfully.
+
+Complete every check:
+
+- Open a video folder, cancel the folder picker without an error, navigate into and out of subfolders, and reconnect the folder after its permission expires.
+- Load an existing review, edit and save feedback, and confirm existing notes and reusable-clip captions are preserved.
+- Preview feedback and export a playable MP4. Export it again and confirm the earlier file is not overwritten, then open the evaluated-videos view and return to the review.
+- Import, rename, archive, and replace reusable clips. Confirm reviews that already reference those clips remain usable.
+- Record camera feedback, trim it, save it, and confirm the recording remains attached to the review.
+- Create a conflicting edit and confirm the unsaved work remains available as a recoverable draft.
+- Remove or rename a source video and confirm the missing source is reported.
+- Navigate between folders before exporting and confirm the export is written only to the source video's folder.
+- Inspect the browser console and network panel throughout the test. There must be no unexpected errors or API requests.
+
+Record the result before starting the production promotion workflow:
+
+| Field | Value |
+| --- | --- |
+| Tester | |
+| Candidate revision | |
+| Browser and version | |
+| Date | |
+| Result and notes | |
+
+Any failed or incomplete check blocks production promotion until it is resolved and the checklist is repeated. The staging workflow does not replace this human release check.

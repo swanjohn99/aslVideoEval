@@ -7,7 +7,6 @@
     "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js",
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js",
     "test:personal": "node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js tests/personal-cloudflare-browser.test.js tests/google-auth.test.js",
-    "test:hosted": "node scripts/test-studio-static.cjs",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "test:all": "npm run test:core && npm run test:cloudflare && npm run test:personal && npm run test:cloudflare:integration && npm run test:cloudflare:browser && node --test tests/app-auth.test.js tests/microsoft-auth.test.js tests/camera-recorder.test.js tests/quiz-launch-browser.test.js",
     "build:video": "node scripts/build-video-vendor.mjs",

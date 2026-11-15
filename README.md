@@ -49,7 +49,7 @@ The browser-folder edition stores:
 - reusable response media under that library's `media/` folder
 - evaluated videos in an `evaluated/` folder beside the source videos
 
-Folder handles are remembered by the browser, but permission may need to be granted again after a restart. Details are in [HOSTED.md](HOSTED.md).
+Folder handles are remembered by the browser, but permission may need to be granted again after a restart. Details and the required manual checks before production promotion are in [HOSTED.md](HOSTED.md#manual-production-release-check).
 
 ## Review workflow
 

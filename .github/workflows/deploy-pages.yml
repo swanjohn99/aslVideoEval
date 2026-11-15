@@ -23,7 +23,6 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - run: npm run test:all
-      - run: npm run test:hosted
       - run: npm run test:captions
       - run: npm run test:extension --prefix slide-recorder
       - run: npm run test:launcher --prefix slide-recorder
