@@ -27,7 +27,7 @@ jobs:
       - run: npm run test:cloudflare
       - run: node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js
       - run: node --test tests/app-auth.test.js
-      - run: node --test tests/google-auth.test.js
+      - run: node --test tests/google-auth.test.js tests/microsoft-auth.test.js
       - run: npm run build:cloudflare
       - name: Prepare isolated staging configuration
         env:
@@ -38,6 +38,8 @@ jobs:
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
           RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
         run: node scripts/prepare-cloudflare-config.mjs
       - name: Verify private staging R2 bucket
@@ -58,6 +60,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: printf '%s' "$GOOGLE_CLIENT_SECRET" | npx wrangler secret put GOOGLE_CLIENT_SECRET --config .wrangler.deploy.jsonc
+      - name: Upload Microsoft OAuth secret
+        if: ${{ vars.MICROSOFT_CLIENT_ID != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+        run: printf '%s' "$MICROSOFT_CLIENT_SECRET" | npx wrangler secret put MICROSOFT_CLIENT_SECRET --config .wrangler.deploy.jsonc
       - name: Configure shared application signing key
         if: ${{ vars.RECORDER_WORKER_NAME != '' }}
         env:
