@@ -2362,7 +2362,16 @@ function pausePreview() {
   updateTransport();
 }
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-function studentPreviewOn() {return !submission()?.cleaned_at && !showingCorrection && !!submission() && (cloudStorage && isLmsTeacher || $('student-preview').checked);}
+function studentPreviewOn() {
+  const item = submission();
+  if (!item || item.cleaned_at || showingCorrection) return false;
+  // With no inserted feedback, use native source-video playback instead of an
+  // empty overlay timeline. This also restores Play after automatic Undo.
+  if (cloudStorage && isLmsTeacher) {
+    return !!(item.feedback?.length || item.correction?.asset_id);
+  }
+  return $('student-preview').checked;
+}
 function previewTimeline() {
   const item = submission();
   if (!item) return null;
