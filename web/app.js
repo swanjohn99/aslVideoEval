@@ -2940,15 +2940,15 @@ bindClick('publish-review', async () => {
   if (cloudStorage) {await publishCloudReview(); return;}
   try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}
 });
-bindClick('save-preview', async () => {
+bindClick('save-preview', () => {
   const item = submission();
   if (!cloudStorage || !isLmsTeacher || !item || reviewLocked(item) || item.published) return;
-  remember();
+  // Save/Undo is the former Student Preview toggle, not a review edit or export.
+  // Keep the preview flag local until an actual publish; do not autosave here.
   item.preview_enabled = !item.preview_enabled;
   $('student-preview').checked = !!item.preview_enabled;
-  dirty();
-  try {await saveNow(); syncStudentPreview(true); renderPlayer();}
-  catch (error) {item.preview_enabled = !item.preview_enabled; $('student-preview').checked = !!item.preview_enabled; syncStudentPreview(true); renderPlayer(); notify(error.message, true);}
+  syncStudentPreview(true);
+  renderPlayer();
 });
 $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
