@@ -993,7 +993,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('save-preview').disabled = !item || reviewLocked(item) || !!item.published;
   if (cloudStorage && isLmsTeacher) {
     $('student-preview').closest('.preview-toggle').hidden = true;
-    $('student-preview').checked = !!item?.preview_enabled;
+    $('student-preview').checked = true;
     $('export').hidden = true;
     $('upload-r2').hidden = true;
     $('publish-review').hidden = false;
@@ -1022,7 +1022,7 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
-    $('student-preview').checked = !!(cloudStorage && isLmsTeacher && item?.preview_enabled); destroyPreview();
+    $('student-preview').checked = !!(cloudStorage && isLmsTeacher); destroyPreview();
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
     if (selectedAsset && !item.cleaned_at) {
@@ -2352,14 +2352,43 @@ function pausePreview() {
   updateTransport();
 }
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-function studentPreviewOn() {return !submission()?.cleaned_at && !showingCorrection && $('student-preview').checked && !!submission();}
+function studentPreviewOn() {return !submission()?.cleaned_at && !showingCorrection && !!submission() && (cloudStorage && isLmsTeacher || $('student-preview').checked);}
 function previewTimeline() {
   const item = submission();
   if (!item) return null;
-  const timeline = studentPreviewTimeline(item.feedback, activeDuration(), clip => {
+  const duration = activeDuration();
+  const condensed = studentPreviewTimeline(item.feedback, duration, clip => {
     const entry = previewOverlays.find(row => row.clip.asset_id === clip.asset_id);
     return entry ? clipDuration(entry) : assets.get(clip.asset_id)?.duration || 0;
-  }) || {start: 0, end: 0, items: []};
+  });
+  // Save previews the publish cut (feedback plus its preceding buffer).
+  // Undo previews the complete source, with the exact same inserted feedback.
+  let timeline = condensed || {start: 0, end: 0, items: []};
+  if (cloudStorage && isLmsTeacher && !item.preview_enabled) {
+    const items = [];
+    let output = 0, sourceCursor = 0;
+    const gap = sourceEnd => {
+      if (sourceEnd <= sourceCursor) return;
+      const length = sourceEnd - sourceCursor;
+      items.push({item: {id: 'source-gap', note: '', clips: []},
+        sectionStart: output, start: output + length, end: output + length,
+        sourceStart: sourceCursor, sourceEnd, clipLength: 0});
+      output += length;
+      sourceCursor = sourceEnd;
+    };
+    for (const section of condensed?.items || []) {
+      const feedbackStart = Math.max(sourceCursor, Math.min(duration, section.item.start));
+      gap(feedbackStart);
+      const sourceEnd = Math.max(feedbackStart, section.sourceEnd);
+      const visible = section.end - section.start;
+      items.push({...section, sectionStart: output, start: output,
+        end: output + visible, sourceStart: feedbackStart, sourceEnd});
+      output += visible;
+      sourceCursor = sourceEnd;
+    }
+    gap(duration);
+    timeline = {start: 0, end: output, items};
+  }
   if (item.correction?.asset_id) {
     const length = previewTail ? clipDuration(previewTail) : assets.get(item.correction.asset_id)?.duration || 0;
     const start = timeline.end;
@@ -2946,7 +2975,9 @@ bindClick('save-preview', () => {
   // Save/Undo is the former Student Preview toggle, not a review edit or export.
   // Keep the preview flag local until an actual publish; do not autosave here.
   item.preview_enabled = !item.preview_enabled;
-  $('student-preview').checked = !!item.preview_enabled;
+  $('student-preview').checked = true;
+  // Reinitialize the playhead against the new full/condensed timeline.
+  previewPlayback = null;
   syncStudentPreview(true);
   renderPlayer();
 });
