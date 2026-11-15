@@ -426,7 +426,7 @@ function applyVideoAspect() {
 function fitSofa() {
   $('video-shell').style.maxHeight = '';
 }
-async function checkReplaceBeforeUpload(submissionId) {
+async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
   // Never trust the cached video cards: check every submission on the server.
   try {
     const result = await storage.request('/api/student/replace-check', {method: 'POST'});
@@ -440,7 +440,7 @@ async function checkReplaceBeforeUpload(submissionId) {
       return;
     }
     const item = state.submissions.find(row => row.id === submissionId);
-    if (!item || item.published || item.submission_locked || item.in_progress_locked) {
+    if (!item || item.published || item.submission_locked || item.in_progress_locked || item.evaluated_asset_id) {
       const fresh = await readWorkspace();
       applyWorkspace(fresh);
       render();
@@ -448,7 +448,27 @@ async function checkReplaceBeforeUpload(submissionId) {
       return;
     }
     selectSubmission(submissionId);
-    $('student-video-file').click();
+    if (reRecord) {
+      const assignmentId = item.assignment_id;
+      void recordStudentSubmission({
+        title: 'Re-Record assignment video',
+        onSubmit: async file => {
+          if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
+          // Review status may change while the recording dialog is open.
+          const permission = await storage.request('/api/student/replace-check', {method: 'POST'});
+          if (permission.in_progress) {
+            const fresh = await readWorkspace();
+            applyWorkspace(fresh);
+            render();
+            throw new Error('A teacher has started reviewing your videos. Re-Record is no longer available.');
+          }
+          await uploadStudentVideo(file);
+        },
+        onError: error => console.error('Student re-recording:', error),
+      });
+    } else {
+      $('student-video-file').click();
+    }
   } catch (error) {
     notify('Could not verify replacement permission: ' + error.message, true);
   }
@@ -511,9 +531,10 @@ function videoListCard(item, index) {
   const assignment = isLmsStudent ? lmsAssignmentContext(item.assignment_id)?.assignment : null;
   // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
   const isTimedSubmission = assignment?.extra_time_seconds != null;
+  const canReplace = isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id;
   row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
-    onReplace: isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id
-      ? () => {void checkReplaceBeforeUpload(item.id);} : null,
+    onReplace: canReplace ? () => {void checkReplaceBeforeUpload(item.id);} : null,
+    onReRecord: canReplace ? () => {void checkReplaceBeforeUpload(item.id, true);} : null,
     getBlob: async () => {
       if (cloudStorage) return storage.videoBlob(item.asset_id);
       if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
