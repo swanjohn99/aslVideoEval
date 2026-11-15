@@ -24,6 +24,12 @@ const resolved = JSON.parse(config);
 if (process.env.CLOUDFLARE_WORKER_NAME) resolved.name = process.env.CLOUDFLARE_WORKER_NAME;
 if (process.env.CLOUDFLARE_D1_DATABASE_NAME) resolved.d1_databases[0].database_name = process.env.CLOUDFLARE_D1_DATABASE_NAME;
 if (process.env.CLOUDFLARE_R2_BUCKET_NAME) resolved.r2_buckets[0].bucket_name = process.env.CLOUDFLARE_R2_BUCKET_NAME;
+if (process.env.MICROSOFT_CLIENT_ID || process.env.MICROSOFT_CLIENT_SECRET) {
+  if (!/^[a-f0-9-]{36}$/i.test(process.env.MICROSOFT_CLIENT_ID || '') || !process.env.MICROSOFT_CLIENT_SECRET) {
+    throw new Error('Both MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET must be configured.');
+  }
+  resolved.vars.MICROSOFT_CLIENT_ID = process.env.MICROSOFT_CLIENT_ID;
+}
 if (process.env.RECORDER_WORKER_NAME) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(process.env.RECORDER_WORKER_NAME)) throw new Error('Invalid RECORDER_WORKER_NAME.');
   resolved.services = [{binding: 'RECORDER', service: process.env.RECORDER_WORKER_NAME}];
