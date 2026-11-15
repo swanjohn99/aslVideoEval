@@ -1,5 +1,6 @@
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
+import {handleMicrosoftAuth} from './microsoft-auth.js';
 import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 import {actorFor, deleteSession, sessionCookie} from './session.js';
 
@@ -16,6 +17,7 @@ async function handleApi(req, env, path) {
     const origin = req.headers.get('Origin');
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== new URL(req.url).origin) throw new HttpError('Requests must come from this website.', 403);
     if (path.startsWith('/api/auth/google/')) return await handleGoogleAuth(req, env, path);
+    if (path.startsWith('/api/auth/microsoft/')) return await handleMicrosoftAuth(req, env, path);
     const user = await actorFor(req, env.DB);
     if (path === '/api/auth/apps' && req.method === 'GET') {
       if (!user) throw new HttpError('Sign in is required.', 401);
@@ -23,19 +25,19 @@ async function handleApi(req, env, path) {
       for (const id of Object.keys(applications)) result[id] = {role: await appPermission(env.DB, user, id)};
       return json({apps: result});
     }
-    if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN)});
+    if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN), microsoft_configured: Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.APP_ORIGIN)});
     if (path === '/api/auth/logout' && req.method === 'POST') {
       await deleteSession(req, env.DB);
       return new Response(null, {status: 204, headers: {'Set-Cookie': sessionCookie('', 0), 'Cache-Control': 'no-store'}});
     }
-    if (path.startsWith('/api/auth/')) throw new HttpError('Use Google to sign in.', 404);
+    if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
     if (error instanceof HttpError) return json({error: error.message}, error.status);
     if (error instanceof SyntaxError) return json({error: 'The request contains invalid JSON.'}, 400);
-    if (String(error).includes('UNIQUE constraint')) return json({error: 'This Google account cannot be linked to that email address. Contact your class creator.'}, 409);
+    if (String(error).includes('UNIQUE constraint')) return json({error: 'This account cannot be linked to that email address. Contact your class creator.'}, 409);
     if (/no such table|no such column|D1_ERROR.*table/i.test(String(error))) { console.error('D1 schema failure', error); return json({error: 'Database setup is incomplete. Apply the personal-account migrations and try again.'}, 503); }
     console.error('API failure', error); return json({error: 'The request could not be completed. Please try again.'}, 500);
   }
@@ -50,7 +52,7 @@ export default {
       const video = url.searchParams.get('video'); if (video) params.set('unit_video', video);
       return Response.redirect(new URL('/studio' + (params.size ? '?' + params : ''), request.url), 302);
     }
-    // Local-only recorder: Google session required, no R2 / child Worker usage.
+    // Local-only recorder: authenticated session required, no R2 / child Worker usage.
     const recorderPath = url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/');
     if (recorderPath) {
       const user = env.DB ? await actorFor(request, env.DB) : null;
