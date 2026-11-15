@@ -429,7 +429,10 @@ function fitSofa() {
 async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
   // Never trust the cached video cards: check every submission on the server.
   try {
-    const result = await storage.request('/api/student/replace-check', {method: 'POST'});
+    const result = await storage.request(
+      reRecord ? '/api/student/re-record-check' : '/api/student/replace-check',
+      {method: reRecord ? 'GET' : 'POST'}
+    );
     if (result.in_progress) {
       const currentAssignmentId = state.session.assignment_id;
       const fresh = await readWorkspace();
@@ -455,7 +458,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
         onSubmit: async file => {
           if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
           // Review status may change while the recording dialog is open.
-          const permission = await storage.request('/api/student/replace-check', {method: 'POST'});
+          const permission = await storage.request('/api/student/re-record-check', {method: 'GET'});
           if (permission.in_progress) {
             const fresh = await readWorkspace();
             applyWorkspace(fresh);
