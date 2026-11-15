@@ -1108,9 +1108,7 @@ function renderStudentAssignmentLanding() {
   const show = cloudStorage && isLmsStudent &&
     (studentAssignmentDetailsOpen || !state?.session.submission_id || !!selectedAssignment?.assignment.quiz_question_count) && !!selectedAssignment;
   landing.hidden = !show;
-  for (const child of stage.children) {
-    if (child !== landing) child.hidden = show;
-  }
+  stage.classList.toggle('student-assignment-active', show);
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();

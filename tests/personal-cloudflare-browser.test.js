@@ -113,7 +113,7 @@ test('Studio mixes unit videos with submissions and supports timestamped unit di
     await teacherPage.locator('.unit-comment').waitFor();
     await teacherPage.locator('.unit-comment footer').getByRole('button', {name: 'Delete'}).click();
     await teacherPage.locator('.unit-comment').waitFor({state: 'hidden'});
-    await teacherPage.getByRole('button', {name: 'Record video'}).click();
+    await teacherPage.locator('.unit-actions').getByRole('button', {name: 'Record video'}).click();
     await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor();
     await teacherPage.getByRole('button', {name: 'Record', exact: true}).click();
     await teacherPage.waitForTimeout(1100);
@@ -204,8 +204,14 @@ test('teacher and student can play submission and assignment videos while breadc
     await studentPage.locator('#view-assignment').click();
     const assignmentVideo = studentPage.locator('#student-assignment-landing video');
     await assignmentVideo.waitFor({state: 'visible'});
+    assert.equal(await studentPage.locator('#student-video').isHidden(), true);
+    assert.equal(await studentPage.locator('#render-status').evaluate(element => element.hidden), true);
     await assignmentVideo.evaluate(element => element.play());
     await studentPage.waitForFunction(() => document.querySelector('#student-assignment-landing video').currentTime > 0.2);
+    await studentPage.locator('#view-assignment').click();
+    await studentPage.locator('#student-video').waitFor({state: 'visible'});
+    assert.equal(await studentPage.locator('#render-status').evaluate(element => element.hidden), true);
+    assert.equal(await studentPage.locator('#render-status').isHidden(), true);
     assert.deepEqual(errors, []);
   } finally {await browser?.close(); await app.close();}
 });

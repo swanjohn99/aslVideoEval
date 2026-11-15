@@ -126,6 +126,8 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .teacher-empty-classes{flex-direction:column;gap:24px}
 .teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}
 
+#review-stage.student-assignment-active>:not(#student-assignment-landing){display:none!important}
+
 .timed-evaluation-dialog{width:min(1100px,96vw);max-width:none;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);padding:clamp(16px,3vw,28px)}
 .timed-evaluation-dialog::backdrop{background:#000b}
 .timed-evaluation-content{display:grid;gap:16px}
