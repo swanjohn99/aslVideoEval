@@ -998,6 +998,7 @@ function renderPlayer(view = buildSubmissionView()) {
     $('upload-r2').hidden = true;
     $('publish-review').hidden = false;
     $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !item?.preview_enabled || !!item?.published || publishingReviews.has(item?.id);
+    $('publish-review').textContent = item?.published ? 'Published' : !item?.preview_enabled ? 'Must save before publish' : 'Publish';
   }
   renderVideoPath(item);
   $('empty-stage').hidden = !!item;
