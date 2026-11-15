@@ -28,6 +28,7 @@ let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
+let resetTeacherSidebarScroll = false;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
@@ -577,15 +578,25 @@ function updateProgressLabel(view = buildSubmissionView()) {
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
-// Keep teacher submissions together by assignment, then show the latest activity first.
-function teacherSubmissionOrder(a, b) {
-  const contextA = lmsAssignmentContext(a.assignment_id);
-  const contextB = lmsAssignmentContext(b.assignment_id);
-  const labelA = contextA ? [contextA.course.name, contextA.unit.title, contextA.assignment.title].join(' › ') : String(a.assignment_id || '');
-  const labelB = contextB ? [contextB.course.name, contextB.unit.title, contextB.assignment.title].join(' › ') : String(b.assignment_id || '');
-  return labelA.localeCompare(labelB, undefined, {numeric: true, sensitivity: 'base'})
-    || String(a.assignment_id || '').localeCompare(String(b.assignment_id || ''))
-    || (Number(b.activity_at || b.created_at) || 0) - (Number(a.activity_at || a.created_at) || 0)
+// Group teacher submissions by assignment, ordering groups by their latest activity.
+// Breadcrumb selection temporarily takes priority over the default group order.
+function teacherSubmissionOrder(a, b, latestByAssignment = new Map(), activeAssignmentId = null) {
+  const assignmentA = String(a.assignment_id || '');
+  const assignmentB = String(b.assignment_id || '');
+  if (assignmentA !== assignmentB) {
+    if (activeAssignmentId && assignmentA === activeAssignmentId) return -1;
+    if (activeAssignmentId && assignmentB === activeAssignmentId) return 1;
+    const latestA = latestByAssignment.get(assignmentA) || 0;
+    const latestB = latestByAssignment.get(assignmentB) || 0;
+    if (latestA !== latestB) return latestB - latestA;
+    const contextA = lmsAssignmentContext(a.assignment_id);
+    const contextB = lmsAssignmentContext(b.assignment_id);
+    const labelA = contextA ? [contextA.course.name, contextA.unit.title, contextA.assignment.title].join(' › ') : assignmentA;
+    const labelB = contextB ? [contextB.course.name, contextB.unit.title, contextB.assignment.title].join(' › ') : assignmentB;
+    return labelA.localeCompare(labelB, undefined, {numeric: true, sensitivity: 'base'})
+      || assignmentA.localeCompare(assignmentB);
+  }
+  return (Number(b.activity_at || b.created_at) || 0) - (Number(a.activity_at || a.created_at) || 0)
     || String(a.id).localeCompare(String(b.id));
 }
 function renderProgress(view = buildSubmissionView()) {
@@ -594,9 +605,11 @@ function renderProgress(view = buildSubmissionView()) {
   updateTeacherUploadVisibility();
   const list = $('video-list');
   const scrollTop = list.scrollTop;
-  const focusedId = document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
+  const moveSelectedAssignmentToTop = cloudStorage && isLmsTeacher && resetTeacherSidebarScroll;
+  if (moveSelectedAssignmentToTop) resetTeacherSidebarScroll = false;
+  const focusedId = moveSelectedAssignmentToTop ? null : document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
   const restoreListPosition = () => {
-    list.scrollTop = scrollTop;
+    list.scrollTop = moveSelectedAssignmentToTop ? 0 : scrollTop;
     if (focusedId) list.querySelector(`[data-entry-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll: true});
   };
   // The teacher sidebar is an inbox across assignments; the player and breadcrumb
@@ -605,7 +618,15 @@ function renderProgress(view = buildSubmissionView()) {
   const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
-  if (cloudStorage && isLmsTeacher) videos.sort(teacherSubmissionOrder);
+  const teacherAssignmentActivity = new Map();
+  if (cloudStorage && isLmsTeacher) {
+    for (const item of videos) {
+      const id = String(item.assignment_id || '');
+      const activity = Number(item.activity_at || item.created_at) || 0;
+      teacherAssignmentActivity.set(id, Math.max(teacherAssignmentActivity.get(id) || 0, activity));
+    }
+    videos.sort((a, b) => teacherSubmissionOrder(a, b, teacherAssignmentActivity, state.session.assignment_id));
+  }
   else if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
   const placeholders = [];
@@ -643,7 +664,7 @@ function renderProgress(view = buildSubmissionView()) {
       if (cloudStorage && isLmsTeacher) {
         // Assignment submissions are grouped first; unit teaching videos follow.
         if (a.type !== b.type) return a.type === 'submission' ? -1 : 1;
-        if (a.type === 'submission') return teacherSubmissionOrder(a.item, b.item);
+        if (a.type === 'submission') return teacherSubmissionOrder(a.item, b.item, teacherAssignmentActivity, state.session.assignment_id);
       }
       return b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id));
     });
@@ -883,6 +904,7 @@ function renderTeacherClassPath() {
     studentAssignmentDetailsOpen = false;
     const assignment = state.assignments.find(item => item.id === id);
     if (!assignment) return;
+    if (cloudStorage && isLmsTeacher && state.session.assignment_id !== id) resetTeacherSidebarScroll = true;
     state.session.assignment_id = id;
     state.session.source_folder = '';
     state.session.submission_id = state.submissions.find(item => item.assignment_id === id)?.id || null;
