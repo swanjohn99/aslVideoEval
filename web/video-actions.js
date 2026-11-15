@@ -1,6 +1,6 @@
 // Shared by teacher and student side panels. Download always saves a copy;
 // neither cache entries nor the corresponding R2 object are removed.
-export function videoActions({filename, getBlob, onReplace, notify = () => {}}) {
+export function videoActions({filename, getBlob, onReplace, onReRecord, notify = () => {}}) {
   const root = document.createElement('details');
   root.className = 'video-actions';
   const trigger = document.createElement('summary');
@@ -20,6 +20,16 @@ export function videoActions({filename, getBlob, onReplace, notify = () => {}}) 
       onReplace();
     };
     menu.append(replace);
+  }
+  if (onReRecord) {
+    const rerecord = document.createElement('button');
+    rerecord.type = 'button'; rerecord.textContent = 'Re-Record';
+    rerecord.onclick = event => {
+      event.preventDefault(); event.stopPropagation();
+      root.open = false;
+      onReRecord();
+    };
+    menu.append(rerecord);
   }
   root.append(trigger, menu);
   const close = () => {root.open = false;};
