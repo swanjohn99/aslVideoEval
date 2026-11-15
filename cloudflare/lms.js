@@ -324,19 +324,15 @@ async function markReviewInProgress(env, user, body) {
   const source = await teacherSubmission(env, user, text(body.submission_id, 100));
   if (source.generic) return json({in_progress: true});
   if (source.published) throw new HttpError('This review has already been published.', 409);
-  await run(env, 'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND published=0', source.id);
+  const result = await run(env, 'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0', source.id, text(body.asset_id, 100));
+  if (!changes(result)) throw new HttpError('The submission changed. Reload the assignment before saving.', 409);
   return json({in_progress: true});
 }
 
-// A Replace click checks the authoritative database for *all* the student's submissions.
-// If one is locked, lock every other eligible submitted video in the same transaction.
-async function checkStudentReplace(env, user, propagate = true) {
-  if (propagate) await run(env, `UPDATE submissions SET in_progress_locked=1
-    WHERE participant_id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0
-    AND EXISTS(SELECT 1 FROM submissions locked
-      WHERE locked.participant_id=? AND locked.in_progress_locked=1)`, user.id, user.id);
-  const lock = await first(env, 'SELECT 1 FROM submissions WHERE participant_id=? AND in_progress_locked=1 LIMIT 1', user.id);
-  return json({in_progress: !!lock});
+async function checkStudentReplace(env, user, assignmentId) {
+  const assignment = await assignmentFor(env, user, assignmentId, 'member');
+  const source = await first(env, 'SELECT in_progress_locked,submission_locked,published FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
+  return json({in_progress: !!(source?.in_progress_locked || source?.submission_locked || source?.published)});
 }
 async function saveWorkspace(env, user, body) {
   const current = await teacherState(env, user.id), state = body.state;
@@ -416,8 +412,7 @@ async function startUpload(env, user, body) {
     assignment = await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
     if (source?.published || source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
-    if (source && await first(env, 'SELECT 1 FROM submissions WHERE participant_id=? AND in_progress_locked=1 LIMIT 1', user.id))
-      throw new HttpError('Your videos are in progress with a teacher. Replacement is disabled.', 409);
+    if (source?.in_progress_locked) throw new HttpError('This video is in progress with a teacher. Replacement is disabled.', 409);
     if (body.evaluation_attempt_id) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
         String(body.evaluation_attempt_id || ''), assignment.id, user.id);
@@ -470,8 +465,8 @@ function insertAsset(env, upload) {
 async function attachStudent(env, user, upload) {
   if (upload.state === 'attached') return json(await dashboard(env, user), 201);
   const assignment = await assignmentFor(env, user, upload.assignment_id, 'member');
-  if (upload.submission_id && await first(env, 'SELECT 1 FROM submissions WHERE participant_id=? AND in_progress_locked=1 LIMIT 1', user.id))
-    throw new HttpError('Your videos are in progress with a teacher. Replacement is disabled.', 409);
+  if (upload.submission_id && await first(env, 'SELECT 1 FROM submissions WHERE id=? AND in_progress_locked=1', upload.submission_id))
+    throw new HttpError('This video is in progress with a teacher. Replacement is disabled.', 409);
   if (upload.evaluation_attempt_id) {
     const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
       upload.evaluation_attempt_id || '', assignment.id, user.id);
@@ -481,18 +476,21 @@ async function attachStudent(env, user, upload) {
   const key = await reviewFingerprint({id: upload.id, asset_id: upload.asset_id, feedback: []},
     new Map([[upload.asset_id, {...parse(upload.metadata_json), id: upload.asset_id}]]), []);
   const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=?)';
+  // Draft review autosaves change the version, but do not close a regular submission.
+  const expected = upload.evaluation_attempt_id ? 'version=?' : 'asset_id=?';
+  const expectedValue = upload.evaluation_attempt_id ? upload.expected_version : upload.source_asset_id;
   const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at)
     SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
     AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND participant_id=? AND status='started')) AND ${upload.submission_id
-    ? 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0 AND version=?)'
+    ? `EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0 AND ${expected})`
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
     ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
       review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
-      WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.in_progress_locked=0 AND submissions.id=? AND submissions.version=?`,
+      WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.in_progress_locked=0 AND submissions.id=? AND submissions.${expected}`,
   upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.id,
   upload.evaluation_attempt_id, upload.evaluation_attempt_id, user.id,
-  ...(upload.submission_id ? [upload.submission_id, upload.expected_version] : [upload.assignment_id, user.id]),
-  upload.submission_id || '', upload.expected_version ?? -1),
+  ...(upload.submission_id ? [upload.submission_id, expectedValue] : [upload.assignment_id, user.id]),
+  upload.submission_id || '', expectedValue ?? ''),
   statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1`, assignment.owner_id),
   statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${guard}`, upload.id, upload.id, upload.asset_id)];
   if (upload.evaluation_attempt_id) batch.push(statement(env, `UPDATE evaluation_attempts SET status='submitted',submitted_at=?
@@ -777,10 +775,10 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/teacher/review-in-progress' && req.method === 'POST')
     return markReviewInProgress(env, user, await req.json());
   if (path === '/api/student/replace-check' && req.method === 'POST')
-    return checkStudentReplace(env, user);
+    return checkStudentReplace(env, user, (await req.json()).assignment_id);
   // A student opening the recorder must never acquire or propagate a review lock.
   if (path === '/api/student/re-record-check' && req.method === 'GET')
-    return checkStudentReplace(env, user, false);
+    return checkStudentReplace(env, user, new URL(req.url).searchParams.get('assignment_id'));
   if (path === '/api/state') {
     const view = requestedView(req);
     if (req.method === 'GET') return json(await workspace(env, user, view));
