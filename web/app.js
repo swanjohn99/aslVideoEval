@@ -997,7 +997,7 @@ function renderPlayer(view = buildSubmissionView()) {
     $('export').hidden = true;
     $('upload-r2').hidden = true;
     $('publish-review').hidden = false;
-    $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !!item?.published || publishingReviews.has(item?.id);
+    $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !item?.preview_enabled || !!item?.published || publishingReviews.has(item?.id);
   }
   renderVideoPath(item);
   $('empty-stage').hidden = !!item;
@@ -2256,7 +2256,7 @@ async function refreshEvaluatedFolder() {
 }
 async function publishCloudReview() {
   const item = submission();
-  if (!item || reviewLocked(item) || !canExport(item) || publishingReviews.has(item.id)) return;
+  if (!item || reviewLocked(item) || !canExport(item) || !item.preview_enabled || publishingReviews.has(item.id)) return;
   publishingReviews.add(item.id);
   renderPlayer(); renderEditor();
   try {
