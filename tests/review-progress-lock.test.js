@@ -9,8 +9,8 @@ test('first teacher Save permanently locks a submission; Replace propagates the 
     const student = await app.account('lock-student');
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Lock class'}}, 201);
     const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
-    const first = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'First', description: ''}}, 201);
-    const second = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Second', description: ''}}, 201);
+    const first = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'First', description: 'Video response'}}, 201);
+    const second = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Second', description: 'Video response'}}, 201);
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
     const firstUpload = await app.upload(student, {kind: 'submission', assignment_id: first.id});
     await app.upload(student, {kind: 'submission', assignment_id: second.id});
