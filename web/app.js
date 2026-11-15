@@ -245,7 +245,16 @@ function remember() {history.push(clone(state)); if (history.length > 30) histor
 function touch(item = submission()) {
   if (item && ['Unreviewed', 'Ready', 'Exported'].includes(item.status)) item.status = 'In progress';
 }
+function syncSavePreviewAvailability(item = submission()) {
+  if (!cloudStorage || !isLmsTeacher || !item) return;
+  // Removing the last feedback automatically performs Undo.
+  if (!item.feedback?.length && item.preview_enabled) {
+    item.preview_enabled = false;
+    previewPlayback = null;
+  }
+}
 function dirty() {
+  syncSavePreviewAvailability();
   viewChanged();
   if (evaluatedFolderSelected()) return;
   if (studentPreviewOn()) syncStudentPreview(true);
@@ -980,6 +989,7 @@ function syncStudentUploadControls() {
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
+  syncSavePreviewAvailability(item);
   const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
@@ -990,7 +1000,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published;
   $('save-preview').textContent = item?.preview_enabled ? 'Undo' : 'Save';
-  $('save-preview').disabled = !item || reviewLocked(item) || !!item.published;
+  $('save-preview').disabled = !item?.feedback?.length || reviewLocked(item) || !!item?.published;
   if (cloudStorage && isLmsTeacher) {
     $('student-preview').closest('.preview-toggle').hidden = true;
     $('student-preview').checked = true;
@@ -2971,7 +2981,7 @@ bindClick('publish-review', async () => {
 });
 bindClick('save-preview', () => {
   const item = submission();
-  if (!cloudStorage || !isLmsTeacher || !item || reviewLocked(item) || item.published) return;
+  if (!cloudStorage || !isLmsTeacher || !item || !item.feedback?.length || reviewLocked(item) || item.published) return;
   // Save/Undo is the former Student Preview toggle, not a review edit or export.
   // Keep the preview flag local until an actual publish; do not autosave here.
   item.preview_enabled = !item.preview_enabled;
