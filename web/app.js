@@ -997,10 +997,13 @@ function syncStudentUploadControls() {
   if (!isLmsStudent) return;
   const assignment = currentAssignment();
   const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
-  const closed = !!(original?.published || original?.submission_locked || original?.evaluated_asset_id);
+  const replacementLocked = !!original && !!state?.submissions?.some(item => item.in_progress_locked);
+  const closed = !!(original?.published || original?.submission_locked || original?.in_progress_locked ||
+    original?.evaluated_asset_id || replacementLocked);
   const timed = isTimedStudentAssignment();
   const disabled = !assignment || closed || timed;
   const reason = timed ? 'Timed assignment: use Start evaluation instead of uploading a video.'
+    : replacementLocked ? 'A teacher has started reviewing your videos. Replacement is disabled.'
     : closed ? 'This assignment is closed for uploads.'
     : !assignment ? 'Choose an assignment before uploading.' : 'Upload or replace your assignment video.';
   for (const id of ['student-upload', 'empty-import']) {
