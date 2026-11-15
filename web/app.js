@@ -1,4 +1,4 @@
-import {uid, clone, clock, normalize, makeFeedback, feedbackTimestamp, studentPreviewTimeline, previewSectionAt, previewStudentTime, previewOutputTime, keepOneSectionClip, searchClips, canExport, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
+import {uid, clone, clock, normalize, makeFeedback, feedbackTimestamp, studentPreviewTimeline, previewSectionAt, previewStudentTime, previewOutputTime, keepOneSectionClip, searchClips, canExport, hasRenderableContent, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {applyVideoMode, configureVideoInterface} from './video-interface.js';
 import {GamepadInput} from './gamepad.js';
 import {videoComposition} from './video-composition.js';
@@ -1052,7 +1052,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published;
   $('save-preview').textContent = item?.preview_enabled ? 'Undo' : 'Save';
-  $('save-preview').disabled = !item?.feedback?.length || reviewLocked(item) || !!item?.published;
+  $('save-preview').disabled = !hasRenderableContent(item) || reviewLocked(item) || !!item?.published;
   if (cloudStorage && isLmsTeacher) {
     $('student-preview').closest('.preview-toggle').hidden = true;
     $('student-preview').checked = true;
@@ -3049,7 +3049,7 @@ bindClick('publish-review', async () => {
 });
 bindClick('save-preview', async () => {
   const item = submission();
-  if (!cloudStorage || !isLmsTeacher || !item || !item.feedback?.length || reviewLocked(item) || item.published) return;
+  if (!cloudStorage || !isLmsTeacher || !hasRenderableContent(item) || reviewLocked(item) || item.published) return;
   const button = $('save-preview');
   button.disabled = true;
   try {

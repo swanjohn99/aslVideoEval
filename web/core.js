@@ -84,12 +84,16 @@ export function previewOutputTime(timeline, student, current, feedbackId) {
   return section.sectionStart + Math.max(0, Math.min(student, section.sourceEnd) - section.sourceStart);
 }
 export function isFinished(submission) {
-  return submission.feedback.every(item => item.note.trim() || item.clips.length);
+  return isReviewComplete(submission);
 }
 export function canExport(submission) {
-  if (!submission) return false;
-  const sections = (submission.feedback || []).some(item => String(item.note || '').trim() || (item.clips || []).length);
-  return sections || !!submission.correction?.asset_id;
+  return hasRenderableContent(submission);
+}
+export function hasRenderableContent(submission) {
+  return !!submission && ((submission.feedback || []).some(item => String(item.note || '').trim() || (item.clips || []).length) || !!submission.correction?.asset_id);
+}
+export function isReviewComplete(submission) {
+  return !!submission && (submission.feedback || []).every(item => String(item.note || '').trim() || (item.clips || []).length);
 }
 function pathParts(value) {
   const path = String(value || '').replace(/\\/g, '/');

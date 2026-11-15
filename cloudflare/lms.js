@@ -1,4 +1,5 @@
 import {reviewFingerprint} from '../web/review-version.js';
+import {hasRenderableContent, isReviewComplete} from '../web/core.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -12,6 +13,15 @@ const statement = (env, sql, ...args) => env.DB.prepare(sql).bind(...args);
 const first = (env, sql, ...args) => statement(env, sql, ...args).first();
 const run = (env, sql, ...args) => statement(env, sql, ...args).run();
 const changes = result => result.meta.changes;
+const liveAssetReferences = alias => `
+  EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=${alias}.id OR s.evaluated_asset_id=${alias}.id OR s.published_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
+  EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
+  EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id)`;
 export class HttpError extends Error {
   constructor(message, status = 400) {super(message); this.status = status;}
 }
@@ -194,6 +204,24 @@ async function visibleAssets(env, user, view = 'all') {
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
+async function visibleAsset(env, user, id) {
+  return first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
+    ((v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
+      EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
+      EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
+      EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
+      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))) OR
+    (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
+      v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
+      EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL)) OR
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
+    EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
+  )`, id,
+    user.id,user.id,user.id,user.id,user.id,
+    user.id,user.id,Date.now(), user.id,user.id,Date.now(), user.id,user.id,Date.now(),
+    user.id,user.id,user.id,user.id,user.id);
+}
 function publicCorrection(clip) {
   if (!clip) return undefined;
   return Object.fromEntries(['id','asset_id','library_id','title','subtitle','note'].filter(key => clip[key] !== undefined).map(key => [key, clip[key]]));
@@ -370,20 +398,25 @@ async function saveWorkspace(env, user, body) {
     const safe = {status: review.status, feedback: review.feedback, correction: review.correction,
       position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || '',
       preview_enabled: review.preview_enabled === true};
-    updates.push({id: source.id, generic: !!source.generic, review_json: JSON.stringify(safe), render_key: renderKey});
+    const reviewJson = JSON.stringify(safe);
+    if (reviewJson !== source.review_json || renderKey !== source.render_key) {
+      updates.push({id: source.id, generic: !!source.generic, review_json: reviewJson, render_key: renderKey,
+        version_increment: renderKey !== source.render_key ? 1 : 0});
+    }
   }
   batch.push(statement(env, `UPDATE submissions SET
     review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
-    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id), version=version+1
+    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
+    version=version+(SELECT json_extract(value,'$.version_increment') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id)
     WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
     AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-    JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), user.id, token));
+    JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), user.id, token));
   batch.push(statement(env, `UPDATE assignment_inbox_reviews SET
     review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
     render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
-    version=version+1 WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
+    version=version+(SELECT json_extract(value,'$.version_increment') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id) WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
     AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-    JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)),
+    JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)),
     JSON.stringify(updates.filter(row => row.generic)), user.id, token));
   const result = await env.DB.batch(batch);
   if (!changes(result[0])) throw new HttpError('This workspace changed. Reload before saving.', 409);
@@ -429,10 +462,8 @@ async function startUpload(env, user, body) {
       if (source.published) throw new HttpError('This review is already published.', 409);
       assignment = await assignmentFor(env, user, source.assignment_id);
       const saved = parse(source.review_json);
-      const feedback = saved.feedback || [];
-      const complete = feedback.every(row => row.note?.trim() || row.clips?.length);
-      const hasContent = feedback.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id;
-      if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasContent) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
+      const complete = isReviewComplete(saved);
+      if (body.render_key !== source.render_key || !name.toLowerCase().endsWith('.mp4') || !complete || !hasRenderableContent(saved)) throw new HttpError('The review changed or is incomplete. Save the complete review before publishing.', 409);
     }
   }
   const prefix = unit ? `classes/${unit.class_id}/units/${unit.id}/${commentVideo ? `comments/${commentVideo.id}/${user.id}` : 'feedback'}` : assignment ? `classes/${assignment.class_id}/units/${assignment.unit_id}/assignments/${assignment.id}/${kind === 'assignment' ? 'assignment-material' : kind === 'assignment_inbox' ? 'generic-inbox' : kind === 'evaluated' ? 'evaluated' : 'submissions'}/${source?.id || user.id}` : `people/${user.id}/${kind}`;
@@ -525,6 +556,10 @@ async function uploadRoute(req, env, user, path) {
     return json(part);
   }
   if (match[2] === 'complete' && req.method === 'POST') {
+    if (upload.state === 'attached' && upload.kind === 'assignment') {
+      const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
+      return json({upload_id: upload.id, asset: asset ? assetView(asset) : null}, 201);
+    }
     if (upload.kind === 'evaluated' && upload.state !== 'attached') {
       const source = await teacherSubmission(env, user, upload.submission_id);
       if (source.published || source.asset_id !== upload.source_asset_id || source.render_key !== upload.render_key || source.version !== upload.expected_version) {
@@ -565,7 +600,12 @@ async function uploadRoute(req, env, user, path) {
     }
     if (upload.kind === 'assignment') {
       await assignmentFor(env, user, upload.assignment_id, 'owner');
-      await env.DB.batch([statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=?', upload.asset_id, upload.assignment_id), statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+      const attached = await env.DB.batch([
+        statement(env, `UPDATE assignments SET video_asset_id=? WHERE id=? AND EXISTS(SELECT 1 FROM uploads WHERE id=? AND state='complete')`, upload.asset_id, upload.assignment_id, upload.id),
+        statement(env, "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'", upload.id),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1', user.id),
+      ]);
+      if (!changes(attached[1])) throw new HttpError('This assignment upload was already attached.', 409);
     }
     // Comment media remains claimable until the parent comment is posted.
     if (!['evaluated', 'unit_comment'].includes(upload.kind)) await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
@@ -595,8 +635,8 @@ async function publish(env, user, body) {
   const saved = parse(source.review_json);
   const asset = await first(env, 'SELECT * FROM assets WHERE id=?', source.asset_id);
   const evaluation = await env.VIDEOS.head(upload.object_key);
-  if (!evaluation || evaluation.size !== upload.size || !saved.feedback?.every(row => row.note?.trim() || row.clips?.length)
-    || !(saved.feedback?.some(row => row.note?.trim() || row.clips?.length) || saved.correction?.asset_id)) throw new HttpError('The evaluated upload or completed review is not ready.');
+  if (!evaluation || evaluation.size !== upload.size || !isReviewComplete(saved)
+    || !hasRenderableContent(saved)) throw new HttpError('The evaluated upload or completed review is not ready.');
   const token = uid(), publishedAt = Date.now();
   const table = source.generic ? 'assignment_inbox_reviews' : 'submissions';
   const publicationGuard = `EXISTS(SELECT 1 FROM ${table} WHERE id=? AND publish_id=?)`;
@@ -629,7 +669,7 @@ async function publish(env, user, body) {
 export async function serveMedia(req, env, user) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const id = decodeURIComponent(new URL(req.url).pathname.slice('/media/'.length));
-  const asset = (await visibleAssets(env, user)).find(item => item.id === id);
+  const asset = await visibleAsset(env, user, id);
   if (!asset || (asset.archive_expires_at && asset.archive_expires_at <= Date.now())) throw new HttpError('This video is unavailable to this account.', 403);
   if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError('Unsupported media action.', 405);
   let range;
@@ -1030,18 +1070,11 @@ export async function scheduledCleanup(env) {
     try {await env.VIDEOS.delete(asset.object_key); await run(env, 'UPDATE assets SET archive_deleted_at=? WHERE id=?', now, asset.id);}
     catch (error) {console.error('Archive deletion will retry', error);}
   }
-  const deletions = await rows(statement(env, 'SELECT object_key FROM object_deletions LIMIT 100'));
+  const deletions = await rows(statement(env, `SELECT d.object_key FROM object_deletions d
+    WHERE NOT EXISTS(SELECT 1 FROM assets v WHERE v.object_key=d.object_key AND (${liveAssetReferences('v')}))
+    ORDER BY d.created_at LIMIT 100`));
   for (const entry of deletions) {
     try {
-      const retained = await first(env, `SELECT 1 FROM assets v WHERE v.object_key=? AND (
-        EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=v.id) OR
-        EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=v.id) OR
-        EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=v.id OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id) OR
-        EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id) OR
-        EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=v.id) OR
-        EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=v.id) OR
-        EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j WHERE j.key='asset_id' AND j.value=v.id))`, entry.object_key);
-      if (retained) continue;
       await env.VIDEOS.delete(entry.object_key);
       await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
       await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
@@ -1051,7 +1084,7 @@ export async function scheduledCleanup(env) {
   for (const upload of stale) {
     try {
       // Never remove an object already referenced by an active or published submission.
-      const used = await first(env, 'SELECT 1 FROM submissions WHERE asset_id=? OR published_asset_id=? OR evaluated_asset_id=?', upload.asset_id, upload.asset_id, upload.asset_id);
+      const used = await first(env, `SELECT 1 FROM assets v WHERE v.id=? AND (${liveAssetReferences('v')})`, upload.asset_id);
       if (!used) {
         if (upload.state === 'pending') await env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id).abort().catch(() => {});
         await env.VIDEOS.delete(upload.object_key);

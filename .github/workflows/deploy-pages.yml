@@ -21,11 +21,15 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npm run test:core
-      - run: npm run test:cloudflare
-      - run: node --test tests/app-auth.test.js
-      - run: node --test tests/personal-cloudflare.test.js
-      - run: node --test tests/google-auth.test.js
+      - run: npx playwright install chromium
+      - run: npm run test:all
+      - run: npm run test:hosted
+      - run: npm run test:captions
+      - run: npm run test:extension --prefix slide-recorder
+      - run: npm run test:launcher --prefix slide-recorder
+      - run: npm run typecheck --prefix slide-recorder
+      - run: npm run test --prefix slide-recorder
+      - run: npm run test:e2e --prefix slide-recorder
       - run: npm run build:cloudflare
       - name: Prepare production deployment configuration
         env:

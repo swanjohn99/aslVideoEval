@@ -174,6 +174,7 @@ export class BrowserStorage {
         const file = await this.folders.fileFor(asset);
         await this.cacheAsset(asset, file);
         if (!asset.duration || !asset.width || !asset.height) {Object.assign(asset, await probe(file)); changed = true;}
+        if (asset.source_missing || asset.error) {delete asset.source_missing; delete asset.error; changed = true;}
       } catch (error) {asset.source_missing = true; asset.error = error.message;}
     }
     if (changed) await this.folders.save();

@@ -45,7 +45,7 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
       }));
       throw new Error('Quiz editor failed to open: '+JSON.stringify({state,errors,cause:String(error)}));
     }
-    await page.locator('#quiz-title').waitFor();
+    await page.getByText('Video quiz task', {exact:true}).waitFor();
     assert.equal(await page.locator('#quiz-title').textContent(),'Video quiz task');
     await page.unroute('**/api/lms/dashboard', refreshFailure);
 
@@ -72,7 +72,7 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
       }));
       throw new Error('Quiz editor failed for new video: '+JSON.stringify({state,errors,cause:String(error)}));
     }
-    await page.locator('#quiz-title').waitFor();
+    await page.getByText('New quiz task', {exact:true}).waitFor();
     assert.equal(await page.locator('#quiz-title').textContent(),'New quiz task');
     assert.deepEqual(errors,[]);
   } finally {await browser?.close();await app.close();}

@@ -1,6 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+
+test('assignment upload completion retries never restore an older prompt video', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('assignment-retry-teacher');
+    const course = await app.ok('/api/classes', {cookie:teacher.cookie, body:{name:'Retry class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie:teacher.cookie, body:{class_id:course.id,title:'Unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie:teacher.cookie, body:{unit_id:unit.id,name:'Prompt',description:'Prompt'},}, 201);
+    const earlier = await app.upload(teacher,{kind:'assignment',assignment_id:assignment.id,filename:'earlier.mp4'});
+    const latest = await app.upload(teacher,{kind:'assignment',assignment_id:assignment.id,filename:'latest.mp4'});
+    await app.ok(`/api/uploads/${earlier.upload_id}/complete`,{cookie:teacher.cookie,method:'POST'},201);
+    const row=await app.db.prepare('SELECT video_asset_id FROM assignments WHERE id=?').bind(assignment.id).first();
+    assert.equal(row.video_asset_id,latest.asset.id);
+  } finally {await app.close();}
+});
+
+test('private-only review saves preserve the rendered version and can be published', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher=await app.account('private-note-teacher'),student=await app.account('private-note-student');
+    const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Private notes'}},201);
+    const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
+    const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Prompt',description:'Prompt'}},201);
+    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+    await app.upload(student,{kind:'submission',assignment_id:assignment.id});
+    let w=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    const item=w.state.submissions[0]; item.correction={asset_id:(await app.upload(teacher,{kind:'correction',filename:'feedback.mp4'})).asset.id}; item.feedback=[];
+    await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,body:{state:w.state,revision:w.revision}});
+    w=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    const saved=w.state.submissions[0]; const version=saved.review_version; saved.private_note='Teacher only';
+    await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,body:{state:w.state,revision:w.revision}});
+    const current=(await app.ok('/api/state?view=teaching',{cookie:teacher.cookie})).state.submissions[0];
+    assert.equal(current.review_version,version);
+    const evaluated=await app.upload(teacher,{kind:'evaluated',submission_id:current.id,render_key:current.render_key,filename:'review.mp4'});
+    await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:current.id,upload_id:evaluated.upload_id}});
+  } finally {await app.close();}
+});
 import {scheduledCleanup} from '../cloudflare/lms.js';
 
 test('unit feedback supports multiple videos, shared timeline comments, moderation and revoked access', async () => {
@@ -144,7 +181,7 @@ test('submission and assignment media are available only to the teacher and enro
     for (const assetId of [assignmentVideo.asset.id, source.asset_id]) {
       for (const actor of [teacher, student]) {
         const media = await app.api(`/media/${assetId}`, {cookie: actor.cookie});
-        assert.equal(media.status, 200);
+        assert.equal(media.status, 200, await media.clone().text());
         assert.deepEqual(new Uint8Array(await media.arrayBuffer()), bytes);
         const head = await app.api(`/media/${assetId}`, {cookie: actor.cookie, method: 'HEAD'});
         assert.equal(head.status, 200);

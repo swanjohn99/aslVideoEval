@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawCompositionFrame } from './direct-recording';
+import { drawCompositionFrame, recordingFrameTimestamp } from './direct-recording';
 import type { RecordingViewport } from './layout';
 
 const drawingContext = () => ({
@@ -70,5 +70,16 @@ describe('direct tab and camera composition', () => {
     expect(call[6]).toBeCloseTo(0.04);
     expect(call[7]).toBe(1920);
     expect(call[8]).toBeCloseTo(1921.92);
+  });
+});
+
+describe('recording frame timestamps', () => {
+  it('keeps elapsed time across skipped intervals from a slow encoder', () => {
+    expect(recordingFrameTimestamp(1000, 2130, 0, 4 / 30)).toBeCloseTo(1.13);
+  });
+
+  it('excludes pauses and keeps the final frame at the stop boundary', () => {
+    expect(recordingFrameTimestamp(1000, 3130, 1000, 1 / 30)).toBeCloseTo(1.13);
+    expect(recordingFrameTimestamp(1000, 3130, 1000, 1.2)).toBe(1.2);
   });
 });

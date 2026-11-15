@@ -24,6 +24,9 @@ type RecordingSession = {
   framePending: Promise<void>;
   frameBusy: boolean;
   frameIndex: number;
+  startedAt: number;
+  pausedAt: number | null;
+  pausedTotal: number;
   frameError: unknown;
   paused: boolean;
 };
@@ -32,6 +35,9 @@ type VideoFrameSource = Pick<HTMLVideoElement, 'readyState' | 'videoWidth' | 'vi
 
 const FRAME_RATE = 30;
 const FRAME_DURATION = 1 / FRAME_RATE;
+export function recordingFrameTimestamp(startedAt: number, elapsedAt: number, pausedTotal: number, minimumFrame: number) {
+  return Math.max(minimumFrame, (elapsedAt - startedAt - pausedTotal) / 1000);
+}
 
 const initialSnapshot: RecordingSnapshot = { phase: 'idle', message: 'Select Record to choose the arranged page tab.', downloadUrl: null, downloadName: null };
 const timestampName = (date = new Date()) => `slide-camera-${date.toISOString().replace(/[:.]/g, '-')}.mp4`;
@@ -217,8 +223,8 @@ export class RecordingController {
     else throw new Error('Recording is still being prepared. Try again in a moment.');
   }); }
   togglePause() { return this.serialize(async () => {
-    if (this.snapshot.phase === 'recording' && this.session) { this.session.paused = true; this.publish('paused', 'Recording paused. Select Resume or use the keyboard shortcut.'); }
-    else if (this.snapshot.phase === 'paused' && this.session) { this.session.paused = false; this.publish('recording', 'Recording. Select Stop or use the keyboard shortcut.'); }
+    if (this.snapshot.phase === 'recording' && this.session) { this.session.paused = true; this.session.pausedAt = performance.now(); this.publish('paused', 'Recording paused. Select Resume or use the keyboard shortcut.'); }
+    else if (this.snapshot.phase === 'paused' && this.session) { this.session.pausedTotal += performance.now() - (this.session.pausedAt || performance.now()); this.session.pausedAt = null; this.session.paused = false; this.publish('recording', 'Recording. Select Stop or use the keyboard shortcut.'); }
   }); }
   execute(operation: RecordingOperation, viewport?: RecordingViewport): Promise<RecordingOperationResult> {
     let result: RecordingOperationResult | null = null;
@@ -242,6 +248,7 @@ export class RecordingController {
           return;
         }
         this.session.paused = true;
+        this.session.pausedAt = performance.now();
         this.publish('paused', 'Recording paused. Select Resume or use the keyboard shortcut.');
       } else if (operation === 'RESUME') {
         if (!this.session || phase !== 'paused') {
@@ -249,12 +256,14 @@ export class RecordingController {
           return;
         }
         this.session.paused = false;
+        this.session.pausedTotal += performance.now() - (this.session.pausedAt || performance.now());
+        this.session.pausedAt = null;
         this.publish('recording', 'Recording. Select Stop or use the keyboard shortcut.');
       }
       result = { ok: true, state: this.snapshot.phase, message: this.snapshot.message };
     }).then(() => result ?? { ok: false, state: this.snapshot.phase, message: this.snapshot.message });
   }
-  pauseForFocusLoss() { return this.serialize(async () => { if (this.snapshot.phase === 'recording' && this.session) { this.session.paused = true; this.publish('paused', 'Recording paused because the page lost focus. Select Resume or use the keyboard shortcut.'); } }); }
+  pauseForFocusLoss() { return this.serialize(async () => { if (this.snapshot.phase === 'recording' && this.session) { this.session.paused = true; this.session.pausedAt = performance.now(); this.publish('paused', 'Recording paused because the page lost focus. Select Resume or use the keyboard shortcut.'); } }); }
   finishAndRelease() { return this.serialize(async () => { if (this.session) await this.stopRecording(); await this.releaseCapture(false); this.publish('idle', 'Select Start to arrange another recording.'); }); }
 
   private serialize(work: () => Promise<void>) {
@@ -337,12 +346,13 @@ export class RecordingController {
     output.addVideoTrack(source, { name: 'Page and camera' });
     const session: RecordingSession = {
       output, source, fileHandle, fileName, frameTimer: null, framePending: Promise.resolve(),
-      frameBusy: false, frameIndex: 0, frameError: null, paused: false,
+      frameBusy: false, frameIndex: 0, startedAt: 0, pausedAt: null, pausedTotal: 0, frameError: null, paused: false,
     };
     this.session = session;
     try {
       await output.start();
       await source.add(0, FRAME_DURATION);
+      session.startedAt = performance.now();
       session.frameIndex = 1;
       session.frameTimer = window.setInterval(() => this.queueFrame(session), 1000 / FRAME_RATE);
       this.publish('recording', 'Recording. Select Stop or use the keyboard shortcut.', fileName);
@@ -355,8 +365,8 @@ export class RecordingController {
   private queueFrame(session: RecordingSession) {
     if (this.session !== session || session.paused || session.frameBusy) return;
     session.frameBusy = true;
-    const timestamp = session.frameIndex * FRAME_DURATION;
-    session.frameIndex += 1;
+    const timestamp = recordingFrameTimestamp(session.startedAt, performance.now(), session.pausedTotal, session.frameIndex * FRAME_DURATION);
+    session.frameIndex = Math.floor(timestamp * FRAME_RATE) + 1;
     session.framePending = Promise.resolve()
       .then(() => session.source.add(timestamp, FRAME_DURATION))
       .catch((reason) => {
@@ -369,10 +379,13 @@ export class RecordingController {
     const session = this.session; if (!session) return;
     this.publish('finalizing', 'Finalizing the MP4…', session.fileName);
     this.session = null; session.paused = true;
+    if (session.pausedAt !== null) session.pausedTotal += performance.now() - session.pausedAt;
     if (session.frameTimer !== null) window.clearInterval(session.frameTimer);
     try {
       await session.framePending;
       if (session.frameError) throw session.frameError;
+      const finalTimestamp = recordingFrameTimestamp(session.startedAt, session.pausedAt ?? performance.now(), session.pausedTotal, session.frameIndex * FRAME_DURATION);
+      await session.source.add(finalTimestamp, FRAME_DURATION);
       session.source.close();
       await session.output.finalize();
       const file = await session.fileHandle.getFile(); this.downloadUrl = URL.createObjectURL(file); this.previousOpfsName = session.fileName;

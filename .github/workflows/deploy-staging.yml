@@ -33,11 +33,15 @@ jobs:
           node --test tests/staging-oauth-preflight.test.js
           node scripts/check-staging-oauth.mjs
       - run: npm ci
-      - run: timeout 120s npm run test:core
-      - run: npm run test:cloudflare
-      - run: node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js
-      - run: node --test tests/app-auth.test.js
-      - run: node --test tests/google-auth.test.js tests/microsoft-auth.test.js
+      - run: npx playwright install chromium
+      - run: npm run test:all
+      - run: npm run test:hosted
+      - run: npm run test:captions
+      - run: npm run test:extension --prefix slide-recorder
+      - run: npm run test:launcher --prefix slide-recorder
+      - run: npm run typecheck --prefix slide-recorder
+      - run: npm run test --prefix slide-recorder
+      - run: npm run test:e2e --prefix slide-recorder
       - run: npm run build:cloudflare
       - name: Prepare isolated staging configuration
         env:

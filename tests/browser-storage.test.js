@@ -53,3 +53,19 @@ test('folder permission errors remain visible', async () => {
   storage.folders.folder.getDirectoryHandle = async () => {throw new DOMException('Denied', 'NotAllowedError');};
   await assert.rejects(storage.loadWorkspace(), {name: 'NotAllowedError'});
 });
+
+test('a restored source file clears persisted missing-file errors', async () => {
+  const {storage} = fixture();
+  const asset = {id:'student-asset',kind:'student',filename:'Student.mp4',duration:2,width:640,height:360,source_missing:true,error:'File not found'};
+  storage.folders.document.reviews[0].asset_id = asset.id;
+  storage.folders.document.assets.push(asset);
+  storage.folders.open = async () => ({evaluated:false,files:[],document:storage.folders.document});
+  storage.folders.fileFor = async () => new Blob(['video']);
+  storage.folders.save = async () => {};
+  storage.notSubmitted = async () => [];
+  storage.loadCatalog = async () => {};
+  storage.makeThumbnail = async () => {};
+  await storage.open([]);
+  assert.equal(asset.source_missing, undefined);
+  assert.equal(asset.error, undefined);
+});
