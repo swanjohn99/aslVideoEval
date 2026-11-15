@@ -330,8 +330,8 @@ async function markReviewInProgress(env, user, body) {
 
 // A Replace click checks the authoritative database for *all* the student's submissions.
 // If one is locked, lock every other eligible submitted video in the same transaction.
-async function checkStudentReplace(env, user) {
-  await run(env, `UPDATE submissions SET in_progress_locked=1
+async function checkStudentReplace(env, user, propagate = true) {
+  if (propagate) await run(env, `UPDATE submissions SET in_progress_locked=1
     WHERE participant_id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0
     AND EXISTS(SELECT 1 FROM submissions locked
       WHERE locked.participant_id=? AND locked.in_progress_locked=1)`, user.id, user.id);
@@ -778,6 +778,9 @@ export async function handleLms(req, env, user, path) {
     return markReviewInProgress(env, user, await req.json());
   if (path === '/api/student/replace-check' && req.method === 'POST')
     return checkStudentReplace(env, user);
+  // A student opening the recorder must never acquire or propagate a review lock.
+  if (path === '/api/student/re-record-check' && req.method === 'GET')
+    return checkStudentReplace(env, user, false);
   if (path === '/api/state') {
     const view = requestedView(req);
     if (req.method === 'GET') return json(await workspace(env, user, view));
