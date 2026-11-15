@@ -426,6 +426,33 @@ function applyVideoAspect() {
 function fitSofa() {
   $('video-shell').style.maxHeight = '';
 }
+async function checkReplaceBeforeUpload(submissionId) {
+  // Never trust the cached video cards: check every submission on the server.
+  try {
+    const result = await storage.request('/api/student/replace-check', {method: 'POST'});
+    if (result.in_progress) {
+      const currentAssignmentId = state.session.assignment_id;
+      const fresh = await readWorkspace();
+      applyWorkspace(fresh);
+      state.session.assignment_id = currentAssignmentId;
+      render();
+      notify('A teacher has started reviewing your videos. Replace is no longer available.', true);
+      return;
+    }
+    const item = state.submissions.find(row => row.id === submissionId);
+    if (!item || item.published || item.submission_locked || item.in_progress_locked) {
+      const fresh = await readWorkspace();
+      applyWorkspace(fresh);
+      render();
+      notify('This video can no longer be replaced.', true);
+      return;
+    }
+    selectSubmission(submissionId);
+    $('student-video-file').click();
+  } catch (error) {
+    notify('Could not verify replacement permission: ' + error.message, true);
+  }
+}
 function videoListCard(item, index) {
   const asset = assets.get(item.asset_id);
   const displayName = isLmsStudent && item.name?.toLowerCase() === 'your upload' ? '' : item.name;
@@ -485,8 +512,8 @@ function videoListCard(item, index) {
   // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
   const isTimedSubmission = assignment?.extra_time_seconds != null;
   row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
-    onReplace: isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.evaluated_asset_id
-      ? () => {selectSubmission(item.id); $('student-video-file').click();} : null,
+    onReplace: isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id
+      ? () => {void checkReplaceBeforeUpload(item.id);} : null,
     getBlob: async () => {
       if (cloudStorage) return storage.videoBlob(item.asset_id);
       if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
@@ -1552,7 +1579,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   }
   const assignmentId = currentAssignment().id;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-  if (existing?.published || existing?.submission_locked || existing?.evaluated_asset_id) {
+  if (existing?.published || existing?.submission_locked || existing?.in_progress_locked || existing?.evaluated_asset_id) {
     notify('This assignment is closed for uploads.', true);
     return;
   }
@@ -2988,17 +3015,31 @@ bindClick('publish-review', async () => {
   if (cloudStorage) {await publishCloudReview(); return;}
   try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}
 });
-bindClick('save-preview', () => {
+bindClick('save-preview', async () => {
   const item = submission();
   if (!cloudStorage || !isLmsTeacher || !item || !item.feedback?.length || reviewLocked(item) || item.published) return;
-  // Save/Undo is the former Student Preview toggle, not a review edit or export.
-  // Keep the preview flag local until an actual publish; do not autosave here.
-  item.preview_enabled = !item.preview_enabled;
-  $('student-preview').checked = true;
-  // Reinitialize the playhead against the new full/condensed timeline.
-  previewPlayback = null;
-  syncStudentPreview(true);
-  renderPlayer();
+  const button = $('save-preview');
+  button.disabled = true;
+  try {
+    if (!item.preview_enabled && !item.generic) {
+      // This server-side flag can only move from false to true, even if
+      // the teacher later removes every feedback section or presses Undo.
+      await storage.request('/api/teacher/review-in-progress', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({submission_id: item.id})
+      });
+      item.in_progress_locked = true;
+      item.status = 'In progress';
+    }
+    item.preview_enabled = !item.preview_enabled;
+    $('student-preview').checked = true;
+    previewPlayback = null;
+    syncStudentPreview(true);
+  } catch (error) {
+    notify('Could not save the review progress lock: ' + error.message, true);
+  } finally {
+    renderPlayer();
+  }
 });
 $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
