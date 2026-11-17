@@ -200,7 +200,7 @@ function syncCleanedControls(item = submission()) {
   const cleaned = !!item?.cleaned_at;
   // Every editor refresh (including the MutationObserver) must preserve the
   // publication lock, not just the cleanup lock.
-  for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = reviewLocked(item);
+  for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = reviewLocked(item);
   if (!cleaned) {
     for (const [node, disabled] of cleanedDisabledControls) node.disabled = disabled;
     cleanedDisabledControls.clear();
@@ -1230,7 +1230,7 @@ function renderEditor(view = buildSubmissionView()) {
     syncFeedbackClipPreview(null);
     return;
   }
-  $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
+  $('feedback-start').value = item.start.toFixed(2);
   $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
@@ -1471,7 +1471,7 @@ function render() {
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
     for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !view.feedback;
-    for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = locked;
+    for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = locked;
     if (locked && !permanentFeedback) hideFeedback();
     $('student-preview').disabled ||= locked;
   }
@@ -1739,7 +1739,7 @@ function moveFeedbackDraftTo(seconds) {
   if (Math.abs(item.start - next) < .005 && Math.abs(item.end - next) < .005) return;
   item.start = item.end = next;
   $('feedback-start').value = next.toFixed(2);
-  $('feedback-end').value = next.toFixed(2);
+  
   updateTransport();
 }
 // A pause creates a local-only feedback draft. No empty feedback section is
@@ -3540,17 +3540,17 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
   });
 }
 $('record-note').addEventListener('input', syncRecordSubtitle);
-for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('change', () => {
+$('feedback-start').addEventListener('change', () => {
   const item = feedback();
   if (!item || reviewLocked()) return;
-  const start = Number($('feedback-start').value), end = Number($('feedback-end').value);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > activeDuration()) {
-    notify('Choose a range within the student video.', true);
+  const timestamp = Number($('feedback-start').value);
+  if (!Number.isFinite(timestamp) || timestamp < 0 || timestamp > activeDuration()) {
+    notify('Choose a timestamp within the student video.', true);
     renderEditor(); return;
   }
   if (feedbackDraft?.item !== item) remember();
-  else feedbackDraft.followPlayhead = false; // A manually chosen range is intentional.
-  Object.assign(item, {start, end});
+  else feedbackDraft.followPlayhead = false;
+  Object.assign(item, {start: timestamp, end: timestamp});
   if (feedbackDraft?.item !== item) {touch(); dirty(); renderSections();}
   updateTransport();
 });
