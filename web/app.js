@@ -1231,11 +1231,14 @@ function syncFeedbackClipPreview(clip) {
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
-  // Before publication the teacher edits the note. Afterwards everyone sees
-  // the same text in a dedicated read-only box; never remove the text from view.
+  // Students read plain text below the clip; teachers edit until publication.
   const publishedFeedback = !!(cloudStorage && view.submission?.published);
-  $('feedback-text-editor').hidden = publishedFeedback;
-  $('published-feedback-text').hidden = !publishedFeedback;
+  $('feedback-text-editor').hidden = publishedFeedback || !!isLmsStudent;
+  $('published-feedback-text').hidden = !publishedFeedback || !!isLmsStudent;
+  $('feedback-clip-edit-controls').hidden = !!isLmsStudent;
+  const note = String(item?.note || item?.clip_subtitle || item?.clips?.[0]?.subtitle || '');
+  $('feedback-note-display').textContent = note;
+  $('feedback-note-display').hidden = !isLmsStudent || !note.trim();
   // Students see the published text response, never the instructor-only note.
   $('private-note').closest('details').hidden = !!isLmsStudent;
   $('no-feedback').textContent = isLmsStudent
