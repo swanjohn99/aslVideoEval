@@ -559,10 +559,19 @@ function videoListCard(item, index) {
   // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
   const isTimedSubmission = assignment?.extra_time_seconds != null;
   const canReplace = isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id;
-  row.append(card, videoActions({filename: asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`,
+  const renderFeedback = cloudStorage && !item.cleaned_at && hasRenderableContent(item) && (isLmsTeacher || item.published);
+  const downloadName = renderFeedback ? exportFilename(item).replace(/\.mp4$/i, '-feedback.mp4') :
+    asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`;
+  row.append(card, videoActions({filename: downloadName,
     onReplace: canReplace ? () => {void checkReplaceBeforeUpload(item.id);} : null,
     onReRecord: canReplace ? () => {void checkReplaceBeforeUpload(item.id, true);} : null,
     getBlob: async () => {
+      if (renderFeedback) {
+        // Download-only: never save the rendered MP4 to R2 or update D1.
+        // Both roles use the same exported clock and locally cached source clips.
+        const composition = await currentComposition(item);
+        return (await renderExportVideo(composition)).blob;
+      }
       if (cloudStorage) return storage.videoBlob(item.asset_id);
       if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
       if (asset?.evaluated_version) await storage.cacheEvaluatedMedia(asset);
@@ -1710,7 +1719,6 @@ function beginFeedbackAtPause() {
   }
   const at = Math.max(0, Math.min(activeDuration(), position()));
   const item = makeFeedback(at, at);
-  item.buffer_seconds = Number($('feedback-buffer').value);
   feedbackDraft = {submissionId: active.id, item, followPlayhead: true};
   state.session.feedback_id = item.id;
   renderEditor();
@@ -1764,7 +1772,7 @@ function addFeedback() {
   if (markedIn !== null && markedOut !== null && markedOut < markedIn) {notify('Mark an end after the start of the section.', true); return null;}
   const at = position();
   remember(); const start = markedIn ?? at, end = markedOut ?? start;
-  const item = makeFeedback(start, end); item.buffer_seconds = Number($('feedback-buffer').value); submission().feedback.push(item); state.session.feedback_id = item.id;
+  const item = makeFeedback(start, end); submission().feedback.push(item); state.session.feedback_id = item.id;
   markedIn = markedOut = null; state.session.marked_in = state.session.marked_out = null;
   touch(); dirty(); render(); showFeedback(); $('feedback-note').focus(); return item;
 }
