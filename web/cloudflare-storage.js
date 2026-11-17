@@ -62,6 +62,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         const result = await this.uploadVideo(options.body, {kind: 'submission', assignment_id: headers.get('X-Assignment-Id'),
           filename: decodeURIComponent(headers.get('X-Filename') || 'submission.mp4'),
           evaluation_attempt_id: headers.get('X-Evaluation-Attempt-Id') || undefined,
+          evaluation_manifest: headers.get('X-Evaluation-Manifest') ? JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))) : undefined,
           recording_source: headers.get('X-Recording-Source') || 'uploaded'},
         {signal: options.signal || controller.signal, onProgress: value => {
           progress.value = value;

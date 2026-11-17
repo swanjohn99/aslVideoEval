@@ -11,6 +11,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
+import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
@@ -40,6 +41,9 @@ updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
 const videoShell = () => $('video-shell');
+const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-teacher-video'),
+  pane: $('timed-teacher-pane'), audioButton: $('timed-audio-toggle'), shell: $('video-shell'),
+  onError: message => notify(message, true), onLayout: () => applyVideoAspect()});
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
@@ -435,6 +439,7 @@ function applyPreferences() {
 function applyVideoAspect() {
   const shell = $('video-shell');
   const player = showingCorrection ? correctionVideo : video;
+  if (!showingCorrection && timedPlayback.isSplit()) {shell.style.setProperty('--ar', '3.5556'); return;}
   if (player.videoWidth > 0 && player.videoHeight > 0) shell.style.setProperty('--ar', String(player.videoWidth / player.videoHeight));
   else shell.style.removeProperty('--ar');
 }
@@ -1147,6 +1152,11 @@ function renderPlayer(view = buildSubmissionView()) {
       }
     } else {video.removeAttribute('src'); video.load(); $('video-shell').style.removeProperty('--ar');}
   }
+  if (cloudStorage && item && !item.cleaned_at && separateTimedManifest(item.timed_playback)) {
+    const prompt = item.timed_playback;
+    timedPlayback.load(item.id + ':' + item.asset_id + ':' + prompt.teacher_asset_id, prompt,
+      () => storage.cachedPlaybackUrl(prompt.teacher_asset_id));
+  } else if (timedPlayback.activeKey) timedPlayback.clear();
   updateTransport();
   syncStudentPreview(true);
   syncCorrectionControl();

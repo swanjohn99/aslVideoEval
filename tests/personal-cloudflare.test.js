@@ -499,3 +499,75 @@ test('unit discussion comment videos have member-only playback and are deleted w
     assert.ok(withoutVideo.id);
   } finally {await app.close();}
 });
+
+test('separate timed submissions retain the original prompt, stay private, and coexist with legacy combined files', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('timed-teacher');
+    const student = await app.account('timed-student');
+    const legacy = await app.account('timed-legacy');
+    const stranger = await app.account('timed-stranger');
+    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Timed class'}}, 201);
+    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Timed unit'}}, 201);
+    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie,
+      body: {unit_id: unit.id, name: 'Timed prompt', description: 'Watch, then respond.'}}, 201);
+    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie,
+      body: {emails: [student.email, legacy.email]}}, 201);
+    const original = await app.upload(teacher, {kind: 'assignment', assignment_id: assignment.id});
+    await app.db.prepare('UPDATE assignments SET extra_time_seconds=10, max_attempts=2 WHERE id=?').bind(assignment.id).run();
+
+    const claimed = await app.ok(`/api/assignments/${assignment.id}/evaluation-attempts`, {
+      cookie: student.cookie, body: {request_id: crypto.randomUUID()}}, 201);
+    assert.equal(claimed.attempt.teacher_asset_id, original.asset.id);
+    const bad = await app.api('/api/uploads', {cookie: student.cookie, body: {
+      kind: 'submission', assignment_id: assignment.id, evaluation_attempt_id: claimed.attempt.id,
+      evaluation_manifest: {version: 2, format: 'separate', teacher_asset_id: 'other', teacher_start_offset_seconds: .4},
+      filename: 'invalid.mp4', size: 12, metadata: {duration: 3, width: 160, height: 120}}});
+    assert.equal(bad.status, 409);
+    await app.upload(student, {kind: 'submission', assignment_id: assignment.id,
+      evaluation_attempt_id: claimed.attempt.id, recording_source: 'recorded',
+      evaluation_manifest: {version: 2, format: 'separate', teacher_asset_id: original.asset.id,
+        teacher_start_offset_seconds: .327}});
+    const teacherView = (await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0];
+    const studentView = (await app.ok('/api/state?view=participating', {cookie: student.cookie})).state.submissions[0];
+    for (const view of [teacherView, studentView]) {
+      assert.equal(view.timed_playback.format, 'separate');
+      assert.equal(view.timed_playback.teacher_asset_id, original.asset.id);
+      assert.equal(view.timed_playback.teacher_duration, 3);
+      assert.equal(view.timed_playback.teacher_start_offset_seconds, .327);
+    }
+    // Publishing feedback is only a D1 transition; it must not replace the
+    // student recording or discard the shared prompt association.
+    const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    const submission = workspace.state.submissions[0];
+    submission.correction = {asset_id: (await app.upload(teacher, {kind: 'correction', filename: 'teacher-note.mp4'})).asset.id};
+    await app.ok('/api/state?view=teaching', {cookie: teacher.cookie,
+      body: {state: workspace.state, revision: workspace.revision}});
+    await app.ok('/api/teacher/review-in-progress', {cookie: teacher.cookie,
+      body: {submission_id: submission.id, asset_id: submission.asset_id}});
+    await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: submission.id}});
+    const published = (await app.ok('/api/state?view=participating', {cookie: student.cookie})).state.submissions[0];
+    assert.equal(published.published, true);
+    assert.equal(published.asset_id, studentView.asset_id);
+    assert.equal(published.timed_playback.teacher_asset_id, original.asset.id);
+
+    const updatedPrompt = await app.upload(teacher, {kind: 'assignment', assignment_id: assignment.id, filename: 'new.mp4'});
+    assert.notEqual(updatedPrompt.asset.id, original.asset.id);
+    const reloaded = await app.ok('/api/state?view=participating', {cookie: student.cookie});
+    assert.ok(reloaded.assets.some(asset => asset.id === original.asset.id));
+    assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: student.cookie})).status, 200);
+    assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: teacher.cookie})).status, 200);
+    assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: stranger.cookie})).status, 403);
+    await app.db.prepare('DELETE FROM class_memberships WHERE class_id=? AND user_id=?').bind(course.id, student.id).run();
+    assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: student.cookie})).status, 403);
+
+
+    // Old client combined-media uploads still display as ordinary single videos.
+    const oldAttempt = await app.ok(`/api/assignments/${assignment.id}/evaluation-attempts`, {
+      cookie: legacy.cookie, body: {request_id: crypto.randomUUID()}}, 201);
+    await app.upload(legacy, {kind: 'submission', assignment_id: assignment.id,
+      evaluation_attempt_id: oldAttempt.attempt.id, recording_source: 'recorded'});
+    const old = (await app.ok('/api/state?view=participating', {cookie: legacy.cookie})).state.submissions[0];
+    assert.equal(old.timed_playback, null);
+  } finally {await app.close();}
+});
