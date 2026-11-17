@@ -61,10 +61,10 @@
     <section id="unit-discussion" class="unit-discussion" aria-label="Unit video discussion" hidden></section>
     <aside id="feedback-panel" class="feedback-panel" hidden>
       <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
-      <div class="panel-heading"><div><span class="eyebrow">A MOMENT TO REVISIT</span><h2>Signed feedback</h2></div><button id="close-feedback" class="icon-button" aria-label="Close feedback panel" hidden>×</button></div>
+      <button id="close-feedback" class="icon-button" aria-label="Close feedback panel" hidden>×</button>
       <div id="no-feedback" class="empty-panel">Pause the video to add a note or signed feedback, then press Done to continue.</div>
       <div id="feedback-editor" hidden>
-        <div class="range-fields"><label>Start (s)<input id="feedback-start" type="number" min="0" step="0.01"></label><label>End (s)<input id="feedback-end" type="number" min="0" step="0.01"></label></div>
+        <div class="feedback-timestamp"><input id="feedback-start" type="number" min="0" step="0.01" aria-label="Feedback timestamp in seconds" title="Feedback timestamp (seconds)" style="width:6rem;max-width:100%;padding:0.25rem 0.4rem;font-size:0.8rem"></div>
         <div id="feedback-clip-preview" class="feedback-clip-preview" aria-label="Teacher feedback video preview">
           <video id="feedback-clip-video" controls playsinline preload="metadata" aria-label="Attached teacher feedback clip" hidden></video>
           <p id="feedback-clip-empty" class="muted">No video clip attached. Record, upload, or choose a library clip below.</p>
