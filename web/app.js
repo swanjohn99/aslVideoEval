@@ -1739,6 +1739,12 @@ function selectFeedback(id) {
   if (!feedback()) return;
   if (cloudStorage) video.pause();
   seek(feedback().start, id);
+  // Clicking a timestamp intentionally pauses at that same feedback moment.
+  // Mark it active just like a timestamp reached during normal playback.
+  if (cloudStorage) {
+    pausedAtFeedbackId = id;
+    lastFeedbackPlaybackTime = video.currentTime;
+  }
   showFeedback(); renderSections(); renderEditor(); viewChanged();
 }
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
