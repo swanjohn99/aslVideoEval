@@ -1,5 +1,5 @@
 import {Input, ALL_FORMATS, UrlSource, BlobSource, CanvasSink, Output, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo} from './vendor/mediabunny.mjs';
-import {compositionPlan, drawCaption, drawFeedbackAct, FRAME_RATE} from './video-composition.js';
+import {compositionPlan, drawCaption, drawFeedbackAt, fitFeedbackRow, FRAME_RATE} from './video-composition.js';
 
 async function renderSections(plan, composition, inputs, context, width, height, encode) {
   const student = composition.student, studentInput = inputs.get(student.id);
@@ -25,14 +25,16 @@ async function renderSections(plan, composition, inputs, context, width, height,
         context.fillStyle = '#000';
         context.fillRect(0, 0, width, height);
         if (teacherPicture) {
-          const left = (width - row.width) / 2;
-          context.drawImage(studentPicture.canvas, left, (height - row.sh) / 2, row.sw, row.sh);
-          context.drawImage(teacherPicture.canvas, left + row.sw, (height - row.th) / 2, row.tw, row.th);
+          const layout = fitFeedbackRow(row, width, height);
+          context.drawImage(studentPicture.canvas, layout.student.x, layout.student.y,
+            layout.student.width, layout.student.height);
+          context.drawImage(teacherPicture.canvas, layout.teacher.x, layout.teacher.y,
+            layout.teacher.width, layout.teacher.height);
         } else {
           context.drawImage(studentPicture.canvas, (width - row.sw) / 2, (height - row.sh) / 2, row.sw, row.sh);
         }
         if (row.kind === 'feedback') drawCaption(context, row.caption, width, height);
-        drawFeedbackAct(context, plan.chapters, row.sectionStart + i / FRAME_RATE, width, height);
+        drawFeedbackAt(context, plan.chapters, row.sectionStart + i / FRAME_RATE, width, height);
         await encode();
       }
     } finally {
@@ -90,7 +92,7 @@ self.onmessage = async ({data: composition}) => {
         const scale = Math.min(width / media.width, height / media.height), w = media.width * scale, h = media.height * scale;
         context.drawImage(picture.canvas, (width - w) / 2, (height - h) / 2, w, h);
         drawCaption(context, plan.tail.subtitle, width, height);
-        drawFeedbackAct(context, plan.chapters, (plan.frames - plan.tailFrames + tailFrame++) / FRAME_RATE, width, height);
+        drawFeedbackAt(context, plan.chapters, (plan.frames - plan.tailFrames + tailFrame++) / FRAME_RATE, width, height);
         await encode();
       }
     }
