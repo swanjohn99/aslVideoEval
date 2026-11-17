@@ -36,6 +36,10 @@
       <p id="evaluated-warning" class="evaluated-warning" role="alert" hidden>Already evaluated videos are read-only. Do not edit videos in the evaluated folder. New evaluated videos appear automatically. Browse to the original video folder to make changes.</p>
       <div class="video-fit"><div class="video-navigation"><button id="previous-student" class="video-nav-button" aria-label="Previous video" aria-keyshortcuts="&lt;" title="Previous video (&lt;)"><span class="video-nav-arrow" aria-hidden="true">&lt;</span></button><div class="video-viewport"><div id="video-shell" class="video-shell">
         <video id="student-video" playsinline preload="metadata" aria-label="Original submission video"></video>
+        <div id="timed-teacher-pane" class="timed-teacher-pane" hidden>
+          <video id="timed-teacher-video" playsinline preload="auto" muted aria-label="Teacher prompt in timed evaluation"></video>
+          <button id="timed-audio-toggle" type="button" class="timed-audio-toggle">Unmute teacher audio</button>
+        </div>
         <video id="correction-video" playsinline preload="metadata" aria-label="Signed correction" hidden></video>
         <p id="correction-subtitle" class="feedback-subtitle" hidden></p>
         <p id="feedback-subtitle" class="feedback-subtitle" hidden></p>
