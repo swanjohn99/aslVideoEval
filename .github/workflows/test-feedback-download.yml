@@ -1,0 +1,35 @@
+name: Verify feedback downloads
+on:
+  pull_request:
+    paths:
+      - 'web/app.js'
+      - 'web/core.js'
+      - 'web/index.html'
+      - 'web/video-composition.js'
+      - 'web/video-render-worker.js'
+      - 'web/video-renderer.js'
+      - 'tests/video-composition.test.js'
+      - '.github/workflows/test-feedback-download.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  feedback-download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Validate browser modules
+        run: |
+          node --check web/app.js
+          node --check web/core.js
+          node --check web/video-composition.js
+          node --check web/video-render-worker.js
+          node --check web/video-renderer.js
+      - name: Test full-length composition and playback contracts
+        run: npm run test:core
