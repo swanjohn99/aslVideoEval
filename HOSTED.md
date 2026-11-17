@@ -55,6 +55,16 @@ After each staging deployment that changes video feedback, manually verify the f
 - Test the layout at narrow/mobile widths and verify no horizontal overflow or overlapping player/feedback controls.
 - Confirm teacher response clips can still be accessed in the feedback panel independently, and inspect browser console for errors.
 
+### Manual timed-evaluation regression (formerly automated)
+
+- Create a timed evaluation with a teacher source video and an enrolled student; confirm configured extra time and attempts display correctly.
+- As the student, click **Start evaluation**, verify teacher preview and camera panes appear, and confirm **No** cancels without consuming an attempt.
+- Start again, approve recording, verify recording cannot stop prematurely and stops at the end; confirm the browser produces a playable combined video with native-resolution side-by-side layout and audio.
+- Verify one submission is recorded and the teacher can inspect it; start a second attempt, confirm the replacement warning, and cancel without deleting the original submission.
+- Verify teacher can see the submitted attempt and the **Reset attempt** control. Test desktop and narrow/mobile layouts, and check the browser console for errors.
+
+These checks replace the removed timed-evaluation Playwright integration test from `tests/personal-cloudflare-browser.test.js`.
+
 Record browser/version, tester, date, candidate commit SHA, and pass/fail notes. This manual review replaces the removed automated subtitle-display assertion in `tests/cloudflare-browser.test.js` but does not replace the other automated checks.
 
 ## Manual production release check
