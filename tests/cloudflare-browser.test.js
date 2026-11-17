@@ -47,25 +47,56 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(async () => !(await caches.keys()).some(name => name.startsWith('still-cloud-exports-')));
     assert.equal(await teacherPage.locator('#export').isHidden(), true);
     assert.equal(await teacherPage.locator('#student-preview').isVisible(), false);
-    await teacherPage.locator('#add-feedback').click();
+    assert.equal(await teacherPage.locator('#add-feedback').isHidden(), true);
+    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true, 'feedback editor stays open');
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
+    // Save only writes the one-way in-progress lock in D1. It does not change playback.
+    await teacherPage.locator('#save-preview').click();
+    await teacherPage.waitForFunction(() => document.querySelector('#save-preview').textContent === 'Saved');
+    assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
+      body: {assignment_id: assignment.id}})).in_progress, true);
+    await teacherPage.reload();
+    await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
+    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
+    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true);
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
+
+    // Pausing creates a local-only entry. Done without a response discards it.
+    await teacherPage.locator('#play').click();
+    await teacherPage.waitForFunction(() => !document.querySelector('#student-video').paused);
+    await teacherPage.locator('#play').click();
+    await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
+    await teacherPage.locator('#done-feedback').click();
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0);
+
+    // The next pause accepts real feedback without a Feedback button.
+    await teacherPage.evaluate(async () => {
+      const video = document.querySelector('#student-video');
+      if (video.paused) await video.play();
+    });
+    await teacherPage.locator('#play').click();
+    await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
     await teacherPage.locator('#feedback-note').fill('Watch your handshape.');
     await teacherPage.getByText('Private instructor note', {exact: true}).click();
     await teacherPage.locator('#private-note').fill('Private teacher assessment');
+    await teacherPage.locator('#done-feedback').click();
+    await teacherPage.waitForFunction(() => document.querySelectorAll('#timeline-markers button').length === 1);
     await teacherPage.waitForFunction(() => document.querySelector('#save-state').textContent.includes('Saved'));
     await teacherPage.reload();
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
     const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.equal(workspace.state.submissions[0].feedback[0].clips.length, 0);
     assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape.');
-    await teacherPage.locator('#save-preview').click();
-    await teacherPage.waitForFunction(() => document.querySelector('#save-preview').textContent === 'Undo');
-    await teacherPage.reload();
-    await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
-    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Undo');
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
+    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
     const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
     await teacherPage.locator('#publish-review').waitFor({state: 'hidden'});
     assert.equal(await teacherPage.locator('#add-feedback').isHidden(), true);
+    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true);
+    assert.equal(await teacherPage.locator('#done-feedback').isHidden(), true);
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
     const delivered = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(JSON.stringify(delivered).includes('Private teacher assessment'), false);
     assert.equal(delivered.state.submissions[0].published, true);
@@ -93,6 +124,7 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     assert.equal(await studentPage.locator('#student-upload').isDisabled(), true);
     assert.equal(await studentPage.locator('#add-feedback').isHidden(), true);
     assert.equal(await studentPage.locator('#publish-review').isHidden(), true);
+    assert.equal(await studentPage.locator('#timeline-markers button').count(), 1);
     await studentPage.waitForFunction(() => document.querySelector('#feedback-subtitle').textContent.includes('Watch your handshape.'));
     assert.equal(await studentPage.locator('#student-preview').isHidden(), true);
     assert.deepEqual(errors, []);

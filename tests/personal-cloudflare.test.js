@@ -35,8 +35,10 @@ test('private-only review edits do not change the version and publish without re
     const ready=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
     const current=ready.state.submissions[0];
     assert.equal(current.review_version,version);
-    current.preview_enabled=true;
-    await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,body:{state:ready.state,revision:ready.revision}});
+    const notLocked=await app.api('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:current.id}});
+    assert.equal(notLocked.status,409);
+    await app.ok('/api/teacher/review-in-progress',{cookie:teacher.cookie,
+      body:{submission_id:current.id,asset_id:current.asset_id}});
     await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:current.id}});
     const studentReview=(await app.ok('/api/state?view=participating',{cookie:student.cookie})).state.submissions[0];
     assert.equal(studentReview.published,true);
@@ -231,9 +233,13 @@ test('logical publication preserves student media and exposes only selected feed
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     const saved = workspace.state.submissions[0];
     assert.equal((await app.api(`/media/${used.asset.id}`, {cookie: student.cookie})).status, 403);
-    saved.preview_enabled = true;
-    await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision}});
-    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].preview_enabled, true);
+    await app.ok('/api/teacher/review-in-progress', {cookie: teacher.cookie,
+      body: {submission_id: saved.id, asset_id: saved.asset_id}});
+    const locked = (await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0];
+    assert.equal(locked.in_progress_locked, true);
+    assert.equal(locked.preview_enabled, undefined);
+    assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
+      body: {assignment_id: assignment.id}})).in_progress, true);
     const publish = await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
     assert.equal(publish.asset_id, originalAssetId);
     assert.equal(publish.playback_mode, 'timeline');
@@ -244,7 +250,7 @@ test('logical publication preserves student media and exposes only selected feed
     const studentView = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     const published = studentView.state.submissions[0];
     assert.equal(published.published, true);
-    assert.equal(published.preview_enabled, true);
+    assert.equal(published.preview_enabled, undefined);
     assert.equal(published.asset_id, originalAssetId);
     assert.equal(published.name, 'Class feedback');
     assert.equal(published.feedback[0].buffer_seconds, 5);

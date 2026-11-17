@@ -241,7 +241,7 @@ function submissionView(row, view) {
     name: row.generic ? row.participant_name : view === 'participating' ? published ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : row.in_progress_locked ? 'In progress' : review.status || 'Unreviewed', in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
-    feedback: [], published, ...(published ? {preview_enabled: !rendered} : {}), submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
+    feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
     activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
     ...(view === 'participating' ? {
@@ -399,8 +399,7 @@ async function saveWorkspace(env, user, body) {
     validFeedback(review, assets, source.asset_id);
     const renderKey = await reviewFingerprint(review, media, state.library);
     const safe = {status: review.status, feedback: review.feedback, correction: review.correction,
-      position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || '',
-      preview_enabled: review.preview_enabled === true};
+      position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || ''};
     const reviewJson = JSON.stringify(safe);
     if (reviewJson !== source.review_json || renderKey !== source.render_key) {
       updates.push({id: source.id, generic: !!source.generic, review_json: reviewJson, render_key: renderKey,
@@ -646,8 +645,8 @@ async function publish(env, user, body) {
     playback_mode: source.published_asset_id ? 'rendered' : 'timeline'});
   const ownerState = await teacherState(env, user.id);
   const saved = parse(source.review_json);
-  if (!saved.preview_enabled || !isReviewComplete(saved) || !hasRenderableContent(saved))
-    throw new HttpError('Save the completed review before publishing.', 409);
+  if ((!source.generic && !source.in_progress_locked) || !isReviewComplete(saved) || !hasRenderableContent(saved))
+    throw new HttpError('Save the review progress lock and complete feedback before publishing.', 409);
   const available = await visibleAssets(env, user, 'teaching');
   const assets = new Map(available.map(asset => [asset.id, asset]));
   if (!assets.has(source.asset_id)) throw new HttpError('The student video is unavailable.', 409);

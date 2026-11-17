@@ -1,22 +1,33 @@
 # Logical feedback publication in the Cloudflare studio
 
-**Save** still enables the teacher's final review preview and locks student replacement.
-**Publish** now commits that review as read-only metadata in Cloudflare D1.
-It does not render or upload a combined MP4, replace the student's source asset,
-or delete the original recording.
+**Save** is a one-way D1 transition: `in_progress_locked=1` disables student
+replacement/re-recording for that submission. It does **not** change playback,
+toggle Student Preview, or add feedback. Save remains usable before any feedback
+has been entered; once locked it displays **Saved** and is disabled.
 
-The published review retains ordered timestamps, notes, selected feedback video
-asset IDs, overlay placement, and a snapshot of descriptions for selected library
-clips. The browser uses the existing teacher preview timeline to play the same
-sequence for the teacher and the student, with correction videos remaining separate
-local browser media sources. Published reviews cannot be edited; publishing and
-feedback controls disappear. Previously published rendered MP4s still work.
+In teacher Studio, the feedback panel remains open. Pausing the student video
+using the Play/Pause control creates a **local-only** feedback draft at that
+moment. The teacher can enter a note, attach a signed clip, or adjust the
+range; **Done** commits a nonempty response and resumes the student video.
+A blank Done discards the draft without creating a D1 feedback row or timestamp
+marker. Existing sections remain selectable and editable until Publish.
 
-The student receives only the specific clips referenced in their own **published**
-review, not the teacher's library catalog. The existing authenticated
-`/media/:assetId` endpoint validates each request against that student's
-published review before retrieving a clip from private R2; no extra access-control
-service or public bucket is needed.
+**Publish** requires a locked student recording plus complete visible feedback.
+Teacher-owned inbox items, which are not replaceable student submissions, do
+not need a student lock. Publication persists a finalized playback sequence in
+D1 and makes it read-only. No combined MP4 is rendered or uploaded, and neither
+the student's original recording nor selected teacher clips are deleted.
 
-Tests cover metadata-only publication, source asset retention, selected-clip-only
-media access, no private notes or library disclosure, and teacher/student UI.
+The teacher and student see the same post-publication logical playback,
+including feedback videos, subtitles, and timestamp blocks under the seek bar.
+A finalized teacher review retains its read-only feedback panel but hides
+Publish, Done, and feedback editing controls.
+
+The student receives only the specific feedback clips referenced by their own
+**published** review, not the teacher library catalog. The existing authenticated
+`/media/:assetId` Worker endpoint validates those selections before reading
+private R2 objects. Previously published rendered MP4s remain compatible.
+
+Coverage: backend publication guard and student replace checks, empty/filled
+Done browser interactions, permanent teacher feedback panel, and published
+timestamp markers in both teaching and participating views.

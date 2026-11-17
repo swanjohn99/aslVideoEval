@@ -61,10 +61,12 @@ test('assignment publication remains atomic without replacing its source media',
     let workspace=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
     workspace.state.submissions[0].feedback=[{id:'feedback',start:0,end:1,note:'Good work',clips:[]}];
     workspace.state.submissions[0].status='Ready';
-    workspace.state.submissions[0].preview_enabled=true;
+
     await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,body:{state:workspace.state,revision:workspace.revision}});
     workspace=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
     const review=workspace.state.submissions[0];
+    await app.ok('/api/teacher/review-in-progress',{cookie:teacher.cookie,
+      body:{submission_id:review.id,asset_id:review.asset_id}});
     await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:review.id}});
     assert.equal((await app.api(`/media/${originalAsset}`,{cookie:student.cookie})).status,200);
     const published=(await app.ok('/api/state?view=participating',{cookie:student.cookie})).state.submissions[0];
