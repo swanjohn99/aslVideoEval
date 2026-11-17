@@ -1,32 +1,14 @@
-const even = value => Math.max(2, Math.ceil(Number(value) / 2) * 2);
-const wait = (target, event) => new Promise((resolve, reject) => {
-  const done = () => {cleanup(); resolve();};
-  const fail = () => {cleanup(); reject(new Error('The assignment video could not be loaded.'));};
-  const cleanup = () => {target.removeEventListener(event, done); target.removeEventListener('error', fail);};
-  target.addEventListener(event, done, {once:true}); target.addEventListener('error', fail, {once:true});
-});
-
-export function evaluationOutputPlan(teacher, student) {
-  const paneWidth = even(Math.max(teacher.width, student.width));
-  return {paneWidth, width: paneWidth * 2, height: even(Math.max(teacher.height, student.height)),
-    frameRate: Math.max(1, Math.min(60, Math.round(student.frameRate || 30)))};
+// Only student camera media is saved. The prompt remains a shared R2 asset.
+export function timedRecordingManifest(attempt, teacherStartOffsetSeconds) {
+  if (!Number.isFinite(teacherStartOffsetSeconds) || teacherStartOffsetSeconds < 0 || teacherStartOffsetSeconds > 30)
+    throw new Error('The teacher video could not be synchronized with the recording.');
+  return {version: 2, format: 'separate', teacher_asset_id: attempt.teacher_asset_id,
+    teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds,
+    teacher_start_offset_seconds: Math.round(teacherStartOffsetSeconds * 1000) / 1000};
 }
 
-function contain(sourceWidth, sourceHeight, x, y, width, height) {
-  const scale = Math.min(width / sourceWidth, height / sourceHeight);
-  const w = sourceWidth * scale, h = sourceHeight * scale;
-  return {x:x + (width - w) / 2, y:y + (height - h) / 2, width:w, height:h};
-}
-
-export function evaluationFrameLayout(plan, teacher, student, teacherEnded = false) {
-  return teacherEnded
-    ? {student:contain(student.width, student.height, 0, 0, plan.width, plan.height), teacher:null}
-    : {teacher:contain(teacher.width, teacher.height, 0, 0, plan.paneWidth, plan.height),
-      student:contain(student.width, student.height, plan.paneWidth, 0, plan.paneWidth, plan.height)};
-}
-
-async function supportedRecorder(plan) {
-  if (!HTMLCanvasElement.prototype.captureStream || !globalThis.MediaRecorder) throw new Error('Timed evaluations require current Chrome or Edge with video recording support.');
+async function supportedRecorder(student) {
+  if (!globalThis.MediaRecorder) throw new Error('Timed evaluations require current Chrome or Edge with video recording support.');
   const candidates = [
     ['video/webm;codecs=vp9,opus', 'vp09.00.10.08'],
     ['video/webm;codecs=vp8,opus', 'vp8'],
@@ -34,26 +16,24 @@ async function supportedRecorder(plan) {
     ['video/mp4', 'avc1.420033'],
   ];
   const selected = candidates.find(([mime]) => MediaRecorder.isTypeSupported(mime));
-  if (!selected) throw new Error('This browser cannot record a supported combined video format.');
-  const bitrate = Math.max(4_000_000, Math.min(50_000_000, plan.width * plan.height * plan.frameRate * .18));
+  if (!selected) throw new Error('This browser cannot record a supported video format.');
+  const bitrate = Math.max(4_000_000, Math.min(50_000_000, student.width * student.height * (student.frameRate || 30) * .18));
   if (globalThis.VideoEncoder?.isConfigSupported) {
-    const result = await VideoEncoder.isConfigSupported({codec:selected[1], width:plan.width, height:plan.height,
-      bitrate, framerate:plan.frameRate}).catch(() => null);
-    if (result && !result.supported) throw new Error(`This browser cannot encode the required ${plan.width}×${plan.height} evaluation without reducing resolution.`);
+    const result = await VideoEncoder.isConfigSupported({codec:selected[1], width:student.width, height:student.height,
+      bitrate, framerate:Math.max(1, Math.min(60, Math.round(student.frameRate || 30)))}).catch(() => null);
+    if (result && !result.supported) throw new Error(`This browser cannot encode the required ${student.width}×${student.height} recording without reducing resolution.`);
   }
   return {mime:selected[0], bitrate};
 }
 
 export async function startTimedEvaluation({assignment, storage, onClaim, onSubmit, onCancel = () => {}, onError = () => {}}) {
-  let stream, composedStream, recorder, teacherUrl, audioContext, animation = 0, deadline = 0, ticker = 0, stopTimer = 0, active = false;
+  let stream, recorder, teacherUrl, deadline = 0, ticker = 0, stopTimer = 0, active = false;
   const dialog = document.createElement('dialog'); dialog.className = 'timed-evaluation-dialog';
   const cleanup = () => {
-    active = false; cancelAnimationFrame(animation); clearInterval(ticker); clearTimeout(stopTimer);
+    active = false; clearInterval(ticker); clearTimeout(stopTimer);
     if (recorder?.state !== 'inactive') recorder?.stop();
-    composedStream?.getTracks().forEach(track => track.stop());
     stream?.getTracks().forEach(track => track.stop());
     if (teacherUrl) URL.revokeObjectURL(teacherUrl);
-    audioContext?.close().catch(() => {});
     if (dialog.open) dialog.close(); dialog.remove();
   };
   try {
@@ -70,10 +50,10 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     const studentSize = {width:settings.width || camera.videoWidth, height:settings.height || camera.videoHeight,
       frameRate:settings.frameRate || 30};
     if (!teacherSize.width || !teacherSize.height || !studentSize.width || !studentSize.height) throw new Error('The video dimensions could not be determined.');
-    const plan = evaluationOutputPlan(teacherSize, studentSize), recorderConfig = await supportedRecorder(plan);
+    const recorderConfig = await supportedRecorder(studentSize);
 
     dialog.innerHTML = `<form method="dialog" class="timed-evaluation-content"><h2>Start evaluation?</h2><p class="timed-warning"></p><div class="timed-live"><section><h3>Teacher video</h3><div class="timed-video-slot teacher-slot"></div></section><section><h3>Your camera</h3><div class="timed-video-slot camera-slot"></div></section></div><p class="timed-status" role="status">Camera and assignment video are ready.</p><div class="timed-actions"><button value="no" type="button">No</button><button value="yes" type="button" class="primary">Yes, start evaluation</button><button class="stop-extra danger" type="button" hidden>Stop recording</button></div></form>`;
-    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Your combined video submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.${assignment.evaluation_attempt ? ' Starting again deletes your previous recording.' : ''}`;
+    dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Only your camera and microphone are recorded; the teacher video remains separate and is linked for playback. Your recording submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.${assignment.evaluation_attempt ? ' Starting again deletes your previous recording.' : ''}`;
     dialog.querySelector('.teacher-slot').append(teacher); dialog.querySelector('.camera-slot').append(camera);
     document.body.append(dialog); dialog.showModal();
     dialog.addEventListener('cancel', event => {if (active) event.preventDefault(); else {cleanup(); onCancel();}});
@@ -85,31 +65,15 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
       yes.disabled = no.disabled = true;
       const status = dialog.querySelector('.timed-status'); status.textContent = 'Securing your evaluation attempt…';
       try {
-        audioContext = new AudioContext(); await audioContext.resume();
         teacher.muted = true; await teacher.play(); teacher.pause(); teacher.currentTime = 0; teacher.muted = false;
         const result = await storage.request(`/api/assignments/${encodeURIComponent(assignment.id)}/evaluation-attempts`, {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:requestId})});
         attempt = result.attempt; await onClaim?.(attempt, result.removed_asset_ids || []);
         active = true; dialog.classList.add('is-active'); yes.hidden = no.hidden = true;
-        const canvas = document.createElement('canvas'); canvas.width = plan.width; canvas.height = plan.height;
-        const context = canvas.getContext('2d', {alpha:false});
-        const draw = () => {
-          context.fillStyle = '#000'; context.fillRect(0, 0, plan.width, plan.height);
-          const layout = evaluationFrameLayout(plan, teacherSize, studentSize, teacher.ended);
-          if (layout.teacher) context.drawImage(teacher, layout.teacher.x, layout.teacher.y, layout.teacher.width, layout.teacher.height);
-          context.drawImage(camera, layout.student.x, layout.student.y, layout.student.width, layout.student.height);
-          animation = requestAnimationFrame(draw);
-        };
-        draw();
-        const mix = audioContext.createMediaStreamDestination();
-        const teacherAudio = audioContext.createMediaElementSource(teacher); teacherAudio.connect(mix); teacherAudio.connect(audioContext.destination);
-        if (stream.getAudioTracks().length) audioContext.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(mix);
-        composedStream = canvas.captureStream(plan.frameRate);
-        for (const track of mix.stream.getAudioTracks()) composedStream.addTrack(track);
-        const chunks = []; recorder = new MediaRecorder(composedStream, {mimeType:recorderConfig.mime, videoBitsPerSecond:recorderConfig.bitrate});
+        const chunks = []; recorder = new MediaRecorder(stream, {mimeType:recorderConfig.mime, videoBitsPerSecond:recorderConfig.bitrate});
         const completed = new Promise((resolve, reject) => {
           recorder.ondataavailable = event => {if (event.data?.size) chunks.push(event.data);};
-          recorder.onerror = event => reject(event.error || new Error('Combined recording failed.'));
+          recorder.onerror = event => reject(event.error || new Error('Camera recording failed.'));
           recorder.onstop = () => resolve(new Blob(chunks, {type:recorder.mimeType || recorderConfig.mime}));
         });
         const stopButton = dialog.querySelector('.stop-extra');
@@ -128,34 +92,34 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
           stopTimer = setTimeout(stop, attempt.extra_time_seconds * 1000);
         };
         teacher.addEventListener('ended', finishTeacher, {once:true});
-        teacher.currentTime = 0; recorder.start(1000);
+        teacher.currentTime = 0;
+        const recordingStartedAt = performance.now();
+        recorder.start(1000);
         stopTimer = setTimeout(finishTeacher, teacher.duration * 1000 + 1000);
         await teacher.play();
+        const teacherOffsetSeconds = (performance.now() - recordingStartedAt) / 1000;
         deadline = performance.now() + teacher.duration * 1000 + attempt.extra_time_seconds * 1000;
         status.textContent = 'Evaluation in progress';
         ticker = setInterval(() => {status.textContent = `Recording · ${Math.max(0, Math.ceil((deadline - performance.now()) / 1000))} seconds remaining`;}, 200);
         const blob = await completed;
-        active = false; clearInterval(ticker); clearTimeout(stopTimer); cancelAnimationFrame(animation); composedStream.getTracks().forEach(track => track.stop()); composedStream = null;
-        stream.getTracks().forEach(track => track.stop()); await audioContext.close().catch(() => {}); audioContext = null;
-        status.textContent = 'Saving and uploading your combined video…'; dialog.querySelector('.stop-extra').hidden = true;
+        active = false; clearInterval(ticker); clearTimeout(stopTimer); 
+        stream.getTracks().forEach(track => track.stop()); 
+        status.textContent = 'Saving and uploading your camera recording…'; dialog.querySelector('.stop-extra').hidden = true;
         const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
-        const file = new File([blob], `timed-evaluation.${extension}`, {type:blob.type});
+        const file = new File([blob], `timed-response.${extension}`, {type:blob.type});
         file.evaluationAttemptId = attempt.id;
-        file.evaluationManifest = {attempt_id:attempt.id, teacher_asset_id:attempt.teacher_asset_id, teacher:teacherSize,
-          student:studentSize, output:plan, teacher_duration:attempt.teacher_duration, extra_time_seconds:attempt.extra_time_seconds};
+        file.evaluationManifest = timedRecordingManifest(attempt, teacherOffsetSeconds);
         await storage.savePendingEvaluation(assignment.id, file);
         try {await onSubmit(file, attempt.id); await storage.clearPendingEvaluation(assignment.id); cleanup();}
         catch (error) {
-          status.textContent = `Upload failed: ${error.message}. Your combined video is saved in this browser and can be retried.`;
+          status.textContent = `Upload failed: ${error.message}. Your camera recording is saved in this browser and can be retried.`;
           const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'primary'; retry.textContent = 'Retry upload';
           retry.onclick = async () => {retry.disabled = true; try {await onSubmit(file, attempt.id); await storage.clearPendingEvaluation(assignment.id); cleanup();} catch (retryError) {retry.disabled=false; status.textContent='Upload failed: '+retryError.message;}};
           dialog.querySelector('.timed-actions').append(retry); onError(error, true);
         }
       } catch (error) {
-        active = false; cancelAnimationFrame(animation); clearInterval(ticker); clearTimeout(stopTimer); teacher.pause();
+        active = false; clearInterval(ticker); clearTimeout(stopTimer); teacher.pause();
         if (recorder?.state !== 'inactive') recorder?.stop();
-        composedStream?.getTracks().forEach(track => track.stop()); composedStream = null;
-        await audioContext?.close().catch(() => {}); audioContext = null;
         if (attempt) {
           stream.getTracks().forEach(track => track.stop()); yes.hidden = no.hidden = true;
           const close = document.createElement('button'); close.type='button'; close.textContent='Close'; close.onclick=cleanup;
