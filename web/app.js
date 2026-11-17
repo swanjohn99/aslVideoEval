@@ -8,6 +8,7 @@ import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
+import {scheduleContinuityInspection} from './upload-continuity.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
@@ -459,6 +460,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
         title: 'Re-Record assignment video',
         continuousRecordingOnly: !!lmsAssignmentContext(assignmentId)?.assignment?.continuous_recording_only && lmsAssignmentContext(assignmentId)?.assignment?.extra_time_seconds == null && !Number(lmsAssignmentContext(assignmentId)?.assignment?.quiz_question_count || 0),
         onSubmit: async file => {
+          file.recordingSource = 'recorded';
           if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
           // Review status may change while the recording dialog is open.
           const permission = await storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method: 'GET'});
@@ -529,6 +531,13 @@ function videoListCard(item, index) {
     details.append(name);
   }
   const teacherContext = cloudStorage && isLmsTeacher ? lmsAssignmentContext(item.assignment_id) : null;
+  if (isLmsTeacher && item.recording_source === 'uploaded') {
+    details.append(element('span', 'video-list-context', 'Uploaded video'));
+    if (item.continuity_analysis_status === 'possible_discontinuity')
+      details.append(element('span', 'video-list-context', 'Possible discontinuity — verify manually'));
+    else if (item.continuity_analysis_status === 'skipped')
+      details.append(element('span', 'video-list-context', 'Continuity analysis skipped'));
+  }
   if (teacherContext) details.append(element('span', 'video-list-context', [teacherContext.course.name, teacherContext.unit.title, teacherContext.assignment.title].join(' › ')));
   else if (item.context) details.append(element('span', 'video-list-context', item.context));
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
@@ -1286,6 +1295,7 @@ function renderStudentAssignmentLanding() {
     void recordStudentSubmission({
       continuousRecordingOnly: !!context.assignment.continuous_recording_only && !timed && !Number(context.assignment.quiz_question_count || 0),
       onSubmit: async file => {
+        file.recordingSource = 'recorded';
         if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
         if (!await uploadStudentVideo(file)) throw new Error('The recording was not submitted.');
       },
@@ -1637,6 +1647,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     return false;
   }
   const assignmentId = currentAssignment().id;
+  const source = evaluationAttemptId ? 'recorded' : file.recordingSource === 'recorded' ? 'recorded' : 'uploaded';
+  const continuousOnly = !!currentAssignment().continuous_recording_only && !evaluationAttemptId && currentAssignment().extra_time_seconds == null;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (existing?.published || existing?.submission_locked || existing?.in_progress_locked || existing?.evaluated_asset_id) {
     notify('This assignment is closed for uploads.', true);
@@ -1650,6 +1662,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
         'Content-Type': file.type || 'application/octet-stream',
         'X-Assignment-Id': assignmentId,
         'X-Filename': encodeURIComponent(file.name || 'submission.mp4'),
+        'X-Recording-Source': source,
         ...(evaluationAttemptId ? {'X-Evaluation-Attempt-Id':evaluationAttemptId,
           'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {}))} : {}),
       },
@@ -1677,6 +1690,16 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     selectedAsset = null;
     render(); viewChanged(); cacheCurrentTeacherAssignment();
     notify('Video submitted and saved in this browser.');
+    if (continuousOnly && source === 'uploaded' && submitted) {
+      // Optional, nonblocking analysis: results are associated with this exact asset.
+      const submissionId = submitted.id, assetId = submitted.asset_id;
+      scheduleContinuityInspection(file, async result => {
+        await storage.request(`/api/student/submissions/${encodeURIComponent(submissionId)}/continuity-analysis`, {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({asset_id: assetId, ...result}),
+        });
+      });
+    }
     return true;
   });
   void renderPendingStudentUpload();
