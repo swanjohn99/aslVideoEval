@@ -60,6 +60,10 @@
       <div id="no-feedback" class="empty-panel">Pause the video to add a note or signed feedback, then press Done to continue.</div>
       <div id="feedback-editor" hidden>
         <div class="range-fields"><label>Start (s)<input id="feedback-start" type="number" min="0" step="0.01"></label><label>End (s)<input id="feedback-end" type="number" min="0" step="0.01"></label></div>
+        <div id="feedback-clip-preview" class="feedback-clip-preview" aria-label="Teacher feedback video preview">
+          <video id="feedback-clip-video" controls playsinline preload="metadata" aria-label="Attached teacher feedback clip" hidden></video>
+          <p id="feedback-clip-empty" class="muted">No video clip attached. Record, upload, or choose a library clip below.</p>
+        </div>
         <label>Subtitle <span class="optional">optional</span><textarea id="feedback-note" rows="3" placeholder="A reminder, a practice idea, or a little encouragement."></textarea></label>
         <div class="section-label">Correction clip</div><div id="attached-clips"></div><div class="row"><button id="editor-record" class="small primary">Record</button><button id="editor-library" class="small">Find clip</button></div>
         <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
