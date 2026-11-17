@@ -171,3 +171,9 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .submission-continuity-warning { border-color:#b77920;background:#fff3d6;color:#765015; }
 .stage-actions:has(.submission-origin-indicators:not([hidden])) { flex-wrap:wrap; }
 @media(max-width:800px) { .submission-origin-indicators { flex-basis:auto; } }
+
+/* Inline preview of the clip attached to the selected teacher feedback. */
+.feedback-clip-preview{margin:12px 0;min-width:0}
+.feedback-clip-preview video{display:block;width:100%;aspect-ratio:16/9;max-height:240px;object-fit:contain;background:#0c120f;border-radius:8px}
+.feedback-clip-preview video[hidden]{display:none}
+.feedback-clip-preview .muted{margin:0;padding:16px 10px;border:1px dashed var(--line);border-radius:8px;font-size:.8rem;text-align:center}
