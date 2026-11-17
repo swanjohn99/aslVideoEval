@@ -44,6 +44,7 @@ const video = $('student-video');
 const correctionVideo = $('correction-video');
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
+  onReady: () => renderEditor(),
   onError: message => notify(message, true)});
 const videoShell = () => $('video-shell');
 const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-teacher-video'),
