@@ -241,7 +241,7 @@ function submissionView(row, view) {
     name: row.generic ? row.participant_name : view === 'participating' ? published ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : row.in_progress_locked ? 'In progress' : review.status || 'Unreviewed', in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
-    feedback: [], published, preview_enabled: published && !rendered, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
+    feedback: [], published, ...(published ? {preview_enabled: !rendered} : {}), submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
     activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
     ...(view === 'participating' ? {

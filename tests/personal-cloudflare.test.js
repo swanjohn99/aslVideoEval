@@ -233,6 +233,7 @@ test('logical publication preserves student media and exposes only selected feed
     assert.equal((await app.api(`/media/${used.asset.id}`, {cookie: student.cookie})).status, 403);
     saved.preview_enabled = true;
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision}});
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].preview_enabled, true);
     const publish = await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
     assert.equal(publish.asset_id, originalAssetId);
     assert.equal(publish.playback_mode, 'timeline');
