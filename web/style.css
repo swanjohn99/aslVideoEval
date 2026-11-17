@@ -159,3 +159,15 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .unit-video-compose{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .unit-video-compose .unit-video-selected{min-width:0;flex:1 1 100%;font-size:.72rem;color:var(--muted);overflow-wrap:anywhere}
 .unit-play-feedback{display:block;margin:8px 0;color:var(--mint);border-color:#637c68}
+
+/* Teacher review: upload origin and optional continuity warning share the Publish row. */
+.submission-origin-indicators { display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0; }
+.submission-origin-indicators[hidden],.submission-origin-indicators [hidden] { display:none!important; }
+.submission-origin-label,.submission-continuity-warning {
+  display:inline-flex;align-items:center;padding:5px 9px;border-radius:7px;
+  border:1px solid var(--line);font-size:.76rem;font-weight:650;line-height:1.35;
+}
+.submission-origin-label { color:var(--text);background:var(--soft,rgba(128,128,128,.1)); }
+.submission-continuity-warning { border-color:#b77920;background:#fff3d6;color:#765015; }
+.stage-actions:has(.submission-origin-indicators:not([hidden])) { flex-wrap:wrap; }
+@media(max-width:800px) { .submission-origin-indicators { flex-basis:auto; } }
