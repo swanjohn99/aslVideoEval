@@ -128,3 +128,52 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .assignment-quiz-controls { margin: .65rem 0 .5rem; }
 .assignment-quiz-controls .form-note { margin: .4rem 0 0; }
 .assignment-quiz-controls button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Place continuous recording alongside Record and Upload, with an easy-to-hit checkbox. */
+.cloud-portal .assignment-video-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .7rem;
+}
+.cloud-portal .assignment-continuous-option {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 42px;
+  padding: .5rem .85rem;
+  margin: 0;
+  border: 2px solid #789dbb;
+  border-radius: 9px;
+  background: #edf5fc;
+  color: #17324d;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cloud-portal .assignment-continuous-option:hover {
+  border-color: #075b9d;
+  background: #e2f0fb;
+}
+.cloud-portal .assignment-continuous-option:has(input:checked) {
+  border-color: #075b9d;
+  background: #dbeaf6;
+}
+.cloud-portal .assignment-continuous-option input[type="checkbox"] {
+  width: 23px;
+  height: 23px;
+  min-width: 23px;
+  margin: 0;
+  accent-color: #075b9d;
+  cursor: pointer;
+}
+.cloud-portal .assignment-continuous-option:focus-within {
+  outline: 3px solid #075b9d;
+  outline-offset: 2px;
+}
+.cloud-portal .assignment-continuous-option[hidden],
+.cloud-portal #assignment-continuous-note[hidden] {
+  display: none !important;
+}
+.cloud-portal #assignment-continuous-note {
+  margin: .4rem 0 .65rem;
+}
