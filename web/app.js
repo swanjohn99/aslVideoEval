@@ -179,7 +179,7 @@ function buildSubmissionView() {
   return {submissions: visibleSubmissions, submission: selectedSubmission, feedback: selectedFeedback};
 }
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
-const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.read_only || publishingReviews.has(item?.id));
+const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.published || item?.read_only || publishingReviews.has(item?.id));
 const feedback = () => {
   const item = submission();
   return item?.feedback.find(row => row.id === state.session.feedback_id)
@@ -193,7 +193,9 @@ const cleanedDisabledControls = new Map();
 const cleanedControlIds = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'student-preview', /* 'mark-in', 'mark-out', */ 'add-feedback', 'export', 'remove-feedback', 'editor-record', 'editor-library']);
 function syncCleanedControls(item = submission()) {
   const cleaned = !!item?.cleaned_at;
-  for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = cleaned;
+  // Every editor refresh (including the MutationObserver) must preserve the
+  // publication lock, not just the cleanup lock.
+  for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = reviewLocked(item);
   if (!cleaned) {
     for (const [node, disabled] of cleanedDisabledControls) node.disabled = disabled;
     cleanedDisabledControls.clear();
