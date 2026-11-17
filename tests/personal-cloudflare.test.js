@@ -552,6 +552,9 @@ test('separate timed submissions retain the original prompt, stay private, and c
     assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: student.cookie})).status, 200);
     assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: teacher.cookie})).status, 200);
     assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: stranger.cookie})).status, 403);
+    await app.db.prepare('DELETE FROM class_memberships WHERE class_id=? AND user_id=?').bind(course.id, student.id).run();
+    assert.equal((await app.api(`/media/${original.asset.id}`, {cookie: student.cookie})).status, 403);
+
 
     // Old client combined-media uploads still display as ordinary single videos.
     const oldAttempt = await app.ok(`/api/assignments/${assignment.id}/evaluation-attempts`, {
