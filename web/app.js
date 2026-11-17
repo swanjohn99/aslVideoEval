@@ -21,6 +21,22 @@ const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
 
 const $ = id => document.getElementById(id);
+const sidebarToggle = $('sidebar-toggle');
+const sidebarWorkspace = document.querySelector('.workspace');
+const sidebarStorageKey = 'clipresponse-sidebar-visible';
+let sidebarVisible = true;
+try {sidebarVisible = localStorage.getItem(sidebarStorageKey) !== 'false';} catch {}
+function updateSidebarVisibility() {
+  sidebarWorkspace.classList.toggle('sidebar-collapsed', !sidebarVisible);
+  sidebarToggle.textContent = sidebarVisible ? 'Hide Side Video Browser' : 'Show Side Video Browser';
+  sidebarToggle.setAttribute('aria-expanded', String(sidebarVisible));
+}
+sidebarToggle.addEventListener('click', () => {
+  sidebarVisible = !sidebarVisible;
+  updateSidebarVisibility();
+  try {localStorage.setItem(sidebarStorageKey, String(sidebarVisible));} catch {}
+});
+updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
 const videoShell = () => $('video-shell');
