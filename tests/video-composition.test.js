@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {videoComposition, compositionPlan, formatExportTime, drawFeedbackAct, wrapCaption, MIN_CAPTION_SECONDS, FRAME_RATE} from '../web/video-composition.js';
+import {videoComposition, compositionPlan, fitFeedbackRow, formatExportTime, drawFeedbackAt, wrapCaption, MIN_CAPTION_SECONDS, FRAME_RATE} from '../web/video-composition.js';
 
 const assets = new Map([
   ['student', {duration: 60, width: 1920, height: 1080}],
@@ -48,7 +48,13 @@ test('feedback videos are shown beside a frozen original frame with subtitles fo
   assert.equal(insert.frames, 2 * FRAME_RATE);
   assert.equal(insert.caption, 'Helpful text');
   assert.deepEqual([insert.sw, insert.sh, insert.tw, insert.th], [854, 480, 640, 480]);
-  assert.deepEqual([plan.width, plan.height], [1494, 720]);
+  assert.deepEqual([plan.width, plan.height], [1280, 720]);
+  const layout = fitFeedbackRow(insert, plan.width, plan.height);
+  assert.ok(layout.student.x >= 0 && layout.student.y >= 0);
+  assert.ok(layout.teacher.x + layout.teacher.width <= plan.width + .001);
+  assert.ok(layout.teacher.y + layout.teacher.height <= plan.height + .001);
+  assert.equal(layout.student.width / layout.student.height, insert.sw / insert.sh);
+  assert.equal(layout.teacher.width / layout.teacher.height, insert.tw / insert.th);
   assert.equal(plan.duration, 62);
 });
 
@@ -100,17 +106,36 @@ test('output timecodes use the expanded video clock, including fractional second
   assert.equal(formatExportTime(3661.2), '1:01:01.2');
 });
 
-test('Feedback Act is persistent in the encoded frame and lists output-relative timestamps', () => {
-  const labels = [];
-  const context = {save() {}, restore() {}, fillRect() {}, fillText(value) {labels.push(value);}};
+test('Feedback at is burned in as outlined text without reserving a panel or canvas space', () => {
+  const labels = [], outlines = [];
+  const context = {
+    save() {}, restore() {},
+    fillRect() {throw new Error('An opaque index panel must not be drawn');},
+    fillText(value, x, y) {labels.push({value, x, y});},
+    strokeText(value, x, y) {outlines.push({value, x, y});}
+  };
   const chapters = [{id: 'a', time: 8}, {id: 'b', time: 33.5}];
-  drawFeedbackAct(context, chapters, 40, 1280, 720);
-  assert.ok(labels.includes('Feedback Act'));
-  assert.ok(labels.includes('01  0:08'));
-  assert.ok(labels.includes('02  0:33.5'));
+  drawFeedbackAt(context, chapters, 40, 1280, 720);
+  assert.ok(labels.some(item => item.value === 'Feedback at'));
+  assert.ok(!labels.some(item => /Feedback Act/.test(item.value)));
+  assert.ok(labels.some(item => item.value === '01  0:08'));
+  assert.ok(labels.some(item => item.value === '02  0:33.5'));
+  assert.deepEqual(outlines, labels, 'Every caption is outlined over the picture for contrast');
+  assert.ok(labels.every(item => item.x >= 0 && item.y >= 0 && item.y < 720));
   labels.length = 0;
-  drawFeedbackAct(context, [], 40, 1280, 720);
+  outlines.length = 0;
+  drawFeedbackAt(context, [], 40, 1280, 720);
   assert.deepEqual(labels, []);
+  assert.deepEqual(outlines, []);
+});
+
+test('source footage keeps its full canvas when teacher video or correction has a different aspect ratio', () => {
+  const original = planFor([row(8, 8, 'Note', [clip])]);
+  const source = original.sections.find(section => section.kind === 'source');
+  assert.deepEqual([source.sw, source.sh], [original.width, original.height]);
+  const tail = {...submission([]), correction: {...clip, note: 'Afterward'}};
+  const corrected = compositionPlan(videoComposition(tail, assets, []));
+  assert.deepEqual([corrected.width, corrected.height], [1280, 720]);
 });
 
 test('the cloud download hook renders locally and does not trigger a cloud upload or replace the source', () => {
