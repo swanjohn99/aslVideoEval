@@ -171,3 +171,11 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .submission-continuity-warning { border-color:#b77920;background:#fff3d6;color:#765015; }
 .stage-actions:has(.submission-origin-indicators:not([hidden])) { flex-wrap:wrap; }
 @media(max-width:800px) { .submission-origin-indicators { flex-basis:auto; } }
+
+/* Separate timed tests share a single transport clock without ever rendering
+   the teacher prompt into each student's recording. */
+.video-shell.timed-split > #student-video{position:absolute;top:0;left:50%;width:50%;height:100%;object-fit:contain}
+.timed-teacher-pane{position:absolute;top:0;left:0;width:50%;height:100%;z-index:1;background:#000;overflow:hidden}
+.timed-teacher-pane video{display:block;width:100%;height:100%;object-fit:contain}
+.timed-audio-toggle{position:absolute;bottom:10px;left:10px;max-width:calc(100% - 20px);z-index:2;padding:5px 9px;min-height:28px;font-size:.72rem;background:#151a1ae0;border-color:#62766e;color:white}
+.video-shell.showing-correction .timed-teacher-pane{display:none!important}
