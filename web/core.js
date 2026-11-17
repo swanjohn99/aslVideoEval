@@ -59,7 +59,7 @@ export function studentPreviewTimeline(feedback, duration, clipDuration) {
   // Export renders each section independently, including repeated context for
   // nearby feedback. Use the same output clock instead of playing the gaps.
   const items = completed.map(item => {
-    const sourceStart = Math.max(0, item.start - (Number([3, 4, 5, 6].includes(Number(item.buffer_seconds)) ? item.buffer_seconds : 3)));
+    const sourceStart = Math.max(0, item.start - 3); // Legacy browser-folder preview only; downloads retain the full original.
     const clipLength = item.clips?.length ? Math.max(0, clipDuration(item.clips.at(-1))) : 0;
     const sourceEnd = Math.min(duration, item.clips?.length ? item.end : feedbackNoteEnd(item.start, item.end));
     const visible = item.clips?.length ? Math.max(sourceEnd - item.start, clipLength) : feedbackNoteEnd(item.start, item.end) - item.start;
