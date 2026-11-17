@@ -12,6 +12,7 @@ import {scheduleContinuityInspection} from './upload-continuity.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
+import {createFeedbackHandoff} from './feedback-handoff.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
@@ -41,6 +42,9 @@ sidebarToggle.addEventListener('click', () => {
 updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
+const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
+  resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
+  onError: message => notify(message, true)});
 const videoShell = () => $('video-shell');
 const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-teacher-video'),
   pane: $('timed-teacher-pane'), audioButton: $('timed-audio-toggle'), shell: $('video-shell'),
@@ -1139,6 +1143,7 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
+    feedbackHandoff.cancel();
     pausedAtFeedbackId = null;
     lastFeedbackPlaybackTime = 0;
     $('student-preview').checked = false; destroyPreview();
@@ -1201,6 +1206,8 @@ function syncFeedbackClipPreview(clip) {
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
+  // Students see the published text response, never the instructor-only note.
+  $('private-note').closest('details').hidden = !!isLmsStudent;
   $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !reviewLocked(view.submission));
   $('remove-feedback').hidden = !!feedbackDraft && item?.id === feedbackDraft.item.id || !!(cloudStorage && reviewLocked(view.submission));
   if (!item) {
@@ -1228,6 +1235,7 @@ function renderEditor(view = buildSubmissionView()) {
   } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
+  if (isLmsStudent) $('feedback-note').readOnly = true;
   const replace = !!item.clips?.length;
   $('editor-record').textContent = replace ? 'Replace recording' : 'Record';
   $('editor-library').textContent = replace ? 'Replace clip' : 'Find clip';
@@ -1439,7 +1447,7 @@ function render() {
   }
   clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
-  const permanentFeedback = !!(cloudStorage && isLmsTeacher && view.submission);
+  const permanentFeedback = !!(cloudStorage && view.submission && (isLmsTeacher || (isLmsStudent && view.submission.published)));
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
   $('close-feedback').hidden = permanentFeedback;
@@ -1448,7 +1456,7 @@ function render() {
     const locked = reviewLocked(view.submission);
     for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !view.feedback;
     for (const id of ['feedback-start', 'feedback-end', 'feedback-note', 'private-note']) $(id).readOnly = locked;
-    if (locked && !isLmsTeacher) hideFeedback();
+    if (locked && !permanentFeedback) hideFeedback();
     $('student-preview').disabled ||= locked;
   }
 }
@@ -1551,21 +1559,23 @@ async function renderSubmissionView() {
   };
 }
 function showFeedback() {
-  if (cloudStorage && isLmsStudent) return;
+  if (cloudStorage && isLmsStudent && !submission()?.published) return;
   $('feedback-panel').hidden = false;
   document.querySelector('.workspace').classList.add('with-feedback');
   renderEditor();
   requestAnimationFrame(fitSofa);
 }
 function hideFeedback() {
-  // The teacher's Cloudflare feedback panel is permanent during review,
-  // including after Publish. Unit discussion and empty workspaces hide it explicitly.
-  if (cloudStorage && isLmsTeacher && !unitDiscussionContext && submission()) return;
+  // A published review keeps its feedback visible to both teacher and student.
+  if (cloudStorage && !unitDiscussionContext && submission() &&
+      (isLmsTeacher || (isLmsStudent && submission().published))) return;
+  feedbackHandoff.cancel();
   $('feedback-panel').hidden = true;
   document.querySelector('.workspace').classList.remove('with-feedback');
   requestAnimationFrame(fitSofa);
 }
-// Playback stops at each timestamp only once, and resumes past it on the next Play.
+// Playback stops at each feedback timestamp once per pass. Text-only notes
+// stay paused for reading; attached videos auto-play in the side panel.
 let lastFeedbackPlaybackTime = 0;
 let pausedAtFeedbackId = null;
 function pauseForFeedbackTimestamp() {
@@ -1579,10 +1589,16 @@ function pauseForFeedbackTimestamp() {
     pausedAtFeedbackId = hit.id;
     video.currentTime = Number(hit.start);
     lastFeedbackPlaybackTime = Number(hit.start);
-    if (isLmsTeacher) {
-      state.session.feedback_id = hit.id;
-      renderEditor();
-    }
+    state.session.feedback_id = hit.id;
+    showFeedback();
+    renderSections();
+    const clipId = hit.clips?.[0]?.asset_id;
+    if (clipId) {
+      const submissionId = submission().id;
+      void feedbackHandoff.start(clipId, () => submission()?.id === submissionId &&
+        pausedAtFeedbackId === hit.id && feedback()?.id === hit.id && video.paused &&
+        Math.abs(video.currentTime - Number(hit.start)) < .15);
+    } else feedbackHandoff.cancel();
   } else if (now < lastFeedbackPlaybackTime - .15) {
     // A seek backwards should re-arm all markers.
     pausedAtFeedbackId = null;
@@ -1593,6 +1609,7 @@ function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.cur
 function position() {return showingCorrection ? Math.max(0, (correctionVideo.currentTime || 0) - ((browserStorage || cloudStorage) ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0)) : studentPosition();}
 function seek(seconds, feedbackId) {
   if (submission()?.cleaned_at) return;
+  feedbackHandoff.cancel();
   const duration = activeDuration();
   const target = Math.max(0, Math.min(duration, seconds));
   if (showingCorrection) {correctionVideo.currentTime = target + ((browserStorage || cloudStorage) ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0); updateTransport(); return;}
@@ -1655,6 +1672,7 @@ function playPause() {
   }
 }
 function selectSubmission(id) {
+  feedbackHandoff.cancel();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
   hideCorrection(); video.pause();
@@ -1676,7 +1694,14 @@ function selectSubmission(id) {
 }
 function nextStudent(direction) {const list = submissions(); if (!list.length) return; const index = list.findIndex(item => item.id === submission()?.id); selectSubmission(list[(index + direction + list.length) % list.length].id);}
 configureVideoInterface({mode: isLmsStudent ? 'student' : 'teacher', previousButton: $('previous-student'), nextButton: $('next-student'), onNavigate: nextStudent, canUseShortcut: event => !busy && !!state && !currentDialog() && !event.target.closest('.teacher-overlay')});
-function selectFeedback(id) {feedbackDraft = null; state.session.feedback_id = id; if (feedback()) {seek(feedback().start, id); if (!isLmsStudent) showFeedback(); renderSections(); renderEditor(); viewChanged();}}
+function selectFeedback(id) {
+  feedbackDraft = null;
+  state.session.feedback_id = id;
+  if (!feedback()) return;
+  if (cloudStorage) video.pause();
+  seek(feedback().start, id);
+  showFeedback(); renderSections(); renderEditor(); viewChanged();
+}
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
 function mark(which) {
   if (!submission() || reviewLocked()) return;
@@ -3356,7 +3381,7 @@ $('r2-form').addEventListener('submit', async event => {
   finally {r2Uploads.delete(id); $('r2-confirm').disabled = false; labelExportButtons();}
 });
 bindClick('cancel-render', () => {renderTask?.controller.abort(); notify('Export rendering cancelled.');});
-video.addEventListener('seeking', () => {if (!pausedAtFeedbackId || Math.abs(Number(submission()?.feedback?.find(item => item.id === pausedAtFeedbackId)?.start) - video.currentTime) > .1) {lastFeedbackPlaybackTime = video.currentTime; pausedAtFeedbackId = null;}});
+video.addEventListener('seeking', () => {if (!pausedAtFeedbackId || Math.abs(Number(submission()?.feedback?.find(item => item.id === pausedAtFeedbackId)?.start) - video.currentTime) > .1) {feedbackHandoff.cancel(); lastFeedbackPlaybackTime = video.currentTime; pausedAtFeedbackId = null;}});
 video.addEventListener('timeupdate', () => {
   pauseForFeedbackTimestamp();
   const item = feedback(); if (!studentPreviewOn() && looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
