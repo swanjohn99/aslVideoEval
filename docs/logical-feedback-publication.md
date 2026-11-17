@@ -22,9 +22,16 @@ D1 and makes it read-only. No combined MP4 is rendered or uploaded, and neither
 the student's original recording nor selected teacher clips are deleted.
 
 The teacher and student see the same post-publication logical playback,
-including feedback videos, subtitles, and timestamp blocks under the seek bar.
-A finalized teacher review retains its read-only feedback panel but hides
-Publish, Done, and feedback editing controls.
+including timestamp blocks under the seek bar and a persistent feedback panel.
+On-video subtitle overlays are disabled in Cloudflare Studio, but written notes
+remain readable in the side panel. Playing the student video stops at every
+feedback timestamp, including text-only feedback. A text-only note stays paused
+until the viewer presses Play; a timestamp with a signed clip automatically plays
+that clip in the feedback panel and resumes the student video when the clip ends.
+Manually pausing the clip does not auto-resume. Seeking or switching submissions
+cancels the handoff. The two media players never run simultaneously. A finalized
+teacher review retains its read-only feedback panel but hides Publish, Done, and
+feedback editing controls. Students never see private instructor notes.
 
 The student receives only the specific feedback clips referenced by their own
 **published** review, not the teacher library catalog. The existing authenticated
