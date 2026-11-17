@@ -43,6 +43,20 @@ MP4 export uses the browser's WebCodecs implementation. Large reviews can exceed
 
 The checked-in `web/runtime-config.js` selects `browser` mode. The production build writes a separate `dist/runtime-config.js` that selects `cloudflare` mode.
 
+## Manual Cloudflare staging review: feedback playback and layout
+
+After each staging deployment that changes video feedback, manually verify the following in desktop Chrome or Edge before promoting to production:
+
+- Open a teacher review with one or more saved feedback timestamps, including a nonzero timestamp; confirm no subtitle overlay is displayed on the student video.
+- Publish the review, then open the same submission as a student; confirm feedback clips are **not** automatically inserted into or played over the student video, and the main Play button plays only the original submission.
+- Play across each feedback timestamp. Confirm the main student video pauses at each marker and resumes from that point when Play is clicked again; verify seeking backward permits encountering a marker again, while seeking forward does not unexpectedly pause on skipped markers.
+- Confirm timestamp blocks remain visible and clicking a block seeks to its timestamp without adding subtitles.
+- In teacher review, drag the divider between video and feedback panels both directions. Confirm the video resizes without distortion, no controls become inaccessible, and the divider can be adjusted with Left/Right arrow keys when focused.
+- Test the layout at narrow/mobile widths and verify no horizontal overflow or overlapping player/feedback controls.
+- Confirm teacher response clips can still be accessed in the feedback panel independently, and inspect browser console for errors.
+
+Record browser/version, tester, date, candidate commit SHA, and pass/fail notes. This manual review replaces the removed automated subtitle-display assertion in `tests/cloudflare-browser.test.js` but does not replace the other automated checks.
+
 ## Manual production release check
 
 Before promoting a candidate revision to production, a person must test the browser-folder edition in a current desktop Chrome or Edge browser. Serve `web/` over HTTPS or localhost and use disposable folders with existing sample videos. This manual check covers browser media processing and File System Access behavior that the deployment runner cannot exercise faithfully.
