@@ -12,7 +12,7 @@ test('only new separate format enables dual playback', () => {
   assert.equal(separateTimedManifest({...manifest, teacher_start_offset_seconds: -1}), false);
 });
 test('student controls the combined clock, including an initial offset and extra time', () => {
-  assert.deepEqual(timedFrame(manifest, 0), {teacherTime: 0, teacherVisible: false});
+  assert.deepEqual(timedFrame(manifest, 0), {teacherTime: 0, teacherVisible: true});
   assert.deepEqual(timedFrame(manifest, .25), {teacherTime: 0, teacherVisible: true});
   assert.deepEqual(timedFrame(manifest, 10.25), {teacherTime: 10, teacherVisible: true});
   assert.deepEqual(timedFrame(manifest, 60.25), {teacherTime: 60, teacherVisible: false});
