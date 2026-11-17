@@ -172,6 +172,23 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .stage-actions:has(.submission-origin-indicators:not([hidden])) { flex-wrap:wrap; }
 @media(max-width:800px) { .submission-origin-indicators { flex-basis:auto; } }
 
+/* Cloud review: source-only playback and adjustable feedback column. */
+body.cloud-feedback-pauses #feedback-subtitle,
+body.cloud-feedback-pauses #correction-subtitle,
+body.cloud-feedback-pauses #feedback-note,
+body.cloud-feedback-pauses label:has(> #feedback-note),
+body.cloud-feedback-pauses .teacher-overlay {display:none!important}
+.feedback-panel{position:relative}
+.feedback-resize-handle{position:absolute;left:-6px;top:0;bottom:0;width:12px;z-index:20;cursor:col-resize;touch-action:none;background:transparent}
+.feedback-resize-handle:hover,.feedback-resize-handle:focus-visible{background:color-mix(in srgb,var(--mint) 28%,transparent);outline:1px solid var(--mint)}
+@media(min-width:801px){
+ .workspace.with-feedback,body.sofa .workspace.with-feedback{grid-template-columns:220px minmax(0,1fr) minmax(240px,var(--feedback-panel-width,300px))}
+}
+@media(max-width:1100px) and (min-width:801px){
+ .workspace.with-feedback,body.sofa .workspace.with-feedback{grid-template-columns:190px minmax(0,1fr) minmax(240px,var(--feedback-panel-width,270px))}
+}
+@media(max-width:800px){.feedback-resize-handle{display:none}}
+
 /* Separate timed tests share a single transport clock without ever rendering
    the teacher prompt into each student's recording. */
 .video-shell.timed-split > #student-video{position:absolute;top:0;left:50%;width:50%;height:100%;object-fit:contain}
