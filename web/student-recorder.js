@@ -48,7 +48,7 @@ export function openVideoPopup({file, src, title = 'Video feedback', onUse}) {
 
 // Camera capture uses the browser's hardware-backed recorder; Mediabunny
 // inspects the resulting container before it is accepted for submission.
-export async function recordStudentSubmission({onSubmit, onError, title = 'Record assignment video'}) {
+export async function recordStudentSubmission({onSubmit, onError, title = 'Record assignment video', continuousRecordingOnly = false}) {
   const dialog = createVideoDialog(title);
   const status = document.createElement('p'); status.setAttribute('role','status'); status.textContent = 'Requesting camera access…';
   const preview = document.createElement('video'); preview.autoplay = true; preview.muted = true; preview.playsInline = true;
@@ -67,8 +67,8 @@ export async function recordStudentSubmission({onSubmit, onError, title = 'Recor
       start.textContent = active ? 'Stop' : 'Record';
       start.hidden = !['idle', 'recording', 'paused'].includes(state);
       pause.hidden = !active;
-      pause.textContent = state === 'paused' ? 'Resume' : 'Pause';
-      pause.disabled = !active;
+      pause.textContent = continuousRecordingOnly ? 'Pause disabled' : state === 'paused' ? 'Resume' : 'Pause';
+      pause.disabled = continuousRecordingOnly || !active;
       if (active) updateStatus();
     },
     onComplete: async blob => {
@@ -115,7 +115,8 @@ export async function recordStudentSubmission({onSubmit, onError, title = 'Recor
       timer = setInterval(updateStatus, 250);
     } catch(e) {status.textContent = e.message;onError?.(e);}
   });
-  const pause = makeButton('Pause', () => {
+  const pause = makeButton(continuousRecordingOnly ? 'Pause disabled' : 'Pause', () => {
+    if (continuousRecordingOnly) return;
     if (capture.state === 'recording') capture.pause();
     else if (capture.state === 'paused') capture.resume();
   });
