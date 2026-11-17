@@ -457,6 +457,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
     if (reRecord) {
       void recordStudentSubmission({
         title: 'Re-Record assignment video',
+        continuousRecordingOnly: !!lmsAssignmentContext(assignmentId)?.assignment?.continuous_recording_only && lmsAssignmentContext(assignmentId)?.assignment?.extra_time_seconds == null && !Number(lmsAssignmentContext(assignmentId)?.assignment?.quiz_question_count || 0),
         onSubmit: async file => {
           if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
           // Review status may change while the recording dialog is open.
@@ -1283,6 +1284,7 @@ function renderStudentAssignmentLanding() {
   const record = button('Record video', () => {
     const assignmentId = state.session.assignment_id;
     void recordStudentSubmission({
+      continuousRecordingOnly: !!context.assignment.continuous_recording_only && !timed && !Number(context.assignment.quiz_question_count || 0),
       onSubmit: async file => {
         if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
         if (!await uploadStudentVideo(file)) throw new Error('The recording was not submitted.');
