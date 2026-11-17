@@ -1,6 +1,6 @@
 // Coordinate two independent media elements. Only an automatic timestamp
 // handoff is allowed to resume the main video when the feedback clip ends.
-export function createFeedbackHandoff({main, feedback, resolveSource, onError = () => {}}) {
+export function createFeedbackHandoff({main, feedback, resolveSource, onReady = () => {}, onError = () => {}}) {
   let generation = 0;
   let automatic = null;
 
@@ -24,6 +24,7 @@ export function createFeedbackHandoff({main, feedback, resolveSource, onError = 
         feedback.load();
       }
       feedback.currentTime = 0;
+      onReady();
       automatic = {request, isCurrent};
       await feedback.play();
     } catch (error) {
