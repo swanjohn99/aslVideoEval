@@ -15,6 +15,8 @@ const run = (env, sql, ...args) => statement(env, sql, ...args).run();
 const changes = result => result.meta.changes;
 const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.teacher_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM submissions s WHERE json_extract(s.timed_playback_json,'$.teacher_asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=${alias}.id OR s.evaluated_asset_id=${alias}.id OR s.published_asset_id=${alias}.id) OR
@@ -166,6 +168,8 @@ async function teacherSubmission(env, user, id) {
 async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
+    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND e.teacher_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(s.timed_playback_json,'$.teacher_asset_id')=v.id) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
     EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
@@ -175,7 +179,7 @@ async function visibleAssets(env, user, view = 'all') {
       WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
-      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
@@ -189,7 +193,9 @@ async function visibleAssets(env, user, view = 'all') {
   const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
     JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=?`, user.id, user.id));
   const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id IS NOT NULL`, user.id))).map(row=>row.video_asset_id));
+  for (const prompt of await rows(statement(env, 'SELECT teacher_asset_id FROM evaluation_attempts WHERE participant_id=?', user.id))) ids.add(prompt.teacher_asset_id);
   for (const source of submissions) {
+    if (source.timed_playback_json) ids.add(parse(source.timed_playback_json).teacher_asset_id);
     ids.add(source.asset_id);
     if (source.published && source.published_asset_id) ids.add(source.published_asset_id);
     if (source.published) {
@@ -211,6 +217,8 @@ async function visibleAsset(env, user, id) {
       EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
       EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
       EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))) OR
+    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE e.teacher_asset_id=v.id AND (e.participant_id=? OR c.owner_id=?)) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE json_extract(s.timed_playback_json,'$.teacher_asset_id')=v.id AND (s.participant_id=? OR c.owner_id=?)) OR
     (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
       v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
       EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL)) OR
@@ -218,7 +226,7 @@ async function visibleAsset(env, user, id) {
     EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
     EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
   )`, id,
-    user.id,user.id,user.id,user.id,user.id,
+    user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,
     user.id,user.id,Date.now(), user.id,user.id,Date.now(), user.id,user.id,Date.now(),
     user.id,user.id,user.id,user.id,user.id);
 }
@@ -236,6 +244,7 @@ function submissionView(row, view) {
   const base = {id: row.id, assignment_id: row.assignment_id, student_id: row.participant_id,
     ...(row.generic ? {generic: true} : {}),
     recording_source: row.generic ? 'unknown' : row.recording_source || 'unknown',
+    timed_playback: !row.generic && row.timed_playback_json ? parse(row.timed_playback_json) : null,
     continuity_analysis_status: row.generic ? 'not_checked' : row.continuity_analysis_status || 'not_checked',
     continuity_analysis_details: row.generic ? null : row.continuity_analysis_details || null,
     name: row.generic ? row.participant_name : view === 'participating' ? published ? 'Class feedback' : 'Your upload' : row.participant_name,
@@ -433,6 +442,7 @@ async function startUpload(env, user, body) {
   const details = metadata(body.metadata), id = uid(), assetId = uid();
   const recordingSource = kind === 'submission' ? (['uploaded', 'recorded'].includes(body.recording_source) ? body.recording_source : 'uploaded') : 'unknown';
   let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null, commentVideo = null;
+  let evaluationManifest = null;
   if (kind === 'unit_feedback') {
     unit = await unitFor(env, user, body.unit_id, true);
     videoTitle = text(body.title || name);
@@ -454,6 +464,20 @@ async function startUpload(env, user, body) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
         String(body.evaluation_attempt_id || ''), assignment.id, user.id);
       if (!attempt || attempt.status !== 'started') throw new HttpError('This timed evaluation attempt is unavailable. Ask your teacher to reset it.', 409);
+      const manifest = body.evaluation_manifest;
+      if (manifest?.version === 2) {
+        if (manifest.format !== 'separate' || manifest.teacher_asset_id !== attempt.teacher_asset_id ||
+          typeof manifest.teacher_start_offset_seconds !== 'number' ||
+          !Number.isFinite(manifest.teacher_start_offset_seconds) || manifest.teacher_start_offset_seconds < 0 ||
+          manifest.teacher_start_offset_seconds > 30)
+          throw new HttpError('The timed evaluation synchronization metadata is invalid.', 409);
+        evaluationManifest = JSON.stringify({version: 2, format: 'separate',
+          teacher_asset_id: attempt.teacher_asset_id, teacher_duration: attempt.teacher_duration,
+          extra_time_seconds: attempt.extra_time_seconds,
+          teacher_start_offset_seconds: Math.round(manifest.teacher_start_offset_seconds * 1000) / 1000});
+      } else if (manifest?.version !== undefined) {
+        throw new HttpError('Unsupported timed evaluation playback format.', 409);
+      }
     } else if (assignment.extra_time_seconds !== null || await first(env,
       "SELECT 1 FROM evaluation_attempts WHERE assignment_id=? AND participant_id=? AND status='started'", assignment.id, user.id)) {
       throw new HttpError('Use Start evaluation for this timed assignment.', 409);
@@ -476,11 +500,11 @@ async function startUpload(env, user, body) {
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
   const multipart = await env.VIDEOS.createMultipartUpload(key, {httpMetadata: {contentType: mime}});
   try {
-    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id,feedback_video_id,recording_source)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
+    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id,feedback_video_id,recording_source,evaluation_manifest_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
     multipart.uploadId, name, mime, body.size, JSON.stringify(details), kind === 'evaluated' ? source.render_key : null,
     source?.asset_id || null, source?.version ?? null, Date.now(), unit?.id || null, videoTitle,
-    kind === 'submission' ? body.evaluation_attempt_id || null : null, commentVideo?.id || null, recordingSource);
+    kind === 'submission' ? body.evaluation_attempt_id || null : null, commentVideo?.id || null, recordingSource, evaluationManifest);
   } catch (error) {await multipart.abort().catch(() => {}); throw error;}
   return json({id, part_size: PART_SIZE}, 201);
 }
@@ -514,16 +538,16 @@ async function attachStudent(env, user, upload) {
   // Draft review autosaves change the version, but do not close a regular submission.
   const expected = upload.evaluation_attempt_id ? 'version=?' : 'asset_id=?';
   const expectedValue = upload.evaluation_attempt_id ? upload.expected_version : upload.source_asset_id;
-  const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,recording_source)
-    SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
+  const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,recording_source,timed_playback_json)
+    SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
     AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND participant_id=? AND status='started')) AND ${upload.submission_id
     ? `EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0 AND ${expected})`
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
     ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
-      recording_source=excluded.recording_source,continuity_analysis_status='not_checked',continuity_analysis_details=NULL,
+      recording_source=excluded.recording_source,timed_playback_json=excluded.timed_playback_json,continuity_analysis_status='not_checked',continuity_analysis_details=NULL,
       review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
       WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.in_progress_locked=0 AND submissions.id=? AND submissions.${expected}`,
-  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.recording_source, upload.id,
+  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.recording_source, upload.evaluation_manifest_json || null, upload.id,
   upload.evaluation_attempt_id, upload.evaluation_attempt_id, user.id,
   ...(upload.submission_id ? [upload.submission_id, expectedValue] : [upload.assignment_id, user.id]),
   upload.submission_id || '', expectedValue ?? ''),
