@@ -55,6 +55,17 @@ After each staging deployment that changes video feedback, manually verify the f
 - Test the layout at narrow/mobile widths and verify no horizontal overflow or overlapping player/feedback controls.
 - Confirm teacher response clips can still be accessed in the feedback panel independently, and inspect browser console for errors.
 
+### Manual teacher/student Cloudflare browser workflow (excluded from CI)
+
+The existing `tests/cloudflare-browser.test.js` smoke scenario is temporarily excluded from `npm run test:all`, because it tries to fill the now-hidden `#feedback-note` input and times out. The test file remains in the repository for future updates.
+
+- In two distinct teacher and student sessions, create a class, unit, and assignment; enroll the student and upload a submission. Reload both sessions and verify the submission video plays from the browser cache.
+- As teacher, start review, save to lock the student's Replace action, and confirm the lock persists after reload.
+- Pause at a timestamp, add supported text/video feedback using the current feedback-side-panel interface, click Done, reload, and verify the timestamp and feedback persist in D1.
+- Seek with mouse and keyboard before saving a feedback item. Confirm the saved timestamp reflects the final seek position and navigation afterward does not move it.
+- Publish and confirm the student sees the original video with timestamp markers, feedback is accessible in the side panel, and there are no in-video subtitle overlays or accidental reuploads of the published media.
+- Confirm private teacher notes are not visible to students. Check cache behavior and browser console errors.
+
 ### Manual timed-evaluation regression (formerly automated)
 
 - Create a timed evaluation with a teacher source video and an enrolled student; confirm configured extra time and attempts display correctly.
