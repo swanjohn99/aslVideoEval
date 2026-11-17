@@ -154,7 +154,7 @@ function buildSubmissionView() {
   const visibleSubmissions = submissions();
   const selectedSubmission = visibleSubmissions.find(item => item.id === state.session.submission_id) || null;
   const selectedFeedback = selectedSubmission?.feedback.find(item => item.id === state.session.feedback_id)
-    || (feedbackDraft?.submissionId === selectedSubmission?.id && feedbackDraft.item.id === state.session.feedback_id ? feedbackDraft.item : null);
+    || (feedbackDraft && selectedSubmission && feedbackDraft.submissionId === selectedSubmission.id && feedbackDraft.item.id === state.session.feedback_id ? feedbackDraft.item : null);
   return {submissions: visibleSubmissions, submission: selectedSubmission, feedback: selectedFeedback};
 }
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
@@ -162,7 +162,7 @@ const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.read_
 const feedback = () => {
   const item = submission();
   return item?.feedback.find(row => row.id === state.session.feedback_id)
-    || (feedbackDraft?.submissionId === item?.id && feedbackDraft.item.id === state.session.feedback_id ? feedbackDraft.item : null);
+    || (feedbackDraft && item && feedbackDraft.submissionId === item.id && feedbackDraft.item.id === state.session.feedback_id ? feedbackDraft.item : null);
 };
 const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
 const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_folder);
@@ -2570,8 +2570,8 @@ function previewTimeline() {
     const entry = previewOverlays.find(row => row.clip.asset_id === clip.asset_id);
     return entry ? clipDuration(entry) : assets.get(clip.asset_id)?.duration || 0;
   });
-  // Save previews the publish cut (feedback plus its preceding buffer).
-  // Undo previews the complete source, with the exact same inserted feedback.
+  // This timeline is only used for finalized, published cloud reviews.
+  // Unpublished teacher playback always stays on the unmodified source video.
   let timeline = condensed || {start: 0, end: 0, items: []};
   if (item.correction?.asset_id) {
     const length = previewTail ? clipDuration(previewTail) : assets.get(item.correction.asset_id)?.duration || 0;
