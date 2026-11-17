@@ -210,12 +210,13 @@ test('logical publication preserves student media and exposes only selected feed
     const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Unit'}}, 201);
     const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie, body: {unit_id: unit.id, name: 'Video', description: 'Sign an introduction'}}, 201);
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
-    const original = await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
+    await app.upload(student, {kind: 'submission', assignment_id: assignment.id, filename: 'original.mp4'});
     const used = await app.upload(teacher, {kind: 'correction', filename: 'selected.mp4'});
     const unused = await app.upload(teacher, {kind: 'correction', filename: 'private.mp4'});
 
     let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     const review = workspace.state.submissions[0];
+    const originalAssetId = review.asset_id;
     review.status = 'Ready';
     review.feedback = [{id: 'feedback', start: 0, end: 1, buffer_seconds: 5, note: 'Improve your handshape', private_note: 'Private rubric',
       clips: [{id: 'clip', asset_id: used.asset.id, library_id: 'chosen', title: 'Signed demonstration',
@@ -233,7 +234,7 @@ test('logical publication preserves student media and exposes only selected feed
     saved.preview_enabled = true;
     await app.ok('/api/state?view=teaching', {cookie: teacher.cookie, body: {state: workspace.state, revision: workspace.revision}});
     const publish = await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
-    assert.equal(publish.asset_id, original.asset.id);
+    assert.equal(publish.asset_id, originalAssetId);
     assert.equal(publish.playback_mode, 'timeline');
     const publishedAt = (await app.db.prepare('SELECT published_at FROM submissions WHERE id=?').bind(saved.id).first()).published_at;
     await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: saved.id}});
@@ -243,7 +244,7 @@ test('logical publication preserves student media and exposes only selected feed
     const published = studentView.state.submissions[0];
     assert.equal(published.published, true);
     assert.equal(published.preview_enabled, true);
-    assert.equal(published.asset_id, original.asset.id);
+    assert.equal(published.asset_id, originalAssetId);
     assert.equal(published.name, 'Class feedback');
     assert.equal(published.feedback[0].buffer_seconds, 5);
     assert.equal(published.feedback[0].clips[0].subtitle, 'Practice this handshape');
@@ -253,15 +254,15 @@ test('logical publication preserves student media and exposes only selected feed
     assert.equal(studentView.assets.some(asset => asset.id === used.asset.id), true);
     assert.equal(studentView.assets.some(asset => asset.id === unused.asset.id), false);
     assert.equal(JSON.stringify(studentView).includes('Private shelf item'), false);
-    for (const id of [original.asset.id, used.asset.id]) {
+    for (const id of [originalAssetId, used.asset.id]) {
       assert.equal((await app.api(`/media/${id}`, {cookie: student.cookie})).status, 200);
       assert.equal((await app.api(`/media/${id}`, {cookie: outsider.cookie})).status, 403);
     }
     assert.equal((await app.api(`/media/${unused.asset.id}`, {cookie: student.cookie})).status, 403);
     const row = await app.db.prepare('SELECT asset_id,published_asset_id FROM submissions WHERE id=?').bind(saved.id).first();
-    assert.equal(row.asset_id, original.asset.id);
+    assert.equal(row.asset_id, originalAssetId);
     assert.equal(row.published_asset_id, null);
-    assert.ok(await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(original.asset.id).first());
+    assert.ok(await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(originalAssetId).first());
     assert.equal((await app.api('/api/uploads', {cookie: student.cookie, body: {kind: 'submission', assignment_id: assignment.id,
       filename: 'late.mp4', mime: 'video/mp4', size: 12, metadata: {duration: 3, width: 160, height: 120}}})).status, 409);
   } finally {await app.close();}
