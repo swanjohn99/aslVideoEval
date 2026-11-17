@@ -16,6 +16,7 @@ import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
+if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
 const browserStorage = storage.mode === 'browser';
 const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
@@ -1115,6 +1116,8 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   labelExportButtons();
   if (selectedAsset !== item?.asset_id) {
+    pausedAtFeedbackId = null;
+    lastFeedbackPlaybackTime = 0;
     $('student-preview').checked = false; destroyPreview();
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
@@ -1508,6 +1511,30 @@ function hideFeedback() {
   document.querySelector('.workspace').classList.remove('with-feedback');
   requestAnimationFrame(fitSofa);
 }
+// Playback stops at each timestamp only once, and resumes past it on the next Play.
+let lastFeedbackPlaybackTime = 0;
+let pausedAtFeedbackId = null;
+function pauseForFeedbackTimestamp() {
+  if (!cloudStorage || !submission() || video.paused || showingCorrection || unitDiscussionContext) return;
+  const now = video.currentTime;
+  const candidates = (submission().feedback || []).filter(item => Number.isFinite(Number(item.start)))
+    .sort((a, b) => Number(a.start) - Number(b.start));
+  const hit = candidates.find(item => item.id !== pausedAtFeedbackId && Number(item.start) > lastFeedbackPlaybackTime + .0001 && Number(item.start) <= now + .06);
+  if (hit) {
+    video.pause();
+    pausedAtFeedbackId = hit.id;
+    video.currentTime = Number(hit.start);
+    lastFeedbackPlaybackTime = Number(hit.start);
+    if (isLmsTeacher) {
+      state.session.feedback_id = hit.id;
+      renderEditor();
+    }
+  } else if (now < lastFeedbackPlaybackTime - .15) {
+    // A seek backwards should re-arm all markers.
+    pausedAtFeedbackId = null;
+    lastFeedbackPlaybackTime = now;
+  } else if (!video.paused) lastFeedbackPlaybackTime = now;
+}
 function studentPosition() {return Math.max(0, video.readyState >= 1 ? video.currentTime : submission()?.position || 0);}
 function position() {return showingCorrection ? Math.max(0, (correctionVideo.currentTime || 0) - ((browserStorage || cloudStorage) ? Number(assets.get(submission()?.correction?.asset_id)?.trim_start) || 0 : 0)) : studentPosition();}
 function seek(seconds, feedbackId) {
@@ -1520,6 +1547,8 @@ function seek(seconds, feedbackId) {
     if (timeline) {setPreviewTime(feedbackId ? previewOutputTime(timeline, target, previewPlayback.time, feedbackId) : previewPlayback.time + seconds - studentPosition(), timeline); return;}
   }
   video.currentTime = target;
+  lastFeedbackPlaybackTime = target;
+  pausedAtFeedbackId = null;
   moveFeedbackDraftTo(target);
   rememberPosition();
   updateTransport();
@@ -1561,7 +1590,11 @@ function playPause() {
     applyPreviewFrame(); updateTransport(); syncPlayback(true);
     return;
   }
-  if (video.paused) video.play().catch(error => notify('Video could not play: ' + error.message, true));
+  if (video.paused) {
+    lastFeedbackPlaybackTime = video.currentTime;
+    if (pausedAtFeedbackId && !(submission()?.feedback || []).some(item => item.id === pausedAtFeedbackId && Math.abs(Number(item.start) - video.currentTime) < .15)) pausedAtFeedbackId = null;
+    video.play().catch(error => notify('Video could not play: ' + error.message, true));
+  }
   else {
     video.pause();
     beginFeedbackAtPause();
@@ -2581,7 +2614,7 @@ function studentPreviewOn() {
   // empty overlay timeline. This also restores Play after automatic Undo.
   // Cloudflare never previews a draft. Only final published reviews use the
   // logical playback timeline (legacy rendered publications have no clips).
-  if (cloudStorage) return !!item.published && hasRenderableContent(item);
+  if (cloudStorage) return false; // Always use native student media; feedback is a pause marker, not an inserted timeline.
   return $('student-preview').checked;
 }
 function previewTimeline() {
@@ -3269,7 +3302,9 @@ $('r2-form').addEventListener('submit', async event => {
   finally {r2Uploads.delete(id); $('r2-confirm').disabled = false; labelExportButtons();}
 });
 bindClick('cancel-render', () => {renderTask?.controller.abort(); notify('Export rendering cancelled.');});
+video.addEventListener('seeking', () => {if (!pausedAtFeedbackId || Math.abs(Number(submission()?.feedback?.find(item => item.id === pausedAtFeedbackId)?.start) - video.currentTime) > .1) {lastFeedbackPlaybackTime = video.currentTime; pausedAtFeedbackId = null;}});
 video.addEventListener('timeupdate', () => {
+  pauseForFeedbackTimestamp();
   const item = feedback(); if (!studentPreviewOn() && looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;
   updateTransport(); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2 && Date.now() - lastPositionSave > 5000) {rememberPosition(); lastPositionSave = Date.now();}
 });
@@ -3581,3 +3616,32 @@ boot();
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
 window.addEventListener('pagehide', () => {renderTask?.controller.abort(); pausePreview(); destroyPreview();});
+
+// Drag or keyboard-adjust the feedback panel without stretching the video aspect ratio.
+(() => {
+  const handle = $('feedback-resize-handle'), workspace = document.querySelector('.workspace');
+  if (!handle || !workspace) return;
+  const min = 240, max = 720;
+  const resize = width => {
+    const available = Math.max(min, workspace.clientWidth - ($('video-list-panel')?.getBoundingClientRect().width || 0) - 320);
+    const next = Math.round(Math.max(min, Math.min(max, available, width)));
+    workspace.style.setProperty('--feedback-panel-width', next + 'px');
+    handle.setAttribute('aria-valuenow', String(next));
+    fitSofa();
+  };
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault(); handle.setPointerCapture(event.pointerId);
+    const start = event.clientX, width = $('feedback-panel').getBoundingClientRect().width;
+    const move = e => resize(width + start - e.clientX);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', () => handle.removeEventListener('pointermove', move), {once:true});
+    handle.addEventListener('pointercancel', () => handle.removeEventListener('pointermove', move), {once:true});
+  });
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = $('feedback-panel').getBoundingClientRect().width;
+    resize(event.key === 'Home' ? min : event.key === 'End' ? max : current + (event.key === 'ArrowLeft' ? 24 : -24));
+  });
+})();
