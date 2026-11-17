@@ -199,15 +199,16 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 
 /* Inline preview of the clip attached to the selected teacher feedback. */
 .feedback-clip-preview{margin:12px 0;min-width:0}
-.feedback-clip-preview video{display:block;width:100%;aspect-ratio:16/9;max-height:240px;object-fit:contain;background:#0c120f;border-radius:8px}
+.feedback-clip-preview video{display:block;width:100%;height:auto;aspect-ratio:auto;max-height:calc(100dvh - 140px);object-fit:contain;background:#0c120f;border-radius:8px}
 .feedback-clip-preview video[hidden]{display:none}
 .feedback-clip-preview .muted{margin:0;padding:16px 10px;border:1px dashed var(--line);border-radius:8px;font-size:.8rem;text-align:center}
+.student-feedback-text{margin:12px 0 16px;font-size:.96rem;line-height:1.55;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* Expand the review area when the side video browser is collapsed. */
 .workspace.sidebar-collapsed,body.sofa .workspace.sidebar-collapsed,
 .workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr)}
-.workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr) minmax(270px,300px)}
+@media(min-width:801px){.workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr) minmax(240px,var(--feedback-panel-width,300px))}}
 .workspace.sidebar-collapsed .video-list-panel{display:none!important}
-@media(max-width:1100px){.workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr) 270px}}
+@media(max-width:1100px) and (min-width:801px){.workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr) minmax(240px,var(--feedback-panel-width,270px))}}
 @media(max-width:800px){.workspace.sidebar-collapsed,.workspace.sidebar-collapsed.with-feedback,body.sofa .workspace.sidebar-collapsed.with-feedback{grid-template-columns:minmax(0,1fr)}.workspace.sidebar-collapsed .review-stage,.workspace.sidebar-collapsed .feedback-panel{grid-column:1}}
 @media(min-width:801px){.workspace.sidebar-collapsed.unit-discussion-active,body.sofa .workspace.sidebar-collapsed.unit-discussion-active{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.workspace.sidebar-collapsed .unit-discussion{grid-column:1/3}}

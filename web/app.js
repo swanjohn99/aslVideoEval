@@ -1216,6 +1216,12 @@ function syncFeedbackClipPreview(clip) {
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
+  // The student panel presents feedback as text, not editable or library controls.
+  $('feedback-note-editor').hidden = !!isLmsStudent;
+  $('feedback-clip-edit-controls').hidden = !!isLmsStudent;
+  const note = String(item?.note || '');
+  $('feedback-note-display').textContent = note;
+  $('feedback-note-display').hidden = !isLmsStudent || !note.trim();
   // Students see the published text response, never the instructor-only note.
   $('private-note').closest('details').hidden = !!isLmsStudent;
   $('no-feedback').textContent = isLmsStudent
