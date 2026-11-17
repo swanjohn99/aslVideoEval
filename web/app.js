@@ -1662,6 +1662,10 @@ function seek(seconds, feedbackId) {
   lastFeedbackPlaybackTime = target;
   pausedAtFeedbackId = null;
   syncPausedFeedbackMarker();
+  // A teacher can scrub before ever pressing Play. Start an ephemeral draft at
+  // the chosen time rather than leaving the feedback panel on the old marker.
+  // Selecting an existing feedback marker must not replace that selection.
+  if (!feedbackId && video.paused) beginFeedbackAtPause(target);
   moveFeedbackDraftTo(target);
   rememberPosition();
   updateTransport();
@@ -1774,16 +1778,17 @@ function moveFeedbackDraftTo(seconds) {
   
   updateTransport();
 }
-// A pause creates a local-only feedback draft. No empty feedback section is
-// persisted in D1: Done decides whether it contains a real response.
-function beginFeedbackAtPause() {
+// A pause (or seeking while paused) creates a local-only feedback draft.
+// No empty feedback section is persisted in D1: Done decides whether it
+// contains a real response.
+function beginFeedbackAtPause(seconds = position()) {
   const active = submission();
   if (!cloudStorage || !isLmsTeacher || !active || reviewLocked(active) || showingCorrection || currentDialog()) return null;
   if (feedbackDraft?.submissionId === active.id) {
-    moveFeedbackDraftTo(position());
+    moveFeedbackDraftTo(seconds);
     return feedbackDraft.item;
   }
-  const at = Math.max(0, Math.min(activeDuration(), position()));
+  const at = Math.max(0, Math.min(activeDuration(), seconds));
   const item = makeFeedback(at, at);
   feedbackDraft = {submissionId: active.id, item, followPlayhead: true};
   state.session.feedback_id = item.id;
