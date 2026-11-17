@@ -95,11 +95,15 @@ export async function inspectUploadedContinuity(file) {
 }
 
 export function scheduleContinuityInspection(file, saveResult) {
-  const start = () => {
-    void inspectUploadedContinuity(file).then(saveResult).catch(error => {
-      console.warn('Optional local continuity check was skipped:', error.message);
+  const start = idleDeadline => {
+    const task = idleDeadline && (idleDeadline.didTimeout || idleDeadline.timeRemaining() < 7)
+      ? Promise.resolve({status:'skipped', suspected_seconds:[]})
+      : inspectUploadedContinuity(file);
+    void task.then(saveResult).catch(error => {
+      console.warn('Optional local continuity result could not be saved:', error.message);
     });
   };
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(start);
+  // An overloaded browser should store "skipped", not start a heavy decode.
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(start, {timeout: 2500});
   else setTimeout(start, 750);
 }
