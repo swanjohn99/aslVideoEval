@@ -531,13 +531,6 @@ function videoListCard(item, index) {
     details.append(name);
   }
   const teacherContext = cloudStorage && isLmsTeacher ? lmsAssignmentContext(item.assignment_id) : null;
-  if (isLmsTeacher && item.recording_source === 'uploaded') {
-    details.append(element('span', 'video-list-context', 'Uploaded video'));
-    if (item.continuity_analysis_status === 'possible_discontinuity')
-      details.append(element('span', 'video-list-context', 'Possible discontinuity — verify manually'));
-    else if (item.continuity_analysis_status === 'skipped')
-      details.append(element('span', 'video-list-context', 'Continuity analysis skipped'));
-  }
   if (teacherContext) details.append(element('span', 'video-list-context', [teacherContext.course.name, teacherContext.unit.title, teacherContext.assignment.title].join(' › ')));
   else if (item.context) details.append(element('span', 'video-list-context', item.context));
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
@@ -1080,6 +1073,11 @@ function renderPlayer(view = buildSubmissionView()) {
   const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
+  const showUploadedVideo = !!(cloudStorage && isLmsTeacher && item && item.recording_source === 'uploaded');
+  const showContinuityWarning = showUploadedVideo && item.continuity_analysis_status === 'possible_discontinuity';
+  $('submission-origin-indicators').hidden = !showUploadedVideo;
+  $('submission-uploaded-video').hidden = !showUploadedVideo;
+  $('submission-continuity-warning').hidden = !showContinuityWarning;
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
