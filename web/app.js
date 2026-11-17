@@ -1209,6 +1209,12 @@ function renderEditor(view = buildSubmissionView()) {
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
   // Students see the published text response, never the instructor-only note.
   $('private-note').closest('details').hidden = !!isLmsStudent;
+  $('no-feedback').textContent = isLmsStudent
+    ? 'Press Play or select a timestamp to review your teacher’s feedback.'
+    : 'Pause the video to add a note or signed feedback, then press Done to continue.';
+  $('feedback-clip-empty').textContent = isLmsStudent
+    ? 'Text-only feedback · no signed video attached.'
+    : 'No video clip attached. Record, upload, or choose a library clip below.';
   $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !reviewLocked(view.submission));
   $('remove-feedback').hidden = !!feedbackDraft && item?.id === feedbackDraft.item.id || !!(cloudStorage && reviewLocked(view.submission));
   if (!item) {
