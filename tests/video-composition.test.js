@@ -53,8 +53,8 @@ test('feedback videos are shown beside a frozen original frame with subtitles fo
   assert.ok(layout.student.x >= 0 && layout.student.y >= 0);
   assert.ok(layout.teacher.x + layout.teacher.width <= plan.width + .001);
   assert.ok(layout.teacher.y + layout.teacher.height <= plan.height + .001);
-  assert.equal(layout.student.width / layout.student.height, insert.sw / insert.sh);
-  assert.equal(layout.teacher.width / layout.teacher.height, insert.tw / insert.th);
+  assert.ok(Math.abs(layout.student.width / layout.student.height - insert.sw / insert.sh) < 1e-10);
+  assert.ok(Math.abs(layout.teacher.width / layout.teacher.height - insert.tw / insert.th) < 1e-10);
   assert.equal(plan.duration, 62);
 });
 
