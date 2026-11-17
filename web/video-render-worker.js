@@ -1,5 +1,46 @@
 import {Input, ALL_FORMATS, UrlSource, BlobSource, CanvasSink, Output, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo} from './vendor/mediabunny.mjs';
-import {compositionPlan, drawCaption, FRAME_RATE} from './video-composition.js';
+import {compositionPlan, drawCaption, drawFeedbackAct, FRAME_RATE} from './video-composition.js';
+
+async function renderSections(plan, composition, inputs, context, width, height, encode) {
+  const student = composition.student, studentInput = inputs.get(student.id);
+  const timestamp = (entry, media, seconds) => Math.max(entry.first,
+    Math.min(seconds + (media.trimStart || 0), entry.end - .000001));
+  for (const row of plan.sections) {
+    async function* sourceTimes() {
+      for (let i = 0; i < row.frames; i++) yield timestamp(studentInput, student,
+        row.kind === 'feedback' ? row.sourceTime : row.sourceStart + i / FRAME_RATE);
+    }
+    async function* teacherTimes() {
+      const entry = inputs.get(row.teacher.id);
+      for (let i = 0; i < row.frames; i++) yield timestamp(entry, row.teacher,
+        Math.min(i / FRAME_RATE, Math.max(0, row.teacher.duration - .000001)));
+    }
+    const studentFrames = studentInput.sink.canvasesAtTimestamps(sourceTimes());
+    const teacherFrames = row.teacher ? inputs.get(row.teacher.id).sink.canvasesAtTimestamps(teacherTimes()) : null;
+    try {
+      for (let i = 0; i < row.frames; i++) {
+        const studentPicture = (await studentFrames.next()).value;
+        const teacherPicture = teacherFrames ? (await teacherFrames.next()).value : null;
+        if (!studentPicture || (teacherFrames && !teacherPicture)) throw new Error('A video frame could not be decoded.');
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, width, height);
+        if (teacherPicture) {
+          const left = (width - row.width) / 2;
+          context.drawImage(studentPicture.canvas, left, (height - row.sh) / 2, row.sw, row.sh);
+          context.drawImage(teacherPicture.canvas, left + row.sw, (height - row.th) / 2, row.tw, row.th);
+        } else {
+          context.drawImage(studentPicture.canvas, (width - row.sw) / 2, (height - row.sh) / 2, row.sw, row.sh);
+        }
+        if (row.kind === 'feedback') drawCaption(context, row.caption, width, height);
+        drawFeedbackAct(context, plan.chapters, row.sectionStart + i / FRAME_RATE, width, height);
+        await encode();
+      }
+    } finally {
+      await studentFrames.return();
+      if (teacherFrames) await teacherFrames.return();
+    }
+  }
+}
 
 self.onmessage = async ({data: composition}) => {
   const inputs = new Map();
@@ -38,41 +79,9 @@ self.onmessage = async ({data: composition}) => {
       frame++;
       if (frame % 15 === 0) self.postMessage({type: 'progress', value: frame / plan.frames});
     };
-    async function* timestamps(row, teacher = false) {
-      const media = teacher ? row.teacher : composition.student;
-      const entry = inputs.get(media.id);
-      for (let index = 0; index < row.frames; index++) {
-        const elapsed = index / FRAME_RATE;
-        const time = teacher ? Math.max(0, elapsed - (row.start - row.sectionStart)) : Math.min(row.sourceStart + elapsed, row.sourceEnd);
-        yield Math.max(entry.first, Math.min(time + (media.trimStart || 0), entry.end - .000001));
-      }
-    }
-    for (const row of plan.sections) {
-      const studentFrames = inputs.get(composition.student.id).sink.canvasesAtTimestamps(timestamps(row));
-      const teacherFrames = row.teacher ? inputs.get(row.teacher.id).sink.canvasesAtTimestamps(timestamps(row, true)) : null;
-      try {
-        for (let index = 0; index < row.frames; index++) {
-          const student = (await studentFrames.next()).value;
-          const teacher = teacherFrames ? (await teacherFrames.next()).value : null;
-          if (!student || (teacherFrames && !teacher)) throw new Error('A video frame could not be decoded.');
-          context.fillStyle = '#000'; context.fillRect(0, 0, width, height);
-          const active = index / FRAME_RATE >= row.start - row.sectionStart - 1e-6;
-          if (active && teacher) {
-            const left = (width - row.width) / 2;
-            context.drawImage(student.canvas, left, (height - row.sh) / 2, row.sw, row.sh);
-            context.drawImage(teacher.canvas, left + row.sw, (height - row.th) / 2, row.tw, row.th);
-          } else {
-            const scale = Math.min(row.width / row.sw, row.height / row.sh);
-            const w = row.sw * scale, h = row.sh * scale;
-            context.drawImage(student.canvas, (width - w) / 2, (height - h) / 2, w, h);
-          }
-          drawCaption(context, row.timestamp, width, height, true);
-          if (active) drawCaption(context, row.caption, width, height);
-          await encode();
-        }
-      } finally {await studentFrames.return(); await teacherFrames?.return();}
-    }
+    await renderSections(plan, composition, inputs, context, width, height, encode);
     if (plan.tail) {
+      let tailFrame = 0;
       const media = plan.tail.media, entry = inputs.get(media.id);
       function* times() {for (let index = 0; index < plan.tailFrames; index++) yield Math.max(entry.first, Math.min(index / FRAME_RATE + (media.trimStart || 0), entry.end - .000001));}
       for await (const picture of entry.sink.canvasesAtTimestamps(times())) {
@@ -81,11 +90,12 @@ self.onmessage = async ({data: composition}) => {
         const scale = Math.min(width / media.width, height / media.height), w = media.width * scale, h = media.height * scale;
         context.drawImage(picture.canvas, (width - w) / 2, (height - h) / 2, w, h);
         drawCaption(context, plan.tail.subtitle, width, height);
+        drawFeedbackAct(context, plan.chapters, (plan.frames - plan.tailFrames + tailFrame++) / FRAME_RATE, width, height);
         await encode();
       }
     }
     source.close(); await output.finalize();
-    self.postMessage({type: 'ready', buffer: target.buffer, plan}, [target.buffer]);
+    self.postMessage({type: 'ready', buffer: target.buffer, plan: {chapters: plan.chapters, frames: plan.frames, duration: plan.duration}}, [target.buffer]);
   } catch (error) {
     try {await output?.cancel();} catch {}
     self.postMessage({type: 'error', message: error.message || 'Video rendering failed.'});
