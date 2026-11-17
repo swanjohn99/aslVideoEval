@@ -203,6 +203,7 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .feedback-clip-preview video[hidden]{display:none}
 .feedback-clip-preview .muted{margin:0;padding:16px 10px;border:1px dashed var(--line);border-radius:8px;font-size:.8rem;text-align:center}
 .student-feedback-text{margin:12px 0 16px;font-size:.96rem;line-height:1.55;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.feedback-panel #feedback-note-editor[hidden],.feedback-panel #feedback-clip-edit-controls[hidden],.feedback-panel #feedback-note-display[hidden]{display:none}
 
 /* Expand the review area when the side video browser is collapsed. */
 .workspace.sidebar-collapsed,body.sofa .workspace.sidebar-collapsed,
