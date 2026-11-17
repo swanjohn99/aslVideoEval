@@ -530,6 +530,21 @@ test('separate timed submissions retain the original prompt, stay private, and c
       assert.equal(view.timed_playback.teacher_duration, 3);
       assert.equal(view.timed_playback.teacher_start_offset_seconds, .327);
     }
+    // Publishing feedback is only a D1 transition; it must not replace the
+    // student recording or discard the shared prompt association.
+    const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    const submission = workspace.state.submissions[0];
+    submission.correction = {asset_id: (await app.upload(teacher, {kind: 'correction', filename: 'teacher-note.mp4'})).asset.id};
+    await app.ok('/api/state?view=teaching', {cookie: teacher.cookie,
+      body: {state: workspace.state, revision: workspace.revision}});
+    await app.ok('/api/teacher/review-in-progress', {cookie: teacher.cookie,
+      body: {submission_id: submission.id, asset_id: submission.asset_id}});
+    await app.ok('/api/teacher/publish', {cookie: teacher.cookie, body: {submission_id: submission.id}});
+    const published = (await app.ok('/api/state?view=participating', {cookie: student.cookie})).state.submissions[0];
+    assert.equal(published.published, true);
+    assert.equal(published.asset_id, studentView.asset_id);
+    assert.equal(published.timed_playback.teacher_asset_id, original.asset.id);
+
     const updatedPrompt = await app.upload(teacher, {kind: 'assignment', assignment_id: assignment.id, filename: 'new.mp4'});
     assert.notEqual(updatedPrompt.asset.id, original.asset.id);
     const reloaded = await app.ok('/api/state?view=participating', {cookie: student.cookie});
