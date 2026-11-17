@@ -70,10 +70,23 @@ export function compositionPlan(composition) {
   const tailFrames = tail ? Math.max(1, Math.ceil(Math.max(Number(tail.media.duration) || 0,
     tail.subtitle?.trim() ? MIN_CAPTION_SECONDS : 0) * FRAME_RATE - 1e-6)) : 0;
   if (tailFrames) chapters.push({id: 'correction', time: frames / FRAME_RATE, label: 'Final correction'});
-  const width = Math.max(2, ...sections.map(row => row.width), tail ? even(tail.media.width) : 2);
-  const height = Math.max(2, ...sections.map(row => row.height), tail ? even(tail.media.height) : 2);
+  // Keep the exported frame the same size and aspect ratio as the student video.
+  // Wider side-by-side feedback is fitted inside this frame during rendering.
+  const width = baseWidth, height = baseHeight;
   return {sections, chapters, width, height, tail, tailFrames, frames: frames + tailFrames,
     duration: (frames + tailFrames) / FRAME_RATE};
+}
+
+// Fit the student and teacher images side by side without stretching either or
+// increasing the canvas size (which shrinks the normal video during playback).
+export function fitFeedbackRow(row, width, height) {
+  const scale = Math.min(width / row.width, height / row.height);
+  const left = (width - row.width * scale) / 2;
+  return {
+    student: {x: left, y: (height - row.sh * scale) / 2, width: row.sw * scale, height: row.sh * scale},
+    teacher: {x: left + row.sw * scale, y: (height - row.th * scale) / 2,
+      width: row.tw * scale, height: row.th * scale}
+  };
 }
 
 export function formatExportTime(seconds) {
@@ -84,38 +97,41 @@ export function formatExportTime(seconds) {
   return clock + (tenths ? `.${tenths}` : '');
 }
 
-export function drawFeedbackAct(context, chapters, seconds, width, height) {
+// Burn a subtitle-style chapter index directly onto the existing video pixels.
+export function drawFeedbackAt(context, chapters, seconds, width, height) {
   if (!chapters?.length) return;
-  const font = Math.max(14, Math.min(26, Math.round(height * .027)));
-  const lineHeight = Math.ceil(font * 1.4);
-  const maxRows = Math.min(9, Math.max(3, Math.floor(height * .46 / lineHeight) - 2));
+  const font = Math.max(12, Math.min(20, Math.round(Math.min(width, height) * .025)));
+  const lineHeight = Math.ceil(font * 1.35);
+  const margin = Math.max(8, Math.round(font * .5));
+  const maxRows = Math.min(7, Math.max(1, Math.floor(height * .32 / lineHeight) - 2));
   let active = 0;
   for (let i = 0; i < chapters.length; i++) if (chapters[i].time <= seconds + .00001) active = i;
   const first = Math.max(0, Math.min(active - 2, chapters.length - maxRows));
   const visible = chapters.slice(first, first + maxRows);
-  const panelWidth = Math.min(width - 24, Math.max(154, Math.round(font * 12.5)));
-  const panelHeight = lineHeight * (visible.length + 1.9);
-  const x = 12, y = 12;
   context.save();
-  context.fillStyle = 'rgba(0, 0, 0, .78)';
-  context.fillRect(x, y, panelWidth, panelHeight);
-  context.font = `bold ${font}px Arial, sans-serif`;
   context.textBaseline = 'top';
   context.textAlign = 'left';
-  context.fillStyle = '#fff';
-  context.fillText('Feedback Act', x + 10, y + 8);
-  context.font = `${font}px Arial, sans-serif`;
+  context.lineJoin = 'round';
+  context.lineWidth = Math.max(2, font * .18);
+  context.font = 'bold ' + font + 'px Arial, sans-serif';
+  const drawLine = (label, row, color = '#fff') => {
+    const x = margin, y = margin + row * lineHeight;
+    context.strokeStyle = 'rgba(0, 0, 0, .95)';
+    context.fillStyle = color;
+    context.strokeText(label, x, y);
+    context.fillText(label, x, y);
+  };
+  drawLine('Feedback at', 0);
+  context.font = font + 'px Arial, sans-serif';
   visible.forEach((chapter, i) => {
     const index = first + i;
-    context.fillStyle = index === active && seconds >= chapter.time ? '#bdf7cd' : '#fff';
-    context.fillText(`${String(index + 1).padStart(2, '0')}  ${formatExportTime(chapter.time)}`, x + 10,
-      y + 8 + lineHeight * (i + 1));
+    drawLine(String(index + 1).padStart(2, '0') + '  ' + formatExportTime(chapter.time),
+      i + 1, index === active && seconds >= chapter.time ? '#bdf7cd' : '#fff');
   });
   if (chapters.length > visible.length) {
-    context.font = `${Math.max(11, font - 4)}px Arial, sans-serif`;
-    context.fillStyle = '#d4d9d7';
-    context.fillText(`${first + 1}–${first + visible.length} of ${chapters.length}`, x + 10,
-      y + panelHeight - lineHeight * .6);
+    context.font = Math.max(11, font - 2) + 'px Arial, sans-serif';
+    drawLine((first + 1) + '–' + (first + visible.length) + ' of ' + chapters.length,
+      visible.length + 1, '#d4d9d7');
   }
   context.restore();
 }

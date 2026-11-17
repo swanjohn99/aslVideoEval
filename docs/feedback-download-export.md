@@ -24,11 +24,14 @@ For example, a 60-second original with a three-second response at 8s and a two-s
 written response at 30s produces a 65-second file. The second inserted response
 starts at **33s of the downloaded file**, not 30s.
 
-The exported MP4 contains a persistent top-left **Feedback Act** index, whose
+The exported MP4 contains a persistent top-left **Feedback at** index, whose
 timestamps refer to the new export clock. Long reviews show a moving window of
 the index to keep the video visible. These timecodes let a viewer seek directly to
-feedback in a normal video player. They are text burned into the frame, **not
-clickable chapter links** or native MP4 chapter metadata.
+feedback in a normal video player. The index is outlined text burned directly over
+existing video pixels, like a subtitle, with no opaque panel or reserved space.
+The output frame keeps the student video's aspect ratio; side-by-side feedback clips
+are fitted within it without stretching, and source-only segments remain full size.
+The timestamps are **not clickable chapter links** or native MP4 chapter metadata.
 
 The renderer currently outputs an H.264 video track without audio, as it did
 before this change. Exporting a long source requires local browser memory and
