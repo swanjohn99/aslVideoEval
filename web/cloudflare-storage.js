@@ -28,6 +28,9 @@ export class CloudflareStorage extends CloudCacheStorage {
         window.dispatchEvent(new CustomEvent('still-cloud-published'));
       }
     });
+    this.channel?.addEventListener('message', event => {
+      if (event.data.userId === this.user?.id && event.data.reviewPublished) window.dispatchEvent(new CustomEvent('still-cloud-published'));
+    });
   }
   setUser(user) {
     if (this.user?.id === user?.id) return;
@@ -238,34 +241,12 @@ export class CloudflareStorage extends CloudCacheStorage {
       filename: (original.filename || 'recording').replace(/\.[^.]+$/, '') + '-trimmed.mp4'})).asset;
   }
   async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
-  async publishReview(submission, library, blob, renderKey, options = {}) {
-    await this.legacyCacheCleanup;
-    await this.removeLegacyEvaluatedCaches();
-    const current = await this.fingerprint(submission, library);
+  async publishReview(submission) {
     if (submission.published || submission.read_only) throw new Error('This review is already published.');
-    if (current !== renderKey) throw new Error('The review changed during rendering. Publish again.');
-    const upload = await this.uploadVideo(blob, {kind: 'evaluated', submission_id: submission.id,
-      filename: (submission.name || 'evaluated') + '.mp4', render_key: renderKey}, options);
-    let published;
-    try {
-      published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({submission_id: submission.id, upload_id: upload.upload_id})});
-    } catch (error) {
-      const workspace = await this.request('/api/state?view=teaching').catch(() => null);
-      const committed = workspace?.state?.submissions?.find(item => item.id === submission.id && item.published);
-      if (!committed) throw error;
-      published = {published: true, asset_id: committed.asset_id};
-    }
-    try {
-      await this.cacheUploadedMedia(published.asset_id, blob);
-    } catch (error) {
-      await this.evictMedia(submission.asset_id);
-      this.channel?.postMessage({userId: this.user?.id, assetId: submission.asset_id, publishedAssetId: published.asset_id});
-      return {...published, cache_error: error.message};
-    }
-    this.records.set(published.asset_id, upload.asset);
-    await this.evictMedia(submission.asset_id);
-    this.channel?.postMessage({userId: this.user?.id, assetId: submission.asset_id, publishedAssetId: published.asset_id});
+    const published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({submission_id: submission.id})});
+    // The original student video is still the playback source: never evict it.
+    this.channel?.postMessage({userId: this.user?.id, reviewPublished: true});
     return published;
   }
   async resolveExportMedia(ids) {

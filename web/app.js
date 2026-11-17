@@ -250,7 +250,7 @@ function touch(item = submission()) {
 function syncSavePreviewAvailability(item = submission()) {
   if (!cloudStorage || !isLmsTeacher || !item) return;
   // Removing the last feedback automatically performs Undo.
-  if (!item.feedback?.length && item.preview_enabled) {
+  if (!item.published && !item.feedback?.length && item.preview_enabled) {
     item.preview_enabled = false;
     previewPlayback = null;
   }
@@ -1081,6 +1081,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
+  $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
   $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published || publishingReviews.has(item.id);
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
   $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published;
@@ -1091,7 +1092,7 @@ function renderPlayer(view = buildSubmissionView()) {
     $('student-preview').checked = true;
     $('export').hidden = true;
     $('upload-r2').hidden = true;
-    $('publish-review').hidden = false;
+    $('publish-review').hidden = !!item?.published;
     $('publish-review').disabled = !canExport(item) || reviewLocked(item) || !item?.preview_enabled || !!item?.published || publishingReviews.has(item?.id);
     $('publish-review').textContent = item?.published ? 'Published' : !item?.preview_enabled ? 'Must save before publish' : 'Publish';
   }
@@ -1109,6 +1110,7 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   const enabled = !!item && !item.cleaned_at;
   $('play').disabled = !enabled;
+  $('add-feedback').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
   $('add-feedback').disabled = !enabled || reviewLocked(item);
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
@@ -2379,18 +2381,13 @@ async function publishCloudReview() {
   renderPlayer(); renderEditor();
   try {
     await saveNow();
-    const renderKey = await storage.fingerprint(item, state.library);
-    const composition = await currentComposition(item);
-    // Publishing is intentionally silent; the Web Worker handles rendering off the UI thread.
-    const result = await renderExportVideo(composition, {showProgress: false});
-    const published = await storage.publishReview(item, state.library, result.blob, renderKey);
+    // Publication is a D1 metadata transition. The existing browser playback
+    // timeline is shared by both views; no MP4 is rendered or uploaded.
+    await storage.publishReview(item);
     applyWorkspace(await storage.loadWorkspace());
-    selectedAsset = null; render();
-    if (published.cache_error) {
-      await storage.cacheTeacherMedia([published.asset_id], (id, url) => {if (selectedAsset === published.asset_id) {video.src = url; video.load();}});
-      console.warn('Published review was not cached locally:', published.cache_error);
-    }
-  } catch (error) {console.error('Could not publish review:', error);}
+    selectedAsset = null;
+    render();
+  } catch (error) {console.error('Could not publish review:', error); notify(error.message, true);}
   finally {publishingReviews.delete(item.id); render();}
 }
 
@@ -2474,9 +2471,7 @@ function studentPreviewOn() {
   if (!item || item.cleaned_at || showingCorrection) return false;
   // With no inserted feedback, use native source-video playback instead of an
   // empty overlay timeline. This also restores Play after automatic Undo.
-  if (cloudStorage && isLmsTeacher) {
-    return !!(item.feedback?.length || item.correction?.asset_id);
-  }
+  if (cloudStorage && (isLmsTeacher || item.published)) return hasRenderableContent(item);
   return $('student-preview').checked;
 }
 function previewTimeline() {
@@ -2490,7 +2485,7 @@ function previewTimeline() {
   // Save previews the publish cut (feedback plus its preceding buffer).
   // Undo previews the complete source, with the exact same inserted feedback.
   let timeline = condensed || {start: 0, end: 0, items: []};
-  if (cloudStorage && isLmsTeacher && !item.preview_enabled) {
+  if (cloudStorage && isLmsTeacher && !item.preview_enabled && !item.published) {
     const items = [];
     let output = 0, sourceCursor = 0;
     const gap = sourceEnd => {
@@ -2604,7 +2599,7 @@ function subtitleText(row) {
   if (!row) return '';
   if (row.tail) return row.item.note;
   const clip = row.item.clips?.at(-1);
-  return (clip && librarySubtitle(clip.library_id)) || (row.item.note || '').trim();
+  return (clip && (clip.subtitle || librarySubtitle(clip.library_id))) || (row.item.note || '').trim();
 }
 function positionOverlay(entry, commit = false) {
   if (entry === previewTail) return;
@@ -2627,23 +2622,36 @@ function resizeOverlay(entry, delta, commit = true) {
   if (commit) saveOverlay(entry);
 }
 function saveOverlay(entry) {
+  if (reviewLocked() || isLmsStudent) return;
   rebindPreview();
   const overlay = {x: entry.x, y: entry.y, size: entry.size};
   if (![overlay.x, overlay.y, overlay.size].every(Number.isFinite) || overlay.x < 0 || overlay.x > 1 || overlay.y < 0 || overlay.y > 1 || overlay.size < .1 || overlay.size > .8) return;
   if (JSON.stringify(entry.clip.overlay) === JSON.stringify(overlay)) return;
   remember(); entry.clip.overlay = {...overlay}; dirty();
 }
-function moveOverlay(entry, dx, dy) {entry.x += dx; entry.y += dy; positionOverlay(entry, true); saveOverlay(entry);}
+function moveOverlay(entry, dx, dy) {if (reviewLocked() || isLmsStudent) return; entry.x += dx; entry.y += dy; positionOverlay(entry, true); saveOverlay(entry);}
+function setPreviewMediaSource(player, assetId) {
+  const local = storage.mediaUrl(assetId);
+  if (local) {player.src = local; return;}
+  if (!cloudStorage) return;
+  // Asynchronous CacheStorage retrieval: video elements only play local blobs.
+  void storage.cachedPlaybackUrl(assetId).then(url => {
+    if (player.isConnected && !player.getAttribute('src')) {player.src = url; player.load();}
+  }).catch(error => console.warn('Feedback media unavailable:', error.message));
+}
 function makeTeacherOverlay(item, clip, index) {
   const box = element('div', 'teacher-overlay overlay-handle');
   box.hidden = true; box.tabIndex = 0; box.setAttribute('role', 'group');
   box.setAttribute('aria-label', (clip.title || 'Teacher response') + ' - drag or use arrow keys to move');
   const player = element('video');
-  player.src = storage.mediaUrl(clip.asset_id); player.playsInline = true; player.muted = true; player.preload = 'auto';
+  setPreviewMediaSource(player, clip.asset_id); player.playsInline = true; player.muted = true; player.preload = 'auto';
   box.append(player); $('video-shell').append(box);
   const tools = element('div', 'overlay-tools'), label = element('span', 'response-title', clip.title || 'Teacher response');
   const smaller = element('button', 'small', '-'), larger = element('button', 'small', '+'), audio = element('button', 'small', 'Unmute');
   for (const node of [smaller, larger, audio]) node.type = 'button';
+  const editable = !isLmsStudent && !reviewLocked();
+  smaller.hidden = larger.hidden = !editable;
+  if (!editable) box.style.pointerEvents = 'none';
   smaller.setAttribute('aria-label', 'Shrink teacher response'); larger.setAttribute('aria-label', 'Enlarge teacher response');
   audio.setAttribute('aria-label', 'Unmute teacher response'); audio.setAttribute('aria-pressed', 'false');
   tools.append(label, smaller, larger); tools.hidden = true;
@@ -2655,6 +2663,7 @@ function makeTeacherOverlay(item, clip, index) {
   for (const [name, text, x, y] of [['left', '←', -.02, 0], ['up', '↑', 0, -.02], ['down', '↓', 0, .02], ['right', '→', .02, 0]]) {
     const control = element('button', 'small', text); control.type = 'button';
     control.setAttribute('aria-label', 'Move teacher response ' + name);
+    control.hidden = !editable;
     control.addEventListener('click', () => moveOverlay(entry, x, y)); tools.append(control);
   }
   tools.append(audio); $('preview-controls').append(tools);
@@ -2664,7 +2673,7 @@ function makeTeacherOverlay(item, clip, index) {
   });
   let drag = null;
   box.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (!editable || event.button !== 0) return;
     event.preventDefault(); drag = {x: event.clientX, y: event.clientY, left: entry.x, top: entry.y}; box.setPointerCapture(event.pointerId); box.focus();
   });
   box.addEventListener('pointermove', event => {
@@ -2698,7 +2707,7 @@ function rebuildPreview() {
   const correction = submission().correction;
   if (correction?.asset_id) {
     const box = element('div', 'preview-tail'), player = element('video');
-    box.hidden = true; player.src = storage.mediaUrl(correction.asset_id);
+    box.hidden = true; setPreviewMediaSource(player, correction.asset_id);
     player.playsInline = true; player.muted = true; player.preload = 'auto';
     box.append(player); $('video-shell').append(box);
     previewTail = {box, video: player, clip: correction, tools: element('div'), label: element('span')};

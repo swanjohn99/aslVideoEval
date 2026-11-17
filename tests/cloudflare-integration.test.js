@@ -48,7 +48,7 @@ test('cleanup skips referenced objects and reaches later deletions past retained
   } finally {await app.close();}
 });
 
-test('assignment video replacement and publication remain atomic on the personal schema', async () => {
+test('assignment publication remains atomic without replacing its source media', async () => {
   const app=await personalCloudflareFixture();
   try {
     const teacher=await app.account('publish-teacher'),student=await app.account('publish-student');
@@ -61,13 +61,15 @@ test('assignment video replacement and publication remain atomic on the personal
     let workspace=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
     workspace.state.submissions[0].feedback=[{id:'feedback',start:0,end:1,note:'Good work',clips:[]}];
     workspace.state.submissions[0].status='Ready';
+    workspace.state.submissions[0].preview_enabled=true;
     await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,body:{state:workspace.state,revision:workspace.revision}});
     workspace=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
     const review=workspace.state.submissions[0];
-    const rendered=await app.upload(teacher,{kind:'evaluated',submission_id:review.id,render_key:review.render_key});
-    await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:review.id,upload_id:rendered.upload_id}});
-    assert.equal((await app.api(`/media/${originalAsset}`,{cookie:student.cookie})).status,403);
-    assert.equal((await app.api(`/media/${rendered.asset.id}`,{cookie:student.cookie})).status,200);
+    await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:review.id}});
+    assert.equal((await app.api(`/media/${originalAsset}`,{cookie:student.cookie})).status,200);
+    const published=(await app.ok('/api/state?view=participating',{cookie:student.cookie})).state.submissions[0];
+    assert.equal(published.asset_id,originalAsset);
+    assert.equal(published.feedback.length,1);
     assert.equal((await app.api('/api/uploads',{cookie:student.cookie,body:{kind:'submission',assignment_id:assignment.id,filename:'late.mp4',mime:'video/mp4',size:12,metadata:{duration:3,width:160,height:120}}})).status,409);
   } finally {await app.close();}
 });

@@ -7,8 +7,8 @@ function canonical(value) {
   return value;
 }
 
-// Only content rendered into the MP4 participates. Playback, private notes,
-// export metadata, and unrelated reviews cannot invalidate an export.
+// Only publishable playback content participates. Player position, private notes,
+// export metadata, and unrelated reviews cannot invalidate the review version.
 export async function reviewFingerprint(submission, assets, library) {
   const composition = videoComposition(submission, assets, library, () => ({}));
   const bytes = new TextEncoder().encode(JSON.stringify(canonical(composition)));
