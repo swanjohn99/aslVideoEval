@@ -1145,16 +1145,42 @@ function renderSections(view = buildSubmissionView()) {
   }
   requestAnimationFrame(fitSofa);
 }
+function syncFeedbackClipPreview(clip) {
+  const player = $('feedback-clip-video');
+  const empty = $('feedback-clip-empty');
+  const assetId = clip?.asset_id;
+  const source = assetId ? storage.mediaUrl(assetId) : '';
+  // Keep the playback position when other parts of the editor re-render.
+  // Clear the old clip immediately when the selected feedback changes.
+  if (player.dataset.asset !== (assetId || '') || player.getAttribute('src') !== (source || null)) {
+    player.pause();
+    if (source) {
+      player.src = source;
+      player.dataset.asset = assetId;
+      player.load();
+    } else {
+      player.removeAttribute('src');
+      player.dataset.asset = '';
+      player.load();
+    }
+  }
+  player.hidden = !source;
+  empty.hidden = !!source;
+}
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
   $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !reviewLocked(view.submission));
   $('remove-feedback').hidden = !!feedbackDraft && item?.id === feedbackDraft.item.id || !!(cloudStorage && reviewLocked(view.submission));
-  if (!item) return;
+  if (!item) {
+    syncFeedbackClipPreview(null);
+    return;
+  }
   $('feedback-start').value = item.start.toFixed(2); $('feedback-end').value = item.end.toFixed(2);
   $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
+  syncFeedbackClipPreview(clip);
   if (clip) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
     const saved = !!(clip.library_id && state.library.some(entry => entry.id === clip.library_id));
