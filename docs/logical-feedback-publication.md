@@ -10,7 +10,10 @@ using the Play/Pause control creates a **local-only** feedback draft at that
 moment. The teacher can enter a note, attach a signed clip, or adjust the
 range; **Done** commits a nonempty response and resumes the student video.
 A blank Done discards the draft without creating a D1 feedback row or timestamp
-marker. Existing sections remain selectable and editable until Publish.
+marker. While an unfinished point draft is open, mouse or keyboard seeking
+moves its start/end timestamp to the current playhead immediately. Manually
+edited ranges and already-saved timestamp blocks remain fixed. Existing
+sections remain selectable and editable until Publish.
 
 **Publish** requires a locked student recording plus complete visible feedback.
 Teacher-owned inbox items, which are not replaceable student submissions, do

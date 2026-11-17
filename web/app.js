@@ -1519,7 +1519,10 @@ function seek(seconds, feedbackId) {
     const timeline = previewTimeline();
     if (timeline) {setPreviewTime(feedbackId ? previewOutputTime(timeline, target, previewPlayback.time, feedbackId) : previewPlayback.time + seconds - studentPosition(), timeline); return;}
   }
-  video.currentTime = target; rememberPosition(); updateTransport();
+  video.currentTime = target;
+  moveFeedbackDraftTo(target);
+  rememberPosition();
+  updateTransport();
 }
 function stepVideo(delta) {
   if (!submission()) return;
@@ -1595,16 +1598,35 @@ function mark(which) {
   state.session.marked_in = markedIn; state.session.marked_out = markedOut; viewChanged(); updateTransport();
   notify(which === 'in' ? 'Section start marked' : 'Section end marked');
 }
+// Seeking while a point-feedback draft is open changes the point being
+// commented on. Saved sections and deliberately edited ranges never move.
+function moveFeedbackDraftTo(seconds) {
+  const active = submission();
+  if (!cloudStorage || !isLmsTeacher || !active || showingCorrection || reviewLocked(active)
+      || feedbackDraft?.submissionId !== active.id || !feedbackDraft.followPlayhead) return;
+  const at = Number(seconds);
+  if (!Number.isFinite(at)) return;
+  const next = Math.max(0, Math.min(activeDuration(), at));
+  const item = feedbackDraft.item;
+  if (Math.abs(item.start - next) < .005 && Math.abs(item.end - next) < .005) return;
+  item.start = item.end = next;
+  $('feedback-start').value = next.toFixed(2);
+  $('feedback-end').value = next.toFixed(2);
+  updateTransport();
+}
 // A pause creates a local-only feedback draft. No empty feedback section is
 // persisted in D1: Done decides whether it contains a real response.
 function beginFeedbackAtPause() {
   const active = submission();
   if (!cloudStorage || !isLmsTeacher || !active || reviewLocked(active) || showingCorrection || currentDialog()) return null;
-  if (feedbackDraft?.submissionId === active.id) return feedbackDraft.item;
+  if (feedbackDraft?.submissionId === active.id) {
+    moveFeedbackDraftTo(position());
+    return feedbackDraft.item;
+  }
   const at = Math.max(0, Math.min(activeDuration(), position()));
   const item = makeFeedback(at, at);
   item.buffer_seconds = Number($('feedback-buffer').value);
-  feedbackDraft = {submissionId: active.id, item};
+  feedbackDraft = {submissionId: active.id, item, followPlayhead: true};
   state.session.feedback_id = item.id;
   renderEditor();
   updateTransport();
@@ -3196,6 +3218,8 @@ $('seek').addEventListener('input', event => {
 video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) rememberPosition();});
 video.addEventListener('seeked', () => {
+  // Also cover native seeking paths that do not originate at our range input.
+  moveFeedbackDraftTo(video.currentTime);
   if (studentPreviewOn() && previewPlayback && !previewSeeking) {
     const timeline = previewTimeline();
     if (timeline) setPreviewTime(previewOutputTime(timeline, video.currentTime, previewPlayback.time), timeline);
@@ -3396,6 +3420,7 @@ for (const id of ['feedback-start', 'feedback-end']) $(id).addEventListener('cha
     renderEditor(); return;
   }
   if (feedbackDraft?.item !== item) remember();
+  else feedbackDraft.followPlayhead = false; // A manually chosen range is intentional.
   Object.assign(item, {start, end});
   if (feedbackDraft?.item !== item) {touch(); dirty(); renderSections();}
   updateTransport();

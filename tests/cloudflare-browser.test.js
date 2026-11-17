@@ -77,6 +77,24 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     });
     await teacherPage.locator('#play').click();
     await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
+
+    // Moving the seek slider with a mouse and then using a keyboard arrow must
+    // move the *draft's* timestamp immediately (without creating a saved row).
+    const seekControl = teacherPage.locator('#seek');
+    const track = await seekControl.boundingBox();
+    assert.ok(track, 'video seek bar is visible');
+    await teacherPage.mouse.click(track.x + track.width * .7, track.y + track.height / 2);
+    const mousePosition = Number(await seekControl.inputValue());
+    await teacherPage.waitForFunction(target => Math.abs(Number(document.querySelector('#feedback-start').value) - target) < .03
+      && Math.abs(Number(document.querySelector('#feedback-end').value) - target) < .03, mousePosition);
+    await seekControl.focus();
+    await teacherPage.keyboard.press('ArrowLeft');
+    const keyboardPosition = Number(await seekControl.inputValue());
+    assert.ok(mousePosition - keyboardPosition > .04, 'keyboard shortcut seeks backwards');
+    await teacherPage.waitForFunction(target => Math.abs(Number(document.querySelector('#feedback-start').value) - target) < .03
+      && Math.abs(Number(document.querySelector('#feedback-end').value) - target) < .03, keyboardPosition);
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0,
+      'seeking an unfinished draft does not store feedback');
     await teacherPage.locator('#feedback-note').fill('Watch your handshape.');
     await teacherPage.getByText('Private instructor note', {exact: true}).click();
     await teacherPage.locator('#private-note').fill('Private teacher assessment');
@@ -88,7 +106,17 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.equal(workspace.state.submissions[0].feedback[0].clips.length, 0);
     assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape.');
+    assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - keyboardPosition) < .03,
+      'Done persists the last mouse/keyboard-seeked feedback timestamp');
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
+    // Navigating playback after Done must not shift the saved timestamp.
+    await teacherPage.locator('#seek').evaluate(input => {
+      input.value = String(Number(input.max) * .15);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
+    assert.ok(Math.abs(Number(await teacherPage.locator('#feedback-start').inputValue()) - keyboardPosition) < .03,
+      'saved feedback remains anchored while the playhead moves');
     assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
     const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
