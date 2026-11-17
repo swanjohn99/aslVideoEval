@@ -1181,14 +1181,29 @@ function renderPlayer(view = buildSubmissionView()) {
   syncStudentPreview(true);
   syncCorrectionControl();
 }
+// A selected timestamp and a playback-triggered pause are different states.
+// Highlight the latter only while the main video is stopped at that marker.
+function syncPausedFeedbackMarker() {
+  const active = cloudStorage && video.paused && !showingCorrection &&
+    (submission()?.feedback || []).some(item => item.id === pausedAtFeedbackId &&
+      Math.abs(Number(item.start) - video.currentTime) < .15) ? pausedAtFeedbackId : null;
+  for (const marker of $('timeline-markers').querySelectorAll('button[data-feedback-id]')) {
+    const isActive = !!active && marker.dataset.feedbackId === String(active);
+    marker.classList.toggle('is-playback-feedback', isActive);
+    if (isActive) marker.setAttribute('aria-current', 'true');
+    else marker.removeAttribute('aria-current');
+  }
+}
 function renderSections(view = buildSubmissionView()) {
   $('timeline-markers').replaceChildren();
   for (const item of [...(view.submission?.feedback || [])].sort((a, b) => a.start - b.start)) {
     const label = `${clock(item.start)}${item.end > item.start ? '–' + clock(item.end) : ''}`;
     const marker = button(label, () => selectFeedback(item.id));
+    marker.dataset.feedbackId = String(item.id);
     marker.setAttribute('aria-pressed', String(view.feedback?.id === item.id));
     $('timeline-markers').append(marker);
   }
+  syncPausedFeedbackMarker();
   requestAnimationFrame(fitSofa);
 }
 function syncFeedbackClipPreview(clip) {
@@ -1216,6 +1231,11 @@ function syncFeedbackClipPreview(clip) {
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
+  // Before publication the teacher edits the note. Afterwards everyone sees
+  // the same text in a dedicated read-only box; never remove the text from view.
+  const publishedFeedback = !!(cloudStorage && view.submission?.published);
+  $('feedback-text-editor').hidden = publishedFeedback;
+  $('published-feedback-text').hidden = !publishedFeedback;
   // Students see the published text response, never the instructor-only note.
   $('private-note').closest('details').hidden = !!isLmsStudent;
   $('no-feedback').textContent = isLmsStudent
@@ -1231,7 +1251,9 @@ function renderEditor(view = buildSubmissionView()) {
     return;
   }
   $('feedback-start').value = item.start.toFixed(2);
-  $('feedback-note').value = item.note; $('private-note').value = item.private_note || '';
+  $('feedback-note').value = item.note || '';
+  $('published-feedback-note').value = item.note || item.clip_subtitle || item.clips?.[0]?.subtitle || '';
+  $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
   syncFeedbackClipPreview(clip);
@@ -1636,6 +1658,7 @@ function seek(seconds, feedbackId) {
   video.currentTime = target;
   lastFeedbackPlaybackTime = target;
   pausedAtFeedbackId = null;
+  syncPausedFeedbackMarker();
   moveFeedbackDraftTo(target);
   rememberPosition();
   updateTransport();
@@ -1716,6 +1739,12 @@ function selectFeedback(id) {
   if (!feedback()) return;
   if (cloudStorage) video.pause();
   seek(feedback().start, id);
+  // Clicking a timestamp intentionally pauses at that same feedback moment.
+  // Mark it active just like a timestamp reached during normal playback.
+  if (cloudStorage) {
+    pausedAtFeedbackId = id;
+    lastFeedbackPlaybackTime = video.currentTime;
+  }
   showFeedback(); renderSections(); renderEditor(); viewChanged();
 }
 function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
@@ -3396,7 +3425,16 @@ $('r2-form').addEventListener('submit', async event => {
   finally {r2Uploads.delete(id); $('r2-confirm').disabled = false; labelExportButtons();}
 });
 bindClick('cancel-render', () => {renderTask?.controller.abort(); notify('Export rendering cancelled.');});
-video.addEventListener('seeking', () => {if (!pausedAtFeedbackId || Math.abs(Number(submission()?.feedback?.find(item => item.id === pausedAtFeedbackId)?.start) - video.currentTime) > .1) {feedbackHandoff.cancel(); lastFeedbackPlaybackTime = video.currentTime; pausedAtFeedbackId = null;}});
+video.addEventListener('seeking', () => {
+  if (!pausedAtFeedbackId || Math.abs(Number(submission()?.feedback?.find(item => item.id === pausedAtFeedbackId)?.start) - video.currentTime) > .1) {
+    feedbackHandoff.cancel();
+    lastFeedbackPlaybackTime = video.currentTime;
+    pausedAtFeedbackId = null;
+  }
+  syncPausedFeedbackMarker();
+});
+video.addEventListener('play', syncPausedFeedbackMarker);
+video.addEventListener('pause', syncPausedFeedbackMarker);
 video.addEventListener('timeupdate', () => {
   pauseForFeedbackTimestamp();
   const item = feedback(); if (!studentPreviewOn() && looping && item && item.end > item.start && video.currentTime >= item.end) video.currentTime = item.start;

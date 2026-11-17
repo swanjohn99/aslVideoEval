@@ -69,7 +69,8 @@
           <video id="feedback-clip-video" controls playsinline preload="metadata" aria-label="Attached teacher feedback clip" hidden></video>
           <p id="feedback-clip-empty" class="muted">No video clip attached. Record, upload, or choose a library clip below.</p>
         </div>
-        <label>Text feedback <span class="optional">optional</span><textarea id="feedback-note" rows="3" placeholder="A reminder, a practice idea, or a little encouragement."></textarea></label>
+        <div id="feedback-text-editor"><label>Text feedback <span class="optional">optional</span><textarea id="feedback-note" rows="3" placeholder="A reminder, a practice idea, or a little encouragement."></textarea></label></div>
+        <div id="published-feedback-text" hidden><label>Text feedback <span class="optional">read-only</span><textarea id="published-feedback-note" rows="3" readonly aria-label="Published text feedback (read-only)" placeholder="No text feedback for this timestamp."></textarea></label></div>
         <div class="section-label">Correction clip</div><div id="attached-clips"></div><div class="row"><button id="editor-record" class="small primary">Record</button><button id="editor-library" class="small">Find clip</button></div>
         <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
         <div class="row"><button id="done-feedback" type="button" class="primary" hidden>Done</button><button id="remove-feedback" class="quiet danger">Remove this feedback</button></div>
