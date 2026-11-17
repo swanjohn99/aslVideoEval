@@ -235,6 +235,9 @@ function submissionView(row, view) {
   const rendered = published && !!row.published_asset_id;
   const base = {id: row.id, assignment_id: row.assignment_id, student_id: row.participant_id,
     ...(row.generic ? {generic: true} : {}),
+    recording_source: row.generic ? 'unknown' : row.recording_source || 'unknown',
+    continuity_analysis_status: row.generic ? 'not_checked' : row.continuity_analysis_status || 'not_checked',
+    continuity_analysis_details: row.generic ? null : row.continuity_analysis_details || null,
     name: row.generic ? row.participant_name : view === 'participating' ? rendered ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
     status: published ? 'Published' : row.in_progress_locked ? 'In progress' : review.status || 'Unreviewed', in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
@@ -428,6 +431,7 @@ async function startUpload(env, user, body) {
   if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
+  const recordingSource = kind === 'submission' ? (['uploaded', 'recorded'].includes(body.recording_source) ? body.recording_source : 'uploaded') : 'unknown';
   let name = filename(body.filename), assignment = null, source = null, unit = null, videoTitle = null, commentVideo = null;
   if (kind === 'unit_feedback') {
     unit = await unitFor(env, user, body.unit_id, true);
@@ -472,11 +476,11 @@ async function startUpload(env, user, body) {
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
   const multipart = await env.VIDEOS.createMultipartUpload(key, {httpMetadata: {contentType: mime}});
   try {
-    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id,feedback_video_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
+    await run(env, `INSERT INTO uploads(id,owner_id,kind,assignment_id,submission_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,render_key,source_asset_id,expected_version,created_at,unit_id,video_title,evaluation_attempt_id,feedback_video_id,recording_source)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, kind, assignment?.id || null, source?.id || null, assetId, key,
     multipart.uploadId, name, mime, body.size, JSON.stringify(details), kind === 'evaluated' ? source.render_key : null,
     source?.asset_id || null, source?.version ?? null, Date.now(), unit?.id || null, videoTitle,
-    kind === 'submission' ? body.evaluation_attempt_id || null : null, commentVideo?.id || null);
+    kind === 'submission' ? body.evaluation_attempt_id || null : null, commentVideo?.id || null, recordingSource);
   } catch (error) {await multipart.abort().catch(() => {}); throw error;}
   return json({id, part_size: PART_SIZE}, 201);
 }
@@ -510,15 +514,16 @@ async function attachStudent(env, user, upload) {
   // Draft review autosaves change the version, but do not close a regular submission.
   const expected = upload.evaluation_attempt_id ? 'version=?' : 'asset_id=?';
   const expectedValue = upload.evaluation_attempt_id ? upload.expected_version : upload.source_asset_id;
-  const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at)
-    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
+  const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,recording_source)
+    SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
     AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND participant_id=? AND status='started')) AND ${upload.submission_id
     ? `EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0 AND ${expected})`
     : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
     ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
+      recording_source=excluded.recording_source,continuity_analysis_status='not_checked',continuity_analysis_details=NULL,
       review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
       WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.in_progress_locked=0 AND submissions.id=? AND submissions.${expected}`,
-  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.id,
+  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.recording_source, upload.id,
   upload.evaluation_attempt_id, upload.evaluation_attempt_id, user.id,
   ...(upload.submission_id ? [upload.submission_id, expectedValue] : [upload.assignment_id, user.id]),
   upload.submission_id || '', expectedValue ?? ''),
@@ -814,6 +819,27 @@ export async function handleLms(req, env, user, path) {
   if (feedback) return feedback;
   if (path === '/api/teacher/review-in-progress' && req.method === 'POST')
     return markReviewInProgress(env, user, await req.json());
+  const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
+  if (continuityRoute && req.method === 'POST') {
+    const body = await req.json();
+    const status = body.status;
+    if (!['skipped','no_obvious_anomaly','possible_discontinuity'].includes(status))
+      throw new HttpError('Invalid continuity analysis result.');
+    const submission = await first(env, `SELECT s.id,s.asset_id,s.recording_source,a.extra_time_seconds,a.continuous_recording_only
+      FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE s.id=? AND s.participant_id=?`, continuityRoute[1], user.id);
+    if (!submission) throw new HttpError('This submission is unavailable.', 404);
+    if (submission.asset_id !== body.asset_id || submission.recording_source !== 'uploaded' ||
+        submission.extra_time_seconds !== null || !submission.continuous_recording_only)
+      throw new HttpError('The recording or assignment changed. Discard the old analysis.', 409);
+    const seconds = Array.isArray(body.suspected_seconds)
+      ? body.suspected_seconds.filter(x => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 86400).slice(0, 12)
+      : [];
+    const detail = status === 'possible_discontinuity' ? JSON.stringify({suspected_seconds: seconds}) : null;
+    await run(env, `UPDATE submissions SET continuity_analysis_status=?,continuity_analysis_details=?
+      WHERE id=? AND participant_id=? AND asset_id=? AND recording_source='uploaded'`,
+      status, detail, submission.id, user.id, submission.asset_id);
+    return json({ok:true});
+  }
   if (path === '/api/student/replace-check' && req.method === 'POST')
     return checkStudentReplace(env, user, (await req.json()).assignment_id);
   // A student opening the recorder must never acquire or propagate a review lock.
