@@ -6,7 +6,7 @@ export function timedFrame(manifest, studentSeconds) {
   const student = Math.max(0, Number(studentSeconds) || 0);
   const time = student - offset;
   return {teacherTime: Math.max(0, Math.min(duration, time)),
-    teacherVisible: duration > 0 && time >= 0 && time < duration};
+    teacherVisible: duration > 0 && time < duration};
 }
 
 export function separateTimedManifest(value) {
@@ -36,8 +36,9 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
   function sync() {
     if (!manifest) return;
     const frame = timedFrame(manifest, student.currentTime);
+    const teacherStarted = student.currentTime >= manifest.teacher_start_offset_seconds;
     display(frame.teacherVisible);
-    if (!frame.teacherVisible || loading || student.paused || student.ended || student.seeking || student.readyState < 2) {
+    if (!frame.teacherVisible || !teacherStarted || loading || student.paused || student.ended || student.seeking || student.readyState < 2) {
       teacher.pause();
     }
     if (!frame.teacherVisible || loading) return;
@@ -46,7 +47,7 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
       teacher.currentTime = frame.teacherTime;
     }
     if (teacher.playbackRate !== student.playbackRate) teacher.playbackRate = student.playbackRate;
-    if (!student.paused && !student.ended && !student.seeking && student.readyState >= 2 && teacher.paused && !pendingPlay) {
+    if (teacherStarted && !student.paused && !student.ended && !student.seeking && student.readyState >= 2 && teacher.paused && !pendingPlay) {
       pendingPlay = true;
       teacher.play().catch(error => {
         // Never silently play the response without a visible synchronized prompt.
@@ -56,6 +57,7 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
     }
   }
   function clear() {
+    if (!manifest && !key) return;
     generation++;
     key = ''; manifest = null; loading = false; reportedFailure = false;
     stopLoop();
