@@ -110,13 +110,18 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
       'Done persists the last mouse/keyboard-seeked feedback timestamp');
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
     // Navigating playback after Done must not shift the saved timestamp.
+    // A reloaded page may not have selected a feedback item in its editor;
+    // the retained timeline block and D1 value are the actual persisted data.
+    const savedMarker = await teacherPage.locator('#timeline-markers button').first().textContent();
     await teacherPage.locator('#seek').evaluate(input => {
       input.value = String(Number(input.max) * .15);
       input.dispatchEvent(new Event('input', {bubbles: true}));
     });
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
-    assert.ok(Math.abs(Number(await teacherPage.locator('#feedback-start').inputValue()) - keyboardPosition) < .03,
-      'saved feedback remains anchored while the playhead moves');
+    assert.equal(await teacherPage.locator('#timeline-markers button').first().textContent(), savedMarker);
+    const afterSeek = (await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback[0];
+    assert.ok(Math.abs(afterSeek.start - keyboardPosition) < .03,
+      'saved feedback in D1 remains anchored while the playhead moves');
     assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
     const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
