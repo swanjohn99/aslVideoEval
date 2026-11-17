@@ -18,11 +18,8 @@ async function supportedRecorder(student) {
   const selected = candidates.find(([mime]) => MediaRecorder.isTypeSupported(mime));
   if (!selected) throw new Error('This browser cannot record a supported video format.');
   const bitrate = Math.max(4_000_000, Math.min(50_000_000, student.width * student.height * (student.frameRate || 30) * .18));
-  if (globalThis.VideoEncoder?.isConfigSupported) {
-    const result = await VideoEncoder.isConfigSupported({codec:selected[1], width:student.width, height:student.height,
-      bitrate, framerate:Math.max(1, Math.min(60, Math.round(student.frameRate || 30)))}).catch(() => null);
-    if (result && !result.supported) throw new Error(`This browser cannot encode the required ${student.width}×${student.height} recording without reducing resolution.`);
-  }
+  // MediaRecorder support is authoritative here; WebCodecs is a different
+  // encoder API and must not reject otherwise valid direct-camera recordings.
   return {mime:selected[0], bitrate};
 }
 
