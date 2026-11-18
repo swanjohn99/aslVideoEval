@@ -5,7 +5,7 @@ import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {mediaModulesReady} from './runtime-config.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
-import {mountMediaSyncUi, installPendingUploadWarning} from './media-sync-ui.js';
+import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from './media-sync-ui.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -71,28 +71,19 @@ export class CloudflareStorage extends CloudCacheStorage {
         'X-Evaluation-Attempt-Id': headers.get('X-Evaluation-Attempt-Id') || '',
         'X-Evaluation-Manifest': headers.get('X-Evaluation-Manifest') || '',
         'X-Recording-Source': headers.get('X-Recording-Source') || 'uploaded'}}));
-      const dialog = document.createElement('dialog'), controller = new AbortController();
-      const title = document.createElement('h2'); title.textContent = 'Upload your video';
-      const message = document.createElement('p'); message.textContent = 'Preparing your video. The existing submission stays active until upload finishes.';
-      const progress = document.createElement('progress'); progress.max = 1; progress.value = 0;
-      const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel upload';
-      cancel.onclick = () => controller.abort();
-      dialog.addEventListener('cancel', event => {event.preventDefault(); if (!cancel.disabled) controller.abort();});
-      dialog.append(title, message, progress, cancel); document.body.append(dialog); dialog.showModal();
+      const controller = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      const uploadStatus = mountInlineUploadProgress({onCancel: () => controller.abort()});
       try {
         const result = await this.uploadVideo(options.body, {kind: 'submission', assignment_id: headers.get('X-Assignment-Id'),
           filename: decodeURIComponent(headers.get('X-Filename') || 'submission.mp4'),
           evaluation_attempt_id: headers.get('X-Evaluation-Attempt-Id') || undefined,
           evaluation_manifest: headers.get('X-Evaluation-Manifest') ? JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))) : undefined,
           recording_source: headers.get('X-Recording-Source') || 'uploaded'},
-        {signal: options.signal || controller.signal, onProgress: value => {
-          progress.value = value;
-          message.textContent = value < 1 ? `Uploading video · ${Math.floor(value * 100)}%` : 'Verifying and saving your submission…';
-          if (value === 1) cancel.disabled = true;
-        }});
+        {signal, onProgress: value => uploadStatus.update(value)});
         await pendingCache.delete(pendingRequest);
         return result;
-      } finally {dialog.close(); dialog.remove();}
+      } finally {uploadStatus.remove();}
     }
     const response = await fetch(path, {credentials: 'same-origin', ...options});
     let result;
