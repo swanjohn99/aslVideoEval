@@ -274,6 +274,15 @@ async function classTree(env, user, view) {
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
   const assignments = (await rows(statement(env, `SELECT a.*,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  // Quiz answers are stored separately from video submissions. Expose a
+  // teacher-only aggregate so both types share activity-based sidebar sorting.
+  const quizStats = view === 'teaching' ? await rows(statement(env,
+    `SELECT q.assignment_id,MAX(qa.answered_at) AS latest_answer_at,
+      COUNT(DISTINCT qa.participant_id) AS respondent_count
+      FROM quiz_questions q JOIN quiz_answers qa ON qa.question_id=q.id
+      WHERE q.assignment_id IN (SELECT value FROM json_each(?))
+      GROUP BY q.assignment_id`, JSON.stringify(assignments.map(row => row.id)))) : [];
+  const quizStatsByAssignment = new Map(quizStats.map(row => [row.assignment_id, row]));
   const memberships = view === 'teaching' ? await rows(statement(env, `SELECT m.*,u.display_name FROM class_memberships m
     LEFT JOIN users u ON u.id=m.user_id WHERE m.class_id IN (SELECT value FROM json_each(?)) ORDER BY m.email`, classIds)) : [];
   const submissions = view === 'participating' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
@@ -291,7 +300,11 @@ async function classTree(env, user, view) {
     }));
     course.units = units.filter(unit => unit.class_id === course.id).map(unit => ({...unit,
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
-        if (view !== 'participating') return assignment;
+        if (view === 'teaching') {
+          const stats = quizStatsByAssignment.get(assignment.id);
+          return {...assignment, quiz_latest_activity_at: Number(stats?.latest_answer_at) || 0,
+            quiz_respondent_count: Number(stats?.respondent_count) || 0};
+        }
         const source = byAssignment.get(assignment.id);
         return {...assignment, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
