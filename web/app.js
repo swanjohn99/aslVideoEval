@@ -98,6 +98,11 @@ const r2Uploads = new Set();
 let previewOverlays = [], previewTail = null, previewKey = '', previewWaiting = false, previewRaf = 0;
 let previewPlayback = null, previewSeeking = false;
 let feedbackDraft = null;
+// Cloud teacher feedback is an explicit editing mode. Transport and selection
+// actions wait for the open editor to finish saving before they take effect.
+let teacherFeedbackOpen = false;
+let teacherFeedbackTransition = null;
+let pendingTeacherAction = null;
 let folderPaths = {source: '', output: ''};
 let notSubmitted = [];
 
@@ -940,29 +945,11 @@ function renderTeacherClassPath() {
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
   const changeAssignment = id => {
-    selectedUnitVideo = null; unitDiscussionContext = null;
-    requestedUnitVideoId = requestedUnitId = null;
-    studentAssignmentDetailsOpen = false;
-    const assignment = state.assignments.find(item => item.id === id);
-    if (!assignment) return;
-    if (cloudStorage && isLmsTeacher && state.session.assignment_id !== id) resetTeacherSidebarScroll = true;
-    state.session.assignment_id = id;
-    state.session.source_folder = '';
-    state.session.submission_id = state.submissions.find(item => item.assignment_id === id)?.id || null;
-    state.session.feedback_id = null;
-    const entry = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === id)));
-    if (entry) lmsClassId = entry.id;
-    if (allParticipating) promotedParticipatingAssignment = id;
-    viewChanged();
-    if (cloudStorage) {
-      const context = lmsAssignmentContext(id);
-      if (context) {
-        if (allParticipating) historyReplace('/studio');
-        else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
-      }
+    if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+      void requestTeacherAction({kind: 'assignment', id});
+      return;
     }
-    render();
-    cacheCurrentTeacherAssignment();
+    applyAssignmentSelection(id);
   };
   if (!classes.length) {
     box.append(element('span', 'muted', 'No classes yet'));
@@ -977,7 +964,10 @@ function renderTeacherClassPath() {
     const unit = course?.units.find(item => item.assignments.length);
     const assignmentId = unit?.assignments[0]?.id || null;
     if (course.relationship !== storage.view) {
-      if (isLmsTeacher) await saveNow();
+      if (isLmsTeacher) {
+        if (teacherFeedbackOpen && !await requestTeacherAction({kind: 'close'})) return;
+        await saveNow();
+      }
       lmsClassId = course.id;
       rememberLmsSelection(assignmentId);
       const assignment = assignmentId ? `&assignment=${encodeURIComponent(assignmentId)}` : '';
@@ -987,6 +977,7 @@ function renderTeacherClassPath() {
     lmsClassId = course.id;
     if (assignmentId) changeAssignment(assignmentId);
     else {
+      if (isLmsTeacher && teacherFeedbackOpen && !await requestTeacherAction({kind: 'close'})) return;
       state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
       viewChanged();
       window.history.replaceState(null, '', allParticipating ? '/studio?view=participating' : `/studio?view=${storage.view}&class=${encodeURIComponent(course.id)}`);
@@ -1144,8 +1135,8 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   const enabled = !!item && !item.cleaned_at;
   $('play').disabled = !enabled;
-  $('add-feedback').hidden = !!cloudStorage;
-  $('add-feedback').disabled = !enabled || reviewLocked(item);
+  $('add-feedback').hidden = !!(cloudStorage && !isLmsTeacher);
+  $('add-feedback').disabled = !enabled || reviewLocked(item) || !!teacherFeedbackTransition;
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
     syncStudentUploadControls();
@@ -1243,11 +1234,11 @@ function renderEditor(view = buildSubmissionView()) {
   $('private-note').closest('details').hidden = !!isLmsStudent;
   $('no-feedback').textContent = isLmsStudent
     ? 'Press Play or select a timestamp to review your teacher’s feedback.'
-    : 'Pause the video to add a note or signed feedback, then press Done to continue.';
+    : 'Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.';
   $('feedback-clip-empty').textContent = isLmsStudent
     ? 'Text-only feedback · no signed video attached.'
     : 'No video clip attached. Record, upload, or choose a library clip below.';
-  $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !reviewLocked(view.submission));
+  $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item);
   $('remove-feedback').hidden = !!feedbackDraft && item?.id === feedbackDraft.item.id || !!(cloudStorage && reviewLocked(view.submission));
   if (!item) {
     syncFeedbackClipPreview(null);
@@ -1452,6 +1443,7 @@ function render() {
   syncStudentUploadControls();
   if (keepOneSectionClip(state)) dirty();
   alignSubmissionToFolder(); applyPreferences();
+  if (cloudStorage && isLmsTeacher && !teacherFeedbackOpen) state.session.feedback_id = null;
   const view = buildSubmissionView();
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
@@ -1488,10 +1480,11 @@ function render() {
   }
   clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
-  const permanentFeedback = !!(cloudStorage && view.submission && (isLmsTeacher || (isLmsStudent && view.submission.published)));
+  const permanentFeedback = !!(cloudStorage && view.submission &&
+    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || (isLmsStudent && view.submission.published)));
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
-  $('close-feedback').hidden = permanentFeedback;
+  $('close-feedback').hidden = !!(cloudStorage && isLmsStudent && view.submission?.published);
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
@@ -1517,6 +1510,13 @@ function renderUnitDiscussion() {
     }});
 }
 function selectUnitVideo(id) {
+  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+    void requestTeacherAction({kind: 'unit-video', id});
+    return;
+  }
+  applyUnitVideoSelection(id);
+}
+function applyUnitVideoSelection(id) {
   const item = unitVideos.find(row => row.id === id); if (!item) return;
   video.pause(); correctionVideo.pause(); pausePreview();
   const course = (lmsClassTree?.classes || []).find(row => row.id === item.class_id) || allLmsClasses().find(row => row.id === item.class_id);
@@ -1601,6 +1601,7 @@ async function renderSubmissionView() {
 }
 function showFeedback() {
   if (cloudStorage && isLmsStudent && !submission()?.published) return;
+  if (cloudStorage && isLmsTeacher) teacherFeedbackOpen = true;
   $('feedback-panel').hidden = false;
   document.querySelector('.workspace').classList.add('with-feedback');
   renderEditor();
@@ -1608,19 +1609,111 @@ function showFeedback() {
 }
 function hideFeedback() {
   // A published review keeps its feedback visible to both teacher and student.
-  if (cloudStorage && !unitDiscussionContext && submission() &&
-      (isLmsTeacher || (isLmsStudent && submission().published))) return;
+  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+    void requestTeacherAction({kind: 'close'});
+    return;
+  }
+  if (cloudStorage && !unitDiscussionContext && isLmsStudent && submission()?.published) return;
   feedbackHandoff.cancel();
   $('feedback-panel').hidden = true;
   document.querySelector('.workspace').classList.remove('with-feedback');
   requestAnimationFrame(fitSofa);
+}
+function closeTeacherFeedbackPanel() {
+  teacherFeedbackOpen = false;
+  feedbackHandoff.cancel();
+  $('feedback-clip-video').pause();
+  state.session.feedback_id = null;
+  $('feedback-panel').hidden = true;
+  document.querySelector('.workspace').classList.remove('with-feedback');
+  renderSections();
+  renderEditor();
+  viewChanged();
+  requestAnimationFrame(fitSofa);
+}
+function setTeacherFeedbackBusy(active) {
+  $('feedback-panel').inert = active;
+  $('done-feedback').disabled = active;
+  $('add-feedback').disabled = active || !submission() || reviewLocked();
+}
+function applyTeacherAction(action) {
+  if (!action) return true;
+  if (action.kind === 'close') return true;
+  if (action.kind === 'transport') {
+    seek(action.time);
+    if (action.playing) video.play().catch(error => notify('Video could not play: ' + error.message, true));
+    else video.pause();
+    return true;
+  }
+  if (action.kind === 'feedback') {
+    const item = submission()?.feedback.find(row => row.id === action.id);
+    if (!item) return false;
+    feedbackDraft = null;
+    state.session.feedback_id = item.id;
+    video.pause();
+    seek(item.start, item.id);
+    pausedAtFeedbackId = null;
+    teacherFeedbackOpen = true;
+    showFeedback();
+    renderSections();
+    renderEditor();
+    viewChanged();
+    return true;
+  }
+  if (action.kind === 'submission') {
+    applySubmissionSelection(action.id);
+    return true;
+  }
+  if (action.kind === 'assignment') {
+    applyAssignmentSelection(action.id);
+    return true;
+  }
+  if (action.kind === 'unit-video') {
+    applyUnitVideoSelection(action.id);
+    return true;
+  }
+  if (action.kind === 'new-feedback') {
+    video.pause();
+    correctionVideo.pause();
+    return !!beginTeacherFeedback(action.time);
+  }
+  return false;
+}
+async function requestTeacherAction(action) {
+  if (!cloudStorage || !isLmsTeacher || !teacherFeedbackOpen) return applyTeacherAction(action);
+  pendingTeacherAction = action;
+  if (teacherFeedbackTransition) return teacherFeedbackTransition;
+  const originSubmissionId = submission()?.id;
+  const originAssetId = submission()?.asset_id;
+  setTeacherFeedbackBusy(true);
+  teacherFeedbackTransition = (async () => {
+    const completed = await completeTeacherFeedback();
+    if (!completed) {
+      pendingTeacherAction = null;
+      updateTransport();
+      return false;
+    }
+    if (submission()?.id !== originSubmissionId || submission()?.asset_id !== originAssetId) {
+      pendingTeacherAction = null;
+      return false;
+    }
+    const next = pendingTeacherAction;
+    pendingTeacherAction = null;
+    closeTeacherFeedbackPanel();
+    return applyTeacherAction(next);
+  })().finally(() => {
+    teacherFeedbackTransition = null;
+    setTeacherFeedbackBusy(false);
+    renderPlayer();
+  });
+  return teacherFeedbackTransition;
 }
 // Playback stops at each feedback timestamp once per pass. Text-only notes
 // stay paused for reading; attached videos auto-play in the side panel.
 let lastFeedbackPlaybackTime = 0;
 let pausedAtFeedbackId = null;
 function pauseForFeedbackTimestamp() {
-  if (!cloudStorage || !submission() || video.paused || showingCorrection || unitDiscussionContext) return;
+  if (!cloudStorage || isLmsTeacher || !submission() || video.paused || showingCorrection || unitDiscussionContext) return;
   const now = video.currentTime;
   const candidates = (submission().feedback || []).filter(item => Number.isFinite(Number(item.start)))
     .sort((a, b) => Number(a.start) - Number(b.start));
@@ -1662,11 +1755,6 @@ function seek(seconds, feedbackId) {
   lastFeedbackPlaybackTime = target;
   pausedAtFeedbackId = null;
   syncPausedFeedbackMarker();
-  // A teacher can scrub before ever pressing Play. Start an ephemeral draft at
-  // the chosen time rather than leaving the feedback panel on the old marker.
-  // Selecting an existing feedback marker must not replace that selection.
-  if (!feedbackId && video.paused) beginFeedbackAtPause(target);
-  moveFeedbackDraftTo(target);
   rememberPosition();
   updateTransport();
 }
@@ -1675,6 +1763,12 @@ function stepVideo(delta) {
   if (showingCorrection) {correctionVideo.pause(); seek(position() + delta); return;}
   if (video.readyState < 1) return;
   if (studentPreviewOn() && previewPlayback) {previewPlayback.playing = false; setPreviewTime(previewPlayback.time + delta); return;}
+  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+    const base = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction.time : studentPosition();
+    const target = Math.max(0, Math.min(activeDuration(), base + delta));
+    void requestTeacherAction({kind: 'transport', time: target, playing: false});
+    return;
+  }
   video.pause();
   const target = Math.max(0, Math.min(activeDuration(), studentPosition() + delta));
   if (looping && feedback() && (target < feedback().start || target >= feedback().end)) looping = false;
@@ -1695,6 +1789,12 @@ function updateTransport() {
 }
 function playPause() {
   if (!submission() || submission().cleaned_at) return;
+  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen && !showingCorrection) {
+    const pending = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction : null;
+    void requestTeacherAction({kind: 'transport', time: pending?.time ?? studentPosition(),
+      playing: pending ? !pending.playing : video.paused});
+    return;
+  }
   if (showingCorrection) {
     if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
     else correctionVideo.pause();
@@ -1712,12 +1812,16 @@ function playPause() {
     if (pausedAtFeedbackId && !(submission()?.feedback || []).some(item => item.id === pausedAtFeedbackId && Math.abs(Number(item.start) - video.currentTime) < .15)) pausedAtFeedbackId = null;
     video.play().catch(error => notify('Video could not play: ' + error.message, true));
   }
-  else {
-    video.pause();
-    beginFeedbackAtPause();
-  }
+  else video.pause();
 }
 function selectSubmission(id) {
+  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+    void requestTeacherAction({kind: 'submission', id});
+    return;
+  }
+  applySubmissionSelection(id);
+}
+function applySubmissionSelection(id) {
   feedbackHandoff.cancel();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
@@ -1725,6 +1829,7 @@ function selectSubmission(id) {
   rememberPosition();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
   feedbackDraft = null;
+  teacherFeedbackOpen = false;
   studentAssignmentDetailsOpen = false;
   state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
   const context = lmsAssignmentContext(item.assignment_id);
@@ -1738,9 +1843,44 @@ function selectSubmission(id) {
   state.session.marked_in = state.session.marked_out = null;
   selectedAsset = null; render(); viewChanged(); cacheCurrentTeacherAssignment();
 }
+function applyAssignmentSelection(id) {
+  const assignment = state.assignments.find(item => item.id === id);
+  if (!assignment) return;
+  selectedUnitVideo = null; unitDiscussionContext = null;
+  requestedUnitVideoId = requestedUnitId = null;
+  studentAssignmentDetailsOpen = false;
+  teacherFeedbackOpen = false;
+  feedbackDraft = null;
+  if (cloudStorage && isLmsTeacher && state.session.assignment_id !== id) resetTeacherSidebarScroll = true;
+  state.session.assignment_id = id;
+  state.session.source_folder = '';
+  state.session.submission_id = state.submissions.find(item => item.assignment_id === id)?.id || null;
+  state.session.feedback_id = null;
+  const classes = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
+  const entry = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === id)));
+  if (entry) lmsClassId = entry.id;
+  if (allParticipating) promotedParticipatingAssignment = id;
+  viewChanged();
+  if (cloudStorage) {
+    const context = lmsAssignmentContext(id);
+    if (context) {
+      if (allParticipating) historyReplace('/studio');
+      else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
+    }
+  }
+  render();
+  cacheCurrentTeacherAssignment();
+}
 function nextStudent(direction) {const list = submissions(); if (!list.length) return; const index = list.findIndex(item => item.id === submission()?.id); selectSubmission(list[(index + direction + list.length) % list.length].id);}
 configureVideoInterface({mode: isLmsStudent ? 'student' : 'teacher', previousButton: $('previous-student'), nextButton: $('next-student'), onNavigate: nextStudent, canUseShortcut: event => !busy && !!state && !currentDialog() && !event.target.closest('.teacher-overlay')});
 function selectFeedback(id) {
+  if (cloudStorage && isLmsTeacher) {
+    void requestTeacherAction({kind: 'feedback', id});
+    return;
+  }
+  applyFeedbackSelection(id);
+}
+function applyFeedbackSelection(id) {
   feedbackDraft = null;
   state.session.feedback_id = id;
   if (!feedback()) return;
@@ -1748,13 +1888,19 @@ function selectFeedback(id) {
   seek(feedback().start, id);
   // Clicking a timestamp intentionally pauses at that same feedback moment.
   // Mark it active just like a timestamp reached during normal playback.
-  if (cloudStorage) {
+  if (cloudStorage && !isLmsTeacher) {
     pausedAtFeedbackId = id;
     lastFeedbackPlaybackTime = video.currentTime;
   }
   showFeedback(); renderSections(); renderEditor(); viewChanged();
 }
-function nextFeedback(direction) {const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start); if (!list.length) return; const index = list.findIndex(item => item.id === feedback()?.id); selectFeedback(list[(index + direction + list.length) % list.length].id);}
+function nextFeedback(direction) {
+  const list = [...(submission()?.feedback || [])].sort((a, b) => a.start - b.start);
+  if (!list.length) return;
+  const index = list.findIndex(item => item.id === feedback()?.id);
+  if (index < 0) {selectFeedback(direction < 0 ? list.at(-1).id : list[0].id); return;}
+  selectFeedback(list[(index + direction + list.length) % list.length].id);
+}
 function mark(which) {
   if (!submission() || reviewLocked()) return;
   const at = position();
@@ -1762,78 +1908,66 @@ function mark(which) {
   state.session.marked_in = markedIn; state.session.marked_out = markedOut; viewChanged(); updateTransport();
   notify(which === 'in' ? 'Section start marked' : 'Section end marked');
 }
-// Seeking while a point-feedback draft is open changes the point being
-// commented on. Saved sections and deliberately edited ranges never move.
-function moveFeedbackDraftTo(seconds) {
-  const active = submission();
-  if (!cloudStorage || !isLmsTeacher || !active || showingCorrection || reviewLocked(active)
-      || feedbackDraft?.submissionId !== active.id || !feedbackDraft.followPlayhead) return;
-  const at = Number(seconds);
-  if (!Number.isFinite(at)) return;
-  const next = Math.max(0, Math.min(activeDuration(), at));
-  const item = feedbackDraft.item;
-  if (Math.abs(item.start - next) < .005 && Math.abs(item.end - next) < .005) return;
-  item.start = item.end = next;
-  $('feedback-start').value = next.toFixed(2);
-  
-  updateTransport();
-}
-// A pause (or seeking while paused) creates a local-only feedback draft.
-// No empty feedback section is persisted in D1: Done decides whether it
-// contains a real response.
-function beginFeedbackAtPause(seconds = position()) {
+// Add feedback is the only Cloud teacher action that creates a local draft.
+// Its timestamp stays anchored until the teacher edits the timestamp field.
+function beginTeacherFeedback(seconds = position()) {
   const active = submission();
   if (!cloudStorage || !isLmsTeacher || !active || reviewLocked(active) || showingCorrection || currentDialog()) return null;
   if (feedbackDraft?.submissionId === active.id) {
-    moveFeedbackDraftTo(seconds);
+    teacherFeedbackOpen = true;
+    showFeedback();
     return feedbackDraft.item;
   }
   const at = Math.max(0, Math.min(activeDuration(), seconds));
   const item = makeFeedback(at, at);
-  feedbackDraft = {submissionId: active.id, item, followPlayhead: true};
+  feedbackDraft = {submissionId: active.id, item};
   state.session.feedback_id = item.id;
+  teacherFeedbackOpen = true;
+  showFeedback();
   renderEditor();
   updateTransport();
+  requestAnimationFrame(() => $('feedback-note').focus());
   return item;
 }
 function enteredFeedback(item) {
   return !!item && (!!String(item.note || '').trim() || !!String(item.private_note || '').trim() || !!item.clips?.length);
 }
-let finishingFeedback = false;
-async function doneFeedback() {
-  if (finishingFeedback || !cloudStorage || !isLmsTeacher || reviewLocked()) return;
+async function completeTeacherFeedback() {
+  if (!cloudStorage || !isLmsTeacher) return true;
   const active = submission();
-  if (!active) return;
-  finishingFeedback = true;
-  $('done-feedback').disabled = true;
+  if (!active) return true;
   try {
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
       feedbackDraft = null;
       if (enteredFeedback(pending)) {
         remember();
-        active.feedback.push(pending);
+        if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
         touch();
         dirty();
       } else {
-        // Discard the placeholder: no timestamp block, D1 edit, or review lock.
+        // Discard the placeholder: no timestamp block, server edit, or review lock.
         state.session.feedback_id = null;
       }
     }
     await saveNow();
-    render();
-    if (video.paused && !showingCorrection) await video.play();
+    return true;
   } catch (error) {
     notify('Could not finish feedback: ' + error.message, true);
-  } finally {
-    finishingFeedback = false;
-    $('done-feedback').disabled = false;
+    renderSections();
+    renderEditor();
+    return false;
   }
 }
 function addFeedback() {
   if (cloudStorage && isLmsTeacher) {
-    if (video.readyState >= 1 && !video.paused) video.pause();
-    return beginFeedbackAtPause();
+    if (!submission() || reviewLocked() || teacherFeedbackTransition) return null;
+    if (teacherFeedbackOpen && feedbackDraft?.submissionId === submission().id) {
+      requestAnimationFrame(() => $('feedback-note').focus());
+      return feedbackDraft.item;
+    }
+    void requestTeacherAction({kind: 'new-feedback', time: position()});
+    return null;
   }
   if (!submission() || reviewLocked()) return null;
   hideCorrection(); video.pause();
@@ -1847,7 +1981,7 @@ function addFeedback() {
   markedIn = markedOut = null; state.session.marked_in = state.session.marked_out = null;
   touch(); dirty(); render(); showFeedback(); $('feedback-note').focus(); return item;
 }
-function ensureFeedback() {return feedback() || (cloudStorage && isLmsTeacher ? beginFeedbackAtPause() : addFeedback());}
+function ensureFeedback() {return feedback() || (cloudStorage && isLmsTeacher ? null : addFeedback());}
 function hasResponseRange() {
   if (!submission()) return false;
   const item = feedback();
@@ -2116,7 +2250,10 @@ function previewAsset(assetId, title, description = '', tags = []) {
 }
 function attachAsset(assetId, title, libraryId = null) {
   if (reviewLocked()) return false;
-  if (cloudStorage && isLmsTeacher && !feedback()) beginFeedbackAtPause();
+  if (cloudStorage && isLmsTeacher && (!teacherFeedbackOpen || !feedback())) {
+    notify('Choose Add feedback or select a feedback timestamp before attaching a clip.', true);
+    return false;
+  }
   if (!hasResponseRange()) return false;
   const item = ensureFeedback(); if (!item) return false;
   const entry = libraryId ? state.library.find(row => row.id === libraryId) : null;
@@ -2337,7 +2474,10 @@ async function openRecorder(mode = 'submission') {
   if (reviewLocked()) return;
   if (!submission()) return;
   const next = mode === 'section' ? 'section' : 'submission';
-  if (next === 'section' && cloudStorage && isLmsTeacher && !feedback()) beginFeedbackAtPause();
+  if (next === 'section' && cloudStorage && isLmsTeacher && (!teacherFeedbackOpen || !feedback())) {
+    notify('Choose Add feedback or select a feedback timestamp before recording a response.', true);
+    return;
+  }
   if (next === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
   recorderMode = next;
   $('recorder-title').textContent = next === 'submission' ? 'Record a correction' : 'Show the correction in ASL';
@@ -3067,12 +3207,17 @@ function padDispatch(command, argument) {
   }
   if (command === 'navigate') {navigateController(argument); return;}
   if (modal) return;
-  if (command === 'feedback') {addFeedback(); showFeedback(); $('editor-record').focus();}
+  if (command === 'feedback') addFeedback();
   if (command === 'library') openLibrary(false, 'section');
   // Mark range controller shortcuts temporarily disabled.
   // if (command === 'markIn') mark('in');
   // if (command === 'markOut') mark('out');
-  if (command === 'seek') seek(position() + argument);
+  if (command === 'seek') {
+    if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+      const base = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction.time : position();
+      void requestTeacherAction({kind: 'transport', time: Math.max(0, Math.min(activeDuration(), base + argument)), playing: false});
+    } else seek(position() + argument);
+  }
 }
 function navigateController({vertical, horizontal}) {
   const modal = currentDialog();
@@ -3080,7 +3225,13 @@ function navigateController({vertical, horizontal}) {
     const activePlayer = $('unit-discussion').querySelector('video');
     activePlayer.currentTime = Math.max(0, activePlayer.currentTime + horizontal * .1); return;
   }
-  if (!modal && horizontal) {seek(position() + horizontal * .1); return;}
+  if (!modal && horizontal) {
+    if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+      const base = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction.time : position();
+      void requestTeacherAction({kind: 'transport', time: Math.max(0, Math.min(activeDuration(), base + horizontal * .1)), playing: false});
+    } else seek(position() + horizontal * .1);
+    return;
+  }
   const scope = modal || document.querySelector('.workspace');
   const active = document.activeElement;
   if (modal && horizontal && active?.matches('input[type=range]')) {const step = Number(active.step) || .1; active.value = Math.max(Number(active.min), Math.min(Number(active.max), Number(active.value) + horizontal * step)); active.dispatchEvent(new Event('input', {bubbles: true})); return;}
@@ -3374,16 +3525,20 @@ bindClick('save-preview', async () => {
     renderPlayer();
   }
 });
-bindClick('done-feedback', () => {void doneFeedback();});
+bindClick('done-feedback', () => {
+  void requestTeacherAction({kind: 'transport', time: studentPosition(), playing: true});
+});
 $('seek').addEventListener('input', event => {
   if (studentPreviewOn() && previewPlayback) setPreviewTime(Number(event.target.value));
-  else seek(Number(event.target.value));
+  else if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
+    const pending = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction : null;
+    void requestTeacherAction({kind: 'transport', time: Number(event.target.value),
+      playing: pending?.playing ?? !video.paused});
+  } else seek(Number(event.target.value));
 });
 video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) rememberPosition();});
 video.addEventListener('seeked', () => {
-  // Also cover native seeking paths that do not originate at our range input.
-  moveFeedbackDraftTo(video.currentTime);
   if (studentPreviewOn() && previewPlayback && !previewSeeking) {
     const timeline = previewTimeline();
     if (timeline) setPreviewTime(previewOutputTime(timeline, video.currentTime, previewPlayback.time), timeline);
@@ -3595,7 +3750,6 @@ $('feedback-start').addEventListener('change', () => {
     renderEditor(); return;
   }
   if (feedbackDraft?.item !== item) remember();
-  else feedbackDraft.followPlayhead = false;
   Object.assign(item, {start: timestamp, end: timestamp});
   if (feedbackDraft?.item !== item) {touch(); dirty(); renderSections();}
   updateTransport();
@@ -3725,12 +3879,13 @@ async function refreshLmsNavigation() {
   }
 }
 async function refreshCloudWorkspace() {
-  if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size || feedbackDraft || savedCount < editCount || rec.phase !== 'idle') return;
+  if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
+      feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || rec.phase !== 'idle') return;
   refreshingCloudWorkspace = true;
   try {
     await refreshLmsNavigation();
     const fresh = await storage.loadWorkspace();
-    if (savedCount < editCount || renderTask || publishingReviews.size || rec.phase !== 'idle') return;
+    if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || rec.phase !== 'idle') return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
     const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at]));
     if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) || unitVideoShape(fresh.unit_videos) !== unitVideoShape(unitVideos)) {

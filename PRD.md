@@ -1,8 +1,8 @@
 # ASL Video Review: Manual Feedback MVP
 
 **Document:** Product requirements document  
-**Version:** 1.1 — proposed MVP with sofa review  
-**Date:** October 14, 2026  
+**Version:** 1.2 — explicit cloud teacher feedback editing<br>
+**Date:** November 18, 2026<br>
 **Primary user:** College-level ASL instructor  
 **Primary use:** Reviewing student sentence videos and responding with signed correction videos
 
@@ -388,3 +388,83 @@ The key outcome is a teacher who can settle into a comfortable review session an
 - Whether reference clips need optional text captions beyond the accompanying written note.
 
 These questions refine the manual workflow; they do not prevent implementing the agreed core review experience.
+
+## 13. Cloud Studio feedback-editor interaction
+
+This section supersedes earlier feedback interaction descriptions for cloud teacher review. Browser-folder review, unit discussions, recording mechanics, publication, exports, and the student feedback experience retain their existing behavior.
+
+### Product behavior
+
+Teachers create feedback explicitly with **Add feedback** or the configured **M** shortcut. Pausing or seeking does not create feedback. Selecting a saved timestamp opens that comment for editing. Teacher playback crosses feedback timestamps without pausing or opening a comment; students retain the existing automatic feedback stops.
+
+The teacher panel starts closed after loading or switching submissions. A restored feedback selection must not open it automatically. The panel shows a clearly labeled **Feedback at** timestamp, which remains anchored while the teacher seeks. The timestamp changes only when the teacher edits that field.
+
+| Action | Required result |
+| --- | --- |
+| Add feedback / M | Pause the original video and open one draft at the current playhead. |
+| Add feedback with a draft open | Focus the existing draft without changing its timestamp or creating another item. |
+| Add feedback with a saved comment open | Save that comment, then open a new draft at the playhead. |
+| Select a feedback timestamp | Save the current comment, seek to the selected timestamp, and open it with playback paused. |
+| Play / Space | Save the current comment, close the panel, and start playback. |
+| Pause | Pause playback without creating or opening feedback. |
+| Seeker click or drag | Save the comment, close the panel, and seek while preserving the requested playback state. |
+| Step button / arrow key | Save the comment, close the panel, and step with playback paused. |
+| Done | Save the comment, close the panel, and resume playback. |
+| Close / controller Back | Save the comment and close the panel, leaving playback paused. |
+| Switch submission | Save the comment before switching; the destination panel starts closed. |
+| Click outside the panel | Leave the panel open. |
+| Teacher playback crosses a marker | Continue playback without opening the comment or starting its clip. |
+
+An empty draft is discarded without creating a timestamp or changing the review lock. A note, private instructor note, or attached clip makes a draft nonempty. If saving fails, the panel and its content remain open, the requested navigation is canceled, and retrying must not duplicate the comment.
+
+### Editor states
+
+| State | Required behavior |
+| --- | --- |
+| Closed | Panel hidden and no active feedback selection; transport controls operate normally. |
+| Draft | Panel open, original video paused, and feedback held only in memory. |
+| Saved comment | Panel open on an existing item; current autosave behavior continues. |
+| Read-only comment | Panel open on published or locked feedback; Done closes and resumes without writing. |
+| Saving | Panel temporarily inert; transport controls can update the pending destination. |
+| Save failed | Panel remains open and editable with the comment intact. |
+
+### Technical contract
+
+Implement the workflow in `web/app.js` using the existing `state.session.feedback_id`, `feedbackDraft`, `editCount`, `savedCount`, and `saveNow()` state. Add transient, non-persisted state for whether the teacher editor is open, its shared completion promise, and the latest pending action.
+
+Pending actions use absolute values so their meaning cannot change during an asynchronous save:
+
+```js
+{kind: 'transport', time, playing}
+{kind: 'feedback', id}
+{kind: 'submission', id}
+{kind: 'assignment', id}
+{kind: 'unit-video', id}
+{kind: 'new-feedback', time}
+{kind: 'close'}
+```
+
+Extract feedback persistence from playback behavior into `completeTeacherFeedback(): Promise<boolean>`. It promotes a nonempty draft exactly once, discards an empty draft, flushes existing edits through `saveNow()`, and returns success or failure. It must not play, pause, seek, switch submissions, or hide the panel. A draft already promoted in memory after a failed request is retried through `saveNow()` without being appended again.
+
+Route panel-closing actions through one coordinator. While completion is pending, consecutive seeker events replace the target with the latest value, repeated step requests accumulate against the pending transport target, and play/pause calculates an explicit desired playback state. All requests share the same completion promise. On success, close the panel, clear the selection, stop attached-feedback playback, and apply the latest action. On failure, clear the pending action and restore the transport display without changing playback or selection.
+
+Capture the originating submission and asset before saving. Do not apply a stale pending action if either changed. Block background workspace replacement both before and after its fetch while the editor or a completion transition is active.
+
+Use direct transport and selection handlers to close the teacher editor. Do not close it from generic `timeupdate` or `seeked` events because selecting a feedback marker also seeks and must leave the requested editor open.
+
+Remove seek-following drafts and pause-created drafts. Recording or attaching a section clip requires an open editable feedback item; those actions must not create or modify hidden feedback. Keep the existing **Save** review-lock action separate from feedback completion.
+
+No backend endpoint, schema, migration, dependency, or persisted state shape changes are required.
+
+### Acceptance coverage
+
+- Button and shortcut creation pause playback and create one draft at the current timestamp.
+- Seeking from a nonempty draft saves it once at the original timestamp, closes the panel, and reaches the requested time.
+- Seeking while editing a saved comment preserves its ID and anchor and never replaces it with a draft.
+- Done discards an empty draft, but persists text, private notes, clips, and explicit timestamp edits.
+- A failed or delayed save preserves content, prevents duplicate rows, and honors the latest rapid seek or accumulated step target.
+- Marker and submission changes save the current comment before opening the destination.
+- Teacher playback crosses text and video markers uninterrupted; student playback retains automatic feedback stops.
+- Published feedback opens read-only through explicit marker selection and closes without a write.
+- Recording or attaching while the editor is closed does not create or alter feedback.
+- Rerendering and background refresh preserve the correct open or closed editor state.

@@ -47,8 +47,8 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(async () => !(await caches.keys()).some(name => name.startsWith('still-cloud-exports-')));
     assert.equal(await teacherPage.locator('#export').isHidden(), true);
     assert.equal(await teacherPage.locator('#student-preview').isVisible(), false);
-    assert.equal(await teacherPage.locator('#add-feedback').isHidden(), true);
-    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true, 'feedback editor stays open');
+    assert.equal(await teacherPage.locator('#add-feedback').isVisible(), true);
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true, 'feedback editor starts closed');
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
     // Save only writes the one-way in-progress lock in D1. It does not change playback.
     await teacherPage.locator('#save-preview').click();
@@ -58,78 +58,118 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.reload();
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
     assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
-    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true);
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true);
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
 
-    // Pausing creates a local-only entry. Done without a response discards it.
+    // Playback controls never create feedback implicitly.
     await teacherPage.locator('#play').click();
     await teacherPage.waitForFunction(() => !document.querySelector('#student-video').paused);
     await teacherPage.locator('#play').click();
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true);
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0);
+
+    // Add feedback is explicit. Done discards an empty draft and resumes playback.
+    await teacherPage.keyboard.press('m');
     await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
+    assert.equal(await teacherPage.locator('#student-video').evaluate(video => video.paused), true);
     await teacherPage.locator('#done-feedback').click();
+    await teacherPage.locator('#feedback-panel').waitFor({state: 'hidden'});
+    await teacherPage.waitForFunction(() => !document.querySelector('#student-video').paused);
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
     assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0);
 
-    // The next pause accepts real feedback without a Feedback button.
-    await teacherPage.evaluate(async () => {
-      const video = document.querySelector('#student-video');
-      if (video.paused) await video.play();
-    });
-    await teacherPage.locator('#play').click();
+    // A nonempty draft remains anchored at its creation time when seeking saves it.
+    await teacherPage.locator('#add-feedback').click();
     await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
-
-    // Moving the seek slider with a mouse and then using a keyboard arrow must
-    // move the *draft's* timestamp immediately (without creating a saved row).
-    const seekControl = teacherPage.locator('#seek');
-    const track = await seekControl.boundingBox();
-    assert.ok(track, 'video seek bar is visible');
-    await teacherPage.mouse.click(track.x + track.width * .7, track.y + track.height / 2);
-    const mousePosition = Number(await seekControl.inputValue());
-    await teacherPage.waitForFunction(target => Math.abs(Number(document.querySelector('#feedback-start').value) - target) < .03
-      && Math.abs(Number(document.querySelector('#feedback-end').value) - target) < .03, mousePosition);
-    await seekControl.focus();
-    await teacherPage.keyboard.press('ArrowLeft');
-    const keyboardPosition = Number(await seekControl.inputValue());
-    assert.ok(mousePosition - keyboardPosition > .04, 'keyboard shortcut seeks backwards');
-    await teacherPage.waitForFunction(target => Math.abs(Number(document.querySelector('#feedback-start').value) - target) < .03
-      && Math.abs(Number(document.querySelector('#feedback-end').value) - target) < .03, keyboardPosition);
-    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0,
-      'seeking an unfinished draft does not store feedback');
+    const draftTimestamp = Number(await teacherPage.locator('#feedback-start').inputValue());
+    await teacherPage.locator('#add-feedback').click();
+    assert.equal(Number(await teacherPage.locator('#feedback-start').inputValue()), draftTimestamp,
+      'repeated Add feedback keeps the same draft');
+    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
     await teacherPage.locator('#feedback-note').fill('Watch your handshape.');
     await teacherPage.getByText('Private instructor note', {exact: true}).click();
     await teacherPage.locator('#private-note').fill('Private teacher assessment');
-    await teacherPage.locator('#done-feedback').click();
+    const seekControl = teacherPage.locator('#seek');
+    const seekTarget = Number(await seekControl.getAttribute('max')) * .7;
+    let failNextFeedbackSave = true;
+    await teacherPage.route('**/api/state?view=teaching', async route => {
+      if (failNextFeedbackSave && route.request().method() === 'POST') {
+        failNextFeedbackSave = false;
+        await route.abort('failed');
+      } else await route.continue();
+    });
+    await seekControl.evaluate((input, target) => {
+      input.value = String(target * .8);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.value = String(target);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    }, seekTarget);
+    await teacherPage.waitForFunction(() => document.querySelector('#toast').textContent.includes('Could not finish feedback'));
+    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true, 'failed save retains the editor');
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0);
+    await seekControl.evaluate((input, target) => {
+      input.value = String(target);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    }, seekTarget);
+    await teacherPage.locator('#feedback-panel').waitFor({state: 'hidden'});
     await teacherPage.waitForFunction(() => document.querySelectorAll('#timeline-markers button').length === 1);
     await teacherPage.waitForFunction(() => document.querySelector('#save-state').textContent.includes('Saved'));
+    let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    assert.equal(workspace.state.submissions[0].feedback.length, 1);
+    assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape.');
+    assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - draftTimestamp) < .03,
+      'transport navigation preserves the draft anchor');
+    assert.ok(Math.abs(Number(await seekControl.inputValue()) - seekTarget) < .03);
+
+    // Editing saved feedback and stepping away keeps the same item selected and anchored.
+    const savedId = workspace.state.submissions[0].feedback[0].id;
+    await teacherPage.locator('#timeline-markers button').click();
+    await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
+    await teacherPage.locator('#feedback-note').fill('Watch your handshape and palm orientation.');
+    await seekControl.focus();
+    const beforeStep = Number(await seekControl.inputValue());
+    await teacherPage.keyboard.press('ArrowRight');
+    await teacherPage.locator('#feedback-panel').waitFor({state: 'hidden'});
+    await teacherPage.waitForFunction(() => document.querySelector('#save-state').textContent.includes('Saved'));
+    workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    assert.equal(workspace.state.submissions[0].feedback.length, 1);
+    assert.equal(workspace.state.submissions[0].feedback[0].id, savedId);
+    assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape and palm orientation.');
+    assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - draftTimestamp) < .03,
+      'editing and seeking never replaces or moves saved feedback');
+    assert.ok(Number(await seekControl.inputValue()) - beforeStep > .04, 'keyboard shortcut seeks forward after saving');
+
     await teacherPage.reload();
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
-    const workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
-    assert.equal(workspace.state.submissions[0].feedback[0].clips.length, 0);
-    assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape.');
-    assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - keyboardPosition) < .03,
-      'Done persists the last mouse/keyboard-seeked feedback timestamp');
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true);
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
-    // Navigating playback after Done must not shift the saved timestamp.
-    // A reloaded page may not have selected a feedback item in its editor;
-    // the retained timeline block and D1 value are the actual persisted data.
-    const savedMarker = await teacherPage.locator('#timeline-markers button').first().textContent();
-    await teacherPage.locator('#seek').evaluate(input => {
-      input.value = String(Number(input.max) * .15);
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-    });
-    assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
-    assert.equal(await teacherPage.locator('#timeline-markers button').first().textContent(), savedMarker);
-    const afterSeek = (await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback[0];
-    assert.ok(Math.abs(afterSeek.start - keyboardPosition) < .03,
-      'saved feedback in D1 remains anchored while the playhead moves');
-    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
+
+    // An explicit timestamp edit persists. Teacher playback crosses it uninterrupted.
+    await teacherPage.locator('#timeline-markers button').click();
+    await teacherPage.locator('#feedback-start').fill('1.00');
+    await teacherPage.locator('#feedback-start').dispatchEvent('change');
+    await teacherPage.locator('#done-feedback').click();
+    await teacherPage.locator('#feedback-panel').waitFor({state: 'hidden'});
+    await teacherPage.evaluate(() => {const video = document.querySelector('#student-video'); video.pause(); video.currentTime = 0;});
+    await teacherPage.locator('#play').click();
+    await teacherPage.waitForFunction(() => document.querySelector('#student-video').currentTime > 1.25);
+    assert.equal(await teacherPage.locator('#student-video').evaluate(video => video.paused), false,
+      'teacher playback ignores feedback markers');
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true);
+
+    workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - 1) < .03);
     const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
     await teacherPage.locator('#publish-review').waitFor({state: 'hidden'});
-    assert.equal(await teacherPage.locator('#add-feedback').isHidden(), true);
-    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true);
-    assert.equal(await teacherPage.locator('#done-feedback').isHidden(), true);
+    assert.equal(await teacherPage.locator('#add-feedback').isDisabled(), true);
+    assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true);
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 1);
+    await teacherPage.locator('#timeline-markers button').click();
+    assert.equal(await teacherPage.locator('#feedback-panel').isVisible(), true);
+    assert.equal(await teacherPage.locator('#feedback-note').isEditable(), false);
+    await teacherPage.locator('#done-feedback').click();
+    await teacherPage.locator('#feedback-panel').waitFor({state: 'hidden'});
     const delivered = await app.ok('/api/state?view=participating', {cookie: student.cookie});
     assert.equal(JSON.stringify(delivered).includes('Private teacher assessment'), false);
     assert.equal(delivered.state.submissions[0].published, true);
@@ -158,6 +198,17 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     assert.equal(await studentPage.locator('#add-feedback').isHidden(), true);
     assert.equal(await studentPage.locator('#publish-review').isHidden(), true);
     assert.equal(await studentPage.locator('#timeline-markers button').count(), 1);
+    await studentPage.evaluate(async () => {
+      const video = document.querySelector('#student-video');
+      video.currentTime = 0;
+      await video.play();
+    });
+    await studentPage.waitForFunction(() => {
+      const video = document.querySelector('#student-video');
+      return video.paused && Math.abs(video.currentTime - 1) < .15;
+    });
+    assert.equal(await studentPage.locator('#feedback-panel').isVisible(), true,
+      'student playback still pauses to show published feedback');
     // Subtitle and automatic inserted-feedback playback are intentionally disabled.
     // Verify source playback, timestamp pausing and resize interaction manually
     // using the HOSTED.md Cloudflare staging checklist.
