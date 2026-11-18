@@ -13,6 +13,7 @@ import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
+import {hasPublishedStudentFeedback, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
@@ -726,6 +727,8 @@ function emptySubmissionCard(assignmentId, index = 0) {
       else applyAssignmentSelection(assignmentId);
       return;
     }
+    clearStudentFeedbackUi();
+    feedbackHandoff.cancel();
     selectedUnitVideo = null; unitDiscussionContext = null;
     requestedUnitVideoId = requestedUnitId = null;
     state.session.assignment_id = assignmentId;
@@ -1219,6 +1222,18 @@ function syncFeedbackClipPreview(clip) {
     });
   }
 }
+function clearStudentFeedbackUi() {
+  if (!cloudStorage || !isLmsStudent) return;
+  resetStudentFeedbackPanel({
+    panel: $('feedback-panel'),
+    workspace: document.querySelector('.workspace'),
+    editor: $('feedback-editor'),
+    empty: $('no-feedback'),
+    note: $('feedback-note-display'),
+    cancelPlayback: () => feedbackHandoff.cancel(),
+    clearPreview: () => syncFeedbackClipPreview(null),
+  });
+}
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
@@ -1293,7 +1308,7 @@ function alignSubmissionToFolder() {
     previous.position = Math.max(0, video.currentTime || 0); localPositions[previous.id] = previous.position;
   }
   state.session.submission_id = next;
-  state.session.feedback_id = visibleSubmissions[0]?.feedback?.[0]?.id || null;
+  state.session.feedback_id = isLmsStudent ? null : visibleSubmissions[0]?.feedback?.[0]?.id || null;
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
@@ -1451,6 +1466,7 @@ function render() {
   const workspace = document.querySelector('.workspace');
   workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
   if (unitDiscussionContext) {
+    clearStudentFeedbackUi();
     clearTeacherQuizSheet();
     workspace.classList.remove('with-feedback');
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
@@ -1463,6 +1479,7 @@ function render() {
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
   if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
+    clearStudentFeedbackUi();
     renderProgress(view);
     renderStudentAssignmentLanding();
     // The video player normally updates the class/unit/assignment breadcrumb.
@@ -1480,8 +1497,10 @@ function render() {
   }
   clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
+  const studentHasFeedback = !!(cloudStorage && isLmsStudent && hasPublishedStudentFeedback(view.submission));
+  if (cloudStorage && isLmsStudent && !studentHasFeedback) clearStudentFeedbackUi();
   const permanentFeedback = !!(cloudStorage && view.submission &&
-    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || (isLmsStudent && view.submission.published)));
+    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || studentHasFeedback));
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
   $('close-feedback').hidden = !!(cloudStorage && isLmsStudent && view.submission?.published);
@@ -1823,6 +1842,7 @@ function selectSubmission(id) {
 }
 function applySubmissionSelection(id) {
   feedbackHandoff.cancel();
+  clearStudentFeedbackUi();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
   hideCorrection(); video.pause();
@@ -1831,7 +1851,7 @@ function applySubmissionSelection(id) {
   feedbackDraft = null;
   teacherFeedbackOpen = false;
   studentAssignmentDetailsOpen = false;
-  state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = item.feedback[0]?.id || null;
+  state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = isLmsStudent ? null : item.feedback[0]?.id || null;
   const context = lmsAssignmentContext(item.assignment_id);
   if (context) {
     lmsClassId = context.course.id;
@@ -1846,6 +1866,8 @@ function applySubmissionSelection(id) {
 function applyAssignmentSelection(id) {
   const assignment = state.assignments.find(item => item.id === id);
   if (!assignment) return;
+  clearStudentFeedbackUi();
+  feedbackHandoff.cancel();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
   studentAssignmentDetailsOpen = false;
