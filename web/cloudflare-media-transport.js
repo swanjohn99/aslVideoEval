@@ -3,13 +3,17 @@
 export function createCloudflareMediaTransport({
   fetchImpl = globalThis.fetch?.bind(globalThis),
   workflowsPath = '/api/media/workflows',
-  uploadsPath = '/api/media/uploads',
+  uploadsPath = '/api/uploads',
   credentials = 'same-origin',
 } = {}) {
   if (!fetchImpl) throw new TypeError('A fetch implementation is required.');
   const segment = value => encodeURIComponent(String(value));
   const workflowUrl = id => workflowsPath + '/' + segment(id);
   const uploadUrl = id => uploadsPath + '/' + segment(id);
+  const intent = ({ destination = {}, filename, mime, size, metadata, clientRequestId, ...other }) => ({
+    ...(destination && typeof destination === 'object' ? destination : {}),
+    ...other, filename, mime, size, metadata, client_request_id: clientRequestId,
+  });
 
   async function request(path, { method = 'GET', json, blob, signal, clientRequestId, allowMissing = false } = {}) {
     const headers = new Headers();
@@ -41,27 +45,26 @@ export function createCloudflareMediaTransport({
   }
 
   const beginMediaWorkflow = ({ clientRequestId, signal, ...body }) => request(workflowsPath, {
-    method: 'POST', json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal,
+    method: 'POST', json: intent({ ...body, clientRequestId }), clientRequestId, signal,
   });
   const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
   const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
     request(workflowUrl(workflowId) + '/commit', { method: 'POST',
       json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
-  const discardMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
-    request(workflowUrl(workflowId) + '/discard', { method: 'POST',
-      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+  const discardMediaWorkflow = ({ workflowId, clientRequestId, signal }) =>
+    request(workflowUrl(workflowId), { method: 'DELETE', clientRequestId, signal });
 
-  const reserveDeferredUpload = ({ clientRequestId, signal, ...body }) =>
-    request(uploadsPath + '/deferred', { method: 'POST',
-      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
-  const initializeMultipartUpload = ({ clientRequestId, signal, ...body }) =>
-    request(uploadsPath + '/multipart', { method: 'POST',
-      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
-  const findUploadByClientRequest = ({ clientRequestId, signal, ...query }) => {
-    const search = new URLSearchParams({ client_request_id: String(clientRequestId) });
-    if (query.workflowId) search.set('workflow_id', String(query.workflowId));
-    return request(uploadsPath + '/by-request?' + search, { signal, allowMissing: true });
-  };
+  // PR1: POST /api/uploads with a stable client_request_id begins (or replays)
+  // the workflow and reserves its R2 upload session in one idempotent request.
+  const reserveDeferredUpload = ({ clientRequestId, workflowId, signal, ...body }) =>
+    workflowId
+      ? request(workflowUrl(workflowId) + '/uploads', { method: 'POST', clientRequestId, signal })
+      : request(uploadsPath, { method: 'POST', json: intent({ ...body, clientRequestId }),
+        clientRequestId, signal });
+  // A known workflow can also reserve a fresh multipart session after expiry.
+  const initializeMultipartUpload = reserveDeferredUpload;
+  const findUploadByClientRequest = ({ clientRequestId, signal }) =>
+    request(uploadsPath + '/by-request/' + segment(clientRequestId), { signal, allowMissing: true });
   const uploadPart = ({ uploadId, partNumber, blob, signal, clientRequestId }) =>
     request(uploadUrl(uploadId) + '/parts/' + segment(partNumber), {
       method: 'PUT', blob, clientRequestId, signal,
