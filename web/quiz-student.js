@@ -172,9 +172,13 @@ export async function mountStudentQuiz(root, assignment, storage) {
     enforceCheckpoint();
   };
   try {
-    const localUrl = await storage.cachedPlaybackUrl(payload.video_asset_id);
-    if (!root.isConnected) return;
-    player.src = localUrl;
+    if (storage.bindPlayer) {
+      await storage.bindPlayer(player, payload.video_asset_id, {onError:error => message(error.message,true)});
+    } else {
+      const localUrl = await storage.cachedPlaybackUrl(payload.video_asset_id);
+      if (!root.isConnected) return;
+      player.src = localUrl;
+    }
   } catch (error) {
     if (root.isConnected) message('Video could not be loaded into browser storage: ' + error.message, true);
   }
