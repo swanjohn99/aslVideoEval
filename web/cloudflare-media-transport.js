@@ -1,0 +1,75 @@
+// HTTP adapter for PR1 durable workflows. Scheduling/retry policy lives in upload-manager.js.
+// Endpoint prefixes may be overridden until PR1's final router lands.
+export function createCloudflareMediaTransport({
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  workflowsPath = '/api/media/workflows',
+  uploadsPath = '/api/media/uploads',
+  credentials = 'same-origin',
+} = {}) {
+  if (!fetchImpl) throw new TypeError('A fetch implementation is required.');
+  const segment = value => encodeURIComponent(String(value));
+  const workflowUrl = id => workflowsPath + '/' + segment(id);
+  const uploadUrl = id => uploadsPath + '/' + segment(id);
+
+  async function request(path, { method = 'GET', json, blob, signal, clientRequestId, allowMissing = false } = {}) {
+    const headers = new Headers();
+    if (json !== undefined) headers.set('Content-Type', 'application/json');
+    if (blob) headers.set('Content-Type', blob.type || 'application/octet-stream');
+    if (clientRequestId) headers.set('X-Client-Request-Id', String(clientRequestId));
+    const response = await fetchImpl(path, {
+      credentials, method, headers, signal,
+      body: json === undefined ? blob : JSON.stringify(json),
+    });
+    if (allowMissing && response.status === 404) return null;
+    const type = response.headers.get('Content-Type') || '';
+    let payload;
+    if (type.includes('json')) {
+      try { payload = await response.json(); } catch { payload = null; }
+    } else if (response.status !== 204) {
+      const text = await response.text();
+      if (text) {
+        try { payload = JSON.parse(text); } catch { payload = { message: text.slice(0, 300) }; }
+      }
+    }
+    if (!response.ok) {
+      const error = new Error(payload?.error || payload?.message || 'Cloudflare media request failed (' + response.status + ')');
+      error.status = response.status;
+      error.retryAfter = response.headers.get('Retry-After');
+      throw error;
+    }
+    return payload ?? { ok: true };
+  }
+
+  const beginMediaWorkflow = ({ clientRequestId, signal, ...body }) => request(workflowsPath, {
+    method: 'POST', json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal,
+  });
+  const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
+  const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
+    request(workflowUrl(workflowId) + '/commit', { method: 'POST',
+      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+  const discardMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
+    request(workflowUrl(workflowId) + '/discard', { method: 'POST',
+      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+
+  const reserveDeferredUpload = ({ clientRequestId, signal, ...body }) =>
+    request(uploadsPath + '/deferred', { method: 'POST',
+      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+  const initializeMultipartUpload = ({ clientRequestId, signal, ...body }) =>
+    request(uploadsPath + '/multipart', { method: 'POST',
+      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+  const findUploadByClientRequest = ({ clientRequestId, signal, ...query }) => {
+    const search = new URLSearchParams({ client_request_id: String(clientRequestId) });
+    if (query.workflowId) search.set('workflow_id', String(query.workflowId));
+    return request(uploadsPath + '/by-request?' + search, { signal, allowMissing: true });
+  };
+  const uploadPart = ({ uploadId, partNumber, blob, signal, clientRequestId }) =>
+    request(uploadUrl(uploadId) + '/parts/' + segment(partNumber), {
+      method: 'PUT', blob, clientRequestId, signal,
+    });
+  const completeUploadBytes = ({ uploadId, clientRequestId, signal, ...body }) =>
+    request(uploadUrl(uploadId) + '/complete', { method: 'POST',
+      json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
+  return { beginMediaWorkflow, getMediaWorkflow, commitMediaWorkflow, discardMediaWorkflow,
+    reserveDeferredUpload, initializeMultipartUpload, findUploadByClientRequest,
+    uploadPart, completeUploadBytes };
+}
