@@ -240,6 +240,11 @@ function publicFeedback(review) {
   return (review.feedback || []).map(row => ({...Object.fromEntries(['id','start','end','buffer_seconds','note','category','purpose']
     .filter(key => row[key] !== undefined).map(key => [key, row[key]])), clips: (row.clips || []).map(publicCorrection)}));
 }
+// Older cloud reviews could have an "In progress" status just from typing feedback.
+// Only the explicit Save lock should surface that status now.
+function unlockedReviewStatus(status) {
+  return status === 'In progress' ? 'Unreviewed' : status || 'Unreviewed';
+}
 function submissionView(row, view) {
   const review = parse(row.review_json), published = !!row.published;
   const rendered = published && !!row.published_asset_id;
@@ -251,7 +256,8 @@ function submissionView(row, view) {
     continuity_analysis_details: row.generic ? null : row.continuity_analysis_details || null,
     name: row.generic ? row.participant_name : view === 'participating' ? published ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
-    status: published ? 'Published' : row.in_progress_locked ? 'In progress' : review.status || 'Unreviewed', in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
+    status: published ? 'Published' : row.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
+    in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
     activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
@@ -426,7 +432,9 @@ async function saveWorkspace(env, user, body) {
     if (source.published) continue;
     validFeedback(review, assets, source.asset_id);
     const renderKey = await reviewFingerprint(review, media, state.library);
-    const safe = {status: review.status, feedback: review.feedback, correction: review.correction,
+    // Normalize legacy automatic status changes on the next edit without affecting the lock.
+    const safe = {status: source.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
+      feedback: review.feedback, correction: review.correction,
       position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || ''};
     const reviewJson = JSON.stringify(safe);
     if (reviewJson !== source.review_json || renderKey !== source.render_key) {

@@ -289,6 +289,9 @@ const readWorkspace = () => {
 };
 function remember() {history.push(clone(state)); if (history.length > 30) history.shift();}
 function touch(item = submission()) {
+  // Feedback edits in cloud teacher Studio must never mark the submission In progress.
+  // Only Save sets the durable review lock; dirty() still persists feedback automatically.
+  if (cloudStorage && isLmsTeacher) return;
   if (item && ['Unreviewed', 'Ready', 'Exported'].includes(item.status)) item.status = 'In progress';
 }
 function dirty() {
