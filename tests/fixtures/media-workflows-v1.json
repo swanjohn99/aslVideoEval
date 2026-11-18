@@ -178,6 +178,57 @@
           "status": "discarded"
         }
       }
+    },
+    {
+      "name": "bytes-complete-replay",
+      "request": {
+        "method": "POST",
+        "path": "/api/uploads/upl-1/complete"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "workflow_id": "wf-1",
+          "upload_id": "upl-1",
+          "bytes_complete": true,
+          "asset_id": "asset-1"
+        }
+      }
+    },
+    {
+      "name": "commit-replay",
+      "request": {
+        "method": "POST",
+        "path": "/api/media/workflows/wf-1/commit",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "workflow_id": "wf-1",
+          "status": "committed",
+          "asset_id": "asset-1",
+          "destination_key": "submission:as-1:user-1",
+          "generation": 1
+        }
+      }
+    },
+    {
+      "name": "reserve-replay",
+      "request": {
+        "method": "POST",
+        "path": "/api/media/workflows/wf-1/uploads",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "workflow_id": "wf-1",
+          "upload_id": "upl-1",
+          "part_size": 10485760,
+          "expires_at": 1792530000000
+        }
+      }
     }
   ],
   "errors": [
@@ -238,6 +289,46 @@
         "error": {
           "code": "WORKFLOW_NOT_FOUND",
           "message": "This media workflow is unavailable."
+        }
+      }
+    },
+    {
+      "name": "session-reservation-in-progress",
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "WORKFLOW_BUSY",
+          "message": "A media upload session is initializing. Retry this request."
+        }
+      }
+    },
+    {
+      "name": "expired-multipart",
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "UPLOAD_EXPIRED",
+          "message": "This upload session expired. Reserve another session."
+        }
+      }
+    },
+    {
+      "name": "committed-cannot-discard",
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "WORKFLOW_COMMITTED",
+          "message": "Committed media cannot be discarded."
+        }
+      }
+    },
+    {
+      "name": "commit-destination-locked",
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "DESTINATION_LOCKED",
+          "message": "This submission is locked by its teacher."
         }
       }
     }
