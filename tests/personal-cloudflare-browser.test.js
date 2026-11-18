@@ -70,6 +70,7 @@ test('Studio mixes unit videos with submissions and supports timestamped unit di
     assert.equal(await page.locator('#video-list .video-list-card.selected').count(), 1);
     assert.equal(await page.locator('.video-list-card:not(.unit-video-card)').filter({hasText: 'Class response'}).count(), 1);
     const listTop = await page.locator('#video-list').evaluate(list => {list.scrollTop = 80; return list.scrollTop;});
+    await page.waitForFunction(() => {const video=document.querySelector('.unit-player video'); return video?.readyState >= 2 && !video.hasAttribute('aria-busy');});
     await page.locator('.unit-player video').evaluate(async video => {await video.play(); video.currentTime = 0.5;});
     await page.locator('#unit-comment-body').focus();
     assert.equal(await page.locator('.unit-player video').evaluate(video => video.paused), true);
