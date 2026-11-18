@@ -206,7 +206,8 @@ async function visibleAssets(env, user, view = 'all') {
     }
   }
   const ordinary = await rows(statement(env, `SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))
-    AND (archive_expires_at IS NULL OR archive_expires_at>?) AND archive_deleted_at IS NULL`, JSON.stringify([...ids]), Date.now()));
+    AND (archive_expires_at IS NULL OR archive_expires_at>?) AND archive_deleted_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids]), Date.now()));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
@@ -391,7 +392,9 @@ async function saveWorkspace(env, user, body) {
   for (const entry of state.library) {
     text(entry.id); text(entry.title); text(entry.description || '', 20000, false);
     const asset = assets.get(entry.asset_id);
-    if (!asset || asset.owner_id !== user.id || !['reference','correction'].includes(asset.kind)) throw new HttpError('A library video is unavailable.', 403);
+    if (!asset || asset.owner_id !== user.id || !['reference','correction'].includes(asset.kind) ||
+      await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", entry.asset_id))
+      throw new HttpError('A library video is unavailable.', 403);
   }
   const existing = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
     JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
@@ -857,7 +860,7 @@ async function workflowUploadFor(env, user, workflow) {
     workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
   return upload;
 }
-async function commitStudentMedia(env, user, workflow, upload, now, receipt) {
+async function commitStudentMedia(env, user, workflow, upload, now, receipt, commitToken) {
   const assignment = await assignmentFor(env, user, workflow.assignment_id, 'member');
   await teacherState(env, assignment.owner_id);
   const renderKey = await reviewFingerprint({id: upload.id,asset_id: upload.asset_id,feedback: []},
@@ -873,7 +876,7 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt) {
   const common = [upload.id,workflow.assignment_id,user.id,upload.asset_id,renderKey,now,
     upload.recording_source,upload.evaluation_manifest_json || null];
   const writeSubmission = workflow.expected_asset_id === null
-    ? statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,
+    ? statement(env, `INSERT OR IGNORE INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,
         recording_source,timed_playback_json) SELECT ?,?,?,?,?,?,?,? WHERE ${fence}
         AND NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)${attemptFence}`,
         ...common,...fenceArgs,workflow.assignment_id,user.id,...attemptArgs)
@@ -885,29 +888,29 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt) {
         AND submission_locked=0 AND in_progress_locked=0 AND ${fence}${attemptFence}`,
         upload.id,upload.asset_id,renderKey,now,upload.recording_source,upload.evaluation_manifest_json || null,
         workflow.assignment_id,user.id,workflow.expected_asset_id,...fenceArgs,...attemptArgs);
-  const committed = `EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed')`;
+  const committed = `EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed' AND w.commit_token=?)`;
   const statements = [
     writeSubmission,
-    statement(env, `UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,updated_at=?
+    statement(env, `UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,commit_token=?,updated_at=?
       WHERE id=? AND status='ready' AND ${fence}
         AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=? AND assignment_id=? AND participant_id=?)`,
-      upload.asset_id,JSON.stringify(receipt),now,workflow.id,...fenceArgs,upload.id,upload.asset_id,workflow.assignment_id,user.id),
+      upload.asset_id,JSON.stringify(receipt),commitToken,now,workflow.id,...fenceArgs,upload.id,upload.asset_id,workflow.assignment_id,user.id),
     statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND state='complete' AND ${committed}`,
-      upload.id,workflow.id),
+      upload.id,workflow.id,commitToken),
     statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${committed}`,
-      assignment.owner_id,workflow.id),
+      assignment.owner_id,workflow.id,commitToken),
     statement(env, `UPDATE media_destination_heads SET committed_workflow_id=?,committed_asset_id=?,updated_at=?
       WHERE destination_key=? AND latest_workflow_id=? AND generation=? AND ${committed}`,
-      workflow.id,upload.asset_id,now,...fenceArgs,workflow.id),
+      workflow.id,upload.asset_id,now,...fenceArgs,workflow.id,commitToken),
   ];
   if (body.evaluation_attempt_id)
     statements.push(statement(env, `UPDATE evaluation_attempts SET status='submitted',submitted_at=?
       WHERE id=? AND participant_id=? AND status='started' AND ${committed}`,
-      now,body.evaluation_attempt_id,user.id,workflow.id));
+      now,body.evaluation_attempt_id,user.id,workflow.id,commitToken));
   if (workflow.expected_asset_id)
     statements.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
       SELECT object_key,? FROM assets WHERE id=? AND ${committed}`,
-      now,workflow.expected_asset_id,workflow.id));
+      now,workflow.expected_asset_id,workflow.id,commitToken));
   await env.DB.batch(statements);
 }
 export async function commitMediaWorkflow(env, user, workflowId) {
@@ -919,15 +922,15 @@ export async function commitMediaWorkflow(env, user, workflowId) {
   const upload = await workflowUploadFor(env, user, workflow);
   if (workflow.kind === 'unit_feedback') await unitFor(env, user, upload.unit_id, true);
   if (workflow.kind === 'unit_comment') await feedbackVideoFor(env, user, upload.feedback_video_id);
-  const now = Date.now(), receipt = {workflow_id: workflow.id,status:'committed',asset_id:upload.asset_id,
+  const now = Date.now(), commitToken = uid(), receipt = {workflow_id: workflow.id,status:'committed',asset_id:upload.asset_id,
     destination_key:workflow.destination_key,generation:workflow.generation};
   if (workflow.kind === 'submission') {
-    await commitStudentMedia(env, user, workflow, upload, now, receipt);
+    await commitStudentMedia(env, user, workflow, upload, now, receipt, commitToken);
   } else {
     const fence = `EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=?
       AND h.latest_workflow_id=? AND h.generation=?)`;
     const fargs = [workflow.destination_key,workflow.id,workflow.generation];
-    const committed = "EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed')";
+    const committed = "EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed' AND w.commit_token=?)";
     const statements = [];
     let destinationGuard = '1=1', destinationArgs = [];
     if (workflow.kind === 'assignment') {
@@ -953,19 +956,19 @@ export async function commitMediaWorkflow(env, user, workflowId) {
       destinationGuard = 'EXISTS(SELECT 1 FROM assignment_inbox_reviews WHERE id=? AND asset_id=?)';
       destinationArgs = [upload.id,upload.asset_id];
     }
-    statements.push(statement(env, `UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,updated_at=?
+    statements.push(statement(env, `UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,commit_token=?,updated_at=?
       WHERE id=? AND status='ready' AND ${fence} AND ${destinationGuard}
-      AND EXISTS(SELECT 1 FROM assets WHERE id=?)`,upload.asset_id,JSON.stringify(receipt),now,workflow.id,
+      AND EXISTS(SELECT 1 FROM assets WHERE id=?)`,upload.asset_id,JSON.stringify(receipt),commitToken,now,workflow.id,
       ...fargs,...destinationArgs,upload.asset_id));
     if (!['evaluated','unit_comment'].includes(workflow.kind))
       statements.push(statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND state='complete' AND ${committed}`,
-        upload.id,workflow.id));
+        upload.id,workflow.id,commitToken));
     if (['assignment','assignment_inbox'].includes(workflow.kind))
       statements.push(statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${committed}`,
-        user.id,workflow.id));
+        user.id,workflow.id,commitToken));
     statements.push(statement(env, `UPDATE media_destination_heads SET committed_workflow_id=?,committed_asset_id=?,updated_at=?
       WHERE destination_key=? AND latest_workflow_id=? AND generation=? AND ${committed}`,
-      workflow.id,upload.asset_id,now,...fargs,workflow.id));
+      workflow.id,upload.asset_id,now,...fargs,workflow.id,commitToken));
     await env.DB.batch(statements);
   }
   workflow = await getMediaWorkflow(env, user, workflow.id);
@@ -980,7 +983,10 @@ export async function discardMediaWorkflow(env, user, id) {
   const result = await run(env, `UPDATE media_workflows SET status='discarded',updated_at=?,lease_token=NULL,lease_until=NULL
     WHERE id=? AND owner_id=? AND status IN ('reserved','uploading','ready','superseded')`, now,id,user.id);
   if (!changes(result)) {
-    if (workflow.status === 'expired') workflowFail('WORKFLOW_EXPIRED', 'This media workflow expired. Start a new workflow.', 410);
+    const current = await getMediaWorkflow(env, user, id);
+    if (current.status === 'discarded') return {workflow_id: id,status: 'discarded'};
+    if (current.status === 'committed') workflowFail('WORKFLOW_COMMITTED', 'Committed media cannot be discarded.');
+    if (current.status === 'expired') workflowFail('WORKFLOW_EXPIRED', 'This media workflow expired. Start a new workflow.', 410);
     workflowFail('WORKFLOW_BUSY', 'This media workflow changed. Retry the request.');
   }
   if (workflow.current_upload_id) {
@@ -1087,8 +1093,12 @@ async function uploadRoute(req, env, user, path) {
           AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
             AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`,
           completed.asset_id,Date.now(),workflow.id,upload.id);
-        if (!changes(updated))
+        if (!changes(updated)) {
+          const concurrent = await getMediaWorkflow(env, user, workflow.id);
+          if (['ready','committed'].includes(concurrent.status) && concurrent.asset_id === completed.asset_id)
+            return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: completed.asset_id});
           workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
+        }
         return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: completed.asset_id},201);
       } catch (error) {return workflowException(error);}
     }
