@@ -15,7 +15,7 @@ const retryable = error => !error?.status || error.status === 408 || error.statu
   error.status === 425 || error.status === 429 || error.status >= 500;
 
 export function createUploadManager({ store, transport, accountId, ownerId = randomId(),
-  leaseMs = 30000, now = Date.now, autoStart = true, onChange = () => {} } = {}) {
+  inspectMetadata, leaseMs = 30000, now = Date.now, autoStart = true, onChange = () => {} } = {}) {
   if (!store || !transport) throw new TypeError('Upload manager requires a store and transport.');
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
   let account = String(accountId);
@@ -128,6 +128,15 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     publish(job);
     let uploadId = job.uploadId, partSize = job.partSize, ticket = null;
     let workflowId = job.workflowId;
+    if (!uploadId && !workflowId && inspectMetadata) {
+      const valid = value => ['duration', 'width', 'height'].every(key =>
+        Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
+      const metadata = valid(job.metadata) ? job.metadata : await inspectMetadata(blob);
+      if (!valid(metadata)) throw new Error('The video has invalid duration or dimensions.');
+      await ensureLease(token, owner, signal);
+      job = await store.updateJob(job.id, {metadata,
+        filename: job.filename || job.destination?.filename || 'submission.webm'}, owner);
+    }
     if (!uploadId) {
       await ensureLease(token, owner, signal);
       ticket = await transport.reserveDeferredUpload({ clientRequestId: job.clientRequestId,

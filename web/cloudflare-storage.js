@@ -127,6 +127,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
     return cache.delete(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
   }
+  inspectUploadMetadata(blob) {return probeVideo(blob);}
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
     // Consumers that require an asset (publication, quiz authoring, unit posts)
     // wait on their durable queue receipt before committing metadata.

@@ -36,11 +36,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       transport ||= createTransport?.({storage, accountId, userId: accountId});
       queue ||= dependencies.uploads?.createUploadManager?.({
         store: localStore, transport, accountId, userId: accountId,
+        inspectMetadata: blob => storage.inspectUploadMetadata(blob),
         onChange: job => {
           if (closed || !job?.id) return;
           jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
             status:job.status, error:job.lastError || null, details:job.destination});
           emit();
+          if (job.status === 'synced') globalThis.window?.dispatchEvent(new Event('still-media-synced'));
         }
       });
       if (localStore?.listJobs) {

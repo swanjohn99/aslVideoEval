@@ -3942,6 +3942,7 @@ async function refreshCloudWorkspace() {
 }
 if (cloudStorage) {
   setInterval(() => void refreshCloudWorkspace(), 30000);
+  window.addEventListener('still-media-synced', () => {void refreshCloudWorkspace();});
   window.addEventListener('focus', () => void refreshCloudWorkspace());
   window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
   document.addEventListener('visibilitychange', () => {if (!document.hidden) void refreshCloudWorkspace();});

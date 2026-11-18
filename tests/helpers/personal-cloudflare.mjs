@@ -14,14 +14,14 @@ async function passwordHash(password, salt) {
   return [...new Uint8Array(bits)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export async function personalCloudflareFixture({bindings = {}, outboundService} = {}) {
+export async function personalCloudflareFixture({bindings = {}, outboundService, mediaV2 = false} = {}) {
   const bundle = await build({entryPoints: [resolve(root, 'cloudflare/personal-worker.js')], bundle: true, format: 'esm', write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-05',
     cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1', bindings,
     ...(outboundService ? {outboundService} : {}),
     serviceBindings: {ASSETS: async request => {
       const path = new URL(request.url).pathname;
-      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = false;\n", {headers: {'Content-Type': 'text/javascript'}});
+      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = " + Boolean(mediaV2) + ";\n", {headers: {'Content-Type': 'text/javascript'}});
       const file = resolve(root, 'web', '.' + path);
       if (!file.startsWith(resolve(root, 'web') + sep)) return new Response(null, {status: 404});
       try {return new Response(await readFile(file), {headers: {'Content-Type': types[extname(file)] || 'application/octet-stream'}});}
