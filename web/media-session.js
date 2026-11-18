@@ -47,8 +47,32 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         }
         emit();
       }
-      player ||= dependencies.playback?.createPlaybackManager?.({store: localStore, transport,
-        authorize: id => storage?.authorizeMedia?.(id), userId: accountId});
+      if (!player && dependencies.playback?.createPlaybackManager && localStore) {
+        // PR3 uses versioned asset descriptors while PR2 persists account-
+        // scoped media by string key. Adapt their stores without importing
+        // either unfinished implementation on PR4's base branch.
+        const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
+        const playbackStore = {
+          async readBlob({assetId, version, accountId: owner}) {
+            return await localStore.readBlob(versionedId(assetId, version), owner)
+              || await localStore.readBlob(assetId, owner);
+          },
+          saveLocal({assetId, version, accountId: owner, blob}) {
+            return localStore.saveLocal({id:versionedId(assetId, version), owner,
+              blob, kind:'download', disposable:true});
+          }
+        };
+        player = dependencies.playback.createPlaybackManager({
+          store:playbackStore,
+          getAccountId:() => accountId,
+          authorize: async asset => {await storage?.authorizeMedia?.(asset.assetId || asset.id); return {allowed:true};},
+          download: async (asset, {signal}) => fetch('/media/' + encodeURIComponent(asset.assetId || asset.id),
+            {credentials:'same-origin',signal,cache:'no-store'}),
+          // Never synthesize offline grants: PR3 fails closed unless a
+          // server-issued grant is genuinely available and verified.
+          isOffline:() => typeof navigator !== 'undefined' && navigator.onLine === false,
+        });
+      }
       if (queue?.pumpQueue) void Promise.resolve(queue.pumpQueue()).catch(error => {initError = error; emit();});
     } catch (error) {initError = error; emit();}
   })();
@@ -100,7 +124,11 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       const id = String(assetId), token = 'download:' + id;
       if (player?.acquireUrl) {
         jobs.set(token, {id:token, name:id, direction:'download', status:'downloading'}); emit();
-        try {const lease = await player.acquireUrl(id, {signal, accountId}); mutate(token,{status:'synced'}); return lease;}
+        const record = storage?.records?.get(id) || {};
+        const asset = {...record, assetId:id,
+          version: String(record.sourceKey || record.source_key || record.object_key ||
+            record.version || record.etag || id)};
+        try {const lease = await player.acquireUrl(asset, {signal, accountId}); mutate(token,{status:'synced'}); return lease;}
         catch (error) {mutate(token,{status:'failed',error:error.message}); throw error;}
       }
       if (!storage?.cachedPlaybackUrl) throw new Error('Playback is unavailable.');
@@ -108,7 +136,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       try {const url = await storage.cachedPlaybackUrl(id); mutate(token,{status:'synced'}); return {url, release() {}};}
       catch (error) {mutate(token,{status:'failed',error:error.message}); throw error;}
     },
-    invalidateAsset(assetId) {player?.invalidateAsset?.(assetId); jobs.delete('download:' + assetId); emit();},
+    invalidateAsset(assetId, options = {}) {player?.invalidateAsset?.(assetId, options); jobs.delete('download:' + assetId); emit();},
     async bindPlayer(element, assetId, options) {return bindMediaPlayer(element, assetId, {session, ...options});},
     dispose() {
       if (closed) return;
@@ -116,6 +144,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       // Abort active work on logout without assigning it to another real user.
       // PR2 requires a nonempty replacement account ID.
       void Promise.resolve(queue?.handleAccountChange?.('signed-out:' + accountId)).catch(console.warn);
+      player?.destroy?.();
       for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);
       listeners.clear(); jobs.clear();
     }
