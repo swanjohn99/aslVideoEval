@@ -23,4 +23,4 @@ jobs:
       - name: Durable protocol and legacy upload regression
         run: node --test --test-timeout=120000 tests/media-workflows.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js
       - name: Check Worker bundle
-        run: node scripts/build-cloudflare.mjs
+        run: npm run build:cloudflare
