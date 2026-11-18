@@ -1,4 +1,8 @@
 const mounts = new WeakMap();
+function syncContainer(root) {
+  // Place upload status below the media transport, without a floating overlay.
+  return root.querySelector?.('#media-sync-slot') || root;
+}
 export function mountMediaSyncUi({session, root = globalThis.document?.body} = {}) {
   if (!session || !root || typeof document === 'undefined') return () => {};
   const existing = mounts.get(root);
@@ -17,7 +21,7 @@ export function mountMediaSyncUi({session, root = globalThis.document?.body} = {
   const list = document.createElement('div');
   list.className = 'media-sync-jobs'; list.hidden = true;
   bar.append(label, details, list);
-  root.append(bar);
+  syncContainer(root).append(bar);
   details.onclick = () => {list.hidden = !list.hidden; details.setAttribute('aria-expanded',String(!list.hidden));};
   const render = snapshot => {
     const pending = snapshot.jobs.filter(job => job.direction === 'upload' && !['synced','discarded'].includes(job.status));
@@ -45,6 +49,42 @@ export function mountMediaSyncUi({session, root = globalThis.document?.body} = {
   mounts.set(root,{dispose});
   return dispose;
 }
+// Fallback uploads without the durable queue share the inline status area.
+export function mountInlineUploadProgress({root = globalThis.document?.body, onCancel} = {}) {
+  if (!root || typeof document === 'undefined') return {update() {}, remove() {}};
+  const bar = document.createElement('aside');
+  bar.className = 'media-sync-bar media-upload-progress';
+  bar.setAttribute('role', 'status');
+  bar.setAttribute('aria-live', 'polite');
+  bar.setAttribute('aria-label', 'Video upload progress');
+  const label = document.createElement('span');
+  label.className = 'media-sync-label';
+  label.textContent = 'Preparing video upload…';
+  const progress = document.createElement('progress');
+  progress.max = 1; progress.value = 0;
+  progress.setAttribute('aria-label', 'Upload progress');
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel upload';
+  cancel.onclick = () => {
+    cancel.disabled = true;
+    label.textContent = 'Canceling upload…';
+    onCancel?.();
+  };
+  bar.append(label, progress, cancel);
+  syncContainer(root).append(bar);
+  return {
+    update(value) {
+      const fraction = Math.max(0, Math.min(1, Number(value) || 0));
+      progress.value = fraction;
+      label.textContent = fraction < 1
+        ? `Uploading video · ${Math.floor(fraction * 100)}%`
+        : 'Verifying and saving your submission…';
+      if (fraction === 1) cancel.disabled = true;
+    },
+    remove() { bar.remove(); }
+  };
+}
+
 export function installPendingUploadWarning({session, target = globalThis.window} = {}) {
   if (!session || !target?.addEventListener) return () => {};
   const warn = event => {
