@@ -2614,6 +2614,7 @@ async function useRecording() {
   let libraryId = null;
   let result;
   let replaced = false;
+  let committed = false;
   await work('Saving your signed correction…', async () => {
     const extension = rec.blob.type.includes('mp4') ? 'mp4' : 'webm';
     rec.asset ||= await upload(new File([rec.blob], `Correction-${Date.now()}.${extension}`, {type: rec.blob.type}), 'correction');
@@ -2644,11 +2645,12 @@ async function useRecording() {
       }
     }
     await saveNow();
+    committed = true;
   });
   const saved = recorderMode === 'submission'
     ? submission()?.correction?.asset_id === result?.id
     : !!feedback()?.clips.some(clip => clip.asset_id === result?.id);
-  if (result && saved) {
+  if (result && saved && committed) {
     resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
     if (recorderMode === 'submission') {
       hideCorrection();
