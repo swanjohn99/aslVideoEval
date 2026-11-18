@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createMediaSession, bindMediaPlayer} from '../web/media-session.js';
-import {installPendingUploadWarning} from '../web/media-sync-ui.js';
+import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from '../web/media-sync-ui.js';
 import {rebaseMediaWorkspace, mergeMediaWorkflowReceipt, queueFeedbackMedia, resolvePendingFeedbackMedia} from '../web/workspace-media-rebase.js';
 
 const user = () => 'media-user-' + crypto.randomUUID();
@@ -113,4 +114,95 @@ test('feedback media can wait for durable completion without losing its file', a
   await resolvePendingFeedbackMedia(pending,{session:s,onResolved:asset => {resolved=asset.id;}});
   assert.equal(resolved,'asset-1');
   s.dispose();
+});
+
+function fakeElement(tagName = 'div') {
+  return {
+    tagName, hidden:false, children:[], attributes:{}, parentNode:null,
+    append(...children) {
+      for (const child of children) {child.parentNode = this; this.children.push(child);}
+    },
+    replaceChildren(...children) {
+      for (const child of this.children) child.parentNode = null;
+      this.children = [];
+      this.append(...children);
+    },
+    setAttribute(name, value) {this.attributes[name] = String(value);},
+    remove() {
+      if (!this.parentNode) return;
+      this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+      this.parentNode = null;
+    }
+  };
+}
+
+test('async upload status appears below studio media controls with retry and discard', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const controls = html.indexOf('<div class="transport">');
+  const slot = html.indexOf('<div id="media-sync-slot"', controls);
+  const endOfStage = html.indexOf('</section>', controls);
+  assert.ok(controls >= 0 && slot > controls && slot < endOfStage, 'inline slot follows playback controls');
+  const oldDocument = globalThis.document;
+  const root = fakeElement('body'), target = fakeElement('div');
+  root.append(target);
+  root.querySelector = selector => selector === '#media-sync-slot' ? target : null;
+  globalThis.document = {createElement: fakeElement};
+  let render, retries = 0, discards = 0, dispose;
+  const session = {
+    subscribe(listener) {
+      render = listener;
+      listener({jobs:[{id:'one', direction:'upload', name:'signing.webm', status:'failed', error:'Network offline'}]});
+      return () => {render = null;};
+    },
+    retry:async () => {retries++;},
+    discard:async () => {discards++;}
+  };
+  try {
+    dispose = mountMediaSyncUi({session, root});
+    assert.equal(root.children.length, 1, 'no fixed overlay appended to the page');
+    const bar = target.children[0];
+    assert.equal(bar.className, 'media-sync-bar');
+    assert.equal(bar.hidden, false);
+    const jobs = bar.children[2];
+    assert.equal(jobs.hidden, true);
+    bar.children[1].onclick();
+    assert.equal(jobs.hidden, false);
+    assert.equal(jobs.children[0].children[0].textContent, 'signing.webm · failed: Network offline');
+    jobs.children[0].children[1].onclick();
+    jobs.children[0].children[2].onclick();
+    assert.equal(retries, 1);
+    assert.equal(discards, 1);
+    render({jobs:[]});
+    assert.equal(bar.hidden, true);
+  } finally {
+    dispose?.();
+    globalThis.document = oldDocument;
+  }
+  assert.equal(target.children.length, 0);
+});
+
+test('legacy asynchronous upload progress is inline with cancel and verification states', () => {
+  const oldDocument = globalThis.document;
+  const root = fakeElement('body'), target = fakeElement('div');
+  root.append(target);
+  root.querySelector = selector => selector === '#media-sync-slot' ? target : null;
+  globalThis.document = {createElement: fakeElement};
+  let canceled = 0;
+  try {
+    const ui = mountInlineUploadProgress({root, onCancel:() => {canceled++;}});
+    assert.equal(target.children.length, 1);
+    const [label, progress, cancel] = target.children[0].children;
+    ui.update(.42);
+    assert.equal(label.textContent, 'Uploading video · 42%');
+    assert.equal(progress.value, .42);
+    cancel.onclick();
+    assert.equal(canceled, 1);
+    assert.equal(cancel.disabled, true);
+    ui.update(1);
+    assert.equal(label.textContent, 'Verifying and saving your submission…');
+    ui.remove();
+    assert.equal(target.children.length, 0);
+  } finally {
+    globalThis.document = oldDocument;
+  }
 });
