@@ -125,7 +125,19 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     const savedId = workspace.state.submissions[0].feedback[0].id;
     await teacherPage.locator('#timeline-markers button').click();
     await teacherPage.locator('#feedback-editor').waitFor({state: 'visible'});
+    // Editing a comment must not destroy/recreate the sidebar cards on input.
+    await teacherPage.evaluate(() => {
+      window.__feedbackSidebarCard = document.querySelector('#video-list [data-entry-id]');
+    });
     await teacherPage.locator('#feedback-note').fill('Watch your handshape and palm orientation.');
+    assert.equal(await teacherPage.evaluate(() =>
+      document.querySelector('#video-list [data-entry-id]') === window.__feedbackSidebarCard), true,
+    'comment input preserves existing sidebar tile nodes');
+    // An uncommitted value (e.g. before a final change event) must also be
+    // picked up before the seek-bar transition closes the feedback editor.
+    await teacherPage.locator('#feedback-note').evaluate(input => {
+      input.value = 'Watch your handshape, palm orientation, and movement.';
+    });
     await seekControl.focus();
     const beforeStep = Number(await seekControl.inputValue());
     await teacherPage.keyboard.press('ArrowRight');
@@ -134,7 +146,7 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.equal(workspace.state.submissions[0].feedback.length, 1);
     assert.equal(workspace.state.submissions[0].feedback[0].id, savedId);
-    assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape and palm orientation.');
+    assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape, palm orientation, and movement.');
     assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - draftTimestamp) < .03,
       'editing and seeking never replaces or moves saved feedback');
     assert.ok(Number(await seekControl.inputValue()) - beforeStep > .04, 'keyboard shortcut seeks forward after saving');

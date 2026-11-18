@@ -1960,11 +1960,27 @@ function beginTeacherFeedback(seconds = position()) {
 function enteredFeedback(item) {
   return !!item && (!!String(item.note || '').trim() || !!String(item.private_note || '').trim() || !!item.clips?.length);
 }
+// The seek bar can move focus before a final input/change event is delivered.
+// Take the editor values directly before closing so navigation always saves
+// the text the teacher actually sees, including an uncommitted first draft.
+function captureTeacherFeedbackInputs() {
+  if (!teacherFeedbackOpen || reviewLocked()) return;
+  const item = feedback();
+  if (!item) return;
+  const note = $('feedback-note').value, privateNote = $('private-note').value;
+  if ((item.note || '') === note && (item.private_note || '') === privateNote) return;
+  const draft = feedbackDraft?.item === item;
+  if (!draft) remember();
+  item.note = note;
+  item.private_note = privateNote;
+  if (!draft) {touch(); dirty();}
+}
 async function completeTeacherFeedback() {
   if (!cloudStorage || !isLmsTeacher) return true;
   const active = submission();
   if (!active) return true;
   try {
+    captureTeacherFeedbackInputs();
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
       // Do not discard the editor before its D1 save is acknowledged.
@@ -3787,7 +3803,7 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
     if (!item || reviewLocked()) return;
     item[key] = event.target.value;
     if (feedbackDraft?.item === item) {updateTransport(); return;}
-    touch(); dirty(); renderProgress(); renderSections(); renderPlayer();
+    touch(); dirty(); updateProgressLabel(); renderPlayer();
   });
 }
 $('record-note').addEventListener('input', syncRecordSubtitle);
