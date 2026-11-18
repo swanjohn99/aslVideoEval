@@ -94,7 +94,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       actions.append(titleField, files, upload, record);
       if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
-    if (next) {player.src = `/media/${encodeURIComponent(next.asset_id)}`; player.playbackRate = playbackSpeed; void loadComments();}
+    if (next) {
+      const requestedId = next.id;
+      void storage.bindPlayer(player, next.asset_id, {onError:error => say(error.message,true)})
+        .then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
+      void loadComments();
+    }
     renderComments(); updateTimeline();
   }
   async function postFiles(fileList) {
