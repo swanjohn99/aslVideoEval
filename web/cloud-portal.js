@@ -1,4 +1,5 @@
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
+import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {parseLmsPackage} from './lms-import.js';
@@ -272,9 +273,9 @@ function renderDashboard() {
   $('auth').hidden = true; $('dashboard').hidden = false; $('account-actions').hidden = false;
   document.body.classList.remove('landing-mode'); $('landing-nav').hidden = true;
   $('identity').textContent = `${data.user.display_name} · ${data.user.email}`; $('display-name').textContent = data.user.display_name;
-  const teaching = $('teaching-classes'); teaching.replaceChildren(...data.classes_teaching.map(renderTeachingClass));
+  const teaching = $('teaching-classes'); teaching.replaceChildren(...orderClassesNewestFirst(data.classes_teaching).map(renderTeachingClass));
   if (!data.classes_teaching.length) teaching.append(empty('Create a class to start teaching.'));
-  const taking = $('participating-classes'); taking.replaceChildren(...data.classes_participating.map(renderParticipatingClass));
+  const taking = $('participating-classes'); taking.replaceChildren(...orderClassesNewestFirst(data.classes_participating).map(renderParticipatingClass));
   if (!data.classes_participating.length) taking.append(empty('Classes added to your email address will appear here.'));
 }
 async function refresh() { data = await request('/api/lms/dashboard'); videoStorage.setUser(data.user); renderDashboard(); }
