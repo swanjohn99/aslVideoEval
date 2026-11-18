@@ -54,8 +54,12 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
         const playbackStore = {
           async readBlob({assetId, version, accountId: owner}) {
-            return await localStore.readBlob(versionedId(assetId, version), owner)
-              || await localStore.readBlob(assetId, owner);
+            const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
+            if (versioned) return versioned;
+            // Never reuse an older unversioned file if the immutable source
+            // changed. Only a matching, explicitly stamped upload is eligible.
+            const legacy = await localStore.getMedia?.(assetId, owner);
+            return legacy?.metadata?.sourceKey === version ? legacy.blob : null;
           },
           saveLocal({assetId, version, accountId: owner, blob}) {
             return localStore.saveLocal({id:versionedId(assetId, version), owner,
