@@ -8,6 +8,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 });
 const isCompleted = result => !!result && (result.committed === true || result.published === true ||
   result.status === 'committed' || result.status === 'synced' || result.state === 'committed' ||
+  result.workflow?.status === 'committed' ||
   result.asset?.id || result.receipt?.id);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
 const retryable = error => !error?.status || error.status === 408 || error.status === 409 ||
@@ -103,12 +104,14 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     job = await store.updateJob(job.id, { status: 'uploading', lastError: null }, owner);
     publish(job);
     let uploadId = job.uploadId, partSize = job.partSize, ticket = null;
+    let workflowId = job.workflowId;
     if (!uploadId) {
       await ensureLease(token, owner, signal);
       ticket = await transport.reserveDeferredUpload({ clientRequestId: job.clientRequestId,
-        workflowId: job.workflowId, destination: job.destination, filename: job.filename,
+        workflowId, destination: job.destination, filename: job.filename,
         mime: blob.type, size: blob.size, metadata: job.metadata, signal });
       alive(token, owner);
+      workflowId = ticket?.workflow_id || ticket?.workflow?.id || workflowId;
       if (isCompleted(ticket)) {
         const done = await store.completeJob(job.id, ticket, owner); publish(done); return;
       }
@@ -117,15 +120,16 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       if (!uploadId && transport.initializeMultipartUpload) {
         await ensureLease(token, owner, signal);
         ticket = await transport.initializeMultipartUpload({ clientRequestId: job.clientRequestId,
-          workflowId: job.workflowId, reservationId: ticket?.reservation_id || ticket?.reservationId,
+          workflowId, reservationId: ticket?.reservation_id || ticket?.reservationId,
           destination: job.destination, filename: job.filename, mime: blob.type, size: blob.size, signal });
         alive(token, owner);
         uploadId = ticket?.upload_id || ticket?.uploadId || ticket?.id;
         partSize = ticket?.part_size || ticket?.partSize;
+        workflowId = ticket?.workflow_id || ticket?.workflow?.id || workflowId;
       }
       if (!uploadId) throw new Error('The server did not issue a resumable upload ID.');
       partSize ||= 8 * 1024 * 1024;
-      job = await store.updateJob(job.id, { uploadId, partSize, nextPart: 1 }, owner);
+      job = await store.updateJob(job.id, { uploadId, partSize, workflowId, nextPart: 1 }, owner);
       publish(job);
     }
     partSize ||= 8 * 1024 * 1024;
@@ -135,18 +139,18 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       if (abandoned.has(job.id)) throw new Error('Upload discarded');
       const bytes = blob.slice((number - 1) * partSize, Math.min(number * partSize, blob.size));
       await transport.uploadPart({ uploadId, partNumber: number, blob: bytes,
-        clientRequestId: job.clientRequestId, workflowId: job.workflowId, signal });
+        clientRequestId: job.clientRequestId, workflowId, signal });
       alive(token, owner);
       job = await store.updateJob(job.id, { nextPart: number + 1, bytesSent: Math.min(number * partSize, blob.size) }, owner);
       publish(job);
     }
     await ensureLease(token, owner, signal);
     let outcome = await transport.completeUploadBytes({ uploadId, clientRequestId: job.clientRequestId,
-      workflowId: job.workflowId, destination: job.destination, signal });
+      workflowId, destination: job.destination, signal });
     alive(token, owner);
-    if (job.workflowId && job.commitWorkflow) {
+    if (workflowId && job.commitWorkflow) {
       await ensureLease(token, owner, signal);
-      outcome = await transport.commitMediaWorkflow({ workflowId: job.workflowId,
+      outcome = await transport.commitMediaWorkflow({ workflowId,
         clientRequestId: job.clientRequestId, uploadId, destination: job.destination, signal });
       alive(token, owner);
     }
@@ -155,7 +159,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       // of treating a network success as durable server confirmation.
       await ensureLease(token, owner, signal);
       const canonical = await transport.findUploadByClientRequest({
-        clientRequestId: job.clientRequestId, workflowId: job.workflowId, destination: job.destination, signal,
+        clientRequestId: job.clientRequestId, workflowId, destination: job.destination, signal,
       });
       alive(token, owner);
       if (!isCompleted(canonical)) throw new Error('Upload bytes were received but server confirmation is pending.');
