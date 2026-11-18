@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/studio-sidebar-order.test.js",
+    "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/studio-sidebar-order.test.js",
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js",
     "test:personal": "node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js tests/personal-cloudflare-browser.test.js tests/google-auth.test.js tests/media-workflows.test.js",
     "test:captions": "node scripts/test-caption-layout.cjs",
@@ -13,7 +13,9 @@
     "test:cloudflare:integration": "node --test --test-timeout=60000 tests/cloudflare-integration.test.js",
     "test:cloudflare:browser": "node --test --test-timeout=180000 tests/cloudflare-browser.test.js",
     "build:cloudflare": "npm run build:slide-recorder && node scripts/build-cloudflare.mjs",
-    "build:slide-recorder": "npm ci --prefix slide-recorder && npm run typecheck --prefix slide-recorder && npm run test --prefix slide-recorder && npm run test:extension --prefix slide-recorder && npm run build --prefix slide-recorder"
+    "build:slide-recorder": "npm ci --prefix slide-recorder && npm run typecheck --prefix slide-recorder && npm run test --prefix slide-recorder && npm run test:extension --prefix slide-recorder && npm run build --prefix slide-recorder",
+    "test:media:integration": "node --test tests/media-app-integration.test.js",
+    "check:media:syntax": "node --check web/app.js && node --check web/lms.js && node --check web/cloudflare-storage.js && node --check web/media-session.js && node --check web/media-sync-ui.js && node --check web/workspace-media-rebase.js && node --check web/quiz-student.js && node --check web/unit-discussion.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

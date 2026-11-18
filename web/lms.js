@@ -543,7 +543,8 @@ function renderStudentSubmissions() {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'student-submission-retry';
-      retry.textContent = 'Retry upload';
+      retry.textContent = entry.pending.status === 'queued' || entry.pending.status === 'uploading' ? 'Synchronizing…' : 'Retry upload';
+      retry.disabled = entry.pending.status === 'queued' || entry.pending.status === 'uploading';
       const retryUpload = event => {
         event.stopPropagation();
         uploadPending(entry.pending).catch(error => message(error.message, true));
@@ -592,6 +593,28 @@ async function uploadPending(pending) {
     message('Video is saved on this Chromebook. Retry the upload when you are connected.', true);
     return;
   }
+  if (uploaded?.pending) {
+    pending.status = 'queued';
+    pending.job_id = uploaded.job_id;
+    await savePending(pending);
+    pendingUploads = await pendingForStudent();
+    renderStudentSubmissions();
+    $('student-upload-status').textContent = 'Saved on this Chromebook. Synchronizing with server…';
+    void cloudStorage.mediaSession.awaitSynced(uploaded.job_id).then(async () => {
+      const dashboard = await request('/api/lms/dashboard');
+      await finalizePendingUpload(pending, dashboard, uploadFile);
+    }).catch(async error => {
+      pending.status = 'pending'; pending.error = error.message;
+      await savePending(pending);
+      pendingUploads = await pendingForStudent();
+      renderStudentSubmissions();
+      message('Synchronization failed; your local recording is retained for retry.', true);
+    });
+    return;
+  }
+  return finalizePendingUpload(pending, uploaded, uploadFile);
+}
+async function finalizePendingUpload(pending, uploaded, uploadFile) {
   const uploadedAssignment = studentAssignmentsFrom(uploaded).find(item => item.id === pending.assignment_id);
   const assetId = uploadedAssignment?.submission?.original_asset_id;
   try {

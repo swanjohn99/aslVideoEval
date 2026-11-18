@@ -149,8 +149,7 @@ async function boot() {
   $('quiz-empty').hidden = !!assignment.video_asset_id;
   $('add-quiz').disabled = !assignment.video_asset_id;
   if (assignment.video_asset_id) {
-    video.src = await assetStorage.cachedPlaybackUrl(assignment.video_asset_id);
-    video.load();
+    await assetStorage.bindPlayer(video, assignment.video_asset_id, {onError:error => status(error.message,true)});
   }
   await refreshQuestions();
   status('Questions save directly to the assignment.');

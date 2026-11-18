@@ -12,7 +12,7 @@ export async function cloudflareFixture() {
     cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1',
     serviceBindings: {ASSETS: async request => {
       const path = new URL(request.url).pathname;
-      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';", {headers: {'Content-Type': 'text/javascript'}});
+      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = false;\n", {headers: {'Content-Type': 'text/javascript'}});
       const file = resolve(root, 'web', '.' + path);
       if (!file.startsWith(resolve(root, 'web') + '/')) return new Response(null, {status: 404});
       try {return new Response(await readFile(file), {headers: {'Content-Type': types[extname(file)] || 'application/octet-stream'}});}

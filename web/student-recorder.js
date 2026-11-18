@@ -1,3 +1,4 @@
+import {clearMediaPlayer} from './media-session.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {inspectVideoBlob} from './media-inspection.js';
 
@@ -12,13 +13,18 @@ function createVideoDialog(title) {
 }
 
 // Preview an uploaded file locally, or play an authorized comment attachment.
-export function openVideoPopup({file, src, title = 'Video feedback', onUse}) {
+export function openVideoPopup({file, src, assetId, storage, title = 'Video feedback', onUse}) {
   const dialog = createVideoDialog(title);
   const video = document.createElement('video');
   video.controls = true; video.playsInline = true; video.preload = 'metadata';
   video.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';
   const localUrl = file ? URL.createObjectURL(file) : null;
-  video.src = localUrl || src;
+  if (localUrl || src) video.src = localUrl || src;
+  else if (assetId && storage?.bindPlayer) {
+    void storage.bindPlayer(video, assetId, {onError:error => {
+      video.insertAdjacentText('afterend', 'Video unavailable: ' + error.message);
+    }});
+  }
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
   if (onUse) {
@@ -36,6 +42,7 @@ export function openVideoPopup({file, src, title = 'Video feedback', onUse}) {
   close.onclick = () => dialog.close();
   controls.append(close);
   dialog.addEventListener('close', () => {
+    clearMediaPlayer(video);
     video.pause(); video.removeAttribute('src'); video.load();
     if (localUrl) URL.revokeObjectURL(localUrl);
     dialog.remove();
@@ -123,7 +130,7 @@ export async function recordStudentSubmission({onSubmit, onError, title = 'Recor
   const retake = makeButton('Retake', async () => {capture.dispose(); file = null; if(url) {URL.revokeObjectURL(url);url=null;} preview.removeAttribute('src');preview.load();retake.hidden=true;submit.hidden=true;await openCamera();});
   const submit = makeButton('Submit video', async () => {
     if (!file) return;
-    submit.disabled = true; retake.disabled = true; status.textContent = 'Uploading your recording…';
+    submit.disabled = true; retake.disabled = true; status.textContent = 'Saving your recording locally and synchronizing…';
     try {await onSubmit(file); dialog.close();}
     catch(e) {status.textContent = 'Upload failed: ' + e.message;submit.disabled=false;retake.disabled=false;onError?.(e);}
   });

@@ -21,7 +21,7 @@ export async function personalCloudflareFixture({bindings = {}, outboundService}
     ...(outboundService ? {outboundService} : {}),
     serviceBindings: {ASSETS: async request => {
       const path = new URL(request.url).pathname;
-      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';", {headers: {'Content-Type': 'text/javascript'}});
+      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = false;\n", {headers: {'Content-Type': 'text/javascript'}});
       const file = resolve(root, 'web', '.' + path);
       if (!file.startsWith(resolve(root, 'web') + sep)) return new Response(null, {status: 404});
       try {return new Response(await readFile(file), {headers: {'Content-Type': types[extname(file)] || 'application/octet-stream'}});}

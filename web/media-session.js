@@ -1,0 +1,232 @@
+// PR4 adapter. All PR2/PR3 factories are injected or loaded lazily: a standalone
+// PR4 checkout must not import modules that have not yet merged.
+const sessions = new Map();
+const identity = user => String(user?.id || user?.user_id || user || '');
+export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false} = {}) {
+  const accountId = identity(userId || user);
+  if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
+  if (sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
+  const listeners = new Set(), jobs = new Map();
+  let closed = false, references = 1, queue = uploadManager || null, player = playbackManager || null;
+  let cachedPlayerFactory = null;
+  let localStore = store || null, initError = null;
+  const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
+  const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
+  const asId = item => String(item?.id || item?.job_id || item?.client_request_id || item || '');
+  const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch}); emit();};
+  const ready = (async () => {
+    if (queue && player) return;
+    if (!loadDependencies && !enableOptionalModules) return;
+    try {
+      const dependencies = loadDependencies ? await loadDependencies() : await (async () => {
+        const modules = await Promise.allSettled([
+          import('./browser-media-store.js'), import('./upload-manager.js'),
+          import('./playback-manager.js'), import('./cloudflare-media-transport.js'),
+          import('./cached-player.js')
+        ]);
+        if (modules.some(result => result.status !== 'fulfilled')) return null;
+        return {store: modules[0].value, uploads: modules[1].value, playback: modules[2].value,
+          transport: modules[3].value, cachedPlayer: modules[4].value};
+      })();
+      if (closed || !dependencies) return;
+      cachedPlayerFactory = dependencies.cachedPlayer?.createCachedPlayer || null;
+      const createStore = dependencies.store?.createBrowserMediaStore;
+      localStore ||= createStore?.({accountId, userId: accountId});
+      const createTransport = dependencies.transport?.createCloudflareMediaTransport;
+      transport ||= createTransport?.({storage, accountId, userId: accountId});
+      queue ||= dependencies.uploads?.createUploadManager?.({
+        store: localStore, transport, accountId, userId: accountId,
+        onChange: job => {
+          if (closed || !job?.id) return;
+          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+            status:job.status, error:job.lastError || null, details:job.destination});
+          emit();
+        }
+      });
+      if (localStore?.listJobs) {
+        await localStore.importLegacyPending?.({owner:accountId});
+        for (const job of await localStore.listJobs(accountId)) {
+          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+            status:job.status, error:job.lastError || null, details:job.destination});
+        }
+        emit();
+      }
+      if (!player && dependencies.playback?.createPlaybackManager && localStore) {
+        // PR3 uses versioned asset descriptors while PR2 persists account-
+        // scoped media by string key. Adapt their stores without importing
+        // either unfinished implementation on PR4's base branch.
+        const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
+        const playbackStore = {
+          async readBlob({assetId, version, accountId: owner}) {
+            const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
+            if (versioned) return versioned;
+            // Never reuse an older unversioned file if the immutable source
+            // changed. Only a matching, explicitly stamped upload is eligible.
+            const legacy = await localStore.getMedia?.(assetId, owner);
+            return legacy?.metadata?.sourceKey === version ? legacy.blob : null;
+          },
+          saveLocal({assetId, version, accountId: owner, blob}) {
+            return localStore.saveLocal({id:versionedId(assetId, version), owner,
+              blob, kind:'download', disposable:true});
+          }
+        };
+        player = dependencies.playback.createPlaybackManager({
+          store:playbackStore,
+          getAccountId:() => accountId,
+          authorize: async asset => {await storage?.authorizeMedia?.(asset.assetId || asset.id); return {allowed:true};},
+          download: async (asset, {signal}) => fetch('/media/' + encodeURIComponent(asset.assetId || asset.id),
+            {credentials:'same-origin',signal,cache:'no-store'}),
+          // Never synthesize offline grants: PR3 fails closed unless a
+          // server-issued grant is genuinely available and verified.
+          isOffline:() => typeof navigator !== 'undefined' && navigator.onLine === false,
+        });
+      }
+      if (queue?.pumpQueue) void Promise.resolve(queue.pumpQueue()).catch(error => {initError = error; emit();});
+    } catch (error) {initError = error; emit();}
+  })();
+  const session = {
+    retain() {assertOpen(); references++; return session;},
+    release() {if (--references <= 0) session.dispose();},
+    userId: accountId, get store() {return localStore;}, get uploadManager() {return queue;},
+    get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
+    get queueAvailable() {return !!queue?.enqueue;},
+    describeAsset(assetId) {
+      const id = String(assetId), record = storage?.records?.get(id) || {};
+      return {...record, assetId:id,
+        version:String(record.sourceKey || record.source_key || record.object_key ||
+          record.version || record.etag || id)};
+    },
+    ready,
+    snapshot() {return {userId: accountId, jobs: [...jobs.values()].map(x => ({...x})),
+      uploading: [...jobs.values()].filter(x => ['queued','uploading','retrying'].includes(x.status)).length,
+      pending: [...jobs.values()].filter(x => !['synced','discarded'].includes(x.status) && x.direction === 'upload').length,
+      downloading: [...jobs.values()].filter(x => x.direction === 'download' && x.status === 'downloading').length,
+      error: initError?.message || null};},
+    subscribe(listener) {assertOpen(); listeners.add(listener); listener(session.snapshot()); return () => listeners.delete(listener);},
+    async trackUpload(operation, {name = 'Video', type = 'upload'} = {}) {
+      assertOpen(); const id = globalThis.crypto?.randomUUID?.() || String(Date.now()) + ':' + Math.random();
+      jobs.set(id, {id, name, direction:'upload', type, status:'uploading'}); emit();
+      try {const result = await operation(); mutate(id, {status: 'synced'}); return result;}
+      catch (error) {mutate(id, {status: 'failed', error: error?.message || String(error)}); throw error;}
+    },
+    async enqueue(blob, details = {}, {fallback} = {}) {
+      assertOpen(); await ready; assertOpen();
+      const name = details.filename || blob?.name || 'Video';
+      if (!queue?.enqueue) {
+        if (!fallback) throw new Error('The upload queue is not available.');
+        return session.trackUpload(() => fallback(blob, details), {name});
+      }
+      // PR2 owns the atomic blob+job write. Destination is its required
+      // structured field; a generic "details" property would be ignored.
+      const job = await queue.enqueue({blob, destination:details, filename:name,
+        metadata:details.metadata || {}, accountId, userId:accountId});
+      const id = asId(job);
+      if (!id) throw new Error('The upload queue did not return a job ID.');
+      jobs.set(id, {id, direction:'upload', name, status:'queued', details}); emit();
+      void Promise.resolve(queue.pumpQueue?.()).catch(error => mutate(id, {status:'failed', error:error.message}));
+      return {pending:true, job_id:id, job};
+    },
+    async awaitSynced(job) {
+      assertOpen(); const id = asId(job);
+      if (!queue?.awaitSynced) return job;
+      try {const result = await queue.awaitSynced(id); mutate(id, {status:'synced'}); return result;}
+      catch (error) {mutate(id, {status:'failed',error:error.message}); throw error;}
+    },
+    async retry(id) {assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.'); mutate(id, {status:'retrying', error:null}); return queue.retry(id);},
+    async discard(id) {assertOpen(); if (!queue?.discard) throw new Error('Discard requires the durable upload queue.'); await queue.discard(id); mutate(id, {status:'discarded'});},
+    async acquireUrl(assetId, {signal} = {}) {
+      assertOpen(); await ready; assertOpen();
+      const id = String(assetId), token = 'download:' + id;
+      if (player?.acquireUrl) {
+        jobs.set(token, {id:token, name:id, direction:'download', status:'downloading'}); emit();
+        const asset = session.describeAsset(id);
+        try {const lease = await player.acquireUrl(asset, {signal, accountId}); mutate(token,{status:'synced'}); return lease;}
+        catch (error) {mutate(token,{status:'failed',error:error.message}); throw error;}
+      }
+      if (!storage?.cachedPlaybackUrl) throw new Error('Playback is unavailable.');
+      jobs.set(token,{id:token,name:id,direction:'download',status:'downloading'}); emit();
+      try {const url = await storage.cachedPlaybackUrl(id); mutate(token,{status:'synced'}); return {url, release() {}};}
+      catch (error) {mutate(token,{status:'failed',error:error.message}); throw error;}
+    },
+    invalidateAsset(assetId, options = {}) {player?.invalidateAsset?.(assetId, options); jobs.delete('download:' + assetId); emit();},
+    async bindPlayer(element, assetId, options) {return bindMediaPlayer(element, assetId, {session, ...options});},
+    dispose() {
+      if (closed) return;
+      closed = true; sessions.delete(accountId);
+      // Abort active work on logout without assigning it to another real user.
+      // PR2 requires a nonempty replacement account ID.
+      void Promise.resolve(queue?.handleAccountChange?.('signed-out:' + accountId)).catch(console.warn);
+      player?.destroy?.();
+      for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);
+      listeners.clear(); jobs.clear();
+    }
+  };
+  sessions.set(accountId, session);
+  return session;
+}
+export function getMediaSession(userId) {return sessions.get(identity(userId)) || null;}
+const playerBindings = new WeakMap();
+export function clearMediaPlayer(element) {
+  playerBindings.get(element)?.clear();
+}
+export async function bindMediaPlayer(element, assetId, {session, fallback, onError} = {}) {
+  clearMediaPlayer(element);
+  let disposed = false, lease = null, generation = Symbol('player');
+  const state = {assetId, generation, clear() {
+    disposed = true; if (lease) lease.release?.();
+    if (playerBindings.get(element) === state) playerBindings.delete(element);
+  }};
+  playerBindings.set(element, state);
+  if (!assetId || !element) return state;
+  await session?.ready;
+  if (disposed || playerBindings.get(element) !== state) return state;
+  if (session?.cachedPlayerFactory && session.playbackManager) {
+    // Use PR3's authoritative player when available; its own spinner,
+    // source-generation guard, and URL lease cleanup replace the fallback.
+    if (typeof document !== 'undefined' && !document.querySelector('link[data-cached-player]')) {
+      const stylesheet = document.createElement('link');
+      stylesheet.rel = 'stylesheet'; stylesheet.href = '/cached-player.css';
+      stylesheet.dataset.cachedPlayer = 'true';
+      document.head.append(stylesheet);
+    }
+    const player = session.cachedPlayerFactory({video:element,
+      playbackManager:session.playbackManager, onError:onError || (() => {})});
+    state.clear = () => {
+      if (disposed) return;
+      disposed = true; player.destroy();
+      if (playerBindings.get(element) === state) playerBindings.delete(element);
+    };
+    state.retry = () => player.retry();
+    try {await player.load(session.describeAsset(assetId));} catch { /* PR3 already displays retry UI. */ }
+    return state;
+  }
+  let retry = element.parentElement?.querySelector('[data-media-retry-for]');
+  if (!retry && element.parentElement && typeof document !== 'undefined') {
+    retry = document.createElement('button');
+    retry.type = 'button'; retry.className = 'media-player-retry';
+    retry.dataset.mediaRetryFor = ''; retry.hidden = true; retry.textContent = 'Retry video download';
+    element.parentElement.append(retry);
+  }
+  const load = async () => {
+    if (disposed) return;
+    element.setAttribute('aria-busy', 'true');
+    element.classList.add('media-player-loading');
+    if (retry) retry.hidden = true;
+    try {
+      const result = session ? await session.acquireUrl(assetId) : {url:await fallback?.(assetId)};
+      if (disposed || playerBindings.get(element) !== state) {result?.release?.(); return;}
+      lease?.release?.(); lease = typeof result === 'string' ? {url:result,release() {}} : result;
+      const url = lease?.url || lease?.href || lease?.objectUrl;
+      if (!url) throw new Error('The video is not ready for playback.');
+      element.src = url; element.load?.();
+    } catch (error) {
+      if (!disposed) {if (retry) retry.hidden = false; onError?.(error);}
+    } finally {
+      if (!disposed) {element.removeAttribute('aria-busy'); element.classList.remove('media-player-loading');}
+    }
+  };
+  if (retry) retry.onclick = () => void load();
+  state.retry = load;
+  await load();
+  return state;
+}

@@ -3,6 +3,9 @@ import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
+import {mediaModulesReady} from './runtime-config.js';
+import {createMediaSession, bindMediaPlayer} from './media-session.js';
+import {mountMediaSyncUi, installPendingUploadWarning} from './media-sync-ui.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -20,6 +23,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.view = new URLSearchParams(globalThis.location?.search || '').get('view');
     this.records = new Map();
     this.revokedMedia = new Set();
+    this.mediaSession = null;
+    this.unmountSync = null;
+    this.removePendingWarning = null;
     this.channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
     this.channel?.addEventListener('message', event => {
       if (event.data.userId === this.user?.id && event.data.assetId) {
@@ -34,15 +40,30 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   setUser(user) {
     if (this.user?.id === user?.id) return;
+    this.mediaSession?.release();
+    this.unmountSync?.(); this.removePendingWarning?.();
+    this.mediaSession = null;
     this.dispose();
     this.user = user;
     this.revokedMedia.clear();
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
     this.legacyCacheCleanup = this.removeLegacyEvaluatedCaches();
+    if (user?.id) {
+      this.mediaSession = createMediaSession({userId:user.id, storage:this, enableOptionalModules:mediaModulesReady});
+      this.unmountSync = mountMediaSyncUi({session:this.mediaSession});
+      this.removePendingWarning = installPendingUploadWarning({session:this.mediaSession});
+    }
   }
   async request(path, options = {}) {
     if (path === '/api/student/submit' && options.body instanceof Blob) {
       const headers = new Headers(options.headers);
+      if (this.mediaSession?.queueAvailable) {
+        return this.mediaSession.enqueue(options.body, {kind:'submission', assignment_id:headers.get('X-Assignment-Id'),
+          filename:decodeURIComponent(headers.get('X-Filename') || 'submission.mp4'),
+          evaluation_attempt_id:headers.get('X-Evaluation-Attempt-Id') || undefined,
+          evaluation_manifest:headers.get('X-Evaluation-Manifest') ? JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))) : undefined,
+          recording_source:headers.get('X-Recording-Source') || 'uploaded'});
+      }
       const pendingCache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
       const pendingRequest = new Request(new URL('/pending-submissions/' + encodeURIComponent(headers.get('X-Assignment-Id')), location.origin));
       await pendingCache.put(pendingRequest, new Response(options.body, {headers: {
@@ -107,6 +128,29 @@ export class CloudflareStorage extends CloudCacheStorage {
     return cache.delete(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
   }
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
+    // Consumers that require an asset (publication, quiz authoring, unit posts)
+    // wait on their durable queue receipt before committing metadata.
+    if (this.mediaSession?.queueAvailable) {
+      const receipt = await this.mediaSession.enqueue(blob, details);
+      const raw = receipt.pending ? await this.mediaSession.awaitSynced(receipt.job_id) : receipt;
+      const result = raw?.receipt && !raw.asset_id && !raw.asset ? raw.receipt : raw;
+      // PR1 workflow commits can return an asset_id without an embedded asset.
+      // Keep the facade's historical result shape for existing application code.
+      const assetId = result?.asset_id || result?.assetId || result?.asset?.id;
+      let asset = result?.asset;
+      if (!asset && assetId) {
+        const measured = await probeVideo(blob);
+        asset = {id:assetId, filename:details.filename || blob.name || 'video.mp4',
+          mime:blob.type || 'video/mp4', kind:details.kind, size:blob.size,
+          ...measured};
+      }
+      if (asset?.id) {
+        this.records.set(asset.id, asset);
+        if (!['evaluated','unit_feedback','unit_comment'].includes(details.kind))
+          await this.cacheUploadedMedia(asset.id, blob);
+      }
+      return {...result, ...(asset ? {asset} : {})};
+    }
     if (!blob.size || blob.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');
     const metadata = await probeVideo(blob);
     const upload = await this.request('/api/uploads', {method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
@@ -168,6 +212,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async evictMedia(id, broadcast = false) {
     this.revokedMedia.add(id);
+    this.mediaSession?.invalidateAsset(id, {reason:'revoked'});
     const url = this.mediaUrls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.mediaUrls.delete(id);
@@ -178,8 +223,15 @@ export class CloudflareStorage extends CloudCacheStorage {
   async authorizeMedia(id) {
     const response = await fetch(`/media/${encodeURIComponent(id)}`, {method: 'HEAD', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
-      await this.evictMedia(id);
-      throw new Error('This video is no longer available to this account. Refresh the assignment.');
+      // Retryable server failures are not proof that an authorization grant
+      // was revoked. Only a definitive denial removes the cached video.
+      const denied = [401, 403, 404, 410].includes(response.status);
+      if (denied) await this.evictMedia(id);
+      const error = new Error(denied
+        ? 'This video is no longer available to this account. Refresh the assignment.'
+        : 'Could not verify access to this video. Retry when connected.');
+      error.status = response.status;
+      throw error;
     }
   }
   async cacheUploadedMedia(id, blob) {
@@ -189,6 +241,9 @@ export class CloudflareStorage extends CloudCacheStorage {
   async videoBlob(id) {
     await this.legacyCacheCleanup;
     await this.authorizeMedia(id);
+    // Full local files take precedence, without bypassing account authorization.
+    const stored = await this.mediaSession?.store?.readBlob?.(id, this.user?.id);
+    if (stored) return stored;
     const cache = await this.mediaCache(), request = new Request(new URL(`/media/${id}`, location.origin));
     let response = await cache.match(request);
     if (!response) {
@@ -197,6 +252,10 @@ export class CloudflareStorage extends CloudCacheStorage {
       await cache.put(request, response.clone());
     }
     return response.blob();
+  }
+  bindPlayer(element, assetId, options = {}) {
+    return bindMediaPlayer(element, assetId, {session:this.mediaSession,
+      fallback:id => this.cachedPlaybackUrl(id), ...options});
   }
   async cachedPlaybackUrl(id) {
     if (this.mediaUrls.has(id)) {
