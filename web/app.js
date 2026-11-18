@@ -1261,7 +1261,7 @@ function renderEditor(view = buildSubmissionView()) {
     ? 'Text-only feedback · no signed video attached.'
     : 'No video clip attached. Record, upload, or choose a library clip below.';
   $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item);
-  $('remove-feedback').hidden = !!feedbackDraft && item?.id === feedbackDraft.item.id || !!(cloudStorage && reviewLocked(view.submission));
+  $('remove-feedback').hidden = !!(cloudStorage && reviewLocked(view.submission));
   if (!item) {
     syncFeedbackClipPreview(null);
     return;
