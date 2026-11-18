@@ -182,7 +182,7 @@ test('discard is idempotent; locked student submissions cannot be replaced', asy
     await error(app,'/api/media/workflows/'+obsolete.id+'/commit',
       {cookie:student.cookie,body:{}},fixture.status,fixture.body.error.code,fixture.body.error.message);
     const uploaded = await app.upload(student,{kind:'submission',assignment_id:assignment.id});
-    assert.ok(uploaded.asset.id);
+    assert.ok(uploaded.upload_id);
     const current = await app.db.prepare('SELECT id,asset_id FROM submissions WHERE assignment_id=? AND participant_id=?')
       .bind(assignment.id,student.id).first();
     await app.ok('/api/teacher/review-in-progress',{cookie:teacher.cookie,
