@@ -79,11 +79,24 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       const done = await store.completeJob(id, result, owner);
       publish(done); return done;
     }
+    // A lost byte-completion or commit response can leave a ready workflow.
+    // PR1 allows a canonical idempotent commit without resending any bytes.
+    if (result?.status === 'ready' && result.workflow_id && job.commitWorkflow) {
+      await ensureLease(token, owner, signal);
+      const committed = await transport.commitMediaWorkflow({ workflowId: result.workflow_id,
+        clientRequestId: job.clientRequestId, uploadId: result.upload_id, signal });
+      alive(token, owner);
+      if (isCompleted(committed)) {
+        const done = await store.completeJob(id, committed, owner);
+        publish(done); return done;
+      }
+    }
     if (result?.upload_id || result?.id || result?.uploadId) {
       const partSize = result.part_size || result.partSize || job.partSize;
       const uploadedParts = result.uploaded_parts || result.uploadedParts || [];
       const nextPart = uploadedParts.length ? Math.max(...uploadedParts.map(part => Number(part.part_number || part.number || part))) + 1 : job.nextPart;
       const updated = await store.updateJob(id, { uploadId: result.upload_id || result.uploadId || result.id,
+        workflowId: result.workflow_id || result.workflowId || job.workflowId,
         partSize, nextPart, status: 'queued' }, owner);
       publish(updated);
       return updated;
