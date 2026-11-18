@@ -1211,7 +1211,7 @@ function syncFeedbackClipPreview(clip) {
   const source = assetId ? storage.mediaUrl(assetId) : '';
   // Keep the playback position when other parts of the editor re-render.
   // Clear the old clip immediately when the selected feedback changes.
-  if (player.dataset.asset !== (assetId || '') || player.getAttribute('src') !== (source || null)) {
+  if (player.dataset.asset !== (assetId || '') || (source && player.getAttribute('src') !== source) || (!assetId && player.getAttribute('src'))) {
     player.pause();
     if (source) {
       player.src = source;
