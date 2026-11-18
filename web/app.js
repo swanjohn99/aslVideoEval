@@ -16,6 +16,7 @@ import {createFeedbackHandoff} from './feedback-handoff.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
+import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -621,106 +622,82 @@ function updateProgressLabel(view = buildSubmissionView()) {
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
-// Group teacher submissions by assignment, ordering groups by their latest activity.
-// Breadcrumb selection temporarily takes priority over the default group order.
-function teacherSubmissionOrder(a, b, latestByAssignment = new Map(), activeAssignmentId = null) {
-  const assignmentA = String(a.assignment_id || '');
-  const assignmentB = String(b.assignment_id || '');
-  if (assignmentA !== assignmentB) {
-    if (activeAssignmentId && assignmentA === activeAssignmentId) return -1;
-    if (activeAssignmentId && assignmentB === activeAssignmentId) return 1;
-    const latestA = latestByAssignment.get(assignmentA) || 0;
-    const latestB = latestByAssignment.get(assignmentB) || 0;
-    if (latestA !== latestB) return latestB - latestA;
-    const contextA = lmsAssignmentContext(a.assignment_id);
-    const contextB = lmsAssignmentContext(b.assignment_id);
-    const labelA = contextA ? [contextA.course.name, contextA.unit.title, contextA.assignment.title].join(' › ') : assignmentA;
-    const labelB = contextB ? [contextB.course.name, contextB.unit.title, contextB.assignment.title].join(' › ') : assignmentB;
-    return labelA.localeCompare(labelB, undefined, {numeric: true, sensitivity: 'base'})
-      || assignmentA.localeCompare(assignmentB);
-  }
-  return (Number(b.activity_at || b.created_at) || 0) - (Number(a.activity_at || a.created_at) || 0)
-    || String(a.id).localeCompare(String(b.id));
-}
 function renderProgress(view = buildSubmissionView()) {
-  // Keep the control present while the breadcrumb is being rebuilt.
-  // Its enabled state is refreshed after the assignment selector is mounted.
   updateTeacherUploadVisibility();
   const list = $('video-list');
   const scrollTop = list.scrollTop;
-  const moveSelectedAssignmentToTop = cloudStorage && isLmsTeacher && resetTeacherSidebarScroll;
+  const teacherSidebar = cloudStorage && isLmsTeacher;
+  const moveSelectedAssignmentToTop = teacherSidebar && resetTeacherSidebarScroll;
   if (moveSelectedAssignmentToTop) resetTeacherSidebarScroll = false;
   const focusedId = moveSelectedAssignmentToTop ? null : document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
   const restoreListPosition = () => {
     list.scrollTop = moveSelectedAssignmentToTop ? 0 : scrollTop;
-    if (focusedId) list.querySelector(`[data-entry-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll: true});
+    if (focusedId) list.querySelector('[data-entry-id="' + CSS.escape(focusedId) + '"]')?.focus({preventScroll: true});
   };
-  // The teacher sidebar is an inbox across assignments; the player and breadcrumb
-  // can still focus on a single assignment. Include timed evaluation submissions.
-  const sidebarSubmissions = cloudStorage && isLmsTeacher ? state.submissions : view.submissions;
+
+  // The teacher inbox spans all assignments; student views preserve the
+  // existing selected-assignment/all-participating behavior.
+  const sidebarSubmissions = teacherSidebar ? state.submissions : view.submissions;
   const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
-  const teacherAssignmentActivity = new Map();
-  if (cloudStorage && isLmsTeacher) {
-    for (const item of videos) {
-      const id = String(item.assignment_id || '');
-      const activity = Number(item.activity_at || item.created_at) || 0;
-      teacherAssignmentActivity.set(id, Math.max(teacherAssignmentActivity.get(id) || 0, activity));
-    }
-    videos.sort((a, b) => teacherSubmissionOrder(a, b, teacherAssignmentActivity, state.session.assignment_id));
-  }
-  else if (!allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive) || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
+  if (!teacherSidebar && !allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive)
+    || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
     || String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric: true, sensitivity: 'base'}));
+
   const placeholders = [];
-  if (cloudStorage && isLmsTeacher) {
-    for (const course of lmsClassTree?.classes || []) for (const unit of course.units || []) {
-      for (const assignment of unit.assignments || []) {
-        if (Number(assignment.quiz_question_count || 0) > 0) placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
-      }
-    }
-  }
   if (allParticipating) {
     const submittedAssignmentIds = new Set(state.submissions.map(item => item.assignment_id));
     for (const course of lmsClassTree?.classes || []) {
       if (!course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
       for (const unit of course.units) {
-        if (!unit.assignments.length && !unitVideos.some(item => item.unit_id === unit.id)) placeholders.push(emptyHierarchyCard(`${course.name} › ${unit.title}`, 'No assignments yet'));
+        if (!unit.assignments.length && !unitVideos.some(item => item.unit_id === unit.id))
+          placeholders.push(emptyHierarchyCard(course.name + ' › ' + unit.title, 'No assignments yet'));
         for (const assignment of unit.assignments) {
-          if (!submittedAssignmentIds.has(assignment.id)) {
+          if (!submittedAssignmentIds.has(assignment.id))
             placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
-          }
         }
       }
     }
   }
-  const teacherSidebar = cloudStorage && isLmsTeacher;
+  const quizAssignments = teacherSidebar
+    ? (lmsClassTree?.classes || []).flatMap(course => course.units.flatMap(unit => unit.assignments))
+    : [];
+  const teacherEntries = teacherSidebar ? sortTeacherSidebarEntries({
+    submissions: videos,
+    quizAssignments,
+    activeAssignmentId: state.session.assignment_id,
+    assignmentLabel: id => {
+      const context = lmsAssignmentContext(id);
+      return context ? [context.course.name, context.unit.title, context.assignment.title].join(' › ') : id;
+    },
+  }) : [];
+  // Teacher assignments (including quizzes) stay grouped above unit videos.
+  // Student unit-video cards retain their original cross-type activity order.
+  const actual = teacherSidebar
+    ? [...teacherEntries, ...unitVideos.map(item => ({type: 'unit', item}))]
+    : unitVideos.length
+      ? [...videos.filter(item => !item.notSubmitted).map(item => ({type: 'submission', item, activity: Number(item.activity_at) || 0})),
+        ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))]
+          .sort((a, b) => b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id)))
+          .concat(videos.filter(item => item.notSubmitted).map(item => ({type: 'missing', item})))
+      : videos.map(item => ({type: item.notSubmitted ? 'missing' : 'submission', item}));
+
   const leadingPlaceholders = teacherSidebar ? [] : placeholders;
-  const trailingPlaceholders = teacherSidebar ? placeholders : [];
-  if (!unitVideos.length) {
-    const cards = videos.map((item, index) => item.notSubmitted ? notSubmittedCard(item, index + leadingPlaceholders.length) : videoListCard(item, index + leadingPlaceholders.length));
-    list.replaceChildren(...leadingPlaceholders, ...cards, ...trailingPlaceholders);
-    const archiveIndex = videos.findIndex(item => item.is_archive);
-    if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + leadingPlaceholders.length]);
-    if (!videos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
-    restoreListPosition(); updateProgressLabel(view); return;
-  }
-  const actual = [...videos.filter(item => !item.notSubmitted).map(item => ({type: 'submission', item, activity: Number(item.activity_at) || 0})),
-    ...unitVideos.map(item => ({type: 'unit', item, activity: Number(item.created_at) || 0}))].sort((a, b) => {
-      if (cloudStorage && isLmsTeacher) {
-        // Assignment submissions are grouped first; unit teaching videos follow.
-        if (a.type !== b.type) return a.type === 'submission' ? -1 : 1;
-        if (a.type === 'submission') return teacherSubmissionOrder(a.item, b.item, teacherAssignmentActivity, state.session.assignment_id);
-      }
-      return b.activity - a.activity || String(a.item.id).localeCompare(String(b.item.id));
-    });
-  const cards = actual.map(({type, item}, index) => type === 'unit' ? unitVideoCard(item, index + leadingPlaceholders.length) : videoListCard(item, index + leadingPlaceholders.length));
-  const missingCards = videos.filter(item => item.notSubmitted).map((item, index) => notSubmittedCard(item, index + leadingPlaceholders.length + actual.length));
-  list.replaceChildren(...leadingPlaceholders, ...cards, ...missingCards, ...trailingPlaceholders);
-  restoreListPosition();
+  const cards = actual.map(({type, item}, index) => {
+    const position = index + leadingPlaceholders.length;
+    if (type === 'quiz') return emptySubmissionCard(item.id, position);
+    if (type === 'unit') return unitVideoCard(item, position);
+    if (type === 'missing') return notSubmittedCard(item, position);
+    return videoListCard(item, position);
+  });
+  list.replaceChildren(...leadingPlaceholders, ...cards);
   const archiveIndex = actual.findIndex(entry => entry.type === 'submission' && entry.item.is_archive);
-  if (archiveIndex >= 0) list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + leadingPlaceholders.length]);
-  if (!videos.length && !unitVideos.length && !placeholders.length) list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
+  if (archiveIndex >= 0)
+    list.insertBefore(element('h3', 'video-archive-heading', 'Archive · originals kept for 7 days'), list.children[archiveIndex + leadingPlaceholders.length]);
+  if (!actual.length && !placeholders.length)
+    list.append(element('p', 'muted', allParticipating ? 'No classes or submissions yet.' : 'No videos in this folder.'));
+  restoreListPosition();
   updateProgressLabel(view);
 }
 function emptyHierarchyCard(path, status) {
@@ -733,12 +710,18 @@ function emptyHierarchyCard(path, status) {
 function emptySubmissionCard(assignmentId, index = 0) {
   const selected = !unitDiscussionContext && state.session.assignment_id === assignmentId && !state.session.submission_id;
   const card = element('div', `video-list-card empty-submission-card${selected ? ' selected' : ''}`);
+  card.dataset.entryId = 'assignment:' + assignmentId;
   const details = element('span', 'video-list-details');
   const context = lmsAssignmentContext(assignmentId);
   const isQuiz = Number(context?.assignment.quiz_question_count || 0) > 0;
   details.append(element('span', 'video-list-status', isQuiz ? 'Quiz' : 'No submission yet'));
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
   const openAssignment = () => {
+    if (cloudStorage && isLmsTeacher) {
+      if (teacherFeedbackOpen) void requestTeacherAction({kind: 'assignment', id: assignmentId});
+      else applyAssignmentSelection(assignmentId);
+      return;
+    }
     selectedUnitVideo = null; unitDiscussionContext = null;
     requestedUnitVideoId = requestedUnitId = null;
     state.session.assignment_id = assignmentId;
