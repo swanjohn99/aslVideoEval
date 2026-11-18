@@ -92,11 +92,21 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       }
     }
     if (result?.upload_id || result?.id || result?.uploadId) {
-      const partSize = result.part_size || result.partSize || job.partSize;
-      const uploadedParts = result.uploaded_parts || result.uploadedParts || [];
+      let details = result;
+      // PR1's by-request lookup returns an upload ID, not its part size.
+      // Re-reserve a live workflow rather than guessing the R2 chunk length.
+      if (!(result.part_size || result.partSize || job.partSize) && result.workflow_id) {
+        await ensureLease(token, owner, signal);
+        const reserved = await transport.reserveDeferredUpload({ workflowId: result.workflow_id,
+          clientRequestId: job.clientRequestId, signal });
+        alive(token, owner);
+        details = { ...result, ...reserved };
+      }
+      const partSize = details.part_size || details.partSize || job.partSize;
+      const uploadedParts = details.uploaded_parts || details.uploadedParts || [];
       const nextPart = uploadedParts.length ? Math.max(...uploadedParts.map(part => Number(part.part_number || part.number || part))) + 1 : job.nextPart;
-      const updated = await store.updateJob(id, { uploadId: result.upload_id || result.uploadId || result.id,
-        workflowId: result.workflow_id || result.workflowId || job.workflowId,
+      const updated = await store.updateJob(id, { uploadId: details.upload_id || details.uploadId || details.id,
+        workflowId: details.workflow_id || details.workflowId || job.workflowId,
         partSize, nextPart, status: 'queued' }, owner);
       publish(updated);
       return updated;
@@ -141,11 +151,11 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         workflowId = ticket?.workflow_id || ticket?.workflow?.id || workflowId;
       }
       if (!uploadId) throw new Error('The server did not issue a resumable upload ID.');
-      partSize ||= 8 * 1024 * 1024;
+      if (!Number.isSafeInteger(partSize) || partSize <= 0) throw new Error('Upload reservation has no valid part size.');
       job = await store.updateJob(job.id, { uploadId, partSize, workflowId, nextPart: 1 }, owner);
       publish(job);
     }
-    partSize ||= 8 * 1024 * 1024;
+    if (!Number.isSafeInteger(partSize) || partSize <= 0) throw new Error('Cannot resume without the server part size.');
     const parts = Math.ceil(blob.size / partSize);
     for (let number = Math.max(1, job.nextPart || 1); number <= parts; number++) {
       await ensureLease(token, owner, signal);
