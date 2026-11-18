@@ -124,6 +124,7 @@ async function prepareAssignmentVideo(file, source) {
   const token = ++assignmentValidationToken;
   assignmentVideoFile = file;
   assignmentVideoValidated = false;
+  // Validation must complete before an upload is scheduled; timed/quiz rules are unchanged.
   showAssignmentPreview(file, $('text-form').dataset.videoAssetId);
   $('assignment-video-status').textContent = 'Checking video…';
   try {
