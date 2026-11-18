@@ -19,7 +19,11 @@ export class CloudCacheStorage {
     const store = this.mediaSession?.store;
     if (store?.saveLocal) {
       // PR2's IndexedDB store is the primary durable browser cache.
-      await store.saveLocal({id, blob, owner:this.user?.id, kind:'download', disposable:true});
+      const record = this.records?.get(id);
+      const sourceKey = String(record?.sourceKey || record?.source_key ||
+        record?.object_key || record?.version || record?.etag || id);
+      await store.saveLocal({id, blob, owner:this.user?.id, kind:'download',
+        disposable:true, metadata:{sourceKey}});
     } else {
       const request = new Request(new URL(`/media/${id}`, location.origin));
       const cache = await this.mediaCache();
