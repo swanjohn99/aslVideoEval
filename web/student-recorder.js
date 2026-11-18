@@ -1,3 +1,4 @@
+import {clearMediaPlayer} from './media-session.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {inspectVideoBlob} from './media-inspection.js';
 
@@ -41,6 +42,7 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
   close.onclick = () => dialog.close();
   controls.append(close);
   dialog.addEventListener('close', () => {
+    clearMediaPlayer(video);
     video.pause(); video.removeAttribute('src'); video.load();
     if (localUrl) URL.revokeObjectURL(localUrl);
     dialog.remove();
