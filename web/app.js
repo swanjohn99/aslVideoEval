@@ -1226,8 +1226,8 @@ function syncFeedbackClipPreview(clip) {
       player.load();
     }
   }
-  player.hidden = !source;
-  empty.hidden = !!source;
+  player.hidden = !source && !player.getAttribute('src');
+  empty.hidden = !!source || !!player.getAttribute('src');
   if (!source && assetId && cloudStorage && player.dataset.asset !== assetId) {
     player.dataset.asset = assetId;
     void storage.bindPlayer(player,assetId,{onError:error=>notify(error.message,true)}).then(() => {
