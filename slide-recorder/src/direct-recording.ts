@@ -1,4 +1,5 @@
 import { CanvasSource, Mp4OutputFormat, Output, StreamTarget } from 'mediabunny';
+import { createRecordingEntry, markRecordingReady, markRecordingInterrupted, listSavedRecordings } from './recording-catalog';
 import {
   captureRequestSize,
   capturedPageRect,
@@ -40,7 +41,7 @@ export function recordingFrameTimestamp(startedAt: number, elapsedAt: number, pa
 }
 
 const initialSnapshot: RecordingSnapshot = { phase: 'idle', message: 'Select Record to choose the arranged page tab.', downloadUrl: null, downloadName: null };
-const timestampName = (date = new Date()) => `slide-camera-${date.toISOString().replace(/[:.]/g, '-')}.mp4`;
+const timestampName = (date = new Date()) => `slide-camera-${date.toISOString().replace(/[:.]/g, '-')}-${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).slice(0, 8)}.mp4`;
 const stopStream = (stream: MediaStream | null) => stream?.getTracks().forEach((track) => track.stop());
 
 function waitForVideoFrame(video: HTMLVideoElement) {
@@ -113,13 +114,13 @@ export class RecordingController {
   private recordingViewport: RecordingViewport | null = null;
   private layout: Layout = '50';
   private session: RecordingSession | null = null;
-  private previousOpfsName: string | null = null;
   private downloadUrl: string | null = null;
   private operation: Promise<void> = Promise.resolve();
 
   get current() { return this.snapshot; }
   get hasPageCapture() { return this.composition?.slides?.getVideoTracks().some((track) => track.readyState === 'live') === true; }
   subscribe(listener: (snapshot: RecordingSnapshot) => void) { this.listeners.add(listener); listener(this.snapshot); return () => this.listeners.delete(listener); }
+  listSavedRecordings() { return listSavedRecordings(); }
   setLayout(layout: Layout) { this.layout = layout; }
   setRecordingViewport(viewport: RecordingViewport) {
     recordingOutputHeight(viewport);
@@ -329,13 +330,11 @@ export class RecordingController {
     if (!context) throw new Error('This browser cannot compose the page and camera into a recording. Use current desktop Chrome.');
     drawCompositionFrame(context, composition.slidesVideo, composition.cameraVideo, this.layout, canvas.width, canvas.height, this.recordingViewport);
     const root = await navigator.storage.getDirectory();
-    if (this.previousOpfsName) {
-      await root.removeEntry(this.previousOpfsName).catch(() => undefined);
-      this.previousOpfsName = null;
-      if (this.downloadUrl) URL.revokeObjectURL(this.downloadUrl);
-      this.downloadUrl = null;
-    }
+    // Only release the old object URL; the OPFS file and catalog entry remain.
+    if (this.downloadUrl) URL.revokeObjectURL(this.downloadUrl);
+    this.downloadUrl = null;
     const fileName = timestampName();
+    await createRecordingEntry(fileName, { root });
     const fileHandle = await root.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
     const source = new CanvasSource(canvas, {
@@ -388,16 +387,21 @@ export class RecordingController {
       await session.source.add(finalTimestamp, FRAME_DURATION);
       session.source.close();
       await session.output.finalize();
-      const file = await session.fileHandle.getFile(); this.downloadUrl = URL.createObjectURL(file); this.previousOpfsName = session.fileName;
+      await markRecordingReady(session.fileName, { root: await navigator.storage.getDirectory() });
+      const file = await session.fileHandle.getFile(); this.downloadUrl = URL.createObjectURL(file);
       this.publish('armed', 'Recording saved. Select Record to start a new file.', session.fileName);
       const link = document.createElement('a'); link.href = this.downloadUrl; link.download = session.fileName; link.click();
-    } catch (reason) { await session.output.cancel().catch(() => undefined); throw reason; }
+    } catch (reason) {
+      await markRecordingInterrupted(session.fileName).catch(() => undefined);
+      await session.output.cancel().catch(() => undefined); throw reason;
+    }
   }
   private async failSession(reason: unknown) {
     const session = this.session; if (!session) return;
     this.session = null; session.paused = true;
     if (session.frameTimer !== null) window.clearInterval(session.frameTimer);
     await session.output.cancel().catch(() => undefined);
+    await markRecordingInterrupted(session.fileName).catch(() => undefined);
     this.publish('error', `Recording stopped: ${reason instanceof Error ? reason.message : 'the encoder failed.'}`);
   }
   private async captureEnded() {
