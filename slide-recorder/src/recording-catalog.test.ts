@@ -14,7 +14,16 @@ function fixture() {
       }
       return {
         name, kind: 'file',
-        getFile: async () => new File([files.get(name)!], name),
+        getFile: async () => {
+          const file = new File([files.get(name)!], name);
+          // jsdom's File omits Blob.text(), unlike Chrome's OPFS files.
+          return Object.assign(file, { text: () => new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsText(file);
+          }) });
+        },
         createWritable: async () => {
           let next = new Blob();
           return {
