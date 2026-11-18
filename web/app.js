@@ -16,6 +16,7 @@ import {createFeedbackHandoff} from './feedback-handoff.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
+import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -81,6 +82,7 @@ function showTeacherQuizSheet(assignment) {
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
+let lastServerWorkspace = null;
 let libraryFilter = 'recent', libraryTags = new Set(), libraryTarget = 'correction', previewEntry = null, editEntryId = null, newEntryAsset = null;
 const libraryViewKey = 'still-library-view';
 const libraryViews = ['large', 'small', 'list'];
@@ -302,6 +304,7 @@ async function saveNow() {
   const count = editCount, snapshot = clone(state);
   saving = storage.saveWorkspace(snapshot, revision).then(result => {
     revision = result.revision; savedCount = count;
+    if (cloudStorage) lastServerWorkspace = clone(snapshot);
     $('save-state').textContent = savedCount === editCount ? 'Saved locally' : 'Saving…';
     $('save-state').classList.remove('failed');
     if (browserStorage) {storage.pendingDraft = null; $('download-draft').hidden = true; $('reconnect-folder').hidden = true;}
@@ -1155,6 +1158,10 @@ function renderPlayer(view = buildSubmissionView()) {
       if (source) video.src = source;
       else video.removeAttribute('src');
       video.load();
+      if (!source && cloudStorage && !asset?.evaluated_version) {
+        void storage.bindPlayer(video,selectedAsset,{onError:error=>notify(error.message,true)})
+          .then(() => {if (selectedAsset === item.asset_id) updateTransport();});
+      }
       if (!source && asset?.evaluated_version && !browserStorage) {
         void storage.cacheEvaluatedMedia(asset, url => {
           if (selectedAsset !== asset.id) return;
@@ -1218,6 +1225,13 @@ function syncFeedbackClipPreview(clip) {
   }
   player.hidden = !source;
   empty.hidden = !!source;
+  if (!source && assetId && cloudStorage && player.dataset.asset !== assetId) {
+    player.dataset.asset = assetId;
+    void storage.bindPlayer(player,assetId,{onError:error=>notify(error.message,true)}).then(() => {
+      if (player.dataset.asset !== assetId || !player.getAttribute('src')) return;
+      player.hidden = false; empty.hidden = true;
+    });
+  }
 }
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
@@ -1939,7 +1953,7 @@ async function completeTeacherFeedback() {
   try {
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
-      feedbackDraft = null;
+      // Do not discard the editor before its D1 save is acknowledged.
       if (enteredFeedback(pending)) {
         remember();
         if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
@@ -1951,6 +1965,7 @@ async function completeTeacherFeedback() {
       }
     }
     await saveNow();
+    feedbackDraft = null;
     return true;
   } catch (error) {
     notify('Could not finish feedback: ' + error.message, true);
@@ -2059,7 +2074,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   }
   if (existing && !evaluationAttemptId && !confirm('Replace your existing video submission? A successful upload clears its previous teacher feedback.')) return false;
   const result = await work('Uploading your video…', async () => {
-    await storage.request('/api/student/submit', {
+    const uploadReceipt = await storage.request('/api/student/submit', {
       method: 'POST',
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
@@ -2071,6 +2086,12 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       },
       body: file,
     });
+    if (uploadReceipt?.pending) {
+      // PR2 owns persistence/retry. Do not falsely advertise a server commit.
+      notify('Video saved locally. Synchronization is queued; keep this tab open until complete.');
+      void renderPendingStudentUpload();
+      return true;
+    }
     const data = await readWorkspace();
     // Refresh server-owned attempt status/count after upload, so the next allowed
     // attempt is available immediately without forcing a page reload.
@@ -2307,7 +2328,14 @@ function beginReferenceImport(replaceId = null) {
 }
 function applyWorkspace(data) {
   const assetId = selectedAsset;
-  state = data.state; revision = data.revision;
+  // Background server refreshes must not erase foreground library or feedback edits.
+  const unsaved = cloudStorage && state && editCount > savedCount;
+  const rebased = unsaved ? rebaseMediaWorkspace({base:lastServerWorkspace || data.state,
+    local:state, remote:data.state}) : null;
+  state = rebased?.state || data.state;
+  if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
+  lastServerWorkspace = cloudStorage ? clone(data.state) : null;
+  revision = data.revision;
   unitVideos = data.unit_videos || [];
   if (requestedUnitVideoId) selectedUnitVideo = unitVideos.find(item => item.id === requestedUnitVideoId) || null;
   else if (selectedUnitVideo) selectedUnitVideo = unitVideos.find(item => item.id === selectedUnitVideo.id) || null;
