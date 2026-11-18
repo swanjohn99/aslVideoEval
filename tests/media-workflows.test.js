@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+import {scheduledCleanup} from '../cloudflare/lms.js';
 import fixtures from './fixtures/media-workflows-v1.json' with {type: 'json'};
 
 const bytes = new Uint8Array([0,0,0,24,102,116,121,112,109,112,52,50]);
@@ -294,5 +295,59 @@ test('new /api/uploads fields opt into workflows while legacy requests retain ol
     const legacy = await app.upload(teacher,{kind:'reference',filename:'older-client.mp4'});
     assert.ok(legacy.asset.id);
     assert.notEqual(ready.asset_id,legacy.asset.id);
+  } finally {await app.close();}
+});
+
+
+test('hourly cleanup expires the workflow and aborts multipart without losing its idempotency identity', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {student,assignment} = await classroom(app);
+    const body = media(assignment,'expires-but-retains-identity');
+    const initial = (await start(app,student,body)).workflow;
+    const upload = await reserve(app,student,initial.id);
+    await app.db.prepare('UPDATE media_workflows SET expires_at=? WHERE id=?')
+      .bind(Date.now()-1,initial.id).run();
+    const bucket = await app.mf.getR2Bucket('VIDEOS');
+    await scheduledCleanup({DB:app.db,VIDEOS:bucket});
+    const expired = await app.ok('/api/media/workflows/'+initial.id,{cookie:student.cookie});
+    assert.equal(expired.workflow.status,'expired');
+    assert.equal(expired.workflow.id,initial.id);
+    const cancelled = await app.db.prepare('SELECT state FROM uploads WHERE id=?')
+      .bind(upload.upload_id).first();
+    // A stale session can be pruned by the existing upload cleanup after the abort.
+    assert.ok(!cancelled || cancelled.state==='aborted');
+    const replay = await app.ok('/api/media/workflows',{cookie:student.cookie,body});
+    assert.equal(replay.workflow.id,initial.id);
+    const expiredCase = fixtures.errors.find(entry=>entry.name==='expired-workflow');
+    await error(app,'/api/media/workflows/'+initial.id+'/commit',
+      {cookie:student.cookie,body:{}},expiredCase.status,
+      expiredCase.body.error.code,expiredCase.body.error.message);
+    await error(app,'/api/media/workflows/'+initial.id+'/uploads',
+      {cookie:student.cookie,body:{}},expiredCase.status,
+      expiredCase.body.error.code,expiredCase.body.error.message);
+  } finally {await app.close();}
+});
+
+test('a legacy replacement during deferred upload fences a stale workflow even without a newer workflow', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {student,assignment} = await classroom(app);
+    const initial = await app.upload(student,{kind:'submission',assignment_id:assignment.id});
+    assert.ok(initial.upload_id);
+    const oldAsset = (await app.db.prepare('SELECT asset_id FROM submissions WHERE assignment_id=? AND participant_id=?')
+      .bind(assignment.id,student.id).first()).asset_id;
+    const workflow = (await start(app,student,media(assignment,'legacy-during-upload'))).workflow;
+    const pending = await reserve(app,student,workflow.id);
+    await finish(app,student,pending.upload_id);
+    await app.upload(student,{kind:'submission',assignment_id:assignment.id});
+    const replacement = (await app.db.prepare('SELECT asset_id FROM submissions WHERE assignment_id=? AND participant_id=?')
+      .bind(assignment.id,student.id).first()).asset_id;
+    assert.notEqual(replacement,oldAsset);
+    await error(app,'/api/media/workflows/'+workflow.id+'/commit',
+      {cookie:student.cookie,body:{}},409,'STALE_DESTINATION');
+    const after = (await app.db.prepare('SELECT asset_id FROM submissions WHERE assignment_id=? AND participant_id=?')
+      .bind(assignment.id,student.id).first()).asset_id;
+    assert.equal(after,replacement);
   } finally {await app.close();}
 });
