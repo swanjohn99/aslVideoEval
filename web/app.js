@@ -17,6 +17,7 @@ import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
+import {clearMediaPlayer} from './media-session.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -1151,6 +1152,7 @@ function renderPlayer(view = buildSubmissionView()) {
     pausedAtFeedbackId = null;
     lastFeedbackPlaybackTime = 0;
     $('student-preview').checked = false; destroyPreview();
+    clearMediaPlayer(video);
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
     if (selectedAsset && !item.cleaned_at) {
@@ -1212,6 +1214,7 @@ function syncFeedbackClipPreview(clip) {
   // Keep the playback position when other parts of the editor re-render.
   // Clear the old clip immediately when the selected feedback changes.
   if (player.dataset.asset !== (assetId || '') || (source && player.getAttribute('src') !== source) || (!assetId && player.getAttribute('src'))) {
+    clearMediaPlayer(player);
     player.pause();
     if (source) {
       player.src = source;
