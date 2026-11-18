@@ -58,7 +58,7 @@ describe('recording controller', () => {
     vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(1920);
     vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(1080);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
-    const fileHandle = { createWritable: vi.fn().mockResolvedValue(new WritableStream()), getFile: vi.fn().mockResolvedValue(new Blob(['mp4'])) };
+    const fileHandle = { createWritable: vi.fn().mockResolvedValue({ write: vi.fn(), close: vi.fn(), abort: vi.fn() }), getFile: vi.fn().mockResolvedValue(new Blob(['mp4'])) };
     const root = { getFileHandle: vi.fn().mockResolvedValue(fileHandle), removeEntry: vi.fn().mockResolvedValue(undefined) };
     Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: vi.fn().mockResolvedValue(root) } });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:recording') });
