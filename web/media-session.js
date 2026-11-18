@@ -8,6 +8,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   if (sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
   const listeners = new Set(), jobs = new Map();
   let closed = false, references = 1, queue = uploadManager || null, player = playbackManager || null;
+  let cachedPlayerFactory = null;
   let localStore = store || null, initError = null;
   const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
@@ -20,12 +21,15 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       const dependencies = loadDependencies ? await loadDependencies() : await (async () => {
         const modules = await Promise.allSettled([
           import('./browser-media-store.js'), import('./upload-manager.js'),
-          import('./playback-manager.js'), import('./cloudflare-media-transport.js')
+          import('./playback-manager.js'), import('./cloudflare-media-transport.js'),
+          import('./cached-player.js')
         ]);
         if (modules.some(result => result.status !== 'fulfilled')) return null;
-        return {store: modules[0].value, uploads: modules[1].value, playback: modules[2].value, transport: modules[3].value};
+        return {store: modules[0].value, uploads: modules[1].value, playback: modules[2].value,
+          transport: modules[3].value, cachedPlayer: modules[4].value};
       })();
       if (closed || !dependencies) return;
+      cachedPlayerFactory = dependencies.cachedPlayer?.createCachedPlayer || null;
       const createStore = dependencies.store?.createBrowserMediaStore;
       localStore ||= createStore?.({accountId, userId: accountId});
       const createTransport = dependencies.transport?.createCloudflareMediaTransport;
@@ -84,7 +88,14 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     retain() {assertOpen(); references++; return session;},
     release() {if (--references <= 0) session.dispose();},
     userId: accountId, get store() {return localStore;}, get uploadManager() {return queue;},
-    get playbackManager() {return player;}, get queueAvailable() {return !!queue?.enqueue;},
+    get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
+    get queueAvailable() {return !!queue?.enqueue;},
+    describeAsset(assetId) {
+      const id = String(assetId), record = storage?.records?.get(id) || {};
+      return {...record, assetId:id,
+        version:String(record.sourceKey || record.source_key || record.object_key ||
+          record.version || record.etag || id)};
+    },
     ready,
     snapshot() {return {userId: accountId, jobs: [...jobs.values()].map(x => ({...x})),
       uploading: [...jobs.values()].filter(x => ['queued','uploading','retrying'].includes(x.status)).length,
@@ -128,10 +139,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       const id = String(assetId), token = 'download:' + id;
       if (player?.acquireUrl) {
         jobs.set(token, {id:token, name:id, direction:'download', status:'downloading'}); emit();
-        const record = storage?.records?.get(id) || {};
-        const asset = {...record, assetId:id,
-          version: String(record.sourceKey || record.source_key || record.object_key ||
-            record.version || record.etag || id)};
+        const asset = session.describeAsset(id);
         try {const lease = await player.acquireUrl(asset, {signal, accountId}); mutate(token,{status:'synced'}); return lease;}
         catch (error) {mutate(token,{status:'failed',error:error.message}); throw error;}
       }
@@ -170,6 +178,28 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
   }};
   playerBindings.set(element, state);
   if (!assetId || !element) return state;
+  await session?.ready;
+  if (disposed || playerBindings.get(element) !== state) return state;
+  if (session?.cachedPlayerFactory && session.playbackManager) {
+    // Use PR3's authoritative player when available; its own spinner,
+    // source-generation guard, and URL lease cleanup replace the fallback.
+    if (typeof document !== 'undefined' && !document.querySelector('link[data-cached-player]')) {
+      const stylesheet = document.createElement('link');
+      stylesheet.rel = 'stylesheet'; stylesheet.href = '/cached-player.css';
+      stylesheet.dataset.cachedPlayer = 'true';
+      document.head.append(stylesheet);
+    }
+    const player = session.cachedPlayerFactory({video:element,
+      playbackManager:session.playbackManager, onError:onError || (() => {})});
+    state.clear = () => {
+      if (disposed) return;
+      disposed = true; player.destroy();
+      if (playerBindings.get(element) === state) playerBindings.delete(element);
+    };
+    state.retry = () => player.retry();
+    try {await player.load(session.describeAsset(assetId));} catch { /* PR3 already displays retry UI. */ }
+    return state;
+  }
   let retry = element.parentElement?.querySelector('[data-media-retry-for]');
   if (!retry && element.parentElement && typeof document !== 'undefined') {
     retry = document.createElement('button');
