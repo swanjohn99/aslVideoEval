@@ -102,3 +102,43 @@ test('explicit discard deletes only unpinned local data', async () => {
   assert.ok(await store.readBlob('media-discard'));
   await store.removePin('media-discard', 'user-save');
 });
+
+
+test('PR1 deferred upload is committed only after byte completion and records workflow ID', async () => {
+  const { store, transport, calls } = setup();
+  transport.reserveDeferredUpload = async arg => {
+    calls.push(['reserve', arg.clientRequestId]);
+    return { workflow_id: 'workflow-1', upload_id: 'upload-1', part_size: 3 };
+  };
+  transport.completeUploadBytes = async () => {
+    calls.push(['bytes-complete']);
+    return { workflow_id: 'workflow-1', bytes_complete: true, asset_id: 'asset-1' };
+  };
+  transport.commitMediaWorkflow = async arg => {
+    calls.push(['commit', arg.workflowId]);
+    return { workflow_id: arg.workflowId, status: 'committed', asset_id: 'asset-1' };
+  };
+  const manager = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
+  await manager.enqueue(job('workflow-request'));
+  await manager.pumpQueue();
+  const saved = await store.getJob('workflow-request');
+  assert.equal(saved.workflowId, 'workflow-1');
+  assert.equal(saved.status, 'synced');
+  assert.deepEqual(calls.slice(-2), [['bytes-complete'], ['commit', 'workflow-1']]);
+});
+
+test('ready workflow reconciliation commits after a lost response without resending bytes', async () => {
+  const { store, transport, calls } = setup();
+  transport.findUploadByClientRequest = async () => ({
+    status: 'ready', workflow_id: 'workflow-recovered', upload_id: 'already-complete',
+  });
+  transport.commitMediaWorkflow = async arg => {
+    calls.push(['commit', arg.workflowId]);
+    return { status: 'committed', asset_id: 'asset-recovered' };
+  };
+  const manager = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
+  await manager.enqueue(job('recover-ready'));
+  await manager.pumpQueue();
+  assert.equal((await store.getJob('recover-ready')).status, 'synced');
+  assert.deepEqual(calls, [['commit', 'workflow-recovered']]);
+});
