@@ -5,4 +5,4 @@ await cp('web', 'dist', {recursive: true});
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});
 const modules = ['browser-media-store.js','upload-manager.js','cloudflare-media-transport.js','playback-manager.js'];
 const mediaModulesReady = (await Promise.all(modules.map(file => access('web/' + file).then(() => true, () => false)))).every(Boolean);
-await writeFile('dist/runtime-config.js', "export const mode = 'cloudflare';\\nexport const mediaModulesReady = " + mediaModulesReady + ";\\n");
+await writeFile('dist/runtime-config.js', "export const mode = 'cloudflare';\nexport const mediaModulesReady = " + mediaModulesReady + ";\n");
