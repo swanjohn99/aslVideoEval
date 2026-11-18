@@ -6,6 +6,7 @@ on:
       - 'migrations-personal/0101_durable_media_workflows.sql'
       - 'tests/media-workflows.test.js'
       - 'tests/fixtures/media-workflows-v1.json'
+      - 'docs/media-workflows-v1.md'
       - 'package.json'
       - '.github/workflows/test-media-workflows.yml'
 permissions:
@@ -21,6 +22,6 @@ jobs:
           node-version: '22'
       - run: npm ci
       - name: Durable protocol and legacy upload regression
-        run: node --test --test-timeout=120000 tests/media-workflows.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js
+        run: npm run test:personal
       - name: Check Worker bundle
         run: npm run build:cloudflare
