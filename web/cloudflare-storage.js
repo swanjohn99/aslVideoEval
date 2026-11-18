@@ -223,6 +223,9 @@ export class CloudflareStorage extends CloudCacheStorage {
   async videoBlob(id) {
     await this.legacyCacheCleanup;
     await this.authorizeMedia(id);
+    // Full local files take precedence, without bypassing account authorization.
+    const stored = await this.mediaSession?.store?.readBlob?.(id, this.user?.id);
+    if (stored) return stored;
     const cache = await this.mediaCache(), request = new Request(new URL(`/media/${id}`, location.origin));
     let response = await cache.match(request);
     if (!response) {
