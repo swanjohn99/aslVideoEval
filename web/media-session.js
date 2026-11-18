@@ -30,7 +30,23 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       localStore ||= createStore?.({accountId, userId: accountId});
       const createTransport = dependencies.transport?.createCloudflareMediaTransport;
       transport ||= createTransport?.({storage, accountId, userId: accountId});
-      queue ||= dependencies.uploads?.createUploadManager?.({store: localStore, transport, accountId, userId: accountId});
+      queue ||= dependencies.uploads?.createUploadManager?.({
+        store: localStore, transport, accountId, userId: accountId,
+        onChange: job => {
+          if (closed || !job?.id) return;
+          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+            status:job.status, error:job.lastError || null, details:job.destination});
+          emit();
+        }
+      });
+      if (localStore?.listJobs) {
+        await localStore.importLegacyPending?.({owner:accountId});
+        for (const job of await localStore.listJobs(accountId)) {
+          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+            status:job.status, error:job.lastError || null, details:job.destination});
+        }
+        emit();
+      }
       player ||= dependencies.playback?.createPlaybackManager?.({store: localStore, transport,
         authorize: id => storage?.authorizeMedia?.(id), userId: accountId});
       if (queue?.pumpQueue) void Promise.resolve(queue.pumpQueue()).catch(error => {initError = error; emit();});
@@ -59,7 +75,10 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         if (!fallback) throw new Error('The upload queue is not available.');
         return session.trackUpload(() => fallback(blob, details), {name});
       }
-      const job = await queue.enqueue({blob, details, accountId, userId: accountId});
+      // PR2 owns the atomic blob+job write. Destination is its required
+      // structured field; a generic "details" property would be ignored.
+      const job = await queue.enqueue({blob, destination:details, filename:name,
+        metadata:details.metadata || {}, accountId, userId:accountId});
       const id = asId(job);
       if (!id) throw new Error('The upload queue did not return a job ID.');
       jobs.set(id, {id, direction:'upload', name, status:'queued', details}); emit();
@@ -92,8 +111,9 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     dispose() {
       if (closed) return;
       closed = true; sessions.delete(accountId);
-      // Queue workers remain scoped to this account. Never pass null into the
-      // PR2 handleAccountChange API; it requires a valid replacement account ID.
+      // Abort active work on logout without assigning it to another real user.
+      // PR2 requires a nonempty replacement account ID.
+      void Promise.resolve(queue?.handleAccountChange?.('signed-out:' + accountId)).catch(console.warn);
       for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);
       listeners.clear(); jobs.clear();
     }
@@ -103,9 +123,11 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
 }
 export function getMediaSession(userId) {return sessions.get(identity(userId)) || null;}
 const playerBindings = new WeakMap();
+export function clearMediaPlayer(element) {
+  playerBindings.get(element)?.clear();
+}
 export async function bindMediaPlayer(element, assetId, {session, fallback, onError} = {}) {
-  const previous = playerBindings.get(element);
-  previous?.clear();
+  clearMediaPlayer(element);
   let disposed = false, lease = null, generation = Symbol('player');
   const state = {assetId, generation, clear() {
     disposed = true; if (lease) lease.release?.();
