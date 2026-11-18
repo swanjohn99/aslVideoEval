@@ -5,9 +5,9 @@ const identity = user => String(user?.id || user?.user_id || user || '');
 export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false} = {}) {
   const accountId = identity(userId || user);
   if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
-  if (sessions.has(accountId)) return sessions.get(accountId);
+  if (sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
   const listeners = new Set(), jobs = new Map();
-  let closed = false, queue = uploadManager || null, player = playbackManager || null;
+  let closed = false, references = 1, queue = uploadManager || null, player = playbackManager || null;
   let localStore = store || null, initError = null;
   const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
@@ -53,6 +53,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     } catch (error) {initError = error; emit();}
   })();
   const session = {
+    retain() {assertOpen(); references++; return session;},
+    release() {if (--references <= 0) session.dispose();},
     userId: accountId, get store() {return localStore;}, get uploadManager() {return queue;},
     get playbackManager() {return player;}, get queueAvailable() {return !!queue?.enqueue;},
     ready,
