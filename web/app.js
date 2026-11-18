@@ -2089,6 +2089,12 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     if (uploadReceipt?.pending) {
       // PR2 owns persistence/retry. Do not falsely advertise a server commit.
       notify('Video saved locally. Synchronization is queued; keep this tab open until complete.');
+      void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async () => {
+        const synced = await storage.loadWorkspace();
+        if (currentAssignment()?.id !== assignmentId) return;
+        applyWorkspace(synced); selectedAsset = null;
+        render(); viewChanged(); cacheCurrentTeacherAssignment();
+      }).catch(error => notify('Upload needs attention: ' + error.message, true));
       void renderPendingStudentUpload();
       return true;
     }
