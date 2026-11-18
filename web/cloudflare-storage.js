@@ -132,13 +132,24 @@ export class CloudflareStorage extends CloudCacheStorage {
     // wait on their durable queue receipt before committing metadata.
     if (this.mediaSession?.queueAvailable) {
       const receipt = await this.mediaSession.enqueue(blob, details);
-      const result = receipt.pending ? await this.mediaSession.awaitSynced(receipt.job_id) : receipt;
-      if (result?.asset) {
-        this.records.set(result.asset.id, result.asset);
-        if (!['evaluated','unit_feedback','unit_comment'].includes(details.kind))
-          await this.cacheUploadedMedia(result.asset.id, blob);
+      const raw = receipt.pending ? await this.mediaSession.awaitSynced(receipt.job_id) : receipt;
+      const result = raw?.receipt && !raw.asset_id && !raw.asset ? raw.receipt : raw;
+      // PR1 workflow commits can return an asset_id without an embedded asset.
+      // Keep the facade's historical result shape for existing application code.
+      const assetId = result?.asset_id || result?.assetId || result?.asset?.id;
+      let asset = result?.asset;
+      if (!asset && assetId) {
+        const measured = await probeVideo(blob);
+        asset = {id:assetId, filename:details.filename || blob.name || 'video.mp4',
+          mime:blob.type || 'video/mp4', kind:details.kind, size:blob.size,
+          ...measured};
       }
-      return result;
+      if (asset?.id) {
+        this.records.set(asset.id, asset);
+        if (!['evaluated','unit_feedback','unit_comment'].includes(details.kind))
+          await this.cacheUploadedMedia(asset.id, blob);
+      }
+      return {...result, ...(asset ? {asset} : {})};
     }
     if (!blob.size || blob.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');
     const metadata = await probeVideo(blob);
@@ -212,8 +223,15 @@ export class CloudflareStorage extends CloudCacheStorage {
   async authorizeMedia(id) {
     const response = await fetch(`/media/${encodeURIComponent(id)}`, {method: 'HEAD', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
-      await this.evictMedia(id);
-      throw new Error('This video is no longer available to this account. Refresh the assignment.');
+      // Retryable server failures are not proof that an authorization grant
+      // was revoked. Only a definitive denial removes the cached video.
+      const denied = [401, 403, 404, 410].includes(response.status);
+      if (denied) await this.evictMedia(id);
+      const error = new Error(denied
+        ? 'This video is no longer available to this account. Refresh the assignment.'
+        : 'Could not verify access to this video. Retry when connected.');
+      error.status = response.status;
+      throw error;
     }
   }
   async cacheUploadedMedia(id, blob) {
