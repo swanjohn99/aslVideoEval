@@ -59,7 +59,28 @@ describe('recording controller', () => {
     vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(1080);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
     const fileHandle = { createWritable: vi.fn().mockResolvedValue({ write: vi.fn(), close: vi.fn(), abort: vi.fn() }), getFile: vi.fn().mockResolvedValue(new Blob(['mp4'])) };
-    const root = { getFileHandle: vi.fn().mockResolvedValue(fileHandle), removeEntry: vi.fn().mockResolvedValue(undefined) };
+    // Separate the actual MP4 handle from the persistent OPFS catalog handle.
+    // The fake manifest must survive writes even when this test uses fake timers.
+    let catalog: string | null = null;
+    const catalogHandle = {
+      getFile: vi.fn(async () => ({ size: catalog?.length || 0, text: async () => catalog || '' })),
+      createWritable: vi.fn(async () => {
+        let pending = '';
+        return {
+          write: vi.fn(async (text: string) => { pending = text; }),
+          close: vi.fn(async () => { catalog = pending; }),
+          abort: vi.fn(async () => {}),
+        };
+      }),
+    };
+    const root = {
+      getFileHandle: vi.fn(async (name: string, options?: { create?: boolean }) => {
+        if (name !== '.clipresponse-recordings.json') return fileHandle;
+        if (catalog === null && !options?.create) throw new DOMException('Not found', 'NotFoundError');
+        return catalogHandle;
+      }),
+      removeEntry: vi.fn().mockResolvedValue(undefined),
+    };
     Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: vi.fn().mockResolvedValue(root) } });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:recording') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
