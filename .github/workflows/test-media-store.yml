@@ -10,6 +10,7 @@ on:
       - 'slide-recorder/src/direct-recording.ts'
       - 'tests/browser-media-store.test.js'
       - 'tests/upload-manager.test.js'
+      - 'tests/cloudflare-media-transport.test.js'
       - 'tests/helpers/fake-indexeddb.js'
       - '.github/workflows/test-media-store.yml'
 permissions:
@@ -24,7 +25,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test tests/browser-media-store.test.js tests/upload-manager.test.js
+      - run: node --test tests/browser-media-store.test.js tests/upload-manager.test.js tests/cloudflare-media-transport.test.js
       - run: npm ci --prefix slide-recorder
       - run: npm run typecheck --prefix slide-recorder
       - run: npm run test --prefix slide-recorder
