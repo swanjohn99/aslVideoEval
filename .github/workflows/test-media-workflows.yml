@@ -1,0 +1,26 @@
+name: Verify durable media workflows
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/lms.js'
+      - 'migrations-personal/0101_durable_media_workflows.sql'
+      - 'tests/media-workflows.test.js'
+      - 'tests/fixtures/media-workflows-v1.json'
+      - 'package.json'
+      - '.github/workflows/test-media-workflows.yml'
+permissions:
+  contents: read
+jobs:
+  workflow-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Durable protocol and legacy upload regression
+        run: node --test --test-timeout=120000 tests/media-workflows.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js
+      - name: Check Worker bundle
+        run: node scripts/build-cloudflare.mjs
