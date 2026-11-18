@@ -3,7 +3,7 @@ await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
 // Bundle local-only Slide Recorder in the same Worker assets.
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});
-const modules = ['browser-media-store.js','upload-manager.js','cloudflare-media-transport.js','playback-manager.js'];
+const modules = ['browser-media-store.js','upload-manager.js','cloudflare-media-transport.js','playback-manager.js','cached-player.js'];
 const modulesPresent = (await Promise.all(modules.map(file => access('web/' + file).then(() => true, () => false)))).every(Boolean);
 // Enable the new protocol only after PR1↔PR2 routing and PR3 grants pass E2E checks.
 const mediaModulesReady = modulesPresent && process.env.CLIPRESPONSE_MEDIA_V2_ENABLED === '1';
