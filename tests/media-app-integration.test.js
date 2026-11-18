@@ -62,7 +62,7 @@ test('warning only blocks leaving with unsynchronized uploads', async () => {
 test('playback lease is released for stale results and account invalidation', async () => {
   let resolveFirst;
   const releases = [];
-  const p = {acquireUrl:id => id==='old' ? new Promise(resolve => {resolveFirst=resolve;}) :
+  const p = {acquireUrl:asset => (typeof asset === 'string' ? asset : asset.assetId)==='old' ? new Promise(resolve => {resolveFirst=resolve;}) :
     Promise.resolve({url:'blob:new',release() {releases.push('new');}}),
   invalidateAsset:id => releases.push('invalidated:'+id)};
   const s=createMediaSession({userId:user(),uploadManager:queue(),playbackManager:p});
