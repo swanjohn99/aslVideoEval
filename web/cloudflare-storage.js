@@ -201,7 +201,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async evictMedia(id, broadcast = false) {
     this.revokedMedia.add(id);
-    this.mediaSession?.invalidateAsset(id);
+    this.mediaSession?.invalidateAsset(id, {reason:'revoked'});
     const url = this.mediaUrls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.mediaUrls.delete(id);
