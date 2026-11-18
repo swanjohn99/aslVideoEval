@@ -47,6 +47,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       if (duplicate) return duplicate;
       throw error;
     }
+    abandoned.delete(id);
     publish(saved.job);
     if (autoStart) void pumpQueue().catch(error => console.warn('Upload queue paused:', errorMessage(error)));
     return saved.job;
@@ -246,7 +247,11 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     account = String(nextAccountId);
     abandoned.clear();
     // Never discard another account's cached media or queued uploads.
-    if (autoStart) void pumpQueue().catch(error => console.warn(error));
+    if (autoStart) {
+      const previous = running;
+      void Promise.resolve(previous).catch(() => undefined).then(() => pumpQueue())
+        .catch(error => console.warn(error));
+    }
   }
 
   return { enqueue, retry, discard, awaitSynced, pumpQueue, reconcileJob,
