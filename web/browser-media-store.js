@@ -197,7 +197,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
-  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = Infinity } = {}) {
+  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = 0 } = {}) {
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
     const busy = new Set(jobs.filter(job => !['synced', 'discarded'].includes(job.status)).map(job => job.mediaId));
