@@ -1237,6 +1237,13 @@ function clearStudentFeedbackUi() {
 function renderEditor(view = buildSubmissionView()) {
   if (keepOneSectionClip(state)) dirty();
   const item = view.feedback; $('no-feedback').hidden = !!item; $('feedback-editor').hidden = !item;
+  // Update actions whenever feedback selection changes, including a new unsaved
+  // teacher draft. render() is not called when beginTeacherFeedback opens a draft.
+  // Only persisted or active draft feedback can be edited, and publication locks it.
+  const canEditFeedback = !!item && !reviewLocked(view.submission) && !isLmsStudent;
+  for (const id of ['editor-record', 'editor-library', 'remove-feedback']) {
+    $(id).disabled = !canEditFeedback;
+  }
   // Students read plain text below the clip; teachers edit until publication.
   const publishedFeedback = !!(cloudStorage && view.submission?.published);
   $('feedback-text-editor').hidden = publishedFeedback || !!isLmsStudent;
@@ -1507,7 +1514,6 @@ function render() {
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
-    for (const id of ['editor-record', 'editor-library', 'remove-feedback']) $(id).disabled = locked || !view.feedback;
     for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = locked;
     if (locked && !permanentFeedback) hideFeedback();
     $('student-preview').disabled ||= locked;
@@ -3798,7 +3804,21 @@ $('feedback-start').addEventListener('change', () => {
   if (feedbackDraft?.item !== item) {touch(); dirty(); renderSections();}
   updateTransport();
 });
-bindClick('remove-feedback', () => {if (!feedback() || !confirm('Remove this feedback item? Library clips stay available.')) return; remember(); submission().feedback = submission().feedback.filter(item => item.id !== feedback().id); state.session.feedback_id = submission().feedback[0]?.id || null; touch(); dirty(); render();});
+bindClick('remove-feedback', () => {
+  const item = feedback();
+  if (!item || reviewLocked() || isLmsStudent ||
+      !confirm('Remove this feedback item? Library clips stay available.')) return;
+  if (feedbackDraft?.item === item) {
+    // A draft has not been persisted; discarding it needs no server deletion.
+    feedbackDraft = null;
+  } else {
+    remember();
+    submission().feedback = submission().feedback.filter(row => row.id !== item.id);
+    touch(); dirty();
+  }
+  state.session.feedback_id = submission().feedback[0]?.id || null;
+  render();
+});
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
 bindClick('library-page-link', () => openLibrary(true, 'correction'));
