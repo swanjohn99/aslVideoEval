@@ -1,3 +1,4 @@
+import {clearMediaPlayer} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 
@@ -79,7 +80,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   async function choose(next) {
     if (initialized && selected?.id === next?.id) return;
     initialized = true;
-    ++requestId; player.pause(); player.removeAttribute('src'); player.load();
+    ++requestId; clearMediaPlayer(player); player.pause(); player.removeAttribute('src'); player.load();
     selected = next; comments = []; $('[data-title]').textContent = next?.title || 'Choose a unit video';
     player.hidden = !next; $('.unit-empty').hidden = !!next;
     const form = $('[data-form]'); form.hidden = !next;
