@@ -102,8 +102,10 @@ async function scan(root: FileSystemDirectoryHandle, catalog: Catalog, reconcile
   // The OPFS directory is the recovery authority when a manifest update was
   // interrupted after the MP4 had already been finalized.
   const files = new Set<string>();
-  if (typeof root.values === 'function') {
-    for await (const handle of root.values()) {
+  // TS DOM declarations omit the Chrome File System Access async iterator.
+  const iterable = (root as unknown as { values?: () => AsyncIterable<{ kind: string; name: string }> }).values;
+  if (iterable) {
+    for await (const handle of iterable.call(root)) {
       if (handle.kind === 'file' && isRecorderFile(handle.name)) files.add(handle.name);
     }
   }
