@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS media_workflows (
   current_upload_id TEXT,
   asset_id TEXT,
   result_json TEXT,
+  commit_token TEXT,
   lease_token TEXT,
   lease_until INTEGER,
   expires_at INTEGER NOT NULL,
