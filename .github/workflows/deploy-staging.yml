@@ -43,6 +43,8 @@ jobs:
       - run: npm run test --prefix slide-recorder
       - run: npm run test:e2e --prefix slide-recorder
       - run: npm run build:cloudflare
+        env:
+          CLIPRESPONSE_MEDIA_V2_ENABLED: ${{ vars.CLIPRESPONSE_MEDIA_V2_ENABLED }}
       - name: Prepare isolated staging configuration
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
