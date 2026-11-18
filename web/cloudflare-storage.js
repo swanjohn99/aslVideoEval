@@ -3,6 +3,7 @@ import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
+import {mediaModulesReady} from './runtime-config.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {mountMediaSyncUi, installPendingUploadWarning} from './media-sync-ui.js';
 
@@ -48,7 +49,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
     this.legacyCacheCleanup = this.removeLegacyEvaluatedCaches();
     if (user?.id) {
-      this.mediaSession = createMediaSession({userId:user.id, storage:this});
+      this.mediaSession = createMediaSession({userId:user.id, storage:this, enableOptionalModules:mediaModulesReady});
       this.unmountSync = mountMediaSyncUi({session:this.mediaSession});
       this.removePendingWarning = installPendingUploadWarning({session:this.mediaSession});
     }
