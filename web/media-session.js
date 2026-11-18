@@ -2,7 +2,7 @@
 // PR4 checkout must not import modules that have not yet merged.
 const sessions = new Map();
 const identity = user => String(user?.id || user?.user_id || user || '');
-export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies} = {}) {
+export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false} = {}) {
   const accountId = identity(userId || user);
   if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
   if (sessions.has(accountId)) return sessions.get(accountId);
@@ -15,6 +15,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch}); emit();};
   const ready = (async () => {
     if (queue && player) return;
+    if (!loadDependencies && !enableOptionalModules) return;
     try {
       const dependencies = loadDependencies ? await loadDependencies() : await (async () => {
         const modules = await Promise.allSettled([
@@ -90,7 +91,9 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     async bindPlayer(element, assetId, options) {return bindMediaPlayer(element, assetId, {session, ...options});},
     dispose() {
       if (closed) return;
-      closed = true; sessions.delete(accountId); queue?.handleAccountChange?.(null);
+      closed = true; sessions.delete(accountId);
+      // Queue workers remain scoped to this account. Never pass null into the
+      // PR2 handleAccountChange API; it requires a valid replacement account ID.
       for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);
       listeners.clear(); jobs.clear();
     }
