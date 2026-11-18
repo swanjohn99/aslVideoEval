@@ -61,13 +61,16 @@ test('warning only blocks leaving with unsynchronized uploads', async () => {
 
 test('playback lease is released for stale results and account invalidation', async () => {
   let resolveFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise(resolve => {markFirstStarted = resolve;});
   const releases = [];
-  const p = {acquireUrl:asset => (typeof asset === 'string' ? asset : asset.assetId)==='old' ? new Promise(resolve => {resolveFirst=resolve;}) :
+  const p = {acquireUrl:asset => (typeof asset === 'string' ? asset : asset.assetId)==='old' ? new Promise(resolve => {resolveFirst=resolve; markFirstStarted();}) :
     Promise.resolve({url:'blob:new',release() {releases.push('new');}}),
   invalidateAsset:id => releases.push('invalidated:'+id)};
   const s=createMediaSession({userId:user(),uploadManager:queue(),playbackManager:p});
   const video={classList:{add() {},remove() {}},setAttribute() {},removeAttribute() {},load() {},src:''};
   const slow = bindMediaPlayer(video,'old',{session:s});
+  await firstStarted;
   const fast = bindMediaPlayer(video,'new',{session:s});
   await fast;
   resolveFirst({url:'blob:old',release() {releases.push('old');}});

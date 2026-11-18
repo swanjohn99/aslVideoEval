@@ -5,6 +5,7 @@ import {
   StreamTarget,
   type CropRectangle,
 } from 'mediabunny';
+import { createRecordingEntry, markRecordingReady, markRecordingInterrupted, listSavedRecordings } from './recording-catalog';
 
 export type RecordingPhase = 'idle' | 'preparing' | 'armed' | 'recording' | 'paused' | 'finalizing' | 'error';
 export type RecordingSnapshot = {
@@ -34,7 +35,8 @@ const evenPosition = (value: number) => Math.floor(value / 2) * 2;
 const evenSize = (value: number) => Math.max(2, Math.floor(value / 2) * 2);
 const timestampName = (date = new Date()) => {
   const stamp = date.toISOString().replace(/[:.]/g, '-');
-  return `slide-camera-${stamp}.mp4`;
+  const unique = (globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).slice(0, 8);
+  return `slide-camera-${stamp}-${unique}.mp4`;
 };
 
 export function calculateCaptureCrop(
@@ -66,11 +68,12 @@ export class RecordingController {
   private screen: ScreenGeometry | null = null;
   private crop: CropRectangle | null = null;
   private session: RecordingSession | null = null;
-  private previousOpfsName: string | null = null;
   private downloadUrl: string | null = null;
   private operation: Promise<void> = Promise.resolve();
 
   get current() { return this.snapshot; }
+
+  listSavedRecordings() { return listSavedRecordings(); }
 
   subscribe(listener: (snapshot: RecordingSnapshot) => void) {
     this.listeners.add(listener);
@@ -206,13 +209,10 @@ export class RecordingController {
   private async startRecording() {
     if (!this.captureTrack || this.captureTrack.readyState !== 'live' || !this.crop) throw new Error('Display capture is not ready. Detach Slides again.');
     const root = await navigator.storage.getDirectory();
-    if (this.previousOpfsName) {
-      await root.removeEntry(this.previousOpfsName).catch(() => undefined);
-      this.previousOpfsName = null;
-      if (this.downloadUrl) URL.revokeObjectURL(this.downloadUrl);
-      this.downloadUrl = null;
-    }
+    if (this.downloadUrl) URL.revokeObjectURL(this.downloadUrl);
+    this.downloadUrl = null; // Old MP4 remains retained in OPFS.
     const fileName = timestampName();
+    await createRecordingEntry(fileName, { root });
     const fileHandle = await root.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
     const track = this.captureTrack.clone();
@@ -239,6 +239,7 @@ export class RecordingController {
       this.session = null;
       track.stop();
       await output.cancel().catch(() => undefined);
+      await markRecordingInterrupted(fileName).catch(() => undefined);
       throw reason;
     }
   }
@@ -252,8 +253,8 @@ export class RecordingController {
       await session.output.finalize();
       session.track.stop();
       const file = await session.fileHandle.getFile();
+      await markRecordingReady(session.fileName, { root: await navigator.storage.getDirectory() });
       this.downloadUrl = URL.createObjectURL(file);
-      this.previousOpfsName = session.fileName;
       this.publish('armed', 'Recording saved. Press Ctrl+Shift+Enter to start a new file.', session.fileName);
       const link = document.createElement('a');
       link.href = this.downloadUrl;
@@ -262,6 +263,7 @@ export class RecordingController {
     } catch (reason) {
       session.track.stop();
       await session.output.cancel().catch(() => undefined);
+      await markRecordingInterrupted(session.fileName).catch(() => undefined);
       throw reason;
     }
   }
@@ -272,6 +274,7 @@ export class RecordingController {
     this.session = null;
     session.track.stop();
     await session.output.cancel().catch(() => undefined);
+    await markRecordingInterrupted(session.fileName).catch(() => undefined);
     this.publish('error', `Recording stopped: ${reason instanceof Error ? reason.message : 'the encoder failed.'}`);
   }
 
