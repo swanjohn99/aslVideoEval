@@ -724,3 +724,5 @@ if (cloudStorage) {
     finally {refreshing = false;}
   }, 30000);
 }
+
+window.addEventListener('still-media-synced', () => {void refresh().catch(error => message(error.message, true));});

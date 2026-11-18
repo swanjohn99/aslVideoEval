@@ -142,3 +142,41 @@ test('ready workflow reconciliation commits after a lost response without resend
   assert.equal((await store.getJob('recover-ready')).status, 'synced');
   assert.deepEqual(calls, [['commit', 'workflow-recovered']]);
 });
+
+test('restored failed recording inspects retained bytes before reservation with the same identity', async () => {
+  const {store,transport} = setup();
+  const first=createUploadManager({store,transport,accountId:'alice',autoStart:false});
+  await first.enqueue(job('metadata-recovery'));
+  await store.updateJob('metadata-recovery',{status:'failed',lastError:'[object Object]',nextAttemptAt:Number.MAX_SAFE_INTEGER});
+  let inspected=0;
+  const reserve=transport.reserveDeferredUpload;
+  transport.reserveDeferredUpload=async arg => {
+    assert.equal(arg.clientRequestId,'metadata-recovery');
+    assert.deepEqual(arg.metadata,{duration:2,width:320,height:240});
+    return reserve(arg);
+  };
+  const recovered=createUploadManager({store,transport,accountId:'alice',autoStart:false,
+    inspectMetadata:async bytes => {inspected++; assert.equal(bytes.size,blob.size); return {duration:2,width:320,height:240};}});
+  await recovered.retry('metadata-recovery');
+  await recovered.pumpQueue();
+  assert.equal(inspected,1);
+  assert.equal((await store.getJob('metadata-recovery')).status,'synced');
+});
+
+test('inspection failure retains the recording and does not reserve an upload', async () => {
+  const {store,transport,calls}=setup();
+  const queue=createUploadManager({store,transport,accountId:'alice',autoStart:false,
+    inspectMetadata:async()=>{throw new Error('Could not inspect video');}});
+  await queue.enqueue(job('bad-video')); await queue.pumpQueue();
+  const failed=await store.getJob('bad-video');
+  assert.equal(failed.lastError,'Could not inspect video');
+  assert.ok(await store.readBlob(failed.mediaId));
+  assert.equal(calls.filter(call=>call[0]==='reserve').length,0);
+});
+test('valid persisted metadata is reused without inspecting again', async () => {
+  const {store,transport}=setup();
+  const queue=createUploadManager({store,transport,accountId:'alice',autoStart:false,
+    inspectMetadata:async()=>{throw new Error('Unexpected inspection');}});
+  await queue.enqueue({...job('valid-video'),metadata:{duration:1,width:160,height:120}});
+  await queue.pumpQueue(); assert.equal((await store.getJob('valid-video')).status,'synced');
+});

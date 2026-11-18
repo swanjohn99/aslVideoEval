@@ -53,3 +53,17 @@ test('lookup 404 is an absent workflow, while write 409 preserves a useful error
   await assert.rejects(api.commitMediaWorkflow({ workflowId: 'old' }), error =>
     error.status === 409 && error.message === 'STALE_DESTINATION');
 });
+
+for (const payload of [{error:{code:'BAD_REQUEST',message:'Invalid dimensions'}}, {error:'Invalid dimensions'}, {}]) {
+  test('decodes upload rejection ' + JSON.stringify(payload), async () => {
+    const api = createCloudflareMediaTransport({fetchImpl:async () => Response.json(payload,{status:400})});
+    await assert.rejects(api.reserveDeferredUpload({clientRequestId:'failure'}), error =>
+      error.status === 400 && error.message !== '[object Object]' &&
+      (payload.error?.code ? error.code === 'BAD_REQUEST' && error.message === 'Invalid dimensions' : true));
+  });
+}
+
+test('malformed JSON failure has a readable HTTP fallback', async () => {
+  const api=createCloudflareMediaTransport({fetchImpl:async()=>new Response('{',{status:502,headers:{'Content-Type':'application/json'}})});
+  await assert.rejects(api.reserveDeferredUpload({clientRequestId:'bad-json'}),error=>error.status===502 && error.message.includes('502'));
+});

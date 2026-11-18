@@ -36,7 +36,10 @@ export function createCloudflareMediaTransport({
       }
     }
     if (!response.ok) {
-      const error = new Error(payload?.error || payload?.message || 'Cloudflare media request failed (' + response.status + ')');
+      const detail = payload?.error;
+      const message = typeof detail === 'string' ? detail : detail?.message || payload?.message;
+      const error = new Error(typeof message === 'string' ? message : 'Cloudflare media request failed (' + response.status + ')');
+      if (typeof detail?.code === 'string') error.code = detail.code;
       error.status = response.status;
       error.retryAfter = response.headers.get('Retry-After');
       throw error;
