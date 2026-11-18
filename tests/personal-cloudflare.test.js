@@ -425,6 +425,10 @@ test('timestamped video quizzes hide answer keys and persist sequential student 
     assert.equal(studentQuiz.questions.length,2);
     const tree=await app.ok('/api/lms/dashboard',{cookie:student.cookie});
     assert.equal(tree.classes_participating[0].units[0].assignments[0].quiz_question_count,2);
+    assert.equal(tree.classes_participating[0].units[0].assignments[0].quiz_latest_activity_at, undefined);
+    const initiallyUnanswered = await app.ok('/api/lms/dashboard', {cookie:teacher.cookie});
+    assert.equal(initiallyUnanswered.classes_teaching[0].units[0].assignments[0].quiz_latest_activity_at, 0);
+    assert.equal(initiallyUnanswered.classes_teaching[0].units[0].assignments[0].quiz_respondent_count, 0);
     assert.equal((await app.api(endpoint+'/answers',{cookie:student.cookie,body:{
       question_id:second.id,answer:'Skip ahead'
     }})).status,409);
@@ -438,6 +442,11 @@ test('timestamped video quizzes hide answer keys and persist sequential student 
     assert.equal((await app.api(endpoint+'/questions/'+first.id,{cookie:teacher.cookie,method:'DELETE'})).status,409);
     await app.ok(endpoint+'/answers',{cookie:student.cookie,body:{question_id:second.id,answer:'An explanation'}},201);
     assert.deepEqual((await app.ok(endpoint,{cookie:student.cookie})).answered_question_ids.sort(),[first.id,second.id].sort());
+    const teacherDashboard = await app.ok('/api/lms/dashboard', {cookie:teacher.cookie});
+    const quizSummary = teacherDashboard.classes_teaching[0].units[0].assignments[0];
+    assert.equal(quizSummary.quiz_respondent_count, 1);
+    const latestAnswer = await app.db.prepare('SELECT MAX(answered_at) AS latest FROM quiz_answers WHERE participant_id=?').bind(student.id).first();
+    assert.equal(quizSummary.quiz_latest_activity_at, latestAnswer.latest);
     const stored=await app.db.prepare('SELECT answer FROM quiz_answers WHERE question_id=? AND participant_id=?').bind(first.id,student.id).first();
     assert.equal(stored.answer,'0');
     // Teacher answer sheet uses personal-account email identities, not legacy usernames.
