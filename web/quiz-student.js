@@ -1,3 +1,4 @@
+import {clearMediaPlayer} from './media-session.js';
 import {nextUnansweredQuestion, clampQuizSeek} from './quiz-core.js';
 
 const clock = seconds => {
@@ -15,6 +16,7 @@ async function quizRequest(path, options = {}) {
 // This mounts inside the existing Student studio's assignment details. The
 // native video controls and original seek bar are intentionally not exposed.
 export async function mountStudentQuiz(root, assignment, storage) {
+  clearMediaPlayer(root.querySelector('video'));
   root.textContent = 'Loading video quiz…';
   const endpoint = '/api/assignments/' + encodeURIComponent(assignment.id) + '/quiz';
   let payload;
