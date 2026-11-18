@@ -239,7 +239,7 @@ export class RecordingController {
       this.session = null;
       track.stop();
       await output.cancel().catch(() => undefined);
-      await markRecordingInterrupted(session.fileName).catch(() => undefined);
+      await markRecordingInterrupted(fileName).catch(() => undefined);
       throw reason;
     }
   }
