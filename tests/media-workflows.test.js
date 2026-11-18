@@ -194,3 +194,105 @@ test('discard is idempotent; locked student submissions cannot be replaced', asy
     assert.ok(legacy.n>=2);
   } finally {await app.close();}
 });
+
+
+test('assignment assets and teacher inboxes commit exactly once and respect student visibility', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {teacher,student,assignment} = await classroom(app);
+    const assignmentBody = {kind:'assignment',client_request_id:'assignment-new',assignment_id:assignment.id,
+      filename:'lesson.mp4',mime:'video/mp4',size:bytes.length,metadata:{duration:3,width:160,height:120}};
+    assert.equal((await app.api('/api/media/workflows',{cookie:student.cookie,body:assignmentBody})).status,403);
+    const workflow = (await start(app,teacher,assignmentBody)).workflow;
+    const upload = await reserve(app,teacher,workflow.id);
+    const bytesDone = await finish(app,teacher,upload.upload_id);
+    assert.equal((await app.ok('/api/state?view=participating',{cookie:student.cookie}))
+      .state.assignments.find(row=>row.id===assignment.id).video_asset_id,null);
+    assert.equal((await app.ok('/api/state?view=participating',{cookie:student.cookie}))
+      .pending_media.some(row=>row.workflow_id===workflow.id),false);
+    await app.ok('/api/media/workflows/'+workflow.id+'/commit',{cookie:teacher.cookie,body:{}});
+    assert.equal((await app.ok('/api/state?view=participating',{cookie:student.cookie}))
+      .state.assignments.find(row=>row.id===assignment.id).video_asset_id,bytesDone.asset_id);
+    assert.equal((await app.api('/media/'+bytesDone.asset_id,{cookie:student.cookie})).status,200);
+
+    const inboxBody = {...assignmentBody,kind:'assignment_inbox',client_request_id:'inbox-new',filename:'review-inbox.mp4'};
+    const inbox = (await start(app,teacher,inboxBody)).workflow;
+    const inboxUpload = await reserve(app,teacher,inbox.id);
+    const inboxAsset = await finish(app,teacher,inboxUpload.upload_id);
+    assert.equal((await app.api('/media/'+inboxAsset.asset_id,{cookie:student.cookie})).status,403);
+    await app.ok('/api/media/workflows/'+inbox.id+'/commit',{cookie:teacher.cookie,body:{}});
+    await app.ok('/api/media/workflows/'+inbox.id+'/commit',{cookie:teacher.cookie,body:{}});
+    const videos = await app.ok('/api/assignments/'+assignment.id+'/generic-videos',{cookie:teacher.cookie});
+    assert.equal(videos.videos.filter(row=>row.id===inboxUpload.upload_id).length,1);
+    assert.equal((await app.api('/api/assignments/'+assignment.id+'/generic-videos',{cookie:student.cookie})).status,403);
+  } finally {await app.close();}
+});
+
+test('unit feedback and student comment media are attached only at their explicit destination commit', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {teacher,student,unit} = await classroom(app);
+    const videoBody = {client_request_id:'unit-feedback',kind:'unit_feedback',unit_id:unit.id,
+      filename:'tutorial.mp4',mime:'video/mp4',size:bytes.length,metadata:{duration:3,width:160,height:120},title:'Lesson commentary'};
+    const wf = (await start(app,teacher,videoBody)).workflow;
+    const session = await reserve(app,teacher,wf.id);
+    await finish(app,teacher,session.upload_id);
+    assert.equal((await app.ok('/api/units/'+unit.id+'/feedback',{cookie:student.cookie})).videos.length,0);
+    await app.ok('/api/media/workflows/'+wf.id+'/commit',{cookie:teacher.cookie,body:{}});
+    const videos = await app.ok('/api/units/'+unit.id+'/feedback',{cookie:student.cookie});
+    assert.equal(videos.videos.length,1);
+    const videoId = videos.videos[0].id;
+    const commentBody = {client_request_id:'unit-comment',kind:'unit_comment',feedback_video_id:videoId,
+      filename:'my-answer.mp4',mime:'video/mp4',size:bytes.length,metadata:{duration:3,width:160,height:120}};
+    const comment = (await start(app,student,commentBody)).workflow;
+    const commentSession = await reserve(app,student,comment.id);
+    const commentAsset = await finish(app,student,commentSession.upload_id);
+    assert.equal((await app.api('/media/'+commentAsset.asset_id,{cookie:teacher.cookie})).status,403);
+    await app.ok('/api/media/workflows/'+comment.id+'/commit',{cookie:student.cookie,body:{}});
+    await app.ok('/api/feedback/videos/'+videoId+'/comments',{cookie:student.cookie,
+      body:{timestamp:1,body:'A signed example',asset_id:commentAsset.asset_id}},201);
+    assert.equal((await app.api('/media/'+commentAsset.asset_id,{cookie:teacher.cookie})).status,200);
+    const replies = await app.ok('/api/feedback/videos/'+videoId+'/comments',{cookie:teacher.cookie});
+    assert.equal(replies.comments.length,1);
+    assert.equal(replies.comments[0].asset_id,commentAsset.asset_id);
+  } finally {await app.close();}
+});
+
+test('concurrent commit retries preserve one destination and one teacher revision update', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {teacher,student,assignment} = await classroom(app);
+    const wf = (await start(app,student,media(assignment,'parallel-commit'))).workflow;
+    const upload = await reserve(app,student,wf.id);
+    await finish(app,student,upload.upload_id);
+    const getRevision = async()=> (await app.db.prepare('SELECT revision FROM workspace_states WHERE user_id=?')
+      .bind(teacher.id).first()).revision;
+    const before = await getRevision();
+    const answers = await Promise.all([0,1].map(() => app.api('/api/media/workflows/'+wf.id+'/commit',
+      {cookie:student.cookie,body:{}})));
+    for (const answer of answers) assert.equal(answer.status,200,JSON.stringify(await answer.json()));
+    assert.equal(await getRevision(),before+1);
+    const stored = await app.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE assignment_id=? AND participant_id=?')
+      .bind(assignment.id,student.id).first();
+    assert.equal(stored.n,1);
+  } finally {await app.close();}
+});
+
+test('new /api/uploads fields opt into workflows while legacy requests retain old behavior', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const {teacher} = await classroom(app);
+    const body = {kind:'reference',client_request_id:'direct-upload-opt-in',
+      filename:'library.mp4',mime:'video/mp4',size:bytes.length,metadata:{duration:3,width:160,height:120}};
+    const initiated = await app.ok('/api/uploads',{cookie:teacher.cookie,body},201);
+    assert.ok(initiated.workflow.id);
+    assert.equal(initiated.workflow.status,'uploading');
+    assert.equal((await app.ok('/api/uploads',{cookie:teacher.cookie,
+      body:{workflow_id:initiated.workflow.id}},200)).upload_id,initiated.upload_id);
+    const ready = await finish(app,teacher,initiated.upload_id);
+    await app.ok('/api/media/workflows/'+initiated.workflow.id+'/commit',{cookie:teacher.cookie,body:{}});
+    const legacy = await app.upload(teacher,{kind:'reference',filename:'older-client.mp4'});
+    assert.ok(legacy.asset.id);
+    assert.notEqual(ready.asset_id,legacy.asset.id);
+  } finally {await app.close();}
+});
