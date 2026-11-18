@@ -16,9 +16,15 @@ export class CloudCacheStorage {
     return caches.open(this.mediaCacheName);
   }
   async cacheUploadedMedia(id, blob) {
-    const request = new Request(new URL(`/media/${id}`, location.origin));
-    const cache = await this.mediaCache();
-    await cache.put(request, new Response(blob, {headers: {'Content-Type': blob.type || 'application/octet-stream'}}));
+    const store = this.mediaSession?.store;
+    if (store?.saveLocal) {
+      // PR2's IndexedDB store is the primary durable browser cache.
+      await store.saveLocal({id, blob, owner:this.user?.id, kind:'download', disposable:true});
+    } else {
+      const request = new Request(new URL(`/media/${id}`, location.origin));
+      const cache = await this.mediaCache();
+      await cache.put(request, new Response(blob, {headers: {'Content-Type': blob.type || 'application/octet-stream'}}));
+    }
     const prior = this.mediaUrls.get(id);
     if (prior) URL.revokeObjectURL(prior);
     const url = URL.createObjectURL(blob);
