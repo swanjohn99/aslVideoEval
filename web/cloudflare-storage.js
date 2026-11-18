@@ -40,7 +40,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   setUser(user) {
     if (this.user?.id === user?.id) return;
-    this.mediaSession?.dispose();
+    this.mediaSession?.release();
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.dispose();
