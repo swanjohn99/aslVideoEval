@@ -86,7 +86,8 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
     });
   }
   const queueSave=item=>mutate(item,row=>({...row,needsSave:true}));
-  const queuePublish=item=>mutate(item,row=>({...row,needsSave:true,needsPublish:true}));
+  const queuePublish=item=>mutate(item,row=>({...row,needsSave:true,needsPublish:true,
+    publishRequestId:row.publishRequestId||crypto.randomUUID()}));
   const acknowledgeStart=item=>mutate(item,row=>({...row,needsStart:false}));
   const acknowledgeSave=(item,sentTimestamp,editRevision)=>mutate(item,row=>{
     row.serverRevision=Number(editRevision)||row.serverRevision;
@@ -95,7 +96,7 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
     if(row.updatedAtMs===sentTimestamp)row.needsSave=false;
     return row;
   });
-  const acknowledgePublish=item=>mutate(item,row=>({...row,needsPublish:false}));
+  const acknowledgePublish=item=>mutate(item,row=>({...row,needsPublish:false,publishRequestId:null}));
   const pending=async()=>{
     const db=await open();
     const rows=await new Promise((resolve,reject)=>{
