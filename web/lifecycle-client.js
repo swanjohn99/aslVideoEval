@@ -210,15 +210,14 @@ export function createLifecycleClient(storage) {
     // A pending destructive Save must settle before the next D1 comparison.
     if(cloudWrites.has(item.id))await cloudWrites.get(item.id);
     let local=await localReviews.read(item);
-    if(!local){
-      // Migrate pre-IndexedDB teacher drafts from the existing localStorage
-      // draft controller. Preserve them instead of treating a fresh D1 read
-      // as permission to discard feedback already saved on this device.
-      const legacy=review(item)?.controller.snapshot();
-      if(legacy?.dirty && legacy.draft){
-        local=await localReviews.localDone(item,legacy.draft);
-        review(item)?.controller.localDone();
-      }
+    // Legacy localStorage drafts (including edits that occurred after an
+    // earlier IndexedDB Done) must not disappear when the teacher reloads
+    // before finishing an open editor. Import only actual document changes.
+    const legacy=review(item)?.controller.snapshot();
+    if(legacy?.dirty && legacy.draft &&
+       (!local || canonicalLifecycleJson(legacy.draft)!==canonicalLifecycleJson(local.document))){
+      local=await localReviews.localDone(item,legacy.draft);
+      review(item)?.controller.localDone();
     }
     if(studioConnectivity.isOffline()){
       if(local)applyWinner(item,local);
