@@ -49,7 +49,11 @@ updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
 const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
-  onError:error => notify(error.message || 'The preview could not be loaded.', true)});
+  onError:error => notify(error.message || 'The preview could not be loaded.', true),
+  onReady: id => {
+    if (cloudStorage) return storage.backfillLibraryThumbnails(id).catch(error =>
+      console.warn('Library thumbnails will be retried on the next Preview:', error.message));
+  }});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
   onReady: () => renderEditor(),
@@ -2340,7 +2344,17 @@ function renderLibrary() {
   for (const entry of entries) {
     const card = element('article', 'library-card');
     if (libraryView !== 'list') {
-      const image = element('img'); image.src = storage.thumbnailUrl(entry.asset_id); image.alt = ''; image.loading = 'lazy'; image.onerror = () => {image.style.visibility = 'hidden';};
+      const image = element('img'); image.alt = ''; image.loading = 'lazy';
+      // A thumbnail already in this browser is immediately usable even
+      // while its copy in R2 is absent or still uploading.
+      image.src = storage.thumbnailUrl(entry.asset_id) ||
+        (cloudStorage && !String(entry.asset_id).startsWith('local:')
+          ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : '');
+      image.onerror = () => {
+        const local = storage.thumbnailUrl(entry.asset_id);
+        if (cloudStorage && local && image.src !== local) {image.src = local; return;}
+        image.removeAttribute('src'); image.style.visibility = 'hidden';
+      };
       card.append(image);
     }
     const content = element('div', 'library-card-content');
@@ -2361,6 +2375,10 @@ function renderLibrary() {
     empty.append(button('Import a clip', () => beginReferenceImport())); list.append(empty);
   }
 }
+if (cloudStorage) window.addEventListener('still-library-thumbnail-ready', event => {
+  // Recover cards that previously showed 404 before an older clip was previewed.
+  if ($('library-dialog')?.open && state?.library?.some(entry => entry.asset_id === event.detail?.assetId)) renderLibrary();
+});
 function previewLibrary(id) {const entry = state.library.find(item => item.id === id); if (!entry) return; previewEntry = id; previewAsset(entry.asset_id, entry.title, entry.description, entry.tags); $('clip-edit').hidden = false; $('clip-attach').disabled = !submission() || entry.inbox || entry.archived;}
 function librarySubtitle(libraryId) {
   if (!libraryId || !state) return '';

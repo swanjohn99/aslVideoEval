@@ -19,15 +19,19 @@ function waitFor(target, success, failure = 'error') {
   });
 }
 
-async function renderThumbnail(videoBlob) {
+// Decode and seek once, then render both resolutions. Video never leaves
+// the browser for thumbnail generation.
+async function renderThumbnailSizes(videoBlob, sizes) {
+  if (!(videoBlob instanceof Blob) || !videoBlob.size) throw new Error('No video is available for thumbnail generation.');
   const source = URL.createObjectURL(videoBlob);
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
   video.preload = 'auto';
-  video.src = source;
   try {
-    await waitFor(video, 'loadedmetadata');
+    const metadata = waitFor(video, 'loadedmetadata');
+    video.src = source;
+    await metadata;
     const target = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(1, video.duration * .1) : 0;
     if (target > 0) {
       const seeked = waitFor(video, 'seeked');
@@ -37,22 +41,36 @@ async function renderThumbnail(videoBlob) {
       await waitFor(video, 'loadeddata');
     }
     if (!video.videoWidth || !video.videoHeight) throw new Error('The video has no readable picture for a thumbnail.');
-    const width = 320, height = 180;
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#0b1110'; context.fillRect(0, 0, width, height);
-    const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
-    const drawWidth = video.videoWidth * scale, drawHeight = video.videoHeight * scale;
-    context.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
-    const thumbnail = await new Promise((resolve, reject) => canvas.toBlob(
-      blob => blob ? resolve(blob) : reject(new Error('The browser could not create a thumbnail.')), 'image/jpeg', .82));
-    return thumbnail;
+    const images = {};
+    for (const [name, {width, height, quality}] of Object.entries(sizes)) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas is unavailable for thumbnail generation.');
+      context.fillStyle = '#0b1110'; context.fillRect(0, 0, width, height);
+      const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+      const drawWidth = video.videoWidth * scale, drawHeight = video.videoHeight * scale;
+      context.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+      images[name] = await new Promise((resolve, reject) => canvas.toBlob(
+        blob => blob ? resolve(blob) : reject(new Error('The browser could not create a thumbnail.')), 'image/jpeg', quality));
+    }
+    return images;
   } finally {
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(source);
   }
+}
+
+export async function createThumbnailPair(videoBlob) {
+  return renderThumbnailSizes(videoBlob, {
+    small: {width:160, height:90, quality:.76},
+    large: {width:640, height:360, quality:.8}
+  });
+}
+
+async function renderThumbnail(videoBlob) {
+  return (await renderThumbnailSizes(videoBlob, {original:{width:320,height:180,quality:.82}})).original;
 }
 
 export function cachedThumbnailUrl(key) {

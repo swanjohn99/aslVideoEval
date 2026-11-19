@@ -7,6 +7,7 @@ import {mediaModulesReady} from './runtime-config.js';
 import {activeLifecycleProtocol} from './lifecycle-app-gate.js';
 import {createLifecycleClient} from './lifecycle-client.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
+import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from './media-sync-ui.js';
 
 export async function probeVideo(blob) {
@@ -29,6 +30,13 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Leases obtained for legacy URLs share the versioned playback-manager
     // cache with Preview and the feedback-panel player.
     this.mediaLeases = new Map();
+    this.thumbnailManager = createR2ThumbnailManager({
+      getAccountId: () => this.user?.id,
+      onUpdated: assetId => {
+        if (typeof window !== 'undefined')
+          window.dispatchEvent(new CustomEvent('still-library-thumbnail-ready', {detail:{assetId}}));
+      }
+    });
     this.unmountSync = null;
     this.removePendingWarning = null;
     this.channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
@@ -49,6 +57,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lifecycle?.dispose(); this.lifecycle=null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
+    this.thumbnailManager.reset();
     this.dispose();
     // A pending download must never be reused under a different account.
     this.mediaDownloads.clear();
@@ -174,6 +183,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         this.records.set(asset.id, asset);
         if (!['evaluated','unit_feedback','unit_comment'].includes(details.kind))
           await this.cacheUploadedMedia(asset.id, blob);
+        else this.queueThumbnailsForAsset(asset.id, blob);
       }
       return {...result, ...(asset ? {asset} : {})};
     }
@@ -209,6 +219,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         // Evaluations already have an export cache; unit discussions stream
         // directly from private media URLs. Neither needs a second local copy.
         if (!['evaluated', 'unit_feedback', 'unit_comment'].includes(details.kind)) await this.cacheUploadedMedia(result.asset.id, blob);
+        else this.queueThumbnailsForAsset(result.asset.id, blob);
       }
       return {...result, upload_id: upload.id};
     } catch (error) {
@@ -273,7 +284,30 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaLeases.delete(id);
       this.mediaUrls.delete(id);
     }
-    return super.cacheUploadedMedia(id, blob);
+    const url = await super.cacheUploadedMedia(id, blob);
+    this.queueThumbnailsForAsset(id, blob);
+    return url;
+  }
+  thumbnailRemoteUrl(id, size = 'small') {return this.thumbnailManager.url(id, size);}
+  queueThumbnailsForAsset(id, blob) {
+    if (typeof document === 'undefined' || !blob?.size || String(id).startsWith('local:')) return;
+    void this.thumbnailManager.uploadFromBlob(id, blob).catch(error =>
+      console.warn('R2 thumbnail upload will retry on Preview:', error.message));
+  }
+  queueThumbnailsForJob(jobId, blob) {
+    if (typeof document === 'undefined' || !jobId || !blob?.size) return;
+    const accountId = this.user?.id, session = this.mediaSession;
+    void (async () => {
+      const receipt = await session.awaitSynced(jobId);
+      if (this.user?.id !== accountId || this.mediaSession !== session) return;
+      const assetId = receipt?.asset_id || receipt?.asset?.id ||
+        receipt?.receipt?.asset_id || receipt?.receipt?.asset?.id;
+      if (assetId) await this.thumbnailManager.uploadFromBlob(assetId, blob);
+    })().catch(error => console.warn('Queued video thumbnail will backfill on Preview:', error.message));
+  }
+  async backfillLibraryThumbnails(id) {
+    if (String(id).startsWith('local:')) return;
+    return this.thumbnailManager.backfillAfterPreview(id, () => this.videoBlob(id));
   }
   async videoBlob(id) {
     if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localBlob(id);
