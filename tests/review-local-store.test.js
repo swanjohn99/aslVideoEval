@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {FakeIndexedDB} from './helpers/fake-indexeddb.js';
+import {createLocalReviewStore,chooseReviewWinner} from '../web/review-local-store.js';
+
+const a={id:'review-a',asset_id:'video-a',generic:false,review_edit_revision:1};
+const doc=note=>({status:'In progress',feedback:[{id:'f1',start:2,end:2,note,clips:[]}]});
+test('Done persists the entire review and first-review lock without a network',async()=>{
+  let clock=1700000001000;const db=new FakeIndexedDB();
+  const store=createLocalReviewStore({indexedDB:db,accountId:'teacher',now:()=>clock});
+  const first=await store.localDone(a,doc('first'));
+  assert.equal(first.firstDone,true);
+  assert.equal(first.needsStart,true);
+  assert.equal(first.needsSave,false,'Done does not automatically upload feedback');
+  const reopened=createLocalReviewStore({indexedDB:db,accountId:'teacher',now:()=>clock});
+  assert.deepEqual((await reopened.read(a)).document,doc('first'));
+  const equal=await reopened.localDone(a,doc('first'));
+  assert.equal(equal.updatedAtMs,clock,'same document does not create a new edit timestamp');
+  clock+=1000;
+  const second=await reopened.localDone(a,doc('text and clip changed'));
+  assert.equal(second.updatedAtMs,clock);
+  assert.deepEqual(second.document.feedback.map(x=>x.note),['text and clip changed']);
+});
+test('newer D1 replaces the whole document, but older D1 cannot merge in a timestamp',async()=>{
+  const store=createLocalReviewStore({indexedDB:new FakeIndexedDB(),accountId:'teacher',now:()=>500});
+  await store.localDone(a,doc('local only'));
+  assert.equal(chooseReviewWinner(await store.read(a),{review_updated_at_ms:499}),'local');
+  const remote={review:doc('server replaces everything'),review_edit_revision:20,review_updated_at_ms:800};
+  await store.acceptCloud(a,remote);
+  const row=await store.read(a);
+  assert.deepEqual(row.document,remote.review);
+  assert.equal(row.updatedAtMs,800);
+  assert.equal(row.serverRevision,20);
+  assert.equal(chooseReviewWinner(row,{review_updated_at_ms:800}),'local','tie keeps local');
+});
+test('acknowledgement of an earlier Save never clears later local work',async()=>{
+  let clock=1000;
+  const store=createLocalReviewStore({indexedDB:new FakeIndexedDB(),accountId:'teacher',now:()=>clock});
+  await store.localDone(a,doc('first'));
+  await store.queueSave(a);
+  clock=1100;await store.localDone(a,doc('newer'));
+  await store.acknowledgeSave(a,1000,2);
+  const row=await store.read(a);
+  assert.equal(row.needsSave,true);
+  assert.equal(row.serverUpdatedAtMs,1000);
+  assert.equal(row.updatedAtMs,1100);
+  assert.deepEqual((await store.pending()).map(x=>x.id),['review-a']);
+  await store.acknowledgeSave(a,1100,3);
+  assert.equal((await store.read(a)).needsSave,false);
+});
+test('offline publication remains queued across reopening and account boundaries',async()=>{
+  const db=new FakeIndexedDB();
+  const first=createLocalReviewStore({indexedDB:db,accountId:'teacher',now:()=>1234});
+  await first.localDone(a,doc('feedback'));
+  await first.queuePublish(a);
+  const reopen=createLocalReviewStore({indexedDB:db,accountId:'teacher'});
+  const queued=await reopen.pending();
+  assert.equal(queued.length,1);
+  assert.equal(queued[0].needsPublish,true);
+  assert.equal(queued[0].needsSave,true);
+  assert.ok(queued[0].publishRequestId);
+  const other=createLocalReviewStore({indexedDB:db,accountId:'other'});
+  assert.deepEqual(await other.pending(),[]);
+  await reopen.acknowledgePublish(a);
+  assert.equal((await reopen.read(a)).needsPublish,false);
+});

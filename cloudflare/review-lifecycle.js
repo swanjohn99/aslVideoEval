@@ -117,6 +117,13 @@ export function normalizeReview(document, libraryEntries = [], priorStatus = 'In
   const review = {status, feedback, private_note: string(document.private_note ?? '')};
   if (document.note !== undefined) review.note = string(document.note);
   if (document.correction) review.correction = cleanClip(document.correction, library, savedReview.correction);
+  if (document.whole_video_correction)
+    review.whole_video_correction = cleanClip(document.whole_video_correction, library, savedReview.whole_video_correction);
+  if (document.deleted_feedback_ids !== undefined) {
+    if (!Array.isArray(document.deleted_feedback_ids) || document.deleted_feedback_ids.length > 1000)
+      reject('BAD_REQUEST','Invalid feedback deletions',400);
+    review.deleted_feedback_ids=document.deleted_feedback_ids.map(id=>requireId(id,'deleted feedback id'));
+  }
   return review;
 }
 function attachments(review) {
@@ -125,6 +132,7 @@ function attachments(review) {
     for (const clip of section.clips) result.push({slot: 'feedback:' + section.id + ':clip', clip});
   }
   if (review.correction) result.push({slot: 'correction', clip: review.correction});
+  if (review.whole_video_correction) result.push({slot:'whole-video',clip:review.whole_video_correction});
   return result;
 }
 function publicClip(clip) {
@@ -138,7 +146,8 @@ export function publicReviewSnapshot(review) {
       return {...Object.fromEntries(keys.filter(k => section[k] !== undefined).map(k => [k, section[k]])),
         clips: (section.clips || []).map(publicClip)};
     }),
-    ...(review.correction ? {correction: publicClip(review.correction)} : {})
+    ...(review.correction ? {correction: publicClip(review.correction)} : {}),
+    ...(review.whole_video_correction ? {whole_video_correction:publicClip(review.whole_video_correction)} : {})
   };
 }
 function hasVisibleFeedback(review) {
@@ -187,26 +196,37 @@ async function acknowledgement(env, actor, requestId) {
 function ackResult(receipt) {
   return json(receipt.acknowledgement_json);
 }
-/** An acknowledged Done is the only server mutation permitted to save feedback. */
+/** Legacy Done and explicit destructive cloud Save share review validation/bindings. */
 export async function saveReviewDone(env, user, body) {
   const teacherId = requireId(user?.id, 'teacher');
   const reviewId = requireId(body?.submission_id, 'review id');
   const kind = reviewKind(body.kind || 'submission'), table = sourceTable(kind);
   const requestId = requireId(body.client_request_id || body.request_id, 'request id');
   const assetId = requireId(body.asset_id, 'source asset');
-  const expected = body.expected_edit_revision ?? body.expected_revision;
-  if (!Number.isSafeInteger(expected) || expected < 0)
+  const overwrite = body.overwrite === true;
+  const submittedRevision = body.expected_edit_revision ?? body.expected_revision;
+  if (!overwrite && (!Number.isSafeInteger(submittedRevision) || submittedRevision < 0))
     reject('BAD_REQUEST', 'Invalid expected edit revision', 400);
-  const fingerprint = await requestHash({reviewId, kind, assetId, expected, document: body.review});
+  const updatedAt = body.review_updated_at_ms === undefined ? Date.now() : Number(body.review_updated_at_ms);
+  if (!Number.isSafeInteger(updatedAt) || updatedAt < 0 || updatedAt > 99999999999999)
+    reject('BAD_REQUEST', 'Invalid review last-updated timestamp', 400);
+  const fingerprint = await requestHash(overwrite
+    ? {reviewId,kind,assetId,overwrite,updatedAt,document:body.review}
+    : {reviewId,kind,assetId,expected:submittedRevision,document:body.review});
   const previous = await acknowledgement(env, teacherId, requestId);
   if (previous) {
     if (previous.operation !== 'review_done' || previous.canonical_request_sha256 !== fingerprint)
       reject('IDEMPOTENCY_KEY_REUSED', 'Client request ID reused', 409);
-    return ackResult(previous);
+    const replay=ackResult(previous);
+    if(overwrite)replay.workspace_revision=(await one(env,'SELECT revision FROM workspace_states WHERE user_id=?',teacherId))?.revision;
+    return replay;
   }
   const source = await sourceFor(env, teacherId, reviewId, kind);
-  if (source.asset_id !== assetId || source.review_edit_revision !== expected)
+  if (source.asset_id !== assetId || (!overwrite && source.review_edit_revision !== submittedRevision))
     reject('REVIEW_CONFLICT', 'Source or review edit revision changed', 409);
+  // Last-writer-wins Save intentionally ignores the previous server revision,
+  // but the conditional D1 write below still fences an in-flight competing Save.
+  const expected = overwrite ? source.review_edit_revision : submittedRevision;
   if (source.published) reject('REVIEW_PUBLISHED', 'Review already published', 409);
   const frozen = await one(env, "SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",
     kind, reviewId);
@@ -227,7 +247,7 @@ export async function saveReviewDone(env, user, body) {
   const lock = kind === 'submission' ? ',in_progress_locked=1' : '';
   const validWriter = 'EXISTS(SELECT 1 FROM ' + table + ' WHERE id=? AND review_write_token=? AND review_edit_revision=?)';
   const guard = [
-    'UPDATE ' + table + ' SET review_json=?,review_edit_revision=review_edit_revision+1,review_write_token=?' + lock,
+    'UPDATE ' + table + ' SET review_json=?,review_updated_at_ms=?,review_edit_revision=review_edit_revision+1,review_write_token=?' + lock,
     ',version=version+CASE WHEN render_key<>? THEN 1 ELSE 0 END,render_key=?',
     'WHERE id=? AND asset_id=? AND review_edit_revision=? AND published=0',
     'AND ' + ownership(table),
@@ -235,8 +255,9 @@ export async function saveReviewDone(env, user, body) {
     'AND NOT EXISTS(SELECT 1 FROM lifecycle_operations WHERE actor_id=? AND client_request_id=?)'
   ].join(' ');
   const response = {saved:true,acknowledged:true,review_id:reviewId,edit_revision:expected + 1,request_id:requestId};
+  if (overwrite) response.review_updated_at_ms=updatedAt;
   const batch = [
-    stmt(env, guard, JSON.stringify(review), writeToken, renderKey, renderKey, reviewId, assetId,
+    stmt(env, guard, JSON.stringify(review), updatedAt, writeToken, renderKey, renderKey, reviewId, assetId,
       expected, teacherId, kind, teacherId, requestId),
     stmt(env, 'INSERT INTO lifecycle_operations ' +
       '(actor_id,client_request_id,operation,target_kind,target_id,canonical_request_sha256,acknowledgement_json,created_at) ' +
@@ -266,7 +287,27 @@ export async function saveReviewDone(env, user, body) {
   const saved = await acknowledgement(env, teacherId, requestId);
   if (!saved || saved.canonical_request_sha256 !== fingerprint)
     reject('SAVE_UNCERTAIN', 'Unable to confirm Done acknowledgement', 503);
-  return ackResult(saved);
+  const receipt=ackResult(saved);
+  if(overwrite)receipt.workspace_revision=(await one(env,'SELECT revision FROM workspace_states WHERE user_id=?',teacherId))?.revision;
+  return receipt;
+}
+
+
+/** First local Done locks student replacement without prematurely saving feedback. */
+export async function markReviewStarted(env,user,body) {
+  const teacherId=requireId(user?.id,'teacher');
+  const reviewId=requireId(body?.submission_id,'review id');
+  const kind=reviewKind(body.kind||'submission'),table=sourceTable(kind);
+  const assetId=requireId(body.asset_id,'source asset');
+  const source=await sourceFor(env,teacherId,reviewId,kind);
+  if(source.asset_id!==assetId)reject('SOURCE_CHANGED','Source video changed',409);
+  if(source.published)reject('REVIEW_PUBLISHED','Review already published',409);
+  if(kind==='inbox')return {started:true,review_id:reviewId};
+  const frozen=await one(env,"SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",kind,reviewId);
+  if(frozen)reject('PUBLICATION_PENDING','Publication freezes edits',409);
+  await stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
+    reviewId,assetId,teacherId).run();
+  return {started:true,review_id:reviewId};
 }
 
 /** Resolver may run after Done, upload commit, publication creation, or cron.

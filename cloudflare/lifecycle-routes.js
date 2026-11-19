@@ -3,7 +3,7 @@
 import {validateLifecycleMutation} from '../web/lifecycle-contracts.js';
 import {finalizeStudentSubmission,startStudentTimedAttempt,resetStudentTimedAttempt,
   projectFinalSubmissionTiles} from './student-submissions.js';
-import {saveReviewDone,projectReviewMedia,createReviewPublication,
+import {saveReviewDone,markReviewStarted,projectReviewMedia,createReviewPublication,
   cancelReviewPublication,saveWorkspaceMetadata} from './review-lifecycle.js';
 
 const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -26,7 +26,7 @@ export function lifecycleCapabilities(policy) {
   return {protocol_version:active?2:1,writes_available:active&&Number(policy?.writes_available)===1,
     required_capabilities:{manifest_sha256:true,persistent_uploads:true,single_active_tab:true}};
 }
-const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|publication)(?:\/([^/]+)\/cancel)?)?$/;
+const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publication)(?:\/([^/]+)\/cancel)?)?$/;
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
 const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
@@ -42,7 +42,7 @@ const reviewInfo=async (env,user,id,kind)=>{
   if(!['submission','inbox'].includes(kind)) return null;
   const table=kind==='inbox'?'assignment_inbox_reviews':'submissions';
   const source=await first(env,`SELECT r.id,r.asset_id,r.review_json,r.review_edit_revision,
-    r.published,r.render_key FROM ${table} r
+    r.published,r.render_key,r.review_updated_at_ms FROM ${table} r
     JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id
     WHERE r.id=? AND c.owner_id=?`,id,user.id);
@@ -52,7 +52,7 @@ const reviewInfo=async (env,user,id,kind)=>{
     'WHERE review_kind=? AND review_id=? ORDER BY created_at DESC LIMIT 1',kind,id);
   const media=await projectReviewMedia(env,kind,id);
   return {id:source.id,review_id:source.id,kind,source_asset_id:source.asset_id,
-    review_edit_revision:source.review_edit_revision,review:JSON.parse(source.review_json||'{}'),
+    review_edit_revision:source.review_edit_revision,review_updated_at_ms:source.review_updated_at_ms,review:JSON.parse(source.review_json||'{}'),
     published:Boolean(source.published),publication,media_bindings:media};
 };
 
@@ -137,8 +137,9 @@ export async function handleLifecycleRoute(req,env,user,path) {
           return error('FORBIDDEN','Publication unavailable.',403);
         return respond(await cancelReviewPublication(env,user,publicationId));
       }
-      if(action==='done'){
-        const result=await saveReviewDone(env,user,{...body,kind,submission_id:reviewId,
+      if(action==='start')return respond(await markReviewStarted(env,user,{...body,kind,submission_id:reviewId,asset_id:body.asset_id||body.source_asset_id}));
+      if(action==='done'||action==='save'){
+        const result=await saveReviewDone(env,user,{...body,kind,overwrite:action==='save',submission_id:reviewId,
           asset_id:body.asset_id||body.source_asset_id,
           expected_edit_revision:body.expected_edit_revision??body.expected_review_edit_revision});
         return respond(result);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
 import {
-  ReviewLifecycleError, saveReviewDone, resolveReviewMedia, projectReviewMedia,
+  ReviewLifecycleError, saveReviewDone, markReviewStarted, resolveReviewMedia, projectReviewMedia,
   createReviewPublication, finalizeReviewPublication, cancelReviewPublication,
   reconcileReviewPublications, saveWorkspaceMetadata, publicReviewSnapshot
 } from '../cloudflare/review-lifecycle.js';
@@ -264,4 +264,42 @@ test('workflow-bound clips ignore caller asset IDs and never grant uncommitted m
     assert.equal(bindings[0].asset_id, null);
     assert.equal(bindings[0].state, 'pending');
   } finally {await a.close();}
+});
+
+test('local first Done marks in progress without writing the review document',async()=>{
+  const a=await fixture();
+  try {
+    const result=await markReviewStarted(a.env,a.teacher,{submission_id:'s1',asset_id:'source-1'});
+    assert.equal(result.started,true);
+    const source=await a.first('SELECT in_progress_locked,review_edit_revision,review_json FROM submissions WHERE id=?','s1');
+    assert.equal(source.in_progress_locked,1);
+    assert.equal(source.review_edit_revision,0);
+    assert.equal(source.review_json,'{}');
+    await markReviewStarted(a.env,a.teacher,{submission_id:'s1',asset_id:'source-1'});
+    await hasCode(()=>markReviewStarted(a.env,a.outsider,{submission_id:'s1',asset_id:'source-1'}),'FORBIDDEN');
+  }finally{await a.close();}
+});
+test('destructive Save overwrites all timestamps, notes and clips despite stale client revision',async()=>{
+  const a=await fixture();
+  try {
+    const original=await saveReviewDone(a.env,a.teacher,{
+      submission_id:'s1',asset_id:'source-1',client_request_id:'save-original',
+      expected_edit_revision:0,overwrite:true,review_updated_at_ms:1700000001000,review:a.note('old')});
+    assert.equal(original.review_updated_at_ms,1700000001000);
+    const replacement=await saveReviewDone(a.env,a.teacher,{
+      submission_id:'s1',asset_id:'source-1',client_request_id:'save-newer',
+      expected_edit_revision:0,overwrite:true,review_updated_at_ms:1700000005000,
+      review:{status:'In progress',feedback:[{id:'different',start:5,end:5,note:'new text',clips:[]}]}});
+    assert.equal(replacement.edit_revision,2);
+    const row=await a.first('SELECT review_json,review_edit_revision,review_updated_at_ms FROM submissions WHERE id=?','s1');
+    const parsed=JSON.parse(row.review_json);
+    assert.deepEqual(parsed.feedback.map(x=>x.id),['different'],'prior timestamps are removed, not merged');
+    assert.equal(parsed.feedback[0].note,'new text');
+    assert.equal(row.review_updated_at_ms,1700000005000);
+    assert.equal(row.review_edit_revision,2);
+    assert.equal((await a.list('SELECT * FROM review_media_bindings WHERE review_id=?','s1')).length,0);
+    await hasCode(()=>saveReviewDone(a.env,a.outsider,{
+      submission_id:'s1',asset_id:'source-1',client_request_id:'save-outsider',
+      overwrite:true,review_updated_at_ms:1700000006000,review:a.note()}),'FORBIDDEN');
+  }finally{await a.close();}
 });

@@ -71,7 +71,7 @@ export function createTeacherFeedbackController({
 } = {}) {
   if (!store?.load || !store?.save || !sendDone) throw new Error('Review store and Done transport are required.');
   let identity = null, baseline = null, draft = null, editRevision = null;
-  let dirty = false, conflict = false, sourceReplaced = false, frozen = false;
+  let dirty = false, conflict = false, sourceReplaced = false, frozen = false, locallyDone = false;
   let pendingDone = null, availability = null, publication = null;
   let flight = null, queuedAction = null, openedAt = 0, lastError = null;
 
@@ -83,13 +83,13 @@ export function createTeacherFeedbackController({
     if (sourceReplaced) return 'This source video was replaced.';
     if (conflict) return 'Another device changed this review. Resolve the conflict.';
     if (frozen) return 'Done is saving.';
-    if (editRevision < 1 || dirty || pendingDone) return 'Press Done to save feedback first.';
-    if (!hasPublicFeedback(baseline)) return 'Add public feedback before publishing.';
+    if ((!locallyDone && editRevision < 1) || ((dirty || pendingDone) && !locallyDone)) return 'Press Done first.';
+    if (!hasPublicFeedback(draft)) return 'Add public feedback before publishing.';
     return null;
   }
   function snapshot() {
     return {identity:identity && {...identity}, canonical:baseline && copy(baseline),
-      draft:draft && copy(draft), editRevision, dirty, conflicted:conflict,
+      draft:draft && copy(draft), editRevision, dirty, locallyDone, conflicted:conflict,
       sourceReplaced, saving:frozen, pendingDone:pendingDone && copy(pendingDone),
       mediaAvailability:availability && copy(availability),
       publication:publication && copy(publication), lastError,
@@ -99,7 +99,7 @@ export function createTeacherFeedbackController({
   function save() {
     if (!identity) throw new Error('No review is open.');
     store.save(identity, {baselineRevision:editRevision, document:copy(draft),
-      dirty, pendingDone:pendingDone && copy(pendingDone)});
+      dirty, locallyDone, pendingDone:pendingDone && copy(pendingDone)});
   }
   function open({accountId, reviewId, sourceAssetId, canonicalReview = {},
     editRevision:revision, mediaAvailability = null, publicationState = null}) {
@@ -113,13 +113,35 @@ export function createTeacherFeedbackController({
     draft = saved ? copy(saved.document) : copy(baseline);
     dirty = saved ? !!saved.dirty : false;
     pendingDone = saved?.pendingDone || null;
-    conflict = !!saved && saved.baselineRevision !== revision;
+    locallyDone = !!saved?.locallyDone;
+    // Whole-document timestamp comparison on tile selection replaces the
+    // previous collaborative revision-conflict workflow.
+    conflict = false;
     sourceReplaced = false; frozen = false; availability = mediaAvailability;
     publication = publicationState; lastError = null; queuedAction = null; openedAt++;
     // An old in-flight response must never block or update a newly opened video.
     flight = null;
     emit();
     return snapshot();
+  }
+  function localDone() {
+    if (!identity || sourceReplaced || publication?.frozen || publication?.published)
+      throw new Error('This review cannot be edited.');
+    const captured=captureEditor(copy(draft));
+    if(captured!==undefined)draft=copy(captured);
+    locallyDone=true;
+    dirty=true;
+    pendingDone=null;
+    save();emit();return snapshot();
+  }
+  function adoptWinner({document,editRevision:revision,local=false,firstDone=false}={}) {
+    if(frozen)throw new Error('Wait for the cloud save to finish.');
+    baseline=reviewDocument(document||{feedback:[]});
+    draft=copy(baseline);
+    editRevision=revision;
+    locallyDone=!!firstDone||revision>0;
+    dirty=!!local;pendingDone=null;conflict=false;sourceReplaced=false;lastError=null;
+    save();emit();return snapshot();
   }
   function edit(mutator) {
     if (!identity || frozen || conflict || sourceReplaced || publication?.frozen || publication?.published)
@@ -169,7 +191,7 @@ export function createTeacherFeedbackController({
     if (frozen) throw new Error('Wait for Done to finish before resolving this review.');
     baseline = reviewDocument(canonicalReview);
     draft = copy(baseline); editRevision = revision;
-    dirty = false; conflict = false; sourceReplaced = false; pendingDone = null;
+    dirty = false; locallyDone=revision>0; conflict = false; sourceReplaced = false; pendingDone = null;
     store.remove(identity); lastError = null; emit(); return snapshot();
   }
   function retainDraft({canonicalReview, editRevision:revision}) {
@@ -251,7 +273,7 @@ export function createTeacherFeedbackController({
           review:copy(canonical), editRevision:nextRevision, acknowledgement:ack});
         if (token !== openedAt) return false;
         baseline = canonical; draft = copy(canonical); editRevision = nextRevision;
-        dirty = false; pendingDone = null; conflict = false; lastError = null;
+        dirty = false; locallyDone=true; pendingDone = null; conflict = false; lastError = null;
         const nextAction = queuedAction; queuedAction = null;
         emit();
         if (nextAction) await performAction(nextAction);
@@ -271,5 +293,5 @@ export function createTeacherFeedbackController({
   }
 
   return {open, edit, changeSection, deleteSection, setCorrection, setMediaAvailability,
-    onWorkspaceUpdate, reloadServer, retainDraft, deferDone, done, snapshot};
+    onWorkspaceUpdate, reloadServer, retainDraft, deferDone, localDone, adoptWinner, done, snapshot};
 }

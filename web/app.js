@@ -29,6 +29,7 @@ if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
 const browserStorage = storage.mode === 'browser';
 const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
+const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
 const sidebarToggle = $('sidebar-toggle');
@@ -95,6 +96,10 @@ let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
 let lastServerWorkspace = null;
+window.addEventListener('still-review-cloud-saved',event=>{
+  const latest=event.detail?.workspaceRevision;
+  if(Number.isSafeInteger(latest))revision=Math.max(revision,latest);
+});
 let deferredOfflineWorkspaceSave = false;
 studioConnectivity.mount({header:document.querySelector('.topbar'),label:$('studio-connection-status')});
 window.addEventListener('still-studio-online', () => {
@@ -212,7 +217,7 @@ const submission = () => submissions().find(item => item.id === state.session.su
 const publishedPlayback = (item = submission()) =>
   isPublishedReviewViewer({cloud: cloudStorage, student: isLmsStudent, teacher: isLmsTeacher, submission: item});
 const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.published || item?.read_only ||
-  storage.lifecycle && (item?.media_ready===false || ['pending','blocked'].includes(item?.publication?.status)) || publishingReviews.has(item?.id));
+  storage.lifecycle && (item?.media_ready===false || ['local_pending','pending','blocked'].includes(item?.publication?.status)) || publishingReviews.has(item?.id));
 const feedback = () => {
   const item = submission();
   return item?.feedback.find(row => row.id === state.session.feedback_id)
@@ -336,7 +341,19 @@ async function saveNow() {
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
   const count = editCount, snapshot = clone(state);
-  saving = storage.saveWorkspace(snapshot, revision).then(result => {
+  const saveMetadata = async () => {
+    try {return await storage.saveWorkspace(snapshot,revision);}
+    catch(error) {
+      if(!cloudStorage||error.code!=='STALE_WORKSPACE')throw error;
+      // The review Save advances the shared workspace revision independently.
+      // Refresh only that metadata revision, then retry the still-current local
+      // library/session snapshot without touching review documents.
+      const latest=await storage.request('/api/state?view='+encodeURIComponent(storage.view));
+      revision=latest.revision;
+      return storage.saveWorkspace(snapshot,revision);
+    }
+  };
+  saving = saveMetadata().then(result => {
     revision = result.revision; savedCount = count;
     if (cloudStorage) lastServerWorkspace = clone(snapshot);
     $('save-state').textContent = savedCount === editCount ? 'Saved locally' : 'Saving…';
@@ -1138,6 +1155,8 @@ function renderPlayer(view = buildSubmissionView()) {
   if (cloudStorage && isLmsTeacher) $('student-status').hidden = !publishedViewer;
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
+  $('save-review').hidden = !(cloudStorage && isLmsTeacher && storage.lifecycle && item && !item.published);
+  $('save-review').disabled = !item || !!item.published || !!teacherFeedbackTransition || publishingReviews.has(item?.id) || cloudReviewWrites.has(item?.id);
   $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
   $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published || publishingReviews.has(item.id);
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
@@ -1152,8 +1171,9 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   if(storage.lifecycle && isLmsTeacher) {
     const lifecycleReview=storage.lifecycle.review(item)?.controller.snapshot();
-    $('publish-review').disabled=!lifecycleReview?.canPublish;
-    $('publish-review').textContent=['pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
+    $('publish-review').disabled=!lifecycleReview?.canPublish ||
+      ['local_pending','pending','blocked'].includes(item?.publication?.status);
+    $('publish-review').textContent=['local_pending','pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
     $('publish-review').title=lifecycleReview?.publishDisabledReason||'';
   }
   renderVideoPath(item);
@@ -1909,11 +1929,54 @@ function playPause() {
   else video.pause();
 }
 function selectSubmission(id) {
+  if (cloudStorage && isLmsTeacher && storage.lifecycle) {
+    void selectTeacherReviewTile(id);
+    return;
+  }
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
     void requestTeacherAction({kind: 'submission', id});
     return;
   }
   applySubmissionSelection(id);
+}
+let teacherTileSelection = null;
+async function selectTeacherReviewTile(id) {
+  if(teacherTileSelection)return teacherTileSelection;
+  const sidebar=$('video-list-panel'),stage=$('review-stage');
+  sidebar.inert=true;stage.inert=true;
+  sidebar.setAttribute('aria-busy','true');
+  teacherTileSelection=(async()=>{
+    try {
+      const previous=submission();
+      const different=previous?.id!==id;
+      if(teacherFeedbackOpen) {
+        if(!await completeTeacherFeedback())return;
+        closeTeacherFeedbackPanel();
+      }
+      // Leaving a changed video implicitly presses Save (which includes Done).
+      if(different && previous && await storage.lifecycle.hasUnsaved(previous)) {
+        try {await storage.lifecycle.saveCloud(previous,{onlyIfUnsaved:true});}
+        catch(error) {
+          // The full local review is already in IndexedDB and queued for retry.
+          console.warn('Implicit cloud Save deferred:',error.message);
+          $('save-state').textContent='Cloud Save queued · local copy retained';
+        }
+      }
+      applySubmissionSelection(id);
+      const selected=submission();
+      if(selected)await storage.lifecycle.syncTile(selected);
+      render();
+    } catch(error) {
+      // Local work stays durable; retry cloud operations on reconnection.
+      console.warn('Teacher tile navigation:',error.message);
+      $('save-state').textContent='Cloud check deferred · local copy available';
+    }
+  })().finally(()=>{
+    sidebar.inert=false;stage.inert=false;
+    sidebar.removeAttribute('aria-busy');
+    teacherTileSelection=null;
+  });
+  return teacherTileSelection;
 }
 function applySubmissionSelection(id) {
   feedbackHandoff.cancel();
@@ -2059,7 +2122,7 @@ async function completeTeacherFeedback() {
     captureTeacherFeedbackInputs();
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
-      // Do not discard the editor before its D1 save is acknowledged.
+      // Stage the local feedback before closing; D1 Save is explicit.
       if (enteredFeedback(pending)) {
         remember();
         if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
@@ -2071,23 +2134,9 @@ async function completeTeacherFeedback() {
       }
     }
     if(storage.lifecycle) {
-      if (studioConnectivity.isOffline()) {
-        // Stage a durable local Done intent. Recovery will perform D1 writes.
-        active.in_progress_locked = true;
-        active.status = 'In progress';
-        // Stage the final local status and review together so the subsequent
-        // metadata save cannot invalidate the pending Done intent.
-        storage.lifecycle.deferDone(active);
-      } else {
-        await storage.lifecycle.done(active);
-        // Done increments the workspace revision independently of metadata saves.
-        const fresh=await storage.loadWorkspace();
-        revision=fresh.revision;
-        const acknowledged=fresh.state.submissions.find(s=>s.id===active.id);
-        if(acknowledged)Object.assign(active,acknowledged);
-      }
-    }
-    await saveNow();
+      // Done is a durable IndexedDB commit, never a synchronous D1 review save.
+      await storage.lifecycle.localDone(active);
+    } else await saveNow();
     if (!storage.lifecycle && !studioConnectivity.isOffline() && !active.generic && !active.published && !active.in_progress_locked) {
       // Legacy protocol: only this panel Done can initiate the one-way lock.
       // Save feedback first so a failed metadata write never locks an unsaved review.
@@ -2894,26 +2943,42 @@ async function refreshEvaluatedFolder() {
   } catch (error) {console.error('Could not refresh evaluated folder:', error);}
   finally {evaluatedLoading = false; scheduleEvaluatedRefresh();}
 }
+async function saveCloudReview({publish=false}={}) {
+  const item=submission();
+  if(!item||item.published||!storage.lifecycle||cloudReviewWrites.has(item.id))return;
+  try {
+    if(teacherFeedbackOpen) {
+      if(!await completeTeacherFeedback())return;
+      closeTeacherFeedbackPanel();
+    }
+    cloudReviewWrites.add(item.id);
+    const stage=$('review-stage'),feedbackPanel=$('feedback-panel');
+    stage.inert=true;feedbackPanel.inert=true;
+    let result;
+    try {
+      result=publish ? await storage.lifecycle.publish(item)
+        : await storage.lifecycle.saveCloud(item);
+    }finally{
+      cloudReviewWrites.delete(item.id);
+      stage.inert=false;feedbackPanel.inert=false;
+    }
+    $('save-state').textContent=result?.queued
+      ? (publish?'Publish queued on device':'Save queued on device')
+      : (publish?'Publication queued':'Saved to cloud');
+    if(publish && !result?.queued) {
+      applyWorkspace(await storage.loadWorkspace());
+      selectedAsset=null;
+    }
+    render();
+  }catch(error) {
+    // The local snapshot and cloud intent are retained for the retry queue.
+    $('save-state').textContent=(publish?'Publish':'Save')+' queued · local copy retained';
+    console.warn('Cloud review write deferred:',error.message);
+  }
+}
 async function publishCloudReview() {
-  const item = submission();
-  if (storage.lifecycle && studioConnectivity.isOffline()) {
-    if (!item) return;
-    try {
-      if (teacherFeedbackOpen && !await completeTeacherFeedback()) return;
-      storage.lifecycle.deferPublish(submission());
-      $('save-state').textContent = 'Publish queued on device';
-      renderPlayer();
-    } catch (error) {notify(error.message, true);}
-    return;
-  }
-  if(storage.lifecycle) {
-    if(!item)return;
-    try {
-      await storage.publishReview(item);
-      applyWorkspace(await storage.loadWorkspace());render();
-    } catch(error){notify(error.message,true);}
-    return;
-  }
+  if(storage.lifecycle) return saveCloudReview({publish:true});
+  const item=submission();
   if (!item || reviewLocked(item) || !!feedbackDraft || !canExport(item) || (!item.generic && !item.in_progress_locked) || publishingReviews.has(item.id)) return;
   publishingReviews.add(item.id);
   renderPlayer(); renderEditor();
@@ -2928,6 +2993,7 @@ async function publishCloudReview() {
   } catch (error) {console.error('Could not publish review:', error); notify(error.message, true);}
   finally {publishingReviews.delete(item.id); render();}
 }
+
 
 async function exportFeedback() {
   const item = submission();
@@ -3608,6 +3674,7 @@ bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
+bindClick('save-review', () => {void saveCloudReview();});
 bindClick('publish-review', async () => {
   if (!submission()) return;
   if (cloudStorage) {await publishCloudReview(); return;}

@@ -1,5 +1,6 @@
 import {createStudentSubmissionController} from './student-submission-controller.js';
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
+import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
 
@@ -8,7 +9,15 @@ import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,re
 export function createLifecycleClient(storage) {
   const accountId=storage.user.id, students=new Map(), reviews=new Map(), urls=new Map();
   const draftStore=createReviewDraftStore();
+  const localReviews=createLocalReviewStore({accountId});
+  const cloudWrites=new Map();
   let disposed=false, recovering=false, panel=null, lastData=null;
+  let reviewRetryTimer=null, reviewRetryDelay=2000;
+  const scheduleReviewRetry=()=>{
+    if(disposed||studioConnectivity.isOffline()||reviewRetryTimer)return;
+    reviewRetryTimer=setTimeout(()=>{reviewRetryTimer=null;void recover();},reviewRetryDelay);
+    reviewRetryDelay=Math.min(reviewRetryDelay*2,60000);
+  };
   const session=storage.mediaSession;
   const json=(path,body)=>storage.request(path,{method:body?'POST':'GET',
     headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
@@ -115,17 +124,26 @@ export function createLifecycleClient(storage) {
     if(!item?.asset_id || item.published)return null;
     if(reviews.has(item.id))return reviews.get(item.id);
     const controller=createTeacherFeedbackController({store:draftStore,onChange:()=>renderControls(),
+      onSaved:({acknowledgement})=>{
+        const workspaceRevision=acknowledgement?.workspace_revision;
+        if(Number.isSafeInteger(workspaceRevision))
+          window.dispatchEvent(new CustomEvent('still-review-cloud-saved',{detail:{workspaceRevision}}));
+      },
       ensureWorkflow:id=>session.ensureWorkflow(id),
       async sendDone(payload) {
-        await session.requestDone({...target(item),payload});
+        // The explicit Save sends the complete local review (never Done).
+        const local=await localReviews.read(item);
+        if(!local)throw new Error('The review must be saved on this device first.');
+        const body={...payload,review_updated_at_ms:local.updatedAtMs};
+        await session.requestDone({...target(item),payload:body});
         let receipt;
-        try {receipt=await json(reviewPath(item)+'/done'+kindQuery(item),payload);}
+        try {receipt=await json(reviewPath(item)+'/save'+kindQuery(item),body);}
         catch(error) {
-          if(['REVIEW_CONFLICT','SOURCE_CHANGED'].includes(error.code))
+          if(['REVIEW_CONFLICT','SOURCE_CHANGED','REVIEW_PUBLISHED'].includes(error.code))
             await session.store.acknowledgeAction('done',target(item),payload.client_request_id,{rejected:true,code:error.code});
           throw error;
         }
-        await session.store.acknowledgeAction('done',target(item),payload.client_request_id,receipt);
+        await session.store.acknowledgeAction('done',target(item),body.client_request_id,receipt);
         return receipt;
       }});
     reviews.set(item.id,{controller,item});
@@ -150,6 +168,189 @@ export function createLifecycleClient(storage) {
     if(!entry || !await entry.controller.done()) throw new Error(entry?.controller.snapshot().lastError||'Done could not be saved.');
     item.review_edit_revision=entry.controller.snapshot().editRevision;
   }
+
+  // Media-binding readiness is a playback projection, not a second
+  // timestamp/feedback merge. Bind only the server's matching attachment token.
+  const projectCloudBindings=(reviewDocument,bindings=[])=>{
+    const document=structuredClone(reviewDocument);
+    const attach=clip=>{
+      if(!clip?.attachment_token)return;
+      const resolved=bindings.find(b=>b.attachment_token===clip.attachment_token&&b.state==='ready');
+      if(resolved?.asset_id)clip.asset_id=resolved.asset_id;
+    };
+    document.feedback?.forEach(row=>row.clips?.forEach(attach));
+    attach(document.correction);attach(document.whole_video_correction);
+    return document;
+  };
+  const refreshClipAssets=document=>{
+    const attach=clip=>{
+      if(!clip?.job_id)return;
+      for(const asset of storage.records.values())
+        if(asset.job_id===clip.job_id){clip.asset_id=asset.id;return;}
+    };
+    document.feedback?.forEach(row=>row.clips?.forEach(attach));
+    attach(document.correction);attach(document.whole_video_correction);
+    return document;
+  };
+  function applyWinner(item,row) {
+    if(!row)return;
+    const entry=review(item);
+    const document=structuredClone(row.document);
+    entry?.controller.adoptWinner({document,editRevision:row.serverRevision,
+      local:row.updatedAtMs>row.serverUpdatedAtMs,firstDone:row.firstDone});
+    Object.assign(item,refreshClipAssets(document),{review_edit_revision:row.serverRevision});
+    if(row.firstDone && !item.generic && !item.published){
+      item.in_progress_locked=true;
+      if(!['Ready','Exported'].includes(item.status))item.status='In progress';
+    }
+    if(row.needsPublish)item.publication={status:'local_pending'};
+  }
+  async function syncTile(item) {
+    if(!item?.asset_id)return {winner:'none'};
+    // A pending destructive Save must settle before the next D1 comparison.
+    if(cloudWrites.has(item.id))await cloudWrites.get(item.id);
+    let local=await localReviews.read(item);
+    // Legacy localStorage drafts (including edits that occurred after an
+    // earlier IndexedDB Done) must not disappear when the teacher reloads
+    // before finishing an open editor. Import only actual document changes.
+    const legacy=review(item)?.controller.snapshot();
+    if(legacy?.dirty && legacy.draft &&
+       (!local || canonicalLifecycleJson(legacy.draft)!==canonicalLifecycleJson(local.document))){
+      local=await localReviews.localDone(item,legacy.draft);
+      review(item)?.controller.localDone();
+    }
+    if(studioConnectivity.isOffline()){
+      if(local)applyWinner(item,local);
+      return {winner:'local',offline:true};
+    }
+    try {
+      // A stalled Wi-Fi connection must not leave the feedback editor inert forever.
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),6000);
+      let remote;
+      try {remote=await storage.request(reviewPath(item)+kindQuery(item),{signal:controller.signal});}
+      finally {clearTimeout(timeout);}
+      const newest=await localReviews.read(item);
+      if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
+      remote.review=projectCloudBindings(remote.review,remote.media_bindings||[]);
+      if(remote.published){
+        Object.assign(item,remote.review,{publication:remote.publication,published:true});
+        await localReviews.acknowledgeCheck(item);
+        return {winner:'published'};
+      }
+      const winner=chooseReviewWinner(newest,remote);
+      const chosen=winner==='cloud' ? await localReviews.acceptCloud(item,remote) : newest;
+      if(chosen)applyWinner(item,chosen);
+      else if(remote.review)Object.assign(item,remote.review);
+      await localReviews.acknowledgeCheck(item);
+      item.publication=remote.publication;
+      review(item)?.controller.onWorkspaceUpdate({publicationState:publicationState(remote.publication)});
+      return {winner};
+    }catch(error) {
+      if(local)applyWinner(item,await localReviews.read(item));
+      if(error.code!=='FORBIDDEN'&&error.status!==401) {
+        await localReviews.queueCheck(item);
+        scheduleReviewRetry();
+      }
+      if(error.code!=='OFFLINE')console.warn('Review D1 check deferred:',error.message);
+      return {winner:'local',deferred:true};
+    }
+  }
+  async function localDone(item) {
+    if(!item)return null;
+    if(!item.published){
+      // First Done moves Unreviewed to In progress, but repeated Done or Save
+      // must not regress an explicitly Ready/Exported review.
+      if(!['Ready','Exported'].includes(item.status))item.status='In progress';
+      if(!item.generic)item.in_progress_locked=true;
+    }
+    captureReview(item);
+    const entry=review(item);
+    if(!entry)throw new Error('No review is available.');
+    entry.controller.localDone();
+    const record=await localReviews.localDone(item,entry.controller.snapshot().draft);
+    if(record.needsStart && !studioConnectivity.isOffline())
+      void flushStart(item).catch(error=>{
+        console.warn('First Done status queued:',error.message);
+        scheduleReviewRetry();
+      });
+    notify();
+    return record;
+  }
+  async function flushStart(item) {
+    if(studioConnectivity.isOffline())return false;
+    const record=await localReviews.read(item);
+    if(!record?.needsStart)return true;
+    await json(reviewPath(item)+'/start'+kindQuery(item),
+      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id});
+    await localReviews.acknowledgeStart(item);
+    return true;
+  }
+  async function hasUnsaved(item) {
+    if(!item)return false;
+    const row=await localReviews.read(item);
+    const editorDirty=reviews.get(item.id)?.controller.snapshot().dirty||false;
+    return editorDirty||!!row&&(row.needsSave||row.needsPublish||row.updatedAtMs>row.serverUpdatedAtMs);
+  }
+  async function flushReview(item) {
+    const key=item.id;
+    if(cloudWrites.has(key))return cloudWrites.get(key);
+    const operation=(async()=>{
+      if(studioConnectivity.isOffline())return {queued:true};
+      let record=await localReviews.read(item);
+      if(!record)return {unchanged:true};
+      if(record.needsStart)await flushStart(item);
+      if(record.needsSave) {
+        // A Save is a complete replacement of the D1 document, with no merge.
+        // Controller.done is the existing validated workflow-binding transport.
+        const entry=review(item);
+        entry.controller.adoptWinner({document:record.document,editRevision:record.serverRevision,
+          local:true,firstDone:record.firstDone});
+        if(!await entry.controller.done())
+          throw new Error(entry.controller.snapshot().lastError||'Cloud Save could not complete.');
+        const newRevision=entry.controller.snapshot().editRevision;
+        await localReviews.acknowledgeSave(item,record.updatedAtMs,newRevision);
+        item.review_edit_revision=newRevision;
+        record=await localReviews.read(item);
+      }
+      if(record?.needsPublish && !record.needsSave){
+        const entry=review(item);
+        const requestId=record.publishRequestId||crypto.randomUUID();
+        const payload={protocol_version:2,client_request_id:requestId,source_asset_id:item.asset_id,
+          review_edit_revision:record.serverRevision};
+        await session.requestPublish({...target(item),payload});
+        entry.controller.onWorkspaceUpdate({publicationState:publicationState({status:'local_pending'})});
+        const receipt=await replayPublication(item,payload);
+        await localReviews.acknowledgePublish(item);
+        item.publication={status:receipt.status||'pending',id:receipt.publication_id};
+      }
+      notify();
+      return {saved:true};
+    })().finally(()=>cloudWrites.delete(key));
+    cloudWrites.set(key,operation);
+    return operation;
+  }
+  async function saveCloud(item,{publish=false,onlyIfUnsaved=false}={}) {
+    if(!item||item.published)return {unchanged:true};
+    const pending=await hasUnsaved(item);
+    if(onlyIfUnsaved&&!pending)return {unchanged:true};
+    const previous=await localReviews.read(item);
+    if(!publish&&!pending&&previous?.firstDone)return {unchanged:true};
+    await localDone(item);
+    if(publish){
+      await localReviews.queuePublish(item);
+      item.publication={status:'local_pending'};
+    }else await localReviews.queueSave(item);
+    if(studioConnectivity.isOffline())return {queued:true};
+    try{return await flushReview(item);}
+    catch(error){
+      scheduleReviewRetry();
+      if(studioConnectivity.isOffline()||error.code==='OFFLINE'||error.name==='TypeError')
+        return {queued:true};
+      throw error;
+    }
+  }
+
   function deferPublish(item) {
     const entry=review(item);
     if (!entry || item.published) throw new Error('Select an unpublished review.');
@@ -163,15 +364,7 @@ export function createLifecycleClient(storage) {
     return {pending:true};
   }
   async function publish(item) {
-    const entry=review(item);
-    if(!entry?.controller.snapshot().canPublish)throw new Error(entry?.controller.snapshot().publishDisabledReason||'Press Done first.');
-    const payload={protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,
-      review_edit_revision:entry.controller.snapshot().editRevision};
-    await session.requestPublish({...target(item),payload});
-    // The durable publication journal now owns retry; remove the offline marker.
-    localStorage.removeItem(offlinePublishKey(item));
-    entry.controller.onWorkspaceUpdate({publicationState:publicationState({status:'local_pending'})});notify();
-    return replayPublication(item,payload);
+    return saveCloud(item,{publish:true});
   }
   async function replayPublication(item,payload) {
     let receipt;
@@ -233,37 +426,13 @@ export function createLifecycleClient(storage) {
     if(storage.view==='teaching')for(const item of data.state.submissions) {
       if(item.published){reviews.delete(item.id);continue;}
       if(!item.asset_id)continue;
-      let remote=await json(reviewPath(item)+kindQuery(item));
-      const identity={accountId,reviewId:item.id,sourceAssetId:item.asset_id};
-      const saved=draftStore.load(identity);
-      if(saved?.pendingDone && reviewPendingWorkflowIds(saved.pendingDone.payload.review).length===0) {
-        try {
-          await session.requestDone({...target(item),payload:saved.pendingDone.payload});
-          const receipt=await json(reviewPath(item)+'/done'+kindQuery(item),saved.pendingDone.payload);
-          await session.store.acknowledgeAction('done',target(item),saved.pendingDone.payload.client_request_id,receipt);
-          remote=await json(reviewPath(item)+kindQuery(item));
-          if(receipt.edit_revision===remote.review_edit_revision)draftStore.remove(identity);
-          item.review_edit_revision=remote.review_edit_revision;
-          Object.assign(item,remote.review);
-          const fresh=await json('/api/state?view=teaching');data.revision=fresh.revision;
-        }catch(error){if(!['REVIEW_CONFLICT','SOURCE_CHANGED'].includes(error.code))console.warn('Done remains queued:',error.message);}
-      }
-      item.publication=remote.publication;
-      let entry=reviews.get(item.id);
-      if(entry)entry.controller.onWorkspaceUpdate({canonicalReview:remote.review,editRevision:remote.review_edit_revision,
-        sourceAssetId:remote.source_asset_id,publicationState:publicationState(remote.publication)});
-      else entry=review(item);
+      // Do not fetch every D1 review on workspace hydration. Each teacher
+      // tile click alone triggers a whole-document timestamp comparison.
+      const local=await localReviews.read(item);
+      const entry=review(item);
       if(entry) {
         entry.item=item;
-        entry.remote=remote;
-        Object.assign(item,entry.controller.snapshot().draft);
-        const project=clip=>{
-          const binding=remote.media_bindings.find(b=>b.attachment_token===clip?.attachment_token && b.state==='ready');
-          if(binding?.asset_id)clip.asset_id=binding.asset_id;
-          else if(clip?.job_id){const job=jobs.find(j=>j.id===clip.job_id);if(job)clip.asset_id='local:'+job.mediaId;}
-          else if(clip?.workflow_id){const job=jobs.find(j=>j.workflowId===clip.workflow_id);if(job)clip.asset_id='local:'+job.mediaId;}
-        };
-        item.feedback?.forEach(row=>row.clips?.forEach(project));project(item.correction);project(item.whole_video_correction);
+        if(local)applyWinner(item,local);
         item.lifecycle_dirty=entry.controller.snapshot().dirty;
       }
     }
@@ -293,13 +462,21 @@ export function createLifecycleClient(storage) {
         c.applyServerUpdate(await json(`/api/student/assignments/${id}/final`));
         if(c.snapshot().state!==before.state)window.dispatchEvent(new Event('still-media-synced'));
       }
+      for(const pending of await localReviews.pending()) {
+        const item=lastData?.state.submissions.find(s=>s.id===pending.id && s.asset_id===pending.assetId);
+        if(!item||item.published)continue;
+        // Never replace an open editor through background recovery.
+        if(lastData?.state.session.submission_id===item.id &&
+          document.getElementById('feedback-panel')?.hidden===false)continue;
+        if(pending.needsSave||pending.needsPublish)await flushReview(item);
+        else if(pending.needsStart)await flushStart(item);
+        // Do not apply a deferred read to the currently selected review
+        // behind the teacher's back; the next explicit tile click checks it.
+        if(pending.needsCheck&&lastData?.state.session.submission_id!==item.id)
+          await syncTile(item);
+      }
       for(const {item,controller} of reviews.values()) {
         const before=controller.snapshot();
-        if(before.pendingDone && !before.conflicted) {
-          if(await controller.done())window.dispatchEvent(new Event('still-media-synced'));
-        }
-        if(localStorage.getItem(offlinePublishKey(item)) && controller.snapshot().canPublish)
-          await publish(item);
         if(['pending','blocked'].includes(before.publication?.status)) {
           const remote=await json(reviewPath(item)+kindQuery(item));
           controller.onWorkspaceUpdate({publicationState:publicationState(remote.publication)});
@@ -314,7 +491,14 @@ export function createLifecycleClient(storage) {
         }
       }
     } catch(error){if(panel)panel.dataset.error=error.message;}
-    finally {recovering=false;}
+    finally {
+      recovering=false;
+      if(!disposed&&!studioConnectivity.isOffline()){
+        const pending=await localReviews.pending().catch(()=>[]);
+        if(pending.length)scheduleReviewRetry();
+        else {reviewRetryDelay=2000;if(reviewRetryTimer){clearTimeout(reviewRetryTimer);reviewRetryTimer=null;}}
+      }
+    }
   }
   function renderControls() {
     if(disposed)return;
@@ -366,10 +550,14 @@ export function createLifecycleClient(storage) {
     }
     panel.hidden=!panel.childNodes.length;
   }
-  const online=()=>void recover();
+  const online=()=>{
+    if(reviewRetryTimer){clearTimeout(reviewRetryTimer);reviewRetryTimer=null;}
+    reviewRetryDelay=2000;
+    void recover();
+  };
   window.addEventListener('still-studio-online',online);
-  const pagehide=()=>{disposed=true;};window.addEventListener('pagehide',pagehide,{once:true});
-  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,publish,
-    review,recover,deferPublish,renderControls,dispose(){disposed=true;window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
+  const pagehide=()=>{disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);};window.addEventListener('pagehide',pagehide,{once:true});
+  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,localDone,syncTile,hasUnsaved,saveCloud,publish,
+    review,recover,deferPublish,renderControls,dispose(){disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }
