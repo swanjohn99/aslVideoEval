@@ -83,7 +83,7 @@ export function createTeacherFeedbackController({
     if (sourceReplaced) return 'This source video was replaced.';
     if (conflict) return 'Another device changed this review. Resolve the conflict.';
     if (frozen) return 'Done is saving.';
-    if (dirty || pendingDone) return 'Press Done to save feedback first.';
+    if (editRevision < 1 || dirty || pendingDone) return 'Press Done to save feedback first.';
     if (!hasPublicFeedback(baseline)) return 'Add public feedback before publishing.';
     return null;
   }
