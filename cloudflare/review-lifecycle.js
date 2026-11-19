@@ -217,7 +217,9 @@ export async function saveReviewDone(env, user, body) {
   if (previous) {
     if (previous.operation !== 'review_done' || previous.canonical_request_sha256 !== fingerprint)
       reject('IDEMPOTENCY_KEY_REUSED', 'Client request ID reused', 409);
-    return ackResult(previous);
+    const replay=ackResult(previous);
+    if(overwrite)replay.workspace_revision=(await one(env,'SELECT revision FROM workspace_states WHERE user_id=?',teacherId))?.revision;
+    return replay;
   }
   const source = await sourceFor(env, teacherId, reviewId, kind);
   if (source.asset_id !== assetId || (!overwrite && source.review_edit_revision !== submittedRevision))
@@ -285,7 +287,9 @@ export async function saveReviewDone(env, user, body) {
   const saved = await acknowledgement(env, teacherId, requestId);
   if (!saved || saved.canonical_request_sha256 !== fingerprint)
     reject('SAVE_UNCERTAIN', 'Unable to confirm Done acknowledgement', 503);
-  return ackResult(saved);
+  const receipt=ackResult(saved);
+  if(overwrite)receipt.workspace_revision=(await one(env,'SELECT revision FROM workspace_states WHERE user_id=?',teacherId))?.revision;
+  return receipt;
 }
 
 
