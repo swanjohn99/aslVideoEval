@@ -1,0 +1,27 @@
+name: Lifecycle foundation
+on:
+  pull_request:
+    paths:
+      - 'migrations-personal/**'
+      - 'web/lifecycle-contracts.js'
+      - 'cloudflare/lifecycle-services.js'
+      - 'tests/lifecycle-*.test.js'
+      - 'tests/helpers/lifecycle-miniflare.mjs'
+      - 'tests/fixtures/lifecycle-v2.json'
+      - 'package.json'
+      - '.github/workflows/test-lifecycle.yml'
+  push:
+    branches: [main]
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:lifecycle
+      - run: npm run test:personal
+      - run: node --check web/lifecycle-contracts.js && node --check cloudflare/lifecycle-services.js

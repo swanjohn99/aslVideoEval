@@ -1,0 +1,94 @@
+{
+  "protocol_version": 2,
+  "capabilities_inactive": {
+    "protocol_version": 1,
+    "writes_available": true,
+    "required_capabilities": {
+      "manifest_sha256": true,
+      "persistent_uploads": true,
+      "single_active_tab": true
+    }
+  },
+  "request_header": {
+    "protocol_version": 2,
+    "client_request_id": "stable-request-123"
+  },
+  "manifest": {
+    "version": 1,
+    "part_size": 10485760,
+    "total_size": 3,
+    "sha256_parts": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  },
+  "student_submit": {
+    "request": {
+      "protocol_version": 2,
+      "client_request_id": "submit-1",
+      "workflow_id": "workflow-1",
+      "workflow_generation": 2
+    },
+    "result": {
+      "id": "submission-1",
+      "assignment_id": "assignment-1",
+      "student_id": "student-1",
+      "source": "manual",
+      "status": "pending_media",
+      "playable": false,
+      "label": "Submitted · video synchronizing"
+    }
+  },
+  "review_done": {
+    "request": {
+      "protocol_version": 2,
+      "client_request_id": "done-1",
+      "source_asset_id": "asset-1",
+      "expected_review_edit_revision": 1,
+      "review": {
+        "feedback": []
+      }
+    },
+    "result": {
+      "id": "review-1",
+      "review_edit_revision": 2,
+      "in_progress": true
+    }
+  },
+  "publish": {
+    "request": {
+      "protocol_version": 2,
+      "client_request_id": "publish-1",
+      "source_asset_id": "asset-1",
+      "review_edit_revision": 2
+    },
+    "result": {
+      "id": "publication-1",
+      "status": "pending"
+    }
+  },
+  "pending_clip": {
+    "workflow_id": "workflow-1",
+    "workflow_generation": 2,
+    "attachment_token": "attachment-1"
+  },
+  "structured_error": {
+    "error": {
+      "code": "IDEMPOTENCY_KEY_REUSED",
+      "message": "Request ID was previously used for different content."
+    }
+  },
+  "required_error_codes": [
+    "CLIENT_UPDATE_REQUIRED",
+    "REVIEW_CONFLICT",
+    "SOURCE_CHANGED",
+    "SUBMISSION_FINALIZED",
+    "STALE_DESTINATION",
+    "PUBLICATION_PENDING",
+    "REVIEW_PUBLISHED",
+    "MEDIA_REFERENCE_INVALID",
+    "MEDIA_NOT_READY",
+    "UPLOAD_EXPIRED",
+    "CONTENT_MISMATCH",
+    "IDEMPOTENCY_KEY_REUSED"
+  ]
+}
