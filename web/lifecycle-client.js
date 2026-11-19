@@ -238,8 +238,10 @@ export function createLifecycleClient(storage) {
     return true;
   }
   async function hasUnsaved(item) {
-    const row=item && await localReviews.read(item);
-    return !!row && (row.needsSave||row.needsPublish||row.updatedAtMs>row.serverUpdatedAtMs);
+    if(!item)return false;
+    const row=await localReviews.read(item);
+    const editorDirty=reviews.get(item.id)?.controller.snapshot().dirty||false;
+    return editorDirty||!!row&&(row.needsSave||row.needsPublish||row.updatedAtMs>row.serverUpdatedAtMs);
   }
   async function flushReview(item) {
     const key=item.id;
