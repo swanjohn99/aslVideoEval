@@ -1,0 +1,21 @@
+name: Student submission lifecycle service
+on:
+  pull_request:
+    paths:
+      - cloudflare/student-submissions.js
+      - tests/student-submissions.test.js
+      - .github/workflows/test-student-submissions.yml
+  workflow_dispatch:
+
+jobs:
+  student-submissions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SQL-backed lifecycle service tests
+        run: node --test tests/student-submissions.test.js
+      - name: Service syntax
+        run: node --check cloudflare/student-submissions.js
