@@ -127,22 +127,31 @@ export function createStudentSubmissionController({
         // Registration can happen while bytes are still uploading; do not
         // await upload completion. Offline failure leaves a local-only intent.
         const workflow = await uploads.ensureWorkflow(selected.jobId);
-        const workflowId = workflow?.workflow_id || workflow?.workflow?.id || selected.workflowId;
-        const revision = workflow?.generation ?? workflow?.workflow?.generation ?? selected.generation;
+        const workflowId = workflow?.workflow_id || workflow?.workflowId || workflow?.workflow?.id || selected.workflowId;
+        const revision = workflow?.workflow_generation ?? workflow?.workflowGeneration ?? workflow?.generation ??
+          workflow?.workflow?.generation ?? workflow?.destination?.generation ?? selected.generation;
         if (!workflowId || revision === null || revision === undefined)
           throw new Error('The selected workflow and generation are not registered.');
         const receipt = await api.submitFinal({
-          assignment_id:target.assignmentId, request_id:selected.requestId,
-          take_id:selected.takeId, attempt_id:selected.attemptId,
-          workflow_id:workflowId, generation:revision
+          protocol_version:2, client_request_id:selected.requestId,
+          assignment_id:target.assignmentId, take_id:selected.takeId,
+          attempt_id:selected.attemptId,
+          workflow_id:workflowId, workflow_generation:revision
         });
-        const accepted = receipt?.intent || receipt?.final_intent;
+        // PR2's service uses a flat receipt; the public v2 endpoint may
+        // return a nested canonical intent. Both must identify the winner.
+        const accepted = receipt?.intent || receipt?.final_intent ||
+          (receipt?.intent_id || receipt?.submission_id ? {
+            id:receipt.intent_id || receipt.submission_id,
+            workflow_id:receipt.workflow_id, generation:receipt.generation,
+            media_ready:receipt.ready
+          } : null);
         if (!accepted?.id || String(accepted.workflow_id || accepted.workflowId) !== String(workflowId) ||
             Number(accepted.generation) !== Number(revision))
           throw new Error('Final Submit did not acknowledge the selected workflow and generation.');
         const confirmed = {...selected, workflowId, generation:revision,
           acknowledgementId:accepted.id, acknowledged:true,
-          mediaReady:receipt.media_ready === true || accepted.media_ready === true};
+          mediaReady:receipt.media_ready === true || receipt.ready === true || receipt.status === 'ready' || accepted.media_ready === true};
         await journal.markFinalAcknowledged(target, confirmed);
         if (generationToken !== opened || key(target) !== key(context)) return true;
         intent = confirmed; error = null; announce();
