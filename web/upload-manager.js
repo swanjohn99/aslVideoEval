@@ -56,6 +56,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   let account = String(accountId), generation = 0, running = null, active = null;
   let activeJob = null, retryTimer = null, renewalTimer = null, currentLease = null;
   let stopped = false, waitingForLease = false, pendingWake = false;
+  let retryEpoch = 0;
   const abandoned = new Set();
   const registration = new Map();
   const registerFlights = new Map();
@@ -69,6 +70,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     }
   };
   const clearRetryTimer = () => {
+    retryEpoch++;
     if (retryTimer != null) timers.clearTimeout(retryTimer);
     retryTimer = null;
   };
@@ -407,9 +409,10 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
 
   async function scheduleRetry(owner = account) {
     clearRetryTimer();
+    const expectedEpoch = retryEpoch;
     if (!autoStart || stopped || !online() || owner !== account) return;
     const jobs = await store.listJobs(owner);
-    if (owner !== account || stopped || !online()) return;
+    if (owner !== account || stopped || !online() || expectedEpoch !== retryEpoch) return;
     const available = jobs.filter(job => recoverable(job));
     if (!available.length) { waitingForLease = false; return; }
     const due = available.some(job => (job.nextAttemptAt || 0) <= now());
