@@ -4,9 +4,9 @@ const copy = value => structuredClone(value);
 const keyOf = ({accountId, reviewId, sourceAssetId}) =>
   'clipresponse:review-draft:v1:' + JSON.stringify([String(accountId), String(reviewId), String(sourceAssetId)]);
 const fields = (row, keys) => Object.fromEntries(keys.filter(k => row?.[k] !== undefined).map(k => [k, copy(row[k])]));
-const sectionFields = ['id','start','end','purpose','category','label','note','private_note','clip_subtitle','clips'];
-const clipFields = ['id','asset_id','workflow_id','job_id','title','subtitle','library_id','start','end','deleted'];
-const correctionFields = ['id','asset_id','workflow_id','job_id','title','subtitle','deleted'];
+const sectionFields = ['id','start','end','purpose','category','label','note','private_note','clip_subtitle','buffer_seconds','clips'];
+const clipFields = ['id','asset_id','workflow_id','workflow_generation','attachment_token','job_id','title','subtitle','note','overlay','library_id','start','end','deleted'];
+const correctionFields = ['id','asset_id','workflow_id','workflow_generation','attachment_token','job_id','title','subtitle','note','overlay','library_id','deleted'];
 
 export function reviewDocument(input = {}) {
   const document = {
@@ -26,6 +26,8 @@ export function reviewDocument(input = {}) {
     document.whole_video_correction = input.whole_video_correction && fields(input.whole_video_correction, correctionFields);
   if (input.deleted_feedback_ids !== undefined)
     document.deleted_feedback_ids = copy(input.deleted_feedback_ids);
+  for (const field of ['status','private_note','note'])
+    if (input[field] !== undefined) document[field] = copy(input[field]);
   return document;
 }
 export function hasPublicFeedback(document) {
@@ -38,7 +40,7 @@ export function reviewPendingWorkflowIds(document) {
   const jobs = new Set();
   const add = clip => {
     if (clip?.job_id) jobs.add(clip.job_id);
-    else if (clip?.workflow_id) jobs.add(clip.workflow_id);
+    // Already registered server workflow references require no local queue lookup.
   };
   for (const section of document?.feedback || [])
     for (const clip of section.clips || []) add(clip);
@@ -77,7 +79,7 @@ export function createTeacherFeedbackController({
   function publishReason() {
     if (!identity) return 'Select a review.';
     if (publication?.published) return 'Already published.';
-    if (publication?.pending || publication?.frozen) return 'Publication is already pending.';
+    if (publication?.pending || publication?.frozen || ['pending','blocked'].includes(publication?.status)) return 'Publication is already pending.';
     if (sourceReplaced) return 'This source video was replaced.';
     if (conflict) return 'Another device changed this review. Resolve the conflict.';
     if (frozen) return 'Done is saving.';
@@ -188,17 +190,44 @@ export function createTeacherFeedbackController({
         if (!pendingDone) {
           const captured = captureEditor(copy(draft));
           if (captured !== undefined) draft = copy(captured);
-          const payload = {request_id:makeRequestId(), review_id:original.reviewId,
-            source_asset_id:original.sourceAssetId, expected_edit_revision:editRevision,
-            review:reviewDocument(draft)};
+          const requestId = makeRequestId();
+          const payload = {protocol_version:2, client_request_id:requestId,
+            review_id:original.reviewId, source_asset_id:original.sourceAssetId,
+            expected_review_edit_revision:editRevision, review:reviewDocument(draft)};
           // Persist a frozen request before any network activity.
-          pendingDone = {requestId:payload.request_id, payload};
+          pendingDone = {requestId:payload.client_request_id, payload};
           dirty = true; save();
         }
         const {payload} = pendingDone;
-        for (const id of reviewPendingWorkflowIds(payload.review)) await ensureWorkflow(id);
+        const registered = new Map();
+        for (const id of reviewPendingWorkflowIds(payload.review))
+          registered.set(id, await ensureWorkflow(id));
+        // A browser job ID is never a saved server media reference. Resolve
+        // pending clips to the foundation's immutable workflow binding shape.
+        const resolveClip = (clip, slot) => {
+          if (!clip?.job_id) return;
+          const registeredJob = registered.get(clip.job_id);
+          const workflowId = registeredJob?.workflow_id || registeredJob?.workflowId ||
+            registeredJob?.workflow?.id;
+          const generation = registeredJob?.workflow_generation ??
+            registeredJob?.workflowGeneration ?? registeredJob?.generation ??
+            registeredJob?.workflow?.generation ?? registeredJob?.destination?.generation;
+          if (!workflowId || !Number.isSafeInteger(Number(generation)) || Number(generation) < 1)
+            throw new Error('The feedback clip workflow generation is not registered.');
+          clip.workflow_id = workflowId;
+          clip.workflow_generation = Number(generation);
+          clip.attachment_token ||= slot + ':' + payload.client_request_id;
+          delete clip.job_id; delete clip.asset_id;
+        };
+        payload.review.feedback.forEach(section => (section.clips || []).forEach((clip,index) =>
+          resolveClip(clip,'feedback:' + section.id + ':' + index)));
+        resolveClip(payload.review.correction,'correction');
+        resolveClip(payload.review.whole_video_correction,'whole-video');
+        // Persist the canonical request before sending bytes or Done. Lost
+        // responses will replay exactly these immutable media references.
+        save();
         const ack = await sendDone(copy(payload));
-        const nextRevision = ack?.edit_revision ?? ack?.review?.edit_revision;
+        const nextRevision = ack?.review_edit_revision ?? ack?.edit_revision ?? ack?.review?.edit_revision;
         if (nextRevision === undefined || nextRevision === null)
           throw new Error('Done did not return an authoritative edit revision.');
         const canonical = reviewDocument(ack.review || payload.review);
@@ -217,7 +246,7 @@ export function createTeacherFeedbackController({
       } catch (error) {
         if (token === openedAt) {
           lastError = error?.message || String(error);
-          if (error?.status === 409 || error?.code === 'EDIT_REVISION_CONFLICT') conflict = true;
+          if (['REVIEW_CONFLICT','SOURCE_CHANGED','STALE_REVIEW','REVIEW_FROZEN','EDIT_REVISION_CONFLICT'].includes(error?.code)) conflict = true;
           queuedAction = null; emit();
         }
         return false; // Failed implicit Done must not navigate or play.
