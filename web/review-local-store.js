@@ -8,7 +8,7 @@ const keyFor=(owner,item)=>[owner,item.generic?'inbox':'submission',item.id,item
 const initial=(owner,item)=>({
   key:keyFor(owner,item),owner,kind:item.generic?'inbox':'submission',id:item.id,assetId:item.asset_id,
   document:{feedback:[]},updatedAtMs:0,serverUpdatedAtMs:0,serverRevision:Number(item.review_edit_revision)||0,
-  firstDone:false,needsStart:false,needsSave:false,needsPublish:false
+  firstDone:false,needsStart:false,needsSave:false,needsPublish:false,needsCheck:false
 });
 const time=value=>Number.isSafeInteger(Number(value)) && Number(value)>=0 ? Number(value):0;
 export function chooseReviewWinner(local,remote) {
@@ -82,9 +82,12 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
       row.needsStart=false;
       row.needsSave=false;
       row.needsPublish=false;
+      row.needsCheck=false;
       return row;
     });
   }
+  const queueCheck=item=>mutate(item,row=>({...row,needsCheck:true}));
+  const acknowledgeCheck=item=>mutate(item,row=>({...row,needsCheck:false}));
   const queueSave=item=>mutate(item,row=>({...row,needsSave:true}));
   const queuePublish=item=>mutate(item,row=>({...row,needsSave:true,needsPublish:true,
     publishRequestId:row.publishRequestId||crypto.randomUUID()}));
@@ -104,7 +107,7 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
       req.onsuccess=()=>resolve(req.result||[]);
       req.onerror=()=>reject(req.error);
     });
-    return rows.filter(r=>r.owner===accountId&&(r.needsStart||r.needsSave||r.needsPublish));
+    return rows.filter(r=>r.owner===accountId&&(r.needsStart||r.needsSave||r.needsPublish||r.needsCheck));
   };
-  return {read,localDone,acceptCloud,queueSave,queuePublish,acknowledgeStart,acknowledgeSave,acknowledgePublish,pending};
+  return {read,localDone,acceptCloud,queueCheck,acknowledgeCheck,queueSave,queuePublish,acknowledgeStart,acknowledgeSave,acknowledgePublish,pending};
 }
