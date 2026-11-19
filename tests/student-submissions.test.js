@@ -188,7 +188,7 @@ test('guarded begin allocates one private generation and rejects new recordings 
     assert.equal(a.workflow.generation,1);
     assert.equal(f.get('SELECT count(*) AS n FROM media_workflow_grants').n,1);
     assert.equal(f.get("SELECT relationship FROM media_workflow_grants").relationship,'owner');
-    assert.equal((await f.submit({id:a.workflow.id})).ready,false);
+    assert.equal((await f.submit({id:a.workflow.id,generation:a.workflow.generation})).ready,false);
     await assert.rejects(() => reserveStudentDraftWorkflow(f.env,f.student,
       {protocol_version:2,assignment_id:'assignment',client_request_id:'begin-2',content_manifest:manifest,request:{filename:'two.mp4',mime:'video/mp4',size:10}}),{code:'SUBMISSION_FINALIZED'});
     assert.equal(f.get('SELECT count(*) AS n FROM media_workflows').n,1);
