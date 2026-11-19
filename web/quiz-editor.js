@@ -1,3 +1,4 @@
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 
 const $ = id => document.getElementById(id);
@@ -196,4 +197,5 @@ $('quiz-upload').onchange = async event => {
   } catch(error) {status(error.message,true);}
   event.target.value='';
 };
-boot().catch(error=>status(error.message,true));
+void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
+  .catch(error=>status(error.message,true));

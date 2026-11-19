@@ -1,3 +1,4 @@
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {uid, clone, clock, normalize, makeFeedback, feedbackTimestamp, studentPreviewTimeline, previewSectionAt, previewStudentTime, previewOutputTime, keepOneSectionClip, searchClips, canExport, hasRenderableContent, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {applyVideoMode, configureVideoInterface} from './video-interface.js';
 import {GamepadInput} from './gamepad.js';
@@ -3874,7 +3875,8 @@ document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSof
 
 document.addEventListener('visibilitychange', () => {if (document.hidden) {pausePreview(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
 window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive) {event.preventDefault(); event.returnValue = '';}});
-boot();
+void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
+  .catch(error=>notify('Unable to start the review studio: '+error.message,true));
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
 window.addEventListener('pagehide', () => {renderTask?.controller.abort(); pausePreview(); destroyPreview();});

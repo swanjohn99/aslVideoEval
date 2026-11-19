@@ -2,7 +2,7 @@
 // PR9 mounts this gate *before* application or media-session initialization.
 // Web Locks, not timestamps, decide ownership; a hidden tab keeps its lock.
 export function isClipResponseAppPath(pathname = '') {
-  return /^\/(?:studio|student|classes|quiz)(?:\/|$)/.test(pathname);
+  return /^\/(?:studio|student|classes|quiz|lms)(?:\/|$)/.test(pathname);
 }
 
 export function createActiveAppSession({

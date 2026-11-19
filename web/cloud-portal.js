@@ -1,3 +1,4 @@
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
 import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
@@ -382,4 +383,5 @@ $('text-dialog').addEventListener('close',()=>{
   showAssignmentPreview(); assignmentVideoFile = null;
 });
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
-boot().catch(error => { showAuth(); authMessage(error.message, true); });
+void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
+  .catch(error => { showAuth(); authMessage(error.message, true); });
