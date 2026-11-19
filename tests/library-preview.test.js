@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {createLibraryPreviewPlayer} from '../web/library-preview.js';
 import {createMediaSession, bindMediaPlayer} from '../web/media-session.js';
 import {createPlaybackManager} from '../web/playback-manager.js';
+import {CloudflareStorage} from '../web/cloudflare-storage.js';
+import {readFileSync} from 'node:fs';
 
 class Video {
   constructor() {
@@ -108,4 +110,73 @@ test('Library Preview and attached feedback share one in-flight download and cac
     player.destroy();
   }
   assert.ok(revoked.length > 0);
+});
+
+test('attached feedback, Library Preview and timestamp handoff share the same versioned local media', async () => {
+  const owner = 'shared-cache-test-' + crypto.randomUUID();
+  const files = new Map(), pending = future();
+  let downloads = 0, writes = 0, authorizations = 0;
+  const storage = new CloudflareStorage();
+  storage.user = {id:owner};
+  storage.legacyCacheCleanup = Promise.resolve();
+  storage.records.set('library-clip', {sourceKey:'source-v3'});
+  storage.authorizeMedia = async () => {authorizations++;};
+  const playbackManager = createPlaybackManager({
+    store: {
+      readBlob:async ({assetId,version}) => files.get(assetId + ':' + version) || null,
+      saveLocal:async ({assetId,version,blob}) => {writes++; files.set(assetId + ':' + version,blob);}
+    },
+    getAccountId:() => owner,
+    authorize:async () => true,
+    download:async () => {downloads++; return pending.promise;},
+    createObjectURL:() => 'blob:single-shared-clip',
+    revokeObjectURL:() => {}
+  });
+  const session = createMediaSession({userId:owner,storage,playbackManager,uploadManager:{}});
+  storage.mediaSession = session;
+  const popup = new Video(), feedback = new Video();
+  const preview = createLibraryPreviewPlayer({video:popup,storage});
+  try {
+    // Both actions are explicit: neither player fetches merely by existing.
+    assert.equal(downloads, 0);
+    preview.preview('library-clip');
+    const attached = storage.bindPlayer(feedback,'library-clip');
+    const cacheOnAttach = storage.cacheMediaOnDemand('library-clip');
+    const timestampHandoff = storage.cachedPlaybackUrl('library-clip');
+    const exportBlob = storage.videoBlob('library-clip');
+    await flush();
+    assert.equal(downloads, 1, 'one download for all four consumers');
+    assert.equal(popup.src, '', 'video cannot play before it is fully cached');
+    pending.resolve(new Blob(['shared library bytes'],{type:'video/webm'}));
+    await Promise.all([attached,cacheOnAttach,timestampHandoff,exportBlob]);
+    await flush();
+    assert.equal(downloads, 1);
+    assert.equal(writes, 1);
+    assert.ok(files.has('library-clip:source-v3'));
+    assert.equal(popup.src,'blob:single-shared-clip');
+    assert.equal(feedback.src,'blob:single-shared-clip');
+    assert.equal(await storage.cachedPlaybackUrl('library-clip'), 'blob:single-shared-clip');
+    assert.equal(storage.mediaUrl('library-clip'), 'blob:single-shared-clip');
+    assert.equal((await storage.videoBlob('library-clip')).size, 20);
+    assert.equal(downloads, 1);
+    assert.ok(authorizations >= 1, 'a cached legacy URL still checks access');
+    preview.clear();
+    assert.equal(feedback.src, 'blob:single-shared-clip');
+  } finally {
+    preview.clear();
+    storage.dispose();
+    session.dispose();
+    playbackManager.destroy();
+  }
+});
+
+test('loading an assignment does not prefetch unrelated Library or feedback clips', () => {
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('function cacheCurrentTeacherAssignment()');
+  const end = app.indexOf('async function boot()',start);
+  assert.ok(start > -1 && end > start);
+  const cacheRoutine = app.slice(start, end);
+  assert.doesNotMatch(cacheRoutine, /state\\.library|feedback\\.clips|correction\\?\\.asset_id|libraryAssets/);
+  assert.match(cacheRoutine, /submission\\(\\)\\?\\.asset_id/);
+  assert.match(app, /storage\\.cacheMediaOnDemand\\(assetId\\)/);
 });
