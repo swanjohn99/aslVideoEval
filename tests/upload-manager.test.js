@@ -466,3 +466,23 @@ test('progress-aware wait survives a healthy upload longer than two minutes', as
     assert.equal((await waiting).status, 'committed');
   } finally { queue.stop(); }
 });
+
+test('local-first acceptance reuses persisted Blob and starts the scheduler only after acceptance',async()=>{
+  const {store,transport,calls}=setup();
+  await store.saveLocal({id:'recording',blob,kind:'recording'});
+  const scheduler=createUploadManager({store,transport,accountId:'alice',autoStart:false});
+  assert.equal((await store.listJobs()).length,0);
+  const args={mediaId:'recording',target:{kind:'review',id:'feedback-1'},
+    destination:{kind:'feedback',feedback_id:'feedback-1'},
+    mutation:{client_request_id:'accept-1',filename:'feedback.mp4',
+      metadata:{duration:2,width:320,height:240}}};
+  const receipt=await scheduler.acceptMedia(args);
+  assert.equal(receipt.jobId,'accept-1');
+  assert.equal((await store.getJob('accept-1')).status,'queued');
+  assert.equal(calls.length,0);
+  await scheduler.pumpQueue();
+  assert.equal((await store.getJob('accept-1')).status,'synced');
+  assert.equal(await (await store.readBlob('recording')).text(),'abcdef');
+  assert.ok((await store.getMedia('recording')).pins.some(x=>x.startsWith('attachment:')));
+  scheduler.stop();
+});

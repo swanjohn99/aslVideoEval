@@ -60,6 +60,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
         const playbackStore = {
           async readBlob({assetId, version, accountId: owner}) {
+            // Playback authorization runs BEFORE this lookup. A canonical
+            // committed-asset alias can reuse retained immutable upload bytes.
+            const alias = await localStore.getAssetAlias?.(assetId, owner);
+            if (alias?.mediaId) {
+              const retained = await localStore.getMedia?.(alias.mediaId, owner);
+              if (retained?.blob && retained.blob.size) return retained.blob;
+            }
             const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
             if (versioned) return versioned;
             // Never reuse an older unversioned file if the immutable source
@@ -128,6 +135,49 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       void Promise.resolve(queue.pumpQueue?.()).catch(error => mutate(id, {status:'failed', error:error.message}));
       return {pending:true, job_id:id, job};
     },
+    // Distinct local and server boundaries. A successful IndexedDB transaction
+    // is sufficient for UI acceptance; neither method waits for network bytes.
+    async saveLocal({blob, context = {}, ...options} = {}) {
+      assertOpen(); await ready; assertOpen();
+      if (!localStore?.saveLocal) throw new Error('Durable local media storage is unavailable.');
+      return localStore.saveLocal({blob, owner:accountId, metadata:context, ...options});
+    },
+    async acceptMedia({mediaId, destination, target, mutation} = {}) {
+      assertOpen(); await ready; assertOpen();
+      if (!queue?.acceptMedia) throw new Error('The durable acceptance queue is not available.');
+      const receipt = await queue.acceptMedia({mediaId,destination,target,mutation,owner:accountId});
+      jobs.set(receipt.jobId,{id:receipt.jobId,direction:'upload',
+        name:mutation?.filename || 'Video',status:'queued',details:destination});
+      emit();
+      return receipt;
+    },
+    async ensureWorkflow(jobId) {
+      assertOpen(); await ready; assertOpen();
+      if (!queue?.ensureWorkflow) throw new Error('Workflow registration is unavailable.');
+      return queue.ensureWorkflow(jobId);
+    },
+    get submissionJournal() {return localStore;},
+    async requestDone(target) {
+      assertOpen(); await ready; assertOpen();
+      if (!localStore?.requestDone) throw new Error('Persistent review actions are unavailable.');
+      return localStore.requestDone({...target,accountId});
+    },
+    async requestSubmit(target) {
+      assertOpen(); await ready; assertOpen();
+      if (!localStore?.requestSubmit) throw new Error('Persistent submission actions are unavailable.');
+      return localStore.requestSubmit({...target,accountId});
+    },
+    async requestPublish(target) {
+      assertOpen(); await ready; assertOpen();
+      if (!localStore?.requestPublish) throw new Error('Persistent publication actions are unavailable.');
+      return localStore.requestPublish({...target,accountId});
+    },
+    async recover() {
+      assertOpen(); await ready; assertOpen();
+      queue?.wake?.();
+      return {jobs:await localStore?.listJobs?.(accountId) || [],
+        drafts:await localStore?.listDrafts?.(accountId) || []};
+    },
     async awaitSynced(job) {
       assertOpen(); const id = asId(job);
       if (!queue?.awaitSynced) return job;
@@ -157,7 +207,9 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       closed = true; sessions.delete(accountId);
       // Abort active work on logout without assigning it to another real user.
       // PR2 requires a nonempty replacement account ID.
-      void Promise.resolve(queue?.handleAccountChange?.('signed-out:' + accountId)).catch(console.warn);
+      // Stop the previous account's runner outright. Never create a
+      // synthetic account scheduler on logout; its records stay recoverable.
+      queue?.stop?.();
       player?.destroy?.();
       for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);
       listeners.clear(); jobs.clear();

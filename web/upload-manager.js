@@ -149,6 +149,19 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     return saved.job;
   }
 
+  // Acceptance after Use/Save/Post is separate from recording persistence.
+  // The store creates the upload job, attachment journal, and recovery pins
+  // atomically, with no Blob rewrite. Wake the single upload pump afterward.
+  async function acceptMedia(args) {
+    if (!store.acceptMedia) throw new Error('Atomic media acceptance is unavailable.');
+    const receipt = await store.acceptMedia({...args,owner:account});
+    const job = await store.getJob(receipt.jobId,account);
+    if (!job) throw new Error('Accepted media has no durable upload job.');
+    abandoned.delete(job.id);
+    noteProgress(job.id,0);publish(job);wake();
+    return receipt;
+  }
+
   // Incremental hashing: only one part is ever materialized in memory at a time,
   // and every completed digest is durably journaled before the next digest.
   async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
@@ -566,7 +579,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
   }
   const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
-  return { enqueue, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
+  return { enqueue, acceptMedia, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
     acquireQueueLease, handleAccountChange, stop, wake,
     get accountId() { return account; } };
 }
