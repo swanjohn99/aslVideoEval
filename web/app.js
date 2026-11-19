@@ -2073,9 +2073,11 @@ async function completeTeacherFeedback() {
     if(storage.lifecycle) {
       if (studioConnectivity.isOffline()) {
         // Stage a durable local Done intent. Recovery will perform D1 writes.
-        storage.lifecycle.deferDone(active);
         active.in_progress_locked = true;
         active.status = 'In progress';
+        // Stage the final local status and review together so the subsequent
+        // metadata save cannot invalidate the pending Done intent.
+        storage.lifecycle.deferDone(active);
       } else {
         await storage.lifecycle.done(active);
         // Done increments the workspace revision independently of metadata saves.
