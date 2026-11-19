@@ -30,7 +30,10 @@ export interface MediaJob {
   destination: Record<string, unknown>;
   status: UploadStatus;
   stage?: UploadStage;
-  manifest?: {version:1; part_size:10485760; total_size:number; sha256_parts:string[]} | null;
+  protocolVersion?:1|2;
+  workflowGeneration?:number|null;
+  manifestFrozen?:boolean;
+  manifest?: ({version:1; part_size:10485760; total_size:number; sha256_parts:string[]} | {part_size:number;parts:UploadPartDigest[]}) | null;
   acknowledgedParts?: UploadPartReceipt[];
   attemptMetadata?: Record<string, unknown> | null;
   recordingSource?: string | null;
