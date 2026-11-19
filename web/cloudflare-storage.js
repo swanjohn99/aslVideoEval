@@ -50,6 +50,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.dispose();
+    // A pending download must never be reused under a different account.
+    this.mediaDownloads.clear();
     this.user = user;
     this.revokedMedia.clear();
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
@@ -310,13 +312,14 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     if (!this.mediaDownloads.has(id)) {
       const pending = (async () => {
+        const ownerId = this.user?.id;
         const session = this.mediaSession;
         await session?.ready;
         if (session === this.mediaSession && session?.playbackManager) {
           // The handoff, correction and overlay players now share exactly
           // the same download/cache and URL leases as the Preview popup.
           const lease = await session.acquireUrl(id);
-          if (session !== this.mediaSession || this.revokedMedia.has(id)) {
+          if (session !== this.mediaSession || ownerId !== this.user?.id || this.revokedMedia.has(id)) {
             lease.release?.();
             throw new Error('This video is no longer available to this account.');
           }
@@ -326,6 +329,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         }
         // Older browser configurations still share their existing cache.
         const blob = await this.videoBlob(id);
+        if (ownerId !== this.user?.id || session !== this.mediaSession) throw new Error('The active account changed during download.');
         return this.cacheUploadedMedia(id, blob);
       })();
       this.mediaDownloads.set(id, pending);
