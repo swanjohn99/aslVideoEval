@@ -149,7 +149,7 @@ test('queued Publish freezes, resumes on commit, then finalizes exactly once and
     assert.equal(source.submission_locked, 1);
     assert.equal(source.in_progress_locked, 1);
     assert.equal(source.publish_id, 'publication-1');
-    assert.equal((await a.publish()).status, 'published'); // acknowledgement replay
+    assert.equal((await a.publish()).status, 'pending'); // replay returns the original 202 receipt
     assert.equal((await finalizeReviewPublication(a.env, a.teacher, 'publication-1')).status, 'published');
     assert.equal((await cancelReviewPublication(a.env, a.teacher, 'publication-1')).cancelled, false);
   } finally {await a.close();}
