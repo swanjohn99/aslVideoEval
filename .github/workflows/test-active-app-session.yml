@@ -1,0 +1,22 @@
+name: PR — Single active application tab
+on:
+  push:
+    branches:
+      - codex/active-app-session
+  pull_request:
+    paths:
+      - web/active-app-session.js
+      - tests/active-app-session.test.js
+      - .github/workflows/test-active-app-session.yml
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check controller syntax
+        run: node --check web/active-app-session.js
+      - name: Run focused tests
+        run: node --test tests/active-app-session.test.js
