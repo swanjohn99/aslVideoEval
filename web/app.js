@@ -341,7 +341,19 @@ async function saveNow() {
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
   const count = editCount, snapshot = clone(state);
-  saving = storage.saveWorkspace(snapshot, revision).then(result => {
+  const saveMetadata = async () => {
+    try {return await storage.saveWorkspace(snapshot,revision);}
+    catch(error) {
+      if(!cloudStorage||error.code!=='STALE_WORKSPACE')throw error;
+      // The review Save advances the shared workspace revision independently.
+      // Refresh only that metadata revision, then retry the still-current local
+      // library/session snapshot without touching review documents.
+      const latest=await storage.request('/api/state?view='+encodeURIComponent(storage.view));
+      revision=latest.revision;
+      return storage.saveWorkspace(snapshot,revision);
+    }
+  };
+  saving = saveMetadata().then(result => {
     revision = result.revision; savedCount = count;
     if (cloudStorage) lastServerWorkspace = clone(snapshot);
     $('save-state').textContent = savedCount === editCount ? 'Saved locally' : 'Saving…';
