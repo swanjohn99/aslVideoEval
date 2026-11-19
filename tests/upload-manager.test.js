@@ -37,6 +37,11 @@ test('retry preserves local Blob and resumes after partial upload', async () => 
   const { store, transport, calls } = setup();
   let failed = false;
   const original = transport.uploadPart;
+  transport.findUploadByClientRequest = async arg => {
+    calls.push(['find', arg.clientRequestId]);
+    return failed ? { upload_id: 'upload-' + arg.clientRequestId, part_size: 3,
+      uploaded_parts: [{ part_number: 1, size: 3 }] } : null;
+  };
   transport.uploadPart = async arg => {
     if (arg.partNumber === 2 && !failed) { failed = true; throw Object.assign(new Error('Offline'), { status: 503 }); }
     return original(arg);
@@ -87,7 +92,7 @@ test('account change aborts old work without deleting it and isolates new accoun
   release();
   await oldPump;
   await queue.pumpQueue();
-  assert.equal((await store.getJob('old', 'alice')).status, 'uploading');
+  assert.equal((await store.getJob('old', 'alice')).stage, 'workflow_registering');
   assert.ok(await store.readBlob('media-old', 'alice'));
   assert.equal((await store.getJob('new', 'bob')).status, 'synced');
 });
@@ -180,3 +185,174 @@ test('valid persisted metadata is reused without inspecting again', async () => 
   await queue.enqueue({...job('valid-video'),metadata:{duration:1,width:160,height:120}});
   await queue.pumpQueue(); assert.equal((await store.getJob('valid-video')).status,'synced');
 });
+
+
+test('Done/Submit registration hashes persistently but sends zero bytes', async () => {
+  const { store, transport } = setup();
+  let begun = 0, sent = 0;
+  transport.beginMediaWorkflow = async args => {
+    begun++;
+    assert.equal(args.manifest.parts.length, 2);
+    assert.ok(args.manifest.parts.every(part => /^[a-f0-9]{64}$/.test(part.sha256)));
+    return { workflow_id: 'wf-done' };
+  };
+  transport.uploadPart = async () => { sent++; };
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    autoStart: false, partSize: 3 });
+  await queue.enqueue({ ...job('done'), attemptMetadata: { attemptId: 'attempt-3' },
+    recordingSource: 'camera', submitIntent: { requested: true } });
+  const result = await queue.ensureWorkflow('done');
+  assert.equal(result.workflowId, 'wf-done');
+  assert.equal(result.stage, 'workflow_registered');
+  assert.equal(result.attemptMetadata.attemptId, 'attempt-3');
+  assert.equal(result.recordingSource, 'camera');
+  assert.equal(result.submitIntent.requested, true);
+  assert.equal(begun, 1);
+  assert.equal(sent, 0);
+  assert.ok((await store.getMedia(result.mediaId)).pins.some(pin => pin.startsWith('final-submission:')));
+});
+
+test('a gap in verified part acknowledgements uploads only the missing middle part', async () => {
+  const { store, transport, calls } = setup();
+  transport.beginMediaWorkflow = async () => ({ workflow_id: 'wf-gap' });
+  transport.findUploadByClientRequest = async () => ({
+    workflow_id: 'wf-gap', upload_id: 'session-gap', part_size: 2,
+    verified_parts: [{ part_number: 1, size: 2 }, { part_number: 3, size: 2 }],
+  });
+  transport.completeUploadBytes = async () => ({ status: 'committed' });
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    autoStart: false, partSize: 2 });
+  await queue.enqueue(job('gap'));
+  await queue.ensureWorkflow('gap');
+  await queue.pumpQueue();
+  assert.deepEqual(calls.filter(call => call[0] === 'part').map(call => call[1]), [2]);
+  assert.equal((await store.getJob('gap')).stage, 'media_committed');
+});
+
+test('asset ID alone never marks local media as durably committed', async () => {
+  const { store, transport } = setup();
+  transport.completeUploadBytes = async () => ({ asset_id: 'asset-123' });
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    autoStart: false, random: () => 0.5 });
+  await queue.enqueue(job('bare-asset'));
+  await queue.pumpQueue();
+  const result = await store.getJob('bare-asset');
+  assert.equal(result.stage, 'retry_wait');
+  assert.notEqual(result.status, 'synced');
+  assert.ok(await store.readBlob(result.mediaId));
+});
+
+test('sign-in errors pause, while workflow-busy and Retry-After retry', async () => {
+  let now = 1000;
+  const { store, transport } = setup(() => now);
+  transport.reserveDeferredUpload = async () => {
+    throw Object.assign(new Error('Please sign in'), { status: 401 });
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    now: () => now, random: () => 0.5, autoStart: false });
+  await queue.enqueue(job('auth'));
+  await queue.pumpQueue();
+  assert.equal((await store.getJob('auth')).stage, 'authentication_required');
+
+  await queue.enqueue(job('busy'));
+  transport.reserveDeferredUpload = async () => {
+    throw Object.assign(new Error('busy'), {
+      status: 409, code: 'WORKFLOW_BUSY', retryAfter: '7',
+    });
+  };
+  await queue.pumpQueue();
+  const waiting = await store.getJob('busy');
+  assert.equal(waiting.stage, 'retry_wait');
+  assert.equal(waiting.nextAttemptAt, 8000);
+});
+
+test('expired sessions renew under the original request with acknowledged parts reset', async () => {
+  const { store, transport, calls } = setup();
+  let ticket = 0, expired = false;
+  transport.reserveDeferredUpload = async args => {
+    calls.push(['reserve', args.clientRequestId]);
+    ticket++;
+    return { workflow_id: 'same-workflow', upload_id: 'session-' + ticket, part_size: 3 };
+  };
+  transport.uploadPart = async args => {
+    calls.push(['part', args.uploadId, args.partNumber]);
+    if (!expired) {
+      expired = true;
+      throw Object.assign(new Error('Expired'), { status: 409, code: 'UPLOAD_EXPIRED' });
+    }
+    return { verified: true };
+  };
+  transport.completeUploadBytes = async () => ({ status: 'committed' });
+  const queue = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
+  await queue.enqueue(job('expiry'));
+  await queue.pumpQueue();
+  const renewed = await store.getJob('expiry');
+  assert.equal(renewed.status, 'queued');
+  assert.equal(renewed.uploadId, null);
+  assert.equal(renewed.workflowId, 'same-workflow');
+  await queue.pumpQueue();
+  assert.equal((await store.getJob('expiry')).stage, 'media_committed');
+  assert.deepEqual(calls.filter(x => x[0] === 'reserve').map(x => x[1]), ['expiry', 'expiry']);
+  assert.equal((await store.getJob('expiry')).attemptMetadata, null);
+});
+
+test('new jobs enqueued during a controlled upload are rescanned in the same pump', async () => {
+  const { store, transport, calls } = setup();
+  let unblock, entered;
+  const begun = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { unblock = resolve; });
+  const upload = transport.uploadPart;
+  transport.uploadPart = async args => {
+    if (args.clientRequestId === 'first' && args.partNumber === 1) {
+      entered(); await held;
+    }
+    return upload(args);
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
+  await queue.enqueue(job('first'));
+  const pump = queue.pumpQueue();
+  await begun;
+  await queue.enqueue(job('second'));
+  unblock();
+  await pump;
+  assert.equal((await store.getJob('first')).stage, 'media_committed');
+  assert.equal((await store.getJob('second')).stage, 'media_committed');
+  assert.equal(calls.filter(c => c[0] === 'reserve').length, 2);
+});
+
+test('lease takeover fences a late part acknowledgement from the former owner', async () => {
+  let now = 1000;
+  const { store, transport } = setup(() => now);
+  let unblock, entered;
+  const begun = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { unblock = resolve; });
+  transport.uploadPart = async () => { entered(); await held; return { verified: true }; };
+  const first = createUploadManager({ store, transport, accountId: 'alice',
+    now: () => now, leaseMs: 30, renewalMs: 10_000, ownerId: 'tab-1', autoStart: false });
+  await first.enqueue(job('takeover-fenced'));
+  const pending = first.pumpQueue();
+  await begun;
+  now = 1031;
+  const lease = await store.claimQueueLease('alice', 'tab-2', 30);
+  assert.ok(lease?.token);
+  unblock();
+  await pending;
+  assert.equal((await store.getJob('takeover-fenced')).status, 'uploading');
+  assert.deepEqual((await store.getJob('takeover-fenced')).acknowledgedParts, []);
+  await store.releaseQueueLease('alice', 'tab-2', lease.token);
+});
+
+test('permanent content errors keep media and disable automatic retry', async () => {
+  const { store, transport } = setup();
+  transport.reserveDeferredUpload = async () => {
+    throw Object.assign(new Error('Wrong digest'), { status: 409, code: 'CONTENT_MISMATCH' });
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
+  await queue.enqueue(job('wrong-bytes'));
+  await queue.pumpQueue();
+  const saved = await store.getJob('wrong-bytes');
+  assert.equal(saved.stage, 'terminal_failure');
+  assert.ok(await store.readBlob(saved.mediaId));
+  assert.equal(saved.nextAttemptAt, Number.MAX_SAFE_INTEGER);
+});
+
