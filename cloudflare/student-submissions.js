@@ -122,6 +122,8 @@ function attachmentStatements(env, intentId, stamp) {
 export async function finalizeStudentSubmission(env, student, body, source = 'manual') {
   protocol(body);
   const assignmentId = requireId(body.assignment_id, 'assignment_id');
+  if (!Number.isSafeInteger(body.workflow_generation) || body.workflow_generation < 1)
+    fail('MEDIA_REFERENCE_INVALID', 'A current workflow generation is required.', 400);
   const assignment = await assignmentFor(env, student, assignmentId, 'student');
   const fingerprint = await lifecycleRequestFingerprint(body);
   const seen = await lookupOperation(env, student, body.client_request_id, 'student_submit', fingerprint);
@@ -345,6 +347,8 @@ export async function commitStudentDraftMedia(env, student, body) {
   const intent=await intentFor(env,wf.assignment_id,student.id);
   if(intent && (intent.workflow_id!==wf.id || intent.workflow_generation!==wf.generation))
     fail('SUBMISSION_FINALIZED','Another recording was finalized.');
+  if (wf.status==='superseded' || wf.status==='discarded' || wf.status==='expired')
+    fail('STALE_DESTINATION','The recording is no longer valid.');
   if(!['ready','committed'].includes(wf.status))
     fail('MEDIA_NOT_READY','Verified media is not ready.');
   const upload=await first(env,[
@@ -505,7 +509,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
     st(env,'DELETE FROM submission_intents WHERE assignment_id=? AND student_id=? AND '+claim,...pair,...args),
     st(env,[
       "UPDATE media_workflows SET status='superseded',updated_at=?",
-      "WHERE destination_key=? AND status IN ('reserved','uploading','ready') AND "+claim
+      "WHERE destination_key=? AND status IN ('reserved','uploading','ready','committed') AND "+claim
     ].join(' '),stamp,key,...args),
     st(env,[
       "UPDATE uploads SET state='aborted' WHERE assignment_id=? AND owner_id=?",
