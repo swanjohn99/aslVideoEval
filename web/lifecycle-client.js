@@ -459,7 +459,10 @@ export function createLifecycleClient(storage) {
           document.getElementById('feedback-panel')?.hidden===false)continue;
         if(pending.needsSave||pending.needsPublish)await flushReview(item);
         else if(pending.needsStart)await flushStart(item);
-        if(pending.needsCheck)await syncTile(item);
+        // Do not apply a deferred read to the currently selected review
+        // behind the teacher's back; the next explicit tile click checks it.
+        if(pending.needsCheck&&lastData?.state.session.submission_id!==item.id)
+          await syncTile(item);
       }
       for(const {item,controller} of reviews.values()) {
         const before=controller.snapshot();
