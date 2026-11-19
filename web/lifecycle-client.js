@@ -12,6 +12,12 @@ export function createLifecycleClient(storage) {
   const localReviews=createLocalReviewStore({accountId});
   const cloudWrites=new Map();
   let disposed=false, recovering=false, panel=null, lastData=null;
+  let reviewRetryTimer=null, reviewRetryDelay=2000;
+  const scheduleReviewRetry=()=>{
+    if(disposed||studioConnectivity.isOffline()||reviewRetryTimer)return;
+    reviewRetryTimer=setTimeout(()=>{reviewRetryTimer=null;void recover();},reviewRetryDelay);
+    reviewRetryDelay=Math.min(reviewRetryDelay*2,60000);
+  };
   const session=storage.mediaSession;
   const json=(path,body)=>storage.request(path,{method:body?'POST':'GET',
     headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
@@ -233,8 +239,10 @@ export function createLifecycleClient(storage) {
       return {winner};
     }catch(error) {
       if(local)applyWinner(item,await localReviews.read(item));
-      if(error.code!=='FORBIDDEN'&&error.status!==401)
+      if(error.code!=='FORBIDDEN'&&error.status!==401) {
         await localReviews.queueCheck(item);
+        scheduleReviewRetry();
+      }
       if(error.code!=='OFFLINE')console.warn('Review D1 check deferred:',error.message);
       return {winner:'local',deferred:true};
     }
@@ -251,7 +259,10 @@ export function createLifecycleClient(storage) {
     entry.controller.localDone();
     const record=await localReviews.localDone(item,entry.controller.snapshot().draft);
     if(record.needsStart && !studioConnectivity.isOffline())
-      void flushStart(item).catch(error=>console.warn('First Done status queued:',error.message));
+      void flushStart(item).catch(error=>{
+        console.warn('First Done status queued:',error.message);
+        scheduleReviewRetry();
+      });
     notify();
     return record;
   }
@@ -322,6 +333,7 @@ export function createLifecycleClient(storage) {
     if(studioConnectivity.isOffline())return {queued:true};
     try{return await flushReview(item);}
     catch(error){
+      scheduleReviewRetry();
       if(studioConnectivity.isOffline()||error.code==='OFFLINE'||error.name==='TypeError')
         return {queued:true};
       throw error;
@@ -465,7 +477,14 @@ export function createLifecycleClient(storage) {
         }
       }
     } catch(error){if(panel)panel.dataset.error=error.message;}
-    finally {recovering=false;}
+    finally {
+      recovering=false;
+      if(!disposed&&!studioConnectivity.isOffline()){
+        const pending=await localReviews.pending().catch(()=>[]);
+        if(pending.length)scheduleReviewRetry();
+        else {reviewRetryDelay=2000;if(reviewRetryTimer){clearTimeout(reviewRetryTimer);reviewRetryTimer=null;}}
+      }
+    }
   }
   function renderControls() {
     if(disposed)return;
@@ -517,10 +536,14 @@ export function createLifecycleClient(storage) {
     }
     panel.hidden=!panel.childNodes.length;
   }
-  const online=()=>void recover();
+  const online=()=>{
+    if(reviewRetryTimer){clearTimeout(reviewRetryTimer);reviewRetryTimer=null;}
+    reviewRetryDelay=2000;
+    void recover();
+  };
   window.addEventListener('still-studio-online',online);
-  const pagehide=()=>{disposed=true;};window.addEventListener('pagehide',pagehide,{once:true});
+  const pagehide=()=>{disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);};window.addEventListener('pagehide',pagehide,{once:true});
   return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,localDone,syncTile,hasUnsaved,saveCloud,publish,
-    review,recover,deferPublish,renderControls,dispose(){disposed=true;window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
+    review,recover,deferPublish,renderControls,dispose(){disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }
