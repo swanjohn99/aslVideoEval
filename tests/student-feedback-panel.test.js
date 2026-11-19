@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hasPublishedStudentFeedback, resetStudentFeedbackPanel} from '../web/student-feedback-panel.js';
+import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from '../web/student-feedback-panel.js';
 
 test('student feedback panel requires a published submission with feedback', () => {
   assert.equal(hasPublishedStudentFeedback(null), false);
@@ -32,4 +32,21 @@ test('switching to assignment details or an empty submission clears old feedback
   assert.equal(note.textContent, '');
   assert.equal(classes.has('with-feedback'), false);
   assert.equal(classes.has('other-workspace-class'), true);
+});
+
+test('published review playback is shared by teacher and student, never drafts', () => {
+  const published = {published: true, feedback: [{id: 'f1', start: 5, note: 'Practice this sign'}]};
+  const draft = {...published, published: false};
+  const viewer = (student, teacher, submission, cloud = true) =>
+    isPublishedReviewViewer({student, teacher, submission, cloud});
+
+  assert.equal(viewer(true, false, published), true);
+  assert.equal(viewer(false, true, published), true);
+  assert.equal(viewer(false, true, draft), false);
+  assert.equal(viewer(true, false, draft), false);
+  assert.equal(viewer(false, true, null), false);
+  assert.equal(viewer(false, false, published), false);
+  assert.equal(viewer(false, true, published, false), false);
+  assert.equal(hasPublishedStudentFeedback(published), true);
+  assert.equal(hasPublishedStudentFeedback({published: true, feedback: []}), false);
 });
