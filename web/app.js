@@ -29,6 +29,7 @@ if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
 const browserStorage = storage.mode === 'browser';
 const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
+const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
 const sidebarToggle = $('sidebar-toggle');
@@ -216,7 +217,7 @@ const submission = () => submissions().find(item => item.id === state.session.su
 const publishedPlayback = (item = submission()) =>
   isPublishedReviewViewer({cloud: cloudStorage, student: isLmsStudent, teacher: isLmsTeacher, submission: item});
 const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.published || item?.read_only ||
-  storage.lifecycle && (item?.media_ready===false || ['pending','blocked'].includes(item?.publication?.status)) || publishingReviews.has(item?.id));
+  storage.lifecycle && (item?.media_ready===false || ['local_pending','pending','blocked'].includes(item?.publication?.status)) || publishingReviews.has(item?.id));
 const feedback = () => {
   const item = submission();
   return item?.feedback.find(row => row.id === state.session.feedback_id)
@@ -1143,7 +1144,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
   $('save-review').hidden = !(cloudStorage && isLmsTeacher && storage.lifecycle && item && !item.published);
-  $('save-review').disabled = !item || !!item.published || !!teacherFeedbackTransition || publishingReviews.has(item?.id);
+  $('save-review').disabled = !item || !!item.published || !!teacherFeedbackTransition || publishingReviews.has(item?.id) || cloudReviewWrites.has(item?.id);
   $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
   $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published || publishingReviews.has(item.id);
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
@@ -2926,14 +2927,23 @@ async function refreshEvaluatedFolder() {
 }
 async function saveCloudReview({publish=false}={}) {
   const item=submission();
-  if(!item||item.published||!storage.lifecycle)return;
+  if(!item||item.published||!storage.lifecycle||cloudReviewWrites.has(item.id))return;
   try {
     if(teacherFeedbackOpen) {
       if(!await completeTeacherFeedback())return;
       closeTeacherFeedbackPanel();
     }
-    const result=publish ? await storage.lifecycle.publish(item)
-      : await storage.lifecycle.saveCloud(item);
+    cloudReviewWrites.add(item.id);
+    const stage=$('review-stage'),feedbackPanel=$('feedback-panel');
+    stage.inert=true;feedbackPanel.inert=true;
+    let result;
+    try {
+      result=publish ? await storage.lifecycle.publish(item)
+        : await storage.lifecycle.saveCloud(item);
+    }finally{
+      cloudReviewWrites.delete(item.id);
+      stage.inert=false;feedbackPanel.inert=false;
+    }
     $('save-state').textContent=result?.queued
       ? (publish?'Publish queued on device':'Save queued on device')
       : (publish?'Publication queued':'Saved to cloud');
