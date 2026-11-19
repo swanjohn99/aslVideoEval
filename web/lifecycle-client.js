@@ -163,6 +163,19 @@ export function createLifecycleClient(storage) {
     item.review_edit_revision=entry.controller.snapshot().editRevision;
   }
 
+  // Media-binding readiness is a playback projection, not a second
+  // timestamp/feedback merge. Bind only the server's matching attachment token.
+  const projectCloudBindings=(reviewDocument,bindings=[])=>{
+    const document=structuredClone(reviewDocument);
+    const attach=clip=>{
+      if(!clip?.attachment_token)return;
+      const resolved=bindings.find(b=>b.attachment_token===clip.attachment_token&&b.state==='ready');
+      if(resolved?.asset_id)clip.asset_id=resolved.asset_id;
+    };
+    document.feedback?.forEach(row=>row.clips?.forEach(attach));
+    attach(document.correction);attach(document.whole_video_correction);
+    return document;
+  };
   const refreshClipAssets=document=>{
     const attach=clip=>{
       if(!clip?.job_id)return;
@@ -204,6 +217,7 @@ export function createLifecycleClient(storage) {
       finally {clearTimeout(timeout);}
       const newest=await localReviews.read(item);
       if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
+      remote.review=projectCloudBindings(remote.review,remote.media_bindings||[]);
       if(remote.published){
         Object.assign(item,remote.review,{publication:remote.publication,published:true});
         await localReviews.acknowledgeCheck(item);
