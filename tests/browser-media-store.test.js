@@ -172,3 +172,76 @@ test('legacy migration preserves timed manifest and attempt metadata before dele
   assert.equal(job.submitIntent.requested, true);
   assert.equal(await (await store.readBlob('pending:exam-2')).text(), 'recorded bytes');
 });
+
+test('database v2 upgrades v1 records in place and exposes account-scoped drafts and aliases',async()=>{
+  const idb=new FakeIndexedDB();
+  const existing=await new Promise((resolve,reject)=>{const req=idb.open('media-test',1);
+    req.onupgradeneeded=()=>{req.result.createObjectStore('media',{keyPath:'key'});
+      req.result.createObjectStore('jobs',{keyPath:'key'});
+      req.result.createObjectStore('leases',{keyPath:'key'});};
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+  await new Promise((resolve,reject)=>{const tx=existing.transaction('media','readwrite');
+    tx.objectStore('media').put({key:'student-a:legacy',id:'legacy',owner:'student-a',
+      blob:sample('old'),size:3,pins:[],status:'local',disposable:false,updatedAt:10});
+    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+  const store=make(idb);
+  assert.equal((await store.readBlob('legacy')).size,3);
+  assert.equal((await store.open()).version,2);
+  assert.equal((await store.listDrafts()).length,0);
+});
+
+test('local media acceptance journals attachment and job atomically without modifying bytes',async()=>{
+  const idb=new FakeIndexedDB(),store=make(idb);
+  await store.saveLocal({id:'media-1',blob:sample('video')});
+  const args={mediaId:'media-1',destination:{kind:'feedback',feedback_id:'f1'},
+    target:{kind:'review',id:'r1'},mutation:{client_request_id:'req-1',attachment_token:'clip-a'}};
+  const accepted=await store.acceptMedia(args);
+  assert.equal(accepted.jobId,'req-1');
+  assert.equal(accepted.localRevision,1);
+  assert.equal((await store.getJob('req-1')).mediaId,'media-1');
+  assert.equal((await store.getDraft(args.target)).attachments['clip-a'].mediaId,'media-1');
+  assert.equal(await (await store.readBlob('media-1')).text(),'video');
+  assert.deepEqual(await store.acceptMedia(args),accepted);
+  await assert.rejects(store.acceptMedia({...args,mediaId:'media-2'}),/IDEMPOTENCY_KEY_REUSED/);
+  await assert.rejects(store.saveLocal({id:'media-1',blob:sample('other')}),/MEDIA_ID_REUSED/);
+  assert.equal(await (await store.readBlob('media-1')).text(),'video');
+  idb.failNextWrite=true;
+  await store.saveLocal({id:'media-2',blob:sample('second')}).catch(()=>{});
+  assert.equal(await store.readBlob('media-2'),null);
+});
+
+test('student final intent pins media and job in a single durable and idempotent transaction',async()=>{
+  const idb=new FakeIndexedDB(),store=make(idb,'student');
+  const job={id:'job-1',clientRequestId:'job-1',status:'queued',destination:{kind:'submission'}};
+  await store.saveLocal({id:'m1',blob:sample('final'),job});
+  const identity={accountId:'student',assignmentId:'a1'};
+  await store.saveDraft(identity,{takeId:'take-1',mediaId:'m1',jobId:'job-1'});
+  const selected={...identity,takeId:'take-1',mediaId:'m1',jobId:'job-1',requestId:'submit-1'};
+  const result=await store.stageFinalIntent(selected);
+  assert.equal(result.acknowledged,false);
+  assert.deepEqual(await store.readFinalIntent(identity),result);
+  assert.equal((await store.getJob('job-1')).submitIntent.accepted,true);
+  assert.ok((await store.getMedia('m1')).pins.some(x=>x.startsWith('final-submission:')));
+  assert.deepEqual(await store.stageFinalIntent(selected),result);
+  await assert.rejects(store.stageFinalIntent({...selected,requestId:'changed'}),/SUBMISSION_FINALIZED/);
+  await assert.rejects(store.discardJob('job-1'));
+  await store.markFinalAcknowledged(identity,{...selected,acknowledgementId:'server-1'});
+  assert.equal((await store.readFinalIntent(identity)).acknowledged,true);
+  assert.equal((await make(idb,'other').readFinalIntent({accountId:'other',assignmentId:'a1'})),null);
+});
+
+test('action requests are durably frozen and canonical asset aliases commit together',async()=>{
+  const store=make(new FakeIndexedDB());
+  const review={kind:'review',id:'r1'};
+  const action={...review,payload:{client_request_id:'publish-1',source_asset_id:'a1'}};
+  const p=await store.requestPublish(action);
+  assert.equal(p.state,'local_pending');
+  assert.deepEqual(await store.requestPublish(action),p);
+  await assert.rejects(store.requestPublish({...action,payload:{client_request_id:'publish-2'}}));
+  assert.equal((await store.getDraft(review)).frozenPublish,true);
+  await store.saveLocal({id:'local',blob:sample('video'),job:{id:'upload',status:'queued'}});
+  await store.completeJob('upload',{status:'committed',committed_receipt:{asset_id:'remote'}});
+  assert.equal((await store.getAssetAlias('remote')).mediaId,'local');
+  assert.ok(await store.readBlob('local'));
+  assert.equal((await store.getMedia('local')).pins.some(x=>x.startsWith('upload:')),false);
+});
