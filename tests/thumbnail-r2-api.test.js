@@ -12,7 +12,10 @@ test('private small/large JPEGs are owner-writable and can be read without fetch
     const base=`/api/thumbnails/${id}`;
     const jpeg=new Uint8Array([255,216,1,2,3,4,255,217]);
     assert.equal((await app.api(`${base}/small`,{cookie:teacher.cookie,method:'HEAD'})).status,404);
-    assert.equal((await app.api(`${base}/large`,{cookie:teacher.cookie})).status,404);
+    const absent = await app.api(`${base}/large`,{cookie:teacher.cookie});
+    assert.equal(absent.status,200,'missing thumbnails render a safe placeholder');
+    assert.equal(absent.headers.get('content-type'),'image/svg+xml');
+    assert.equal(absent.headers.get('x-thumbnail-missing'),'1');
     assert.equal((await app.api(`${base}/small`,{cookie:outsider.cookie})).status,403);
     assert.equal((await app.api(`${base}/small`,{cookie:outsider.cookie,method:'PUT',
       body:jpeg,headers:{'Content-Type':'image/jpeg'}})).status,403);
