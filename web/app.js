@@ -2345,8 +2345,11 @@ function renderLibrary() {
     const card = element('article', 'library-card');
     if (libraryView !== 'list') {
       const image = element('img'); image.alt = ''; image.loading = 'lazy';
-      image.src = cloudStorage && !String(entry.asset_id).startsWith('local:')
-        ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : storage.thumbnailUrl(entry.asset_id);
+      // A thumbnail already in this browser is immediately usable even
+      // while its copy in R2 is absent or still uploading.
+      image.src = storage.thumbnailUrl(entry.asset_id) ||
+        (cloudStorage && !String(entry.asset_id).startsWith('local:')
+          ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : '');
       image.onerror = () => {
         const local = storage.thumbnailUrl(entry.asset_id);
         if (cloudStorage && local && image.src !== local) {image.src = local; return;}
