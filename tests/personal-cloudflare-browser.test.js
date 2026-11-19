@@ -117,6 +117,8 @@ test('Studio mixes unit videos with submissions and supports timestamped unit di
     await teacherPage.locator('.unit-actions').getByRole('button', {name: 'Record video'}).click();
     await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor();
     await teacherPage.getByRole('button', {name: 'Record', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Cancel countdown', exact: true}).waitFor();
+    await teacherPage.getByRole('button', {name: 'Stop', exact: true}).waitFor();
     await teacherPage.waitForTimeout(1100);
     assert.equal(await teacherPage.getByRole('button', {name: 'Stop', exact: true}).isVisible(), true,
       await teacherPage.locator('.student-record-dialog').textContent());
