@@ -12,10 +12,23 @@ if(config.name!=='clipresponse-staging'||config.d1_databases?.[0]?.database_name
   config.vars?.APP_ORIGIN!=='https://clipresponse-staging.michelle-boruah.workers.dev')
   throw new Error('Refusing lifecycle changes outside the isolated staging resources.');
 if(mode==='activate') {
-  for(const [path,expected] of [['/runtime-config.js','mediaModulesReady = true'],
-    ['/lifecycle-client.js','createLifecycleClient'],['/app.js','storage.lifecycle.done(active)']]) {
+  // Verify the deployed v2 client actually includes the current local-first
+  // review workflow. The former storage.lifecycle.done(active) marker was
+  // removed when Done became an IndexedDB-only operation.
+  const assets=[
+    ['/runtime-config.js',['mediaModulesReady = true']],
+    ['/review-local-store.js',['createLocalReviewStore']],
+    ['/lifecycle-client.js',['createLifecycleClient','createLocalReviewStore']],
+    ['/app.js',['storage.lifecycle.localDone(active)','storage.lifecycle.syncTile(selected)',
+      'storage.lifecycle.saveCloud(item)','storage.lifecycle.publish(item)']]
+  ];
+  for(const [path,markers] of assets) {
     const response=await fetch(config.vars.APP_ORIGIN+path,{cache:'no-store'});
-    if(!response.ok||!(await response.text()).includes(expected))throw new Error('Deploy the complete lifecycle client before activation: '+path);
+    const source=response.ok?await response.text():'';
+    const missing=markers.filter(marker=>!source.includes(marker));
+    if(!response.ok||missing.length)
+      throw new Error('Deploy the complete lifecycle client before activation: '+path+
+        (missing.length?' (missing: '+missing.join(', ')+')':' (HTTP '+response.status+')'));
   }
 }
 const stamp=Date.now();
