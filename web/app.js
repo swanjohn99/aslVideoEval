@@ -2020,6 +2020,16 @@ async function completeTeacherFeedback() {
       if(acknowledged)Object.assign(active,acknowledged);
     }
     await saveNow();
+    if (!storage.lifecycle && !active.generic && !active.published && !active.in_progress_locked) {
+      // Legacy protocol: only this panel Done can initiate the one-way lock.
+      // Save feedback first so a failed metadata write never locks an unsaved review.
+      await storage.request('/api/teacher/review-in-progress', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({submission_id: active.id, asset_id: active.asset_id})
+      });
+      active.in_progress_locked = true;
+      active.status = 'In progress';
+    }
     feedbackDraft = null;
     return true;
   } catch (error) {
