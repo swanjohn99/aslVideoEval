@@ -121,7 +121,8 @@ test('queued publication survives the client and resolves media without another 
     async function finish(actor,wf) {
       const session=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:actor.cookie,body:{}},201);
       await app.ok(`/api/uploads/${session.upload_id}/parts/1`,{cookie:actor.cookie,method:'PUT',body:bytes,headers:{'Content-Length':'4'}});
-      await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:actor.cookie,body:{}},201);
+      const completed=await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:actor.cookie,body:{}},201);
+      if(wf.kind==='correction')return completed; // No client workflow commit after bytes finish.
       return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
     }
     const wf=await workflow(student,'submission','student-draft');

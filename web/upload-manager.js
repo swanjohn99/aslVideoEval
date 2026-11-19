@@ -673,10 +673,14 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
 
   function stop() {
     stopped = true; generation++; active?.abort(new Error('Scheduler stopped'));
+    // Start the release during pagehide, rather than waiting for a fetch
+    // rejection/finally that may never run after the document is discarded.
+    const releasing=currentLease?Promise.resolve(store.releaseQueueLease(account,currentLease.holder,currentLease.token)).catch(()=>false):Promise.resolve(false);
     clearRetryTimer(); clearRenewal();
     environment.removeEventListener?.('online', onlineListener);
     environment.removeEventListener?.('offline', offlineListener);
     environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
+    return releasing;
   }
   const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
   function start() {if(stopped)throw new Error('Scheduler stopped.');autoStart=true;wake();}

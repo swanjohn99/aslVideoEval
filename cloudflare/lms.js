@@ -1195,6 +1195,8 @@ async function uploadRoute(req, env, user, path) {
         const workflow = await getMediaWorkflow(env, user, deferred.workflow_id);
         if (workflow.current_upload_id !== upload.id)
           workflowFail('STALE_DESTINATION', 'A newer media upload session replaced this one.');
+        if (workflow.status === 'ready' && workflow.protocol_version===2 && await protectedWorkflow(env,workflow.id))
+          await commitMediaWorkflow(env,user,workflow.id);
         if (workflow.status === 'committed' || workflow.status === 'ready')
           return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: upload.asset_id});
         await assertWorkflowCurrent(env, workflow);
@@ -1226,6 +1228,11 @@ async function uploadRoute(req, env, user, path) {
             return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: completed.asset_id});
           workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
         }
+        // A final intent or saved feedback binding is already durable. Finish
+        // its server transition here even if the browser loses this response
+        // and never sends the subsequent workflow-commit request.
+        if(workflow.protocol_version===2 && await protectedWorkflow(env,workflow.id))
+          await commitMediaWorkflow(env,user,workflow.id);
         return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: completed.asset_id},201);
       } catch (error) {return workflowException(error);}
     }
@@ -1790,6 +1797,13 @@ export async function scheduledCleanup(env) {
   const now = Date.now();
   const v2=Number((await policyFor(env)).active_protocol)===2;
   if(v2) {
+    const ready=await rows(statement(env,`SELECT w.id,w.owner_id FROM media_workflows w WHERE w.protocol_version=2 AND w.status='ready'
+      AND (EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=w.id)
+        OR EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.workflow_id=w.id)) LIMIT 100`));
+    for(const workflow of ready) {
+      try {await commitMediaWorkflow(env,{id:workflow.owner_id},workflow.id);}
+      catch(error){console.error('Final media transition will retry',error);}
+    }
     const owners=await rows(statement(env,`SELECT DISTINCT c.owner_id AS id FROM review_publications p
       JOIN (SELECT id,assignment_id,'submission' AS kind FROM submissions UNION ALL
         SELECT id,assignment_id,'inbox' FROM assignment_inbox_reviews) r ON r.id=p.review_id AND r.kind=p.review_kind

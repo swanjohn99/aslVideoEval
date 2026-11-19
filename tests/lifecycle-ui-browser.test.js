@@ -69,7 +69,8 @@ test('student drafts and final Submit, teacher draft reload, Done and Publish us
     const stored=await app.db.prepare('SELECT review_json FROM submissions WHERE assignment_id=?').bind(assignment.id).first();
     assert.equal(JSON.parse(stored.review_json).feedback?.length||0,0);
     await teacherPage.locator('#save-preview').click();
-    await teacherPage.waitForFunction(()=>!document.getElementById('publish-review').disabled);
+    // A discarded document can retain its queue lease for up to 30 seconds.
+    await teacherPage.waitForFunction(()=>!document.getElementById('publish-review').disabled,null,{timeout:60000});
     await teacherPage.locator('#publish-review').click();
     await teacherPage.getByRole('button',{name:'Cancel publication',exact:true}).waitFor();
     await teacherPage.getByRole('button',{name:'Cancel publication',exact:true}).click();

@@ -19,6 +19,21 @@ const setup = (now = () => 1000) => {
 };
 const job = id => ({ blob, mediaId: 'media-' + id, clientRequestId: id, destination: { kind: 'submission', assignment_id: 'homework' } });
 
+test('stopping a document releases its lease before a stalled network request finishes',async()=>{
+  const {store,transport}=setup();let entered,release;
+  const started=new Promise(resolve=>{entered=resolve;}),hold=new Promise(resolve=>{release=resolve;});
+  transport.reserveDeferredUpload=async()=>{entered();await hold;return {upload_id:'stalled',part_size:3};};
+  const queue=createUploadManager({store,transport,accountId:'alice',ownerId:'closing-tab',autoStart:false});
+  await queue.enqueue(job('closing'));
+  const pump=queue.pumpQueue();await started;
+  await queue.stop();
+  const lease=await store.claimQueueLease('alice','replacement-tab',30000);
+  assert.ok(lease,'replacement tab should not wait for the old network request or lease expiry');
+  release();await pump;
+  assert.equal(await store.renewQueueLease('alice',lease.holder,lease.token,30000),true,
+    'old finally must not release the replacement lease');
+});
+
 test('restart recovers queued job and uploads parts once with the same idempotency key', async () => {
   const { store, transport, calls } = setup();
   const first = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
