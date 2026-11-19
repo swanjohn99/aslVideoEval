@@ -118,6 +118,11 @@ export function createLifecycleClient(storage) {
     if(!item?.asset_id || item.published)return null;
     if(reviews.has(item.id))return reviews.get(item.id);
     const controller=createTeacherFeedbackController({store:draftStore,onChange:()=>renderControls(),
+      onSaved:({acknowledgement})=>{
+        const workspaceRevision=acknowledgement?.workspace_revision;
+        if(Number.isSafeInteger(workspaceRevision))
+          window.dispatchEvent(new CustomEvent('still-review-cloud-saved',{detail:{workspaceRevision}}));
+      },
       ensureWorkflow:id=>session.ensureWorkflow(id),
       async sendDone(payload) {
         // The explicit Save sends the complete local review (never Done).
@@ -182,6 +187,8 @@ export function createLifecycleClient(storage) {
   }
   async function syncTile(item) {
     if(!item?.asset_id)return {winner:'none'};
+    // A pending destructive Save must settle before the next D1 comparison.
+    if(cloudWrites.has(item.id))await cloudWrites.get(item.id);
     const local=await localReviews.read(item);
     if(studioConnectivity.isOffline()){
       if(local)applyWinner(item,local);
