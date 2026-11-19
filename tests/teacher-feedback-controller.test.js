@@ -58,7 +58,7 @@ test('unrelated library media update never acknowledges a local feedback draft',
 });
 test('repeated Done is single-flight, coalesces latest destination and waits for clip registration', async () => {
   let release; const events=[];
-  const x=setup({ensureWorkflow:async id => {events.push('workflow:'+id);await new Promise(resolve => {release=resolve;});},
+  const x=setup({ensureWorkflow:async id => {events.push('workflow:'+id);await new Promise(resolve => {release=resolve;});return {workflow_id:'wf-clip',workflow_generation:2};},
     sendDone:async payload=>{events.push('done');return {edit_revision:2,review:payload.review};}});
   x.controller.changeSection('f1',{clips:[{job_id:'clip-job',id:'c1'}]});
   const a=x.controller.done({kind:'seek',time:5});
@@ -69,12 +69,14 @@ test('repeated Done is single-flight, coalesces latest destination and waits for
   release();
   assert.equal(await a,true);assert.equal(await b,true);
   assert.deepEqual(events,['workflow:clip-job','done']);
+  assert.equal(x.controller.snapshot().canonical.feedback[0].clips[0].workflow_id,'wf-clip');
+  assert.equal(x.controller.snapshot().canonical.feedback[0].clips[0].workflow_generation,2);
   assert.deepEqual(x.actions,[{kind:'seek',time:19}]);
 });
 test('failed implicit Done retains draft, freezes and unfreezes editor, never executes navigation', async () => {
   let fail=true;const ids=[];
   const x=setup({sendDone:async payload=>{
-    ids.push(payload.request_id);
+    ids.push(payload.client_request_id);
     if(fail) throw Object.assign(Error('network lost'),{status:503});
     return {edit_revision:2,review:payload.review};
   }});
@@ -94,7 +96,7 @@ test('reload during lost acknowledgement restores pending request, never treats 
   assert.equal(await x.controller.done(),false);
   const replacement=createTeacherFeedbackController({store:x.store,
     makeRequestId:()=> 'WRONG-NEW-ID',sendDone:async payload=>{
-      assert.equal(payload.request_id,'request-1');
+      assert.equal(payload.client_request_id,'request-1');
       return {edit_revision:2,review:payload.review};
     }});
   replacement.open({...identity,canonicalReview:{feedback:[section]},editRevision:1});
