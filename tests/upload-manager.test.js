@@ -51,7 +51,7 @@ test('retry preserves local Blob and resumes after partial upload', async () => 
   await queue.pumpQueue();
   const failedJob = await store.getJob('retry-request');
   assert.equal(failedJob.status, 'failed');
-  assert.equal(failedJob.nextPart, 2);
+  assert.deepEqual(failedJob.acknowledgedParts.map(part => part.number), [1]);
   assert.ok(await store.readBlob(failedJob.mediaId));
   await queue.retry('retry-request');
   await queue.pumpQueue();
