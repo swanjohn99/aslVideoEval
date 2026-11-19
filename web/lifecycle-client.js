@@ -312,6 +312,8 @@ export function createLifecycleClient(storage) {
     if(!item||item.published)return {unchanged:true};
     const pending=await hasUnsaved(item);
     if(onlyIfUnsaved&&!pending)return {unchanged:true};
+    const previous=await localReviews.read(item);
+    if(!publish&&!pending&&previous?.firstDone)return {unchanged:true};
     await localDone(item);
     if(publish){
       await localReviews.queuePublish(item);
