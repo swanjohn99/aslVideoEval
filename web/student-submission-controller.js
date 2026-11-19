@@ -38,7 +38,7 @@ export function studentSubmissionView({intent, server, error, draft, attemptsUse
     uploadFailure:!!error && final};
 }
 export function teacherSubmissionTile({intent, server, error} = {}) {
-  if (!intent && !server?.final_intent) return null; // Private drafts are invisible.
+  if (!server?.final_intent && !intent?.acknowledged) return null; // Local-only intents and private drafts are invisible.
   const state = studentSubmissionState({intent,server,error});
   const mediaReady = [states.SUBMITTED,states.IN_PROGRESS,states.PUBLISHED].includes(state);
   return {state, label:mediaReady ? state === states.PUBLISHED ? 'Published' :
