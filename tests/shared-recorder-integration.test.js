@@ -53,3 +53,38 @@ for (const retake of [false,true]) {
     assert.equal(saves,2);
   });
 }
+
+
+for (const replacing of [false, true]) {
+  test(`teacher feedback ${replacing ? 'Replace recording' : 'Record'} opens the student recorder UI`, async () => {
+    const app=source('app.js');
+    const recorder=app.slice(app.indexOf('async function openRecorder('),app.indexOf('function syncCorrectionControl()'));
+    const section={id:'feedback-1',clips:replacing?[{asset_id:'old-clip'}]:[]};
+    const submissionItem={id:'submission-1'};
+    let options,uploaded=0,saved=0;
+    const context={teacherRecorderActive:false,busy:false,isLmsStudent:false,cloudStorage:false,
+      isLmsTeacher:true,state:{session:{countdown:9},library:[]},
+      submission:()=>submissionItem,feedback:()=>section,reviewLocked:()=>false,
+      hasResponseRange:()=>true,ensureFeedback:()=>true,
+      hideCorrection(){},pausePreview(){},updateHint(){},
+      recordStudentSubmission:async value=>{options=value;},
+      work:async(_label,operation)=>operation(),
+      upload:async()=>{uploaded++;return {id:'new-clip'};},
+      attachAsset:(assetId,title)=>{section.clips=[{asset_id:assetId,title}];return true;},
+      saveNow:async()=>{saved++;},notify(){},console};
+    vm.createContext(context);
+    vm.runInContext(recorder+';globalThis.openRecorder=openRecorder;',context);
+    await context.openRecorder('section');
+    assert.ok(options,'shared recorder should be opened');
+    // Omitted presentation overrides inherit the student assignment recorder defaults.
+    for (const key of ['title','defaultNoAudio','countdownSeconds','showClipDetails','showFeedbackNote'])
+      assert.equal(Object.hasOwn(options,key),false,`Unexpected teacher-only recorder option: ${key}`);
+    assert.equal(options.submitLabel,replacing?'Replace recording':'Use this clip');
+    await options.onSubmit(new File(['recorded'],'feedback.webm'),{title:'Signed feedback',tags:[]});
+    assert.equal(section.clips[0].asset_id,'new-clip');
+    assert.equal(uploaded,1);
+    assert.equal(saved,1);
+    options.onClose();
+    assert.equal(context.teacherRecorderActive,false);
+  });
+}
