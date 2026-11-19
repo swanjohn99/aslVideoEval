@@ -256,7 +256,8 @@ function submissionView(row, view) {
     continuity_analysis_details: row.generic ? null : row.continuity_analysis_details || null,
     name: row.generic ? row.participant_name : view === 'participating' ? published ? 'Class feedback' : 'Your upload' : row.participant_name,
     asset_id: rendered ? row.published_asset_id : row.asset_id,
-    status: published ? 'Published' : row.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
+    status: published ? 'Published' : row.in_progress_locked ? 'In progress'
+      : row.generic ? review.status || 'Unreviewed' : unlockedReviewStatus(review.status),
     in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
     render_key: row.render_key, review_version: row.version,
@@ -432,8 +433,9 @@ async function saveWorkspace(env, user, body) {
     if (source.published) continue;
     validFeedback(review, assets, source.asset_id);
     const renderKey = await reviewFingerprint(review, media, state.library);
-    // Normalize legacy automatic status changes on the next edit without affecting the lock.
-    const safe = {status: source.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
+    // Normalize only regular student submissions: teacher-owned inbox videos
+    // retain their independent review status and do not have a Save lock.
+    const safe = {status: source.generic ? review.status : source.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
       feedback: review.feedback, correction: review.correction,
       position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || ''};
     const reviewJson = JSON.stringify(safe);
