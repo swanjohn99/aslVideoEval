@@ -1,276 +1,548 @@
-// Durable upload scheduler; HTTP protocol lives exclusively in cloudflare-media-transport.js.
-// No DOM dependencies. Every server request carries a stable clientRequestId.
+// Durable, account-scoped media scheduler. All byte-transfer HTTP stays in the transport.
+// "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(signal.reason || new Error('Aborted'));
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason || new Error('Aborted')); }, { once: true });
-});
-const isCompleted = result => !!result && (result.committed === true || result.published === true ||
-  result.status === 'committed' || result.status === 'synced' || result.state === 'committed' ||
-  result.workflow?.status === 'committed' ||
-  result.asset?.id || result.receipt?.id);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
-const retryable = error => !error?.status || error.status === 408 || error.status === 409 ||
-  error.status === 425 || error.status === 429 || error.status >= 500;
+const committed = response => response?.committed === true || response?.media_committed === true ||
+  ['committed', 'synced', 'media_committed'].includes(response?.status) ||
+  ['committed', 'media_committed'].includes(response?.state) ||
+  response?.workflow?.status === 'committed';
+const field = (object, snake, camel) => object?.[snake] ?? object?.[camel];
+const validMetadata = value => ['duration', 'width', 'height'].every(key =>
+  Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
+const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
+  .map(byte => byte.toString(16).padStart(2, '0')).join('');
+const retryable = error => {
+  if (['FORBIDDEN', 'SUPERSEDED', 'STALE_DESTINATION', 'CONTENT_MISMATCH',
+    'INVALID_MEDIA', 'INVALID_MANIFEST', 'BAD_REQUEST', 'ALREADY_SUBMITTED'].includes(error?.code)) return false;
+  return error?.code === 'WORKFLOW_BUSY' || !error?.status ||
+    [408, 425, 429].includes(error.status) || error.status >= 500;
+};
+const retryAfterMs = (value, now) => {
+  if (value == null) return null;
+  const raw = String(value).trim();
+  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? Math.max(0, parsed - now()) : null;
+};
+const permanent = job => job?.stage === 'terminal_failure' || job?.stage === 'authentication_required';
+const finished = job => job?.status === 'synced' || job?.stage === 'media_committed';
+const recoverable = job => !finished(job) && !permanent(job) &&
+  ['queued', 'uploading', 'failed'].includes(job?.status);
+const acknowledged = (result, manifest) => {
+  const list = field(result, 'verified_parts', 'verifiedParts') ??
+    field(result, 'uploaded_parts', 'uploadedParts') ?? [];
+  const known = new Map((manifest?.parts || []).map(part => [part.part_number, part]));
+  const verified = [];
+  for (const value of Array.isArray(list) ? list : []) {
+    const number = Number(typeof value === 'number' ? value : value?.part_number ?? value?.number);
+    const expected = known.get(number);
+    if (!expected) continue;
+    const digest = typeof value === 'object' ? value.sha256 ?? value.digest ?? value.checksum : null;
+    const size = typeof value === 'object' ? value.size : null;
+    if (digest && digest !== expected.sha256) continue;
+    if (size != null && Number(size) !== expected.size) continue;
+    verified.push({ number, size: expected.size, sha256: expected.sha256,
+      etag: typeof value === 'object' ? value.etag ?? value.ETag ?? null : null });
+  }
+  return verified.sort((a, b) => a.number - b.number);
+};
 
 export function createUploadManager({ store, transport, accountId, ownerId = randomId(),
-  inspectMetadata, leaseMs = 30000, now = Date.now, autoStart = true, onChange = () => {} } = {}) {
+  inspectMetadata, leaseMs = 30000, renewalMs = 10000, partSize = 8 * 1024 * 1024,
+  now = Date.now, random = Math.random, timers = globalThis, environment = globalThis,
+  autoStart = true, onChange = () => {} } = {}) {
   if (!store || !transport) throw new TypeError('Upload manager requires a store and transport.');
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
-  let account = String(accountId);
-  let generation = 0;
-  let running = null;
-  let active = null;
-  let activeJob = null;
+  let account = String(accountId), generation = 0, running = null, active = null;
+  let activeJob = null, retryTimer = null, renewalTimer = null, currentLease = null;
+  let stopped = false, waitingForLease = false, pendingWake = false;
+  let retryEpoch = 0;
   const abandoned = new Set();
+  const registration = new Map();
+  const registerFlights = new Map();
+  const progressActivity = new Map();
   const publish = job => { try { onChange(job); } catch (error) { console.error(error); } };
-  const alive = (token, owner = account) => {
-    if (token !== generation || account !== owner) throw new Error('Upload stopped because the account changed.');
+  const online = () => environment?.navigator?.onLine !== false;
+  const alive = (generationAtStart, owner, signal) => {
+    if (generationAtStart !== generation || owner !== account || signal?.aborted) {
+      const error = new Error('Upload stopped because ownership or account changed.');
+      error.leaseLost = true; throw error;
+    }
   };
-  const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
+  const clearRetryTimer = () => {
+    retryEpoch++;
+    if (retryTimer != null) timers.clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+  const clearRenewal = () => {
+    if (renewalTimer != null) timers.clearInterval(renewalTimer);
+    renewalTimer = null;
+  };
+  const sleep = (ms, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason || new Error('Aborted'));
+    const done = () => { timers.clearTimeout(timer); signal?.removeEventListener?.('abort', abort); resolve(); };
+    const abort = () => { timers.clearTimeout(timer); reject(signal.reason || new Error('Aborted')); };
+    const timer = timers.setTimeout(done, ms);
+    timer?.unref?.();
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+  function noteProgress(id, bytes) {
+    const previous = progressActivity.get(id);
+    if (!previous || bytes > previous.bytes) progressActivity.set(id, { bytes, at: now() });
+  }
+  async function acquire(owner = account) {
+    if (store.claimQueueLease) return store.claimQueueLease(owner, ownerId, leaseMs);
+    return await store.acquireQueueLease(owner, ownerId, leaseMs) ? { holder: ownerId, token: ownerId } : null;
+  }
+  async function ensureLease(lease, owner, token, signal) {
+    alive(token, owner, signal);
+    if (!lease) { const error = new Error('Upload lease was lost.'); error.leaseLost = true; throw error; }
+    const ok = store.renewQueueLease
+      ? await store.renewQueueLease(owner, lease.holder, lease.token, leaseMs)
+      : await store.acquireQueueLease(owner, ownerId, leaseMs);
+    if (!ok) {
+      const error = new Error('Another tab now owns the upload queue.');
+      error.leaseLost = true; active?.abort(error); throw error;
+    }
+    alive(token, owner, signal);
+  }
+  const save = async (job, patch, lease, owner, token, signal) => {
+    await ensureLease(lease, owner, token, signal);
+    const next = await store.updateJob(job.id, patch, owner, lease);
+    alive(token, owner, signal);
+    publish(next); return next;
+  };
+  const complete = async (job, result, lease, owner, token, signal) => {
+    if (!committed(result)) throw new Error('Server has not confirmed media commit.');
+    await ensureLease(lease, owner, token, signal);
+    const next = await store.completeJob(job.id, result, owner, lease);
+    alive(token, owner, signal);
+    noteProgress(job.id, Number.MAX_SAFE_INTEGER);
+    publish(next); return next;
+  };
 
   async function enqueue({ blob, mediaId = randomId(), clientRequestId = randomId(), destination,
-    workflowId = null, filename, metadata = {}, commitWorkflow = true } = {}) {
+    workflowId = null, filename, metadata = {}, commitWorkflow = true, attemptMetadata = null,
+    recordingSource = null, submitIntent = null, pins = [] } = {}) {
     if (!destination) throw new TypeError('Upload destination is required.');
-    const owner = account;
-    const id = String(clientRequestId);
-    const existing = await store.getJob(id, owner);
-    if (existing) return existing; // caller retries an existing canonical operation
+    if (!(blob instanceof Blob) || !blob.size) throw new TypeError('A nonempty Blob is required.');
+    const owner = account, id = String(clientRequestId);
+    const prior = await store.getJob(id, owner);
+    if (prior) return prior;
     const job = { id, clientRequestId: id, destination, workflowId, filename,
-      metadata, commitWorkflow, status: 'queued', attempts: 0, nextAttemptAt: 0,
-      nextPart: 1, uploadId: null, partSize: null };
-    if (!(blob instanceof Blob)) throw new TypeError('A Blob is required for a new upload.');
+      metadata, attemptMetadata, recordingSource, submitIntent, commitWorkflow,
+      stage: 'local_persisted', status: 'queued', attempts: 0, nextAttemptAt: 0,
+      uploadId: null, partSize: null, manifest: null, acknowledgedParts: [], bytesSent: 0 };
     let saved;
-    try { saved = await store.saveLocal({ id: mediaId, owner, blob, kind: destination.kind || 'upload', job }); }
-    catch (error) {
+    try {
+      saved = await store.saveLocal({ id: mediaId, owner, blob, kind: destination.kind || 'upload',
+        job, pins, attemptMetadata, recordingSource, submitIntent });
+    } catch (error) {
       const duplicate = await store.getJob(id, owner);
       if (duplicate) return duplicate;
       throw error;
     }
     abandoned.delete(id);
+    noteProgress(id, 0);
     publish(saved.job);
-    if (autoStart) void pumpQueue().catch(error => console.warn('Upload queue paused:', errorMessage(error)));
+    wake();
     return saved.job;
   }
 
-  async function ensureLease(token, owner, signal) {
-    alive(token, owner);
-    if (signal?.aborted) throw signal.reason || new Error('Upload canceled');
-    if (!(await store.acquireQueueLease(owner, ownerId, leaseMs))) {
-      const lost = new Error('Another tab owns the upload queue.');
-      lost.leaseLost = true;
-      throw lost;
+  // Incremental hashing: only one part is ever materialized in memory at a time,
+  // and every completed digest is durably journaled before the next digest.
+  async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
+    const old = job.manifest?.part_size === size ? job.manifest.parts || [] : [];
+    const parts = [...old];
+    job = await save(job, { stage: 'manifest_preparing', status: 'queued' }, lease, owner, token, signal);
+    const total = Math.ceil(blob.size / size);
+    for (let number = parts.length + 1; number <= total; number++) {
+      alive(token, owner, signal);
+      const part = blob.slice((number - 1) * size, Math.min(number * size, blob.size));
+      const hash = await sha256(part);
+      job = await save(job, { manifest: { part_size: size, parts: [...parts,
+        { part_number: number, size: part.size, sha256: hash }] } }, lease, owner, token, signal);
+      parts.push({ part_number: number, size: part.size, sha256: hash });
     }
-    alive(token, owner);
+    if (parts.length !== total) throw new Error('Local upload manifest is incomplete.');
+    return save(job, { manifest: { part_size: size, parts }, stage: 'manifest_ready' },
+      lease, owner, token, signal);
   }
 
-  async function reconcileJob(jobOrId, { token = generation, signal } = {}) {
-    const owner = account;
-    const id = typeof jobOrId === 'string' ? jobOrId : jobOrId.id;
-    const job = await store.getJob(id, owner);
-    if (!job || job.status === 'synced') return job;
-    await ensureLease(token, owner, signal);
-    const result = await transport.findUploadByClientRequest({
-      clientRequestId: job.clientRequestId, workflowId: job.workflowId, destination: job.destination, signal,
-    });
-    alive(token, owner);
-    if (isCompleted(result)) {
-      const done = await store.completeJob(id, result, owner);
-      publish(done); return done;
-    }
-    // A lost byte-completion or commit response can leave a ready workflow.
-    // PR1 allows a canonical idempotent commit without resending any bytes.
-    if (result?.status === 'ready' && result.workflow_id && job.commitWorkflow) {
-      await ensureLease(token, owner, signal);
-      const committed = await transport.commitMediaWorkflow({ workflowId: result.workflow_id,
-        clientRequestId: job.clientRequestId, uploadId: result.upload_id, signal });
-      alive(token, owner);
-      if (isCompleted(committed)) {
-        const done = await store.completeJob(id, committed, owner);
-        publish(done); return done;
+  async function registerJob(start, blob, lease, owner, token, signal) {
+    let job = await store.getJob(start.id, owner);
+    if (job.workflowId || job.uploadId) return job;
+    if (!validMetadata(job.metadata) && inspectMetadata) {
+      let metadata;
+      try { metadata = await inspectMetadata(blob); }
+      catch (error) {
+        throw Object.assign(new Error(errorMessage(error)), { code: 'INVALID_MEDIA' });
       }
+      if (!validMetadata(metadata)) throw Object.assign(
+        new Error('The video has invalid duration or dimensions.'), { code: 'INVALID_MEDIA' });
+      job = await save(job, { metadata }, lease, owner, token, signal);
     }
-    if (result?.upload_id || result?.id || result?.uploadId) {
-      let details = result;
-      // PR1's by-request lookup returns an upload ID, not its part size.
-      // Re-reserve a live workflow rather than guessing the R2 chunk length.
-      if (!(result.part_size || result.partSize || job.partSize) && result.workflow_id) {
-        await ensureLease(token, owner, signal);
-        const reserved = await transport.reserveDeferredUpload({ workflowId: result.workflow_id,
-          clientRequestId: job.clientRequestId, signal });
-        alive(token, owner);
-        details = { ...result, ...reserved };
-      }
-      const partSize = details.part_size || details.partSize || job.partSize;
-      const uploadedParts = details.uploaded_parts || details.uploadedParts || [];
-      const nextPart = uploadedParts.length ? Math.max(...uploadedParts.map(part => Number(part.part_number || part.number || part))) + 1 : job.nextPart;
-      const updated = await store.updateJob(id, { uploadId: details.upload_id || details.uploadId || details.id,
-        workflowId: details.workflow_id || details.workflowId || job.workflowId,
-        partSize, nextPart, status: 'queued' }, owner);
-      publish(updated);
-      return updated;
-    }
-    if (job.status === 'uploading') {
-      const updated = await store.updateJob(id, { status: 'queued' }, owner);
-      publish(updated); return updated;
-    }
+    if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
+    job = await save(job, { stage: 'workflow_registering' }, lease, owner, token, signal);
+    const args = { clientRequestId: job.clientRequestId, destination: job.destination,
+      filename: job.filename || job.destination?.filename || 'submission.webm',
+      mime: blob.type, size: blob.size, metadata: job.metadata,
+      manifest: job.manifest, attemptMetadata: job.attemptMetadata,
+      recordingSource: job.recordingSource, signal };
+    const registered = transport.beginMediaWorkflow
+      ? await transport.beginMediaWorkflow(args)
+      : await transport.reserveDeferredUpload(args);
+    alive(token, owner, signal);
+    if (committed(registered)) return complete(job, registered, lease, owner, token, signal);
+    const workflowId = field(registered, 'workflow_id', 'workflowId') || registered?.workflow?.id || null;
+    const uploadId = field(registered, 'upload_id', 'uploadId') || null;
+    job = await save(job, { workflowId, uploadId, partSize: field(registered, 'part_size', 'partSize') || null,
+      acknowledgedParts: [], stage: 'workflow_registered' }, lease, owner, token, signal);
     return job;
   }
 
-  async function processJob(start, token, owner, signal) {
-    let job = await reconcileJob(start, { token, signal });
-    if (!job || job.status === 'synced' || abandoned.has(job.id)) return;
+  // A pump and an explicit Done/Submit may race to register the same request.
+  // Share that flight, so neither creates an independent workflow/session.
+  async function registerOnce(job, blob, lease, owner, token, signal) {
+    const key = owner + ':' + job.id;
+    if (registerFlights.has(key)) return registerFlights.get(key);
+    const flight = registerJob(job, blob, lease, owner, token, signal);
+    registerFlights.set(key, flight);
+    try { return await flight; }
+    finally { if (registerFlights.get(key) === flight) registerFlights.delete(key); }
+  }
+
+  // Done/Submit can register the durable workflow without sending any media bytes.
+  async function ensureWorkflow(id) {
+    const owner = account, token = generation;
+    const key = owner + ':' + id;
+    if (registration.has(key)) return registration.get(key);
+    const action = (async () => {
+      const existing = await store.getJob(id, owner);
+      if (!existing) throw new Error('Upload job not found.');
+      if (finished(existing) || existing.workflowId) return existing;
+      const lease = currentLease || await acquire(owner);
+      if (!lease) throw Object.assign(new Error('Another tab is uploading this account.'), { code: 'WORKFLOW_BUSY' });
+      const independent = !currentLease;
+      const controller = new AbortController();
+      try {
+        await ensureLease(lease, owner, token, controller.signal);
+        const blob = await store.readBlob(existing.mediaId, owner);
+        if (!blob) throw new Error('Local media is unavailable.');
+        return await registerOnce(existing, blob, lease, owner, token, controller.signal);
+      } finally {
+        if (independent) await store.releaseQueueLease(owner, lease.holder, lease.token);
+      }
+    })();
+    registration.set(key, action);
+    try { return await action; }
+    finally { registration.delete(key); }
+  }
+
+  async function reconcileJob(jobOrId, { token = generation, signal, lease = currentLease } = {}) {
+    const owner = account, id = typeof jobOrId === 'string' ? jobOrId : jobOrId.id;
+    let job = await store.getJob(id, owner);
+    if (!job || finished(job)) return job;
+    await ensureLease(lease, owner, token, signal);
+    const result = await transport.findUploadByClientRequest({
+      clientRequestId: job.clientRequestId, workflowId: job.workflowId,
+      destination: job.destination, signal });
+    alive(token, owner, signal);
+    if (committed(result)) return complete(job, result, lease, owner, token, signal);
+    if (result?.status === 'ready' && (field(result, 'workflow_id', 'workflowId') || job.workflowId) &&
+        job.commitWorkflow) {
+      const workflowId = field(result, 'workflow_id', 'workflowId') || job.workflowId;
+      await ensureLease(lease, owner, token, signal);
+      const outcome = await transport.commitMediaWorkflow({
+        workflowId, clientRequestId: job.clientRequestId,
+        uploadId: field(result, 'upload_id', 'uploadId') || job.uploadId, signal });
+      alive(token, owner, signal);
+      if (committed(outcome)) return complete(job, outcome, lease, owner, token, signal);
+    }
+    // After UPLOAD_EXPIRED, never revive the old R2 upload handle returned by a
+    // stale by-request lookup. Reserve a fresh session under the SAME workflow.
+    if (job.renewUpload) return save(job, {
+      uploadId: null, acknowledgedParts: [], bytesSent: 0, nextPart: 1,
+      stage: 'workflow_registered', status: 'queued'
+    }, lease, owner, token, signal);
+    const remoteId = field(result, 'upload_id', 'uploadId') || null;
+    let remoteSize = field(result, 'part_size', 'partSize') || job.partSize;
+    const workflowId = field(result, 'workflow_id', 'workflowId') || job.workflowId;
+    if (remoteId && !remoteSize && workflowId) {
+      await ensureLease(lease, owner, token, signal);
+      const ticket = await transport.reserveDeferredUpload({
+        workflowId, clientRequestId: job.clientRequestId, signal });
+      alive(token, owner, signal);
+      remoteSize = field(ticket, 'part_size', 'partSize');
+    }
+    const sameSession = !!remoteId && remoteId === job.uploadId;
+    const verified = result && remoteId && remoteSize === job.manifest?.part_size
+      ? acknowledged(result, job.manifest) : [];
+    job = await save(job, {
+      workflowId, uploadId: remoteId, partSize: remoteSize,
+      acknowledgedParts: verified, nextPart: 1,
+      bytesSent: verified.reduce((total, p) => total + p.size, 0),
+      stage: workflowId ? 'workflow_registered' : 'local_persisted',
+      status: 'queued',
+    }, lease, owner, token, signal);
+    if (!sameSession) noteProgress(id, 0);
+    return job;
+  }
+
+  async function reserveSession(job, blob, lease, owner, token, signal) {
+    await ensureLease(lease, owner, token, signal);
+    const ticket = await transport.reserveDeferredUpload({
+      clientRequestId: job.clientRequestId, workflowId: job.workflowId,
+      destination: job.destination, filename: job.filename || job.destination?.filename,
+      mime: blob.type, size: blob.size, metadata: job.metadata, manifest: job.manifest,
+      signal,
+    });
+    alive(token, owner, signal);
+    if (committed(ticket)) return complete(job, ticket, lease, owner, token, signal);
+    const uploadId = field(ticket, 'upload_id', 'uploadId');
+    const size = Number(field(ticket, 'part_size', 'partSize') || job.partSize);
+    if (!uploadId || !Number.isSafeInteger(size) || size <= 0) {
+      throw new Error('The server did not provide a valid upload session and part size.');
+    }
+    if (job.manifest?.part_size !== size) job = await prepareManifest(job, blob, lease, owner, token, signal, size);
+    return save(job, { uploadId, partSize: size,
+      workflowId: field(ticket, 'workflow_id', 'workflowId') || job.workflowId,
+      acknowledgedParts: uploadId === job.uploadId && job.partSize === size ? job.acknowledgedParts : [],
+      bytesSent: uploadId === job.uploadId && job.partSize === size ? job.bytesSent : 0,
+      renewUpload: false, errorCode: null,
+      stage: 'uploading', status: 'queued' }, lease, owner, token, signal);
+  }
+
+  async function processJob(start, token, owner, signal, lease) {
+    let job = await reconcileJob(start, { token, signal, lease });
+    if (!job || finished(job) || abandoned.has(job.id)) return;
     const blob = await store.readBlob(job.mediaId, owner);
-    if (!blob) throw new Error('Local media is missing. Restore the recording before retrying.');
-    await ensureLease(token, owner, signal);
-    job = await store.updateJob(job.id, { status: 'uploading', lastError: null }, owner);
-    publish(job);
-    let uploadId = job.uploadId, partSize = job.partSize, ticket = null;
-    let workflowId = job.workflowId;
-    if (!uploadId && !workflowId && inspectMetadata) {
-      const valid = value => ['duration', 'width', 'height'].every(key =>
-        Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
-      const metadata = valid(job.metadata) ? job.metadata : await inspectMetadata(blob);
-      if (!valid(metadata)) throw new Error('The video has invalid duration or dimensions.');
-      await ensureLease(token, owner, signal);
-      job = await store.updateJob(job.id, {metadata,
-        filename: job.filename || job.destination?.filename || 'submission.webm'}, owner);
-    }
-    if (!uploadId) {
-      await ensureLease(token, owner, signal);
-      ticket = await transport.reserveDeferredUpload({ clientRequestId: job.clientRequestId,
-        workflowId, destination: job.destination, filename: job.filename,
-        mime: blob.type, size: blob.size, metadata: job.metadata, signal });
-      alive(token, owner);
-      workflowId = ticket?.workflow_id || ticket?.workflow?.id || workflowId;
-      if (isCompleted(ticket)) {
-        const done = await store.completeJob(job.id, ticket, owner); publish(done); return;
+    if (!blob) throw Object.assign(new Error('Local media is missing; restore the recording.'), { code: 'CONTENT_MISMATCH' });
+    if (!job.workflowId && !job.uploadId) job = await registerOnce(job, blob, lease, owner, token, signal);
+    if (finished(job)) return;
+    if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
+    if (!job.uploadId || !job.partSize) job = await reserveSession(job, blob, lease, owner, token, signal);
+    if (finished(job)) return;
+    if (job.manifest.part_size !== job.partSize) job = await prepareManifest(job, blob, lease, owner, token, signal, job.partSize);
+    job = await save(job, { status: 'uploading', stage: 'uploading', lastError: null },
+      lease, owner, token, signal);
+    const verified = new Set((job.acknowledgedParts || []).map(part => part.number));
+    for (const item of job.manifest.parts) {
+      if (verified.has(item.part_number)) continue;
+      await ensureLease(lease, owner, token, signal);
+      if (abandoned.has(job.id)) throw new Error('Upload discarded.');
+      const bytes = blob.slice((item.part_number - 1) * job.partSize,
+        Math.min(item.part_number * job.partSize, blob.size));
+      // Never use an unverified part or infer a complete upload from an asset ID.
+      if (bytes.size !== item.size || await sha256(bytes) !== item.sha256) {
+        throw Object.assign(new Error('Local bytes do not match the saved manifest.'), { code: 'CONTENT_MISMATCH' });
       }
-      uploadId = ticket?.upload_id || ticket?.uploadId || ticket?.id;
-      partSize = ticket?.part_size || ticket?.partSize;
-      if (!uploadId && transport.initializeMultipartUpload) {
-        await ensureLease(token, owner, signal);
-        ticket = await transport.initializeMultipartUpload({ clientRequestId: job.clientRequestId,
-          workflowId, reservationId: ticket?.reservation_id || ticket?.reservationId,
-          destination: job.destination, filename: job.filename, mime: blob.type, size: blob.size, signal });
-        alive(token, owner);
-        uploadId = ticket?.upload_id || ticket?.uploadId || ticket?.id;
-        partSize = ticket?.part_size || ticket?.partSize;
-        workflowId = ticket?.workflow_id || ticket?.workflow?.id || workflowId;
-      }
-      if (!uploadId) throw new Error('The server did not issue a resumable upload ID.');
-      if (!Number.isSafeInteger(partSize) || partSize <= 0) throw new Error('Upload reservation has no valid part size.');
-      job = await store.updateJob(job.id, { uploadId, partSize, workflowId, nextPart: 1 }, owner);
-      publish(job);
-    }
-    if (!Number.isSafeInteger(partSize) || partSize <= 0) throw new Error('Cannot resume without the server part size.');
-    const parts = Math.ceil(blob.size / partSize);
-    for (let number = Math.max(1, job.nextPart || 1); number <= parts; number++) {
-      await ensureLease(token, owner, signal);
-      if (abandoned.has(job.id)) throw new Error('Upload discarded');
-      const bytes = blob.slice((number - 1) * partSize, Math.min(number * partSize, blob.size));
-      await transport.uploadPart({ uploadId, partNumber: number, blob: bytes,
-        clientRequestId: job.clientRequestId, workflowId, signal });
-      alive(token, owner);
-      job = await store.updateJob(job.id, { nextPart: number + 1, bytesSent: Math.min(number * partSize, blob.size) }, owner);
-      publish(job);
-    }
-    await ensureLease(token, owner, signal);
-    let outcome = await transport.completeUploadBytes({ uploadId, clientRequestId: job.clientRequestId,
-      workflowId, destination: job.destination, signal });
-    alive(token, owner);
-    if (workflowId && job.commitWorkflow) {
-      await ensureLease(token, owner, signal);
-      outcome = await transport.commitMediaWorkflow({ workflowId,
-        clientRequestId: job.clientRequestId, uploadId, destination: job.destination, signal });
-      alive(token, owner);
-    }
-    if (!isCompleted(outcome)) {
-      // Completed bytes are not a published/committed destination. Reconcile instead
-      // of treating a network success as durable server confirmation.
-      await ensureLease(token, owner, signal);
-      const canonical = await transport.findUploadByClientRequest({
-        clientRequestId: job.clientRequestId, workflowId, destination: job.destination, signal,
+      const baseProgress = job.bytesSent || 0;
+      const response = await transport.uploadPart({
+        uploadId: job.uploadId, partNumber: item.part_number, blob: bytes,
+        size: item.size, sha256: item.sha256, workflowId: job.workflowId,
+        clientRequestId: job.clientRequestId, signal,
+        onProgress: loaded => noteProgress(job.id, baseProgress + Math.min(item.size, Number(loaded) || 0)),
       });
-      alive(token, owner);
-      if (!isCompleted(canonical)) throw new Error('Upload bytes were received but server confirmation is pending.');
-      outcome = canonical;
+      alive(token, owner, signal);
+      if (response?.verified === false) {
+        throw Object.assign(new Error('Server rejected part verification.'), { code: 'CONTENT_MISMATCH' });
+      }
+      const receipt = { number: item.part_number, size: item.size, sha256: item.sha256,
+        etag: response?.etag ?? response?.ETag ?? null };
+      await ensureLease(lease, owner, token, signal);
+      job = store.acknowledgePart
+        ? await store.acknowledgePart(job.id, job.uploadId, receipt, owner, lease)
+        : await save(job, { bytesSent: baseProgress + item.size }, lease, owner, token, signal);
+      noteProgress(job.id, job.bytesSent || baseProgress + item.size);
+      publish(job);
     }
-    if (abandoned.has(job.id)) return;
-    const synced = await store.completeJob(job.id, outcome, owner);
-    publish(synced);
+    await ensureLease(lease, owner, token, signal);
+    let outcome = await transport.completeUploadBytes({
+      uploadId: job.uploadId, clientRequestId: job.clientRequestId, workflowId: job.workflowId,
+      destination: job.destination, manifest: job.manifest, signal });
+    alive(token, owner, signal);
+    if (!committed(outcome) && job.commitWorkflow && job.workflowId) {
+      await ensureLease(lease, owner, token, signal);
+      outcome = await transport.commitMediaWorkflow({
+        workflowId: job.workflowId, uploadId: job.uploadId,
+        clientRequestId: job.clientRequestId, destination: job.destination, signal });
+      alive(token, owner, signal);
+    }
+    if (!committed(outcome)) {
+      await ensureLease(lease, owner, token, signal);
+      outcome = await transport.findUploadByClientRequest({
+        clientRequestId: job.clientRequestId, workflowId: job.workflowId, signal });
+      alive(token, owner, signal);
+    }
+    if (!committed(outcome)) throw Object.assign(
+      new Error('Media bytes finished but commit acknowledgement is pending.'), { code: 'WORKFLOW_BUSY' });
+    if (!abandoned.has(job.id)) await complete(job, outcome, lease, owner, token, signal);
+  }
+
+  async function recordFailure(job, error, owner, token, lease) {
+    if (generation !== token || owner !== account || error?.leaseLost || abandoned.has(job.id)) return;
+    const latest = await store.getJob(job.id, owner);
+    if (!latest || finished(latest)) return;
+    const attempts = (latest.attempts || 0) + 1;
+    if (error?.code === 'UPLOAD_EXPIRED') {
+      const updated = await save(latest, { uploadId: null, acknowledgedParts: [],
+        bytesSent: 0, nextPart: 1, stage: 'workflow_registered', status: 'queued',
+        renewUpload: true, errorCode: 'UPLOAD_EXPIRED',
+        attempts, nextAttemptAt: now(), lastError: errorMessage(error) },
+      lease, owner, token);
+      noteProgress(job.id, 0);
+      return updated;
+    }
+    const auth = error?.status === 401;
+    const again = !auth && retryable(error);
+    const backoff = Math.min(60000, 2000 * 2 ** Math.min(attempts - 1, 10));
+    const jittered = Math.min(60000, Math.round(backoff * (0.8 + random() * 0.4)));
+    const retryDelay = retryAfterMs(error?.retryAfter, now);
+    const nextAttemptAt = again ? now() + (retryDelay == null ? jittered : Math.max(jittered, retryDelay))
+      : Number.MAX_SAFE_INTEGER;
+    return save(latest, { status: 'failed', stage: auth ? 'authentication_required' :
+      again ? 'retry_wait' : 'terminal_failure', attempts, nextAttemptAt,
+      lastError: errorMessage(error), errorCode: error?.code || null },
+    lease, owner, token);
+  }
+
+  async function scheduleRetry(owner = account) {
+    clearRetryTimer();
+    const expectedEpoch = retryEpoch;
+    if (!autoStart || stopped || !online() || owner !== account) return;
+    const jobs = await store.listJobs(owner);
+    if (owner !== account || stopped || !online() || expectedEpoch !== retryEpoch) return;
+    const available = jobs.filter(job => recoverable(job));
+    if (!available.length) { waitingForLease = false; return; }
+    const due = available.some(job => (job.nextAttemptAt || 0) <= now());
+    const future = available.filter(job => (job.nextAttemptAt || 0) > now())
+      .reduce((min, job) => Math.min(min, job.nextAttemptAt), Infinity);
+    // A successful pump that leaves immediately runnable work (notably renewal)
+    // needs another turn. If a competing tab has the lease, periodically check
+    // availability; never spin or allocate more than one timer.
+    const next = due ? now() + (waitingForLease ? renewalMs : 0) : future;
+    if (next !== Infinity) {
+      retryTimer = timers.setTimeout(() => { retryTimer = null; wake(); }, Math.max(0, next - now()));
+      retryTimer?.unref?.();
+    }
   }
 
   async function pumpQueue() {
     if (running) return running;
+    if (stopped || !online()) return false;
     const owner = account, token = generation;
-    running = (async () => {
-      if (!(await acquireQueueLease())) return false;
+    const operation = (async () => {
+      const lease = await acquire(owner);
+      if (!lease || owner !== account || token !== generation) {
+        waitingForLease = !lease; return false;
+      }
+      waitingForLease = false; currentLease = lease;
+      const controller = new AbortController();
+      active = controller;
+      renewalTimer = timers.setInterval(() => {
+        void store.renewQueueLease(owner, lease.holder, lease.token, leaseMs).then(ok => {
+          if (!ok) controller.abort(Object.assign(new Error('Upload lease lost'), { leaseLost: true }));
+        }).catch(error => controller.abort(error));
+      }, renewalMs);
+      renewalTimer?.unref?.();
+      const seen = new Set();
       try {
-        const jobs = await store.listJobs(owner);
-        const candidates = jobs.filter(job => ['queued', 'uploading', 'failed'].includes(job.status) &&
-          (job.nextAttemptAt || 0) <= now()).sort((a, b) => a.createdAt - b.createdAt);
-        for (const job of candidates) {
-          if (owner !== account || token !== generation) break;
-          if (!(await store.acquireQueueLease(owner, ownerId, leaseMs))) break;
-          const controller = new AbortController();
-          active = controller; activeJob = job.id;
-          try { await processJob(job, token, owner, controller.signal); }
+        // Fresh scan after EACH job, not a snapshot taken when the pump began.
+        for (;;) {
+          alive(token, owner, controller.signal);
+          if (!online()) break;
+          const jobs = await store.listJobs(owner);
+          const next = jobs.filter(job => recoverable(job) &&
+            (job.nextAttemptAt || 0) <= now() && !seen.has(job.id))
+            .sort((a, b) => a.createdAt - b.createdAt)[0];
+          if (!next) break;
+          seen.add(next.id);
+          activeJob = next.id;
+          try { await processJob(next, token, owner, controller.signal, lease); }
           catch (error) {
-            if (token !== generation || abandoned.has(job.id)) break;
-            if (error.leaseLost) break;
-            const attempts = (job.attempts || 0) + 1;
-            const nextAttemptAt = retryable(error) ? now() + Math.min(60000, 1000 * 2 ** Math.min(attempts, 6)) : Number.MAX_SAFE_INTEGER;
-            const failed = await store.updateJob(job.id, { status: 'failed', attempts,
-              nextAttemptAt, lastError: errorMessage(error) }, owner);
-            publish(failed);
-          } finally { if (active === controller) { active = null; activeJob = null; } }
+            if (error?.leaseLost || controller.signal.aborted || token !== generation) break;
+            await recordFailure(next, error, owner, token, lease);
+          } finally { activeJob = null; }
         }
         return true;
-      } finally { await store.releaseQueueLease(owner, ownerId); }
+      } finally {
+        clearRenewal(); active = null; currentLease = null;
+        await store.releaseQueueLease(owner, lease.holder, lease.token);
+      }
     })();
-    try { return await running; }
-    finally { running = null; }
+    running = operation;
+    try { return await operation; }
+    finally {
+      if (running === operation) running = null;
+      if (owner === account) await scheduleRetry(owner);
+      // A visibility/online/enqueue wake that arrived during the previous pump
+      // must not disappear in the narrow gap before it settles.
+      if (pendingWake) { pendingWake = false; wake(); }
+    }
   }
 
+  function wake() {
+    clearRetryTimer();
+    if (!autoStart || stopped || !online()) return;
+    if (running) { pendingWake = true; return; }
+    void pumpQueue().catch(error => console.warn('Upload queue paused:', errorMessage(error)));
+  }
+  const onlineListener = () => wake();
+  const offlineListener = () => { clearRetryTimer(); active?.abort(new Error('Network is offline')); };
+  const visibilityListener = () => {
+    if (environment.document?.visibilityState !== 'hidden') wake();
+  };
+  environment.addEventListener?.('online', onlineListener);
+  environment.addEventListener?.('offline', offlineListener);
+  environment.document?.addEventListener?.('visibilitychange', visibilityListener);
+  if (autoStart) queueMicrotask(wake);
+
   async function retry(id) {
-    const owner = account;
-    const job = await store.getJob(id, owner);
-    if (!job) throw new Error('Upload job was not found for this account.');
-    if (job.status === 'synced') return job;
-    const updated = await store.updateJob(id, { status: 'queued', nextAttemptAt: 0, lastError: null }, owner);
-    publish(updated);
-    if (autoStart) void pumpQueue().catch(error => console.warn(error));
-    return updated;
+    const owner = account, job = await store.getJob(id, owner);
+    if (!job) throw new Error('Upload job not found for this account.');
+    if (finished(job)) return job;
+    const updated = await store.updateJob(id, {
+      status: 'queued', stage: job.workflowId ? 'workflow_registered' : 'local_persisted',
+      nextAttemptAt: 0, lastError: null, errorCode: null }, owner);
+    publish(updated); wake(); return updated;
   }
 
   async function discard(id) {
-    const owner = account;
-    const job = await store.getJob(id, owner);
+    const owner = account, job = await store.getJob(id, owner);
     if (!job) return false;
+    if (job.submitIntent?.accepted) throw new Error('An accepted final submission cannot be discarded.');
     abandoned.add(id);
-    if (activeJob === id) active?.abort();
-    // Keep local recovery data if server-side discard fails.
+    if (activeJob === id) active?.abort(new Error('Upload discarded.'));
     if (job.workflowId && transport.discardMediaWorkflow) {
-      await transport.discardMediaWorkflow({ workflowId: job.workflowId,
-        clientRequestId: job.clientRequestId, uploadId: job.uploadId });
+      await transport.discardMediaWorkflow({
+        workflowId: job.workflowId, clientRequestId: job.clientRequestId,
+        uploadId: job.uploadId });
     }
     const removed = await store.discardJob(id, owner);
     publish({ ...job, status: 'discarded' });
     return removed;
   }
 
+  // The 120-second limit measures inactivity, not total transfer duration.
+  // XHR byte progress and acknowledged parts both reset it.
   async function awaitSynced(id, { signal, timeoutMs = 120000, pollMs = 400 } = {}) {
-    const owner = account, start = now();
+    const owner = account;
+    let lastBytes = -1, activeSince = now();
     for (;;) {
       if (account !== owner) throw new Error('Account changed while awaiting synchronization.');
       const job = await store.getJob(id, owner);
       if (!job) throw new Error('Upload was discarded or does not exist.');
-      if (job.status === 'synced') return job.outcome;
-      if (job.status === 'failed' && job.nextAttemptAt === Number.MAX_SAFE_INTEGER) throw new Error(job.lastError || 'Upload failed.');
+      if (finished(job)) return job.outcome;
+      if (job.stage === 'terminal_failure' || job.stage === 'authentication_required')
+        throw new Error(job.lastError || 'Upload needs attention.');
       if (signal?.aborted) throw signal.reason || new Error('Aborted');
-      if (now() - start >= timeoutMs) throw new Error('Timed out waiting for server synchronization.');
+      const activity = progressActivity.get(id);
+      const bytes = Math.max(job.bytesSent || 0, activity?.bytes || 0);
+      if (bytes > lastBytes) { activeSince = now(); lastBytes = bytes; }
+      if (activity?.at > activeSince) activeSince = activity.at;
+      if (!online()) activeSince = now();
+      if (now() - activeSince >= timeoutMs) throw new Error('Upload stalled: no byte progress for 120 seconds.');
       await sleep(pollMs, signal);
     }
   }
@@ -279,17 +551,22 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!nextAccountId) throw new TypeError('A valid next account ID is required.');
     if (String(nextAccountId) === account) return;
     generation++;
-    active?.abort();
+    active?.abort(new Error('Account changed'));
+    clearRetryTimer();
     account = String(nextAccountId);
-    abandoned.clear();
-    // Never discard another account's cached media or queued uploads.
-    if (autoStart) {
-      const previous = running;
-      void Promise.resolve(previous).catch(() => undefined).then(() => pumpQueue())
-        .catch(error => console.warn(error));
-    }
+    abandoned.clear(); progressActivity.clear();
+    if (autoStart) void Promise.resolve(running).catch(() => {}).then(wake);
   }
 
-  return { enqueue, retry, discard, awaitSynced, pumpQueue, reconcileJob,
-    acquireQueueLease, handleAccountChange, get accountId() { return account; } };
+  function stop() {
+    stopped = true; generation++; active?.abort(new Error('Scheduler stopped'));
+    clearRetryTimer(); clearRenewal();
+    environment.removeEventListener?.('online', onlineListener);
+    environment.removeEventListener?.('offline', offlineListener);
+    environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
+  }
+  const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
+  return { enqueue, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
+    acquireQueueLease, handleAccountChange, stop, wake,
+    get accountId() { return account; } };
 }

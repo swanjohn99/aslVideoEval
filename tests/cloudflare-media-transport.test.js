@@ -67,3 +67,57 @@ test('malformed JSON failure has a readable HTTP fallback', async () => {
   const api=createCloudflareMediaTransport({fetchImpl:async()=>new Response('{',{status:502,headers:{'Content-Type':'application/json'}})});
   await assert.rejects(api.reserveDeferredUpload({clientRequestId:'bad-json'}),error=>error.status===502 && error.message.includes('502'));
 });
+
+
+test('part upload sends digest and size and emits progress on fetch fallback', async () => {
+  let request, reported = [];
+  const api = createCloudflareMediaTransport({ xhrFactory: null,
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return Response.json({ verified: true, etag: 'part-one' });
+    },
+  });
+  const part = new Blob(['123456'], { type: 'video/mp4' });
+  await api.uploadPart({ uploadId: 'up-2', partNumber: 1,
+    blob: part, sha256: 'a'.repeat(64), size: 6, onProgress: loaded => reported.push(loaded) });
+  assert.equal(request.options.headers.get('X-Part-SHA256'), 'a'.repeat(64));
+  assert.equal(request.options.headers.get('X-Part-Size'), '6');
+  assert.deepEqual(reported, [6]);
+});
+
+test('server error code and Retry-After survive transport decoding', async () => {
+  const api = createCloudflareMediaTransport({ fetchImpl: async () =>
+    Response.json({ error: { code: 'WORKFLOW_BUSY', message: 'Try again' } }, {
+      status: 409, headers: { 'Retry-After': '11' },
+    }),
+  });
+  await assert.rejects(api.reserveDeferredUpload({ clientRequestId: 'busy' }), error =>
+    error.code === 'WORKFLOW_BUSY' && error.status === 409 && error.retryAfter === '11');
+});
+
+test('XHR upload reports incremental progress and cancellation with an injected factory', async () => {
+  let xhr, progress, sent;
+  const api = createCloudflareMediaTransport({
+    fetchImpl: async () => { throw new Error('Must use XHR when progress is available'); },
+    xhrFactory: () => {
+      xhr = {
+        upload: {}, status: 200, responseText: '{"verified":true}',
+        open: (method, url) => { xhr.method = method; xhr.url = url; },
+        setRequestHeader: () => {},
+        getResponseHeader: () => null,
+        send: blob => { sent = blob; },
+        abort: () => xhr.onabort?.(),
+      };
+      return xhr;
+    },
+  });
+  const bytes = new Blob(['abcde']);
+  const pending = api.uploadPart({ uploadId: 'up', partNumber: 1, blob: bytes,
+    onProgress: (loaded, total) => { progress = { loaded, total }; } });
+  assert.equal(sent, bytes);
+  xhr.upload.onprogress({ loaded: 3, total: 5 });
+  assert.deepEqual(progress, { loaded: 3, total: 5 });
+  xhr.onload();
+  assert.deepEqual(await pending, { verified: true });
+  assert.deepEqual(progress, { loaded: 5, total: 5 });
+});

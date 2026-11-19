@@ -83,3 +83,92 @@ test('legacy Cache Storage pending entries are imported before removal and only 
   assert.equal(await (await store.readBlob('pending:assignment-1')).text(), 'legacy');
   assert.equal(await store.importLegacyPending({ cacheStorage: caches }), 0);
 });
+
+
+test('attempt, source, local final intent and all distinct pins survive an atomic reload', async () => {
+  const idb = new FakeIndexedDB();
+  const store = make(idb, 'student');
+  await store.saveLocal({
+    id: 'camera-recording', blob: sample('video'),
+    job: { id: 'draft-1', clientRequestId: 'draft-1', status: 'queued' },
+    attemptMetadata: { attemptId: 'timed-4', playbackManifest: { slices: [1, 2] } },
+    recordingSource: 'camera',
+    submitIntent: { requested: true },
+    pins: ['unsaved-feedback:feedback-2', 'queued-publication:pub-3'],
+  });
+  const recovered = make(idb, 'student');
+  const job = await recovered.getJob('draft-1');
+  assert.equal(job.stage, 'local_persisted');
+  assert.equal(job.recordingSource, 'camera');
+  assert.equal(job.attemptMetadata.attemptId, 'timed-4');
+  assert.deepEqual(job.attemptMetadata.playbackManifest.slices, [1, 2]);
+  assert.deepEqual(job.submitIntent, { requested: true });
+  assert.equal(await (await recovered.readBlob('camera-recording')).text(), 'video');
+  assert.deepEqual((await recovered.getMedia('camera-recording')).pins.sort(),
+    ['final-submission:student:draft-1', 'queued-publication:pub-3',
+      'unsaved-feedback:feedback-2', 'upload:student:draft-1'].sort());
+  await recovered.completeJob('draft-1', { status: 'committed' });
+  const media = await recovered.getMedia('camera-recording');
+  assert.equal(media.pins.length, 3);
+  assert.ok(!media.pins.some(pin => pin.startsWith('upload:')));
+  assert.equal(await recovered.evictDisposableMedia(), 0);
+});
+
+test('lease takeover rejects stale mutation even if its network response arrives later', async () => {
+  const idb = new FakeIndexedDB();
+  let now = 100;
+  const a = make(idb, 'a', () => now), b = make(idb, 'a', () => now);
+  await a.saveLocal({ id: 'media', blob: sample('data'),
+    job: { id: 'job', status: 'uploading', uploadId: 'session-1' } });
+  const previous = await a.claimQueueLease('a', 'tab-1', 30);
+  const part = { number: 1, size: 4, sha256: 'abcd' };
+  await a.acknowledgePart('job', 'session-1', part, 'a', previous);
+  now = 131;
+  const replacement = await b.claimQueueLease('a', 'tab-2', 30);
+  assert.notEqual(replacement.token, previous.token);
+  await assert.rejects(a.updateJob('job', { bytesSent: 99 }, 'a', previous));
+  await assert.rejects(a.completeJob('job', { status: 'committed' }, 'a', previous));
+  await assert.rejects(a.acknowledgePart('job', 'session-1',
+    { number: 2, size: 4, sha256: 'zzzz' }, 'a', previous));
+  assert.equal((await b.getJob('job')).bytesSent, 4);
+  await b.releaseQueueLease('a', 'tab-2', replacement.token);
+});
+
+test('downloaded disposable bytes are evicted, but not pinned or standalone recordings', async () => {
+  const store = make(new FakeIndexedDB());
+  await store.saveLocal({ id: 'remote', blob: sample('downloaded'), kind: 'download', disposable: true });
+  await store.saveLocal({ id: 'protected', blob: sample('protected'), kind: 'download',
+    disposable: true, pins: ['unsaved-feedback'] });
+  await store.saveLocal({ id: 'local-recording', blob: sample('local'),
+    kind: 'recording', disposable: false });
+  assert.equal((await store.getMedia('remote')).status, 'downloaded');
+  assert.equal(await store.evictDisposableMedia(), 'downloaded'.length);
+  assert.equal(await store.readBlob('remote'), null);
+  assert.ok(await store.readBlob('protected'));
+  assert.ok(await store.readBlob('local-recording'));
+});
+
+test('legacy migration preserves timed manifest and attempt metadata before deletion', async () => {
+  const store = make(new FakeIndexedDB(), 'student');
+  const url = 'https://clipresponse.test/pending-submissions/exam-2';
+  const cacheEntries = new Map([[url, new Response(sample('recorded bytes'), { headers: {
+    'X-Filename': encodeURIComponent('exam two.mp4'),
+    'X-Recording-Source': 'camera',
+    'X-Evaluation-Attempt-Id': 'attempt-7',
+    'X-Timed-Playback-Manifest': encodeURIComponent(JSON.stringify({ playCount: 3 })),
+    'X-Local-Submit-Intent': encodeURIComponent(JSON.stringify({ requested: true })),
+  } })]]);
+  const cache = { keys: async () => [...cacheEntries.keys()].map(x => new Request(x)),
+    match: async req => cacheEntries.get(req.url)?.clone(),
+    delete: async req => cacheEntries.delete(req.url) };
+  const caches = { keys: async () => ['still-cloud-pending-v1-student'], open: async () => cache };
+  assert.equal(await store.importLegacyPending({ cacheStorage: caches }), 1);
+  assert.equal(cacheEntries.size, 0);
+  const job = await store.getJob('legacy-pending:exam-2');
+  assert.equal(job.filename, 'exam two.mp4');
+  assert.equal(job.recordingSource, 'camera');
+  assert.equal(job.attemptMetadata.attemptId, 'attempt-7');
+  assert.equal(job.attemptMetadata.timedPlaybackManifest.playCount, 3);
+  assert.equal(job.submitIntent.requested, true);
+  assert.equal(await (await store.readBlob('pending:exam-2')).text(), 'recorded bytes');
+});
