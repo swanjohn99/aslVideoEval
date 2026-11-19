@@ -2425,7 +2425,17 @@ function attachSavedCorrection(assetId, title, libraryId = null) {
   return true;
 }
 function attachLibraryEntry(assetId, title, libraryId = null) {
-  return libraryTarget === 'correction' ? attachSavedCorrection(assetId, title, libraryId) : attachAsset(assetId, title, libraryId);
+  const attached = libraryTarget === 'correction'
+    ? attachSavedCorrection(assetId, title, libraryId)
+    : attachAsset(assetId, title, libraryId);
+  if (attached && cloudStorage && assetId) {
+    // Attach and Preview both explicitly trigger the same cache-first
+    // download. The feedback panel may already be binding this asset;
+    // the playback manager coalesces those requests into one transfer.
+    void storage.cacheMediaOnDemand(assetId).catch(error =>
+      notify('The attached clip could not be cached: ' + error.message, true));
+  }
+  return attached;
 }
 function editLibrary(id = null, assetId = null, clipId = null) {
   editEntryId = id; newEntryAsset = assetId; libraryClipId = clipId; const entry = state.library.find(item => item.id === id);
@@ -3397,17 +3407,11 @@ async function loadLmsContext() {
 }
 function cacheCurrentTeacherAssignment() {
   if (browserStorage || !state) return;
-  const assignmentAssets = state.submissions.filter(item => item.assignment_id === state.session.assignment_id).flatMap(item => [
-    item.asset_id,
-    item.correction?.asset_id,
-    ...(item.feedback || []).flatMap(feedback => (feedback.clips || []).map(clip => clip.asset_id)),
-  ]);
-  const libraryAssets = state.library.map(item => item.asset_id);
-  // Cache media for the next binding without hot-swapping an active player.
-  // Even when paused, load() can invalidate an in-flight play() promise
-  // initiated milliseconds earlier. Cached playback remains preferred by the
-  // resolver on the next selection, seek/reload or navigation.
-  void storage.cacheTeacherMedia([...assignmentAssets, ...libraryAssets]);
+  // Only pre-warm the selected submission video. Library and feedback clips
+  // are intentionally lazy: Preview, Attach or opening their playback panel
+  // initiates the shared cache check/download, never assignment navigation.
+  const assetId = submission()?.asset_id;
+  if (assetId) void storage.cacheTeacherMedia([assetId]);
 }
 
 async function boot() {
