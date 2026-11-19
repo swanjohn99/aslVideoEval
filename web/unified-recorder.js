@@ -73,6 +73,12 @@ export async function recordCameraVideo({
   };
   let stream = null, url = null, file = null, closed = false;
   let elapsedTimer = null, phase = 'camera', cameraGeneration = 0;
+  const beforeUnload = event => {
+    if (['countdown','recording','paused','stopping','processing','preview','saving'].includes(phase)) {
+      event.preventDefault(); event.returnValue = '';
+    }
+  };
+  globalThis.addEventListener?.('beforeunload', beforeUnload);
   const countdown = createRecordingCountdown({seconds:countdownSeconds});
   const stopTracks = () => {stream?.getTracks().forEach(track=>track.stop()); stream=null; preview.srcObject=null;};
   const stopElapsed = () => {clearInterval(elapsedTimer); elapsedTimer=null;};
@@ -90,8 +96,8 @@ export async function recordCameraVideo({
     submit.hidden = !ready && !saving;
     submit.disabled = saving; retake.disabled = saving; cancelButton.disabled = saving;
     noAudio.disabled = phase !== 'camera';
-    settings.hidden = phase !== 'camera';
-    details.hidden = !showClipDetails || (!ready && !saving);
+    settings.style.display = phase === 'camera' ? 'flex' : 'none';
+    details.style.display = showClipDetails && (ready || saving) ? 'grid' : 'none';
     counter.style.display = phase === 'countdown' ? 'flex' : 'none';
     if (recording) {
       const seconds = Math.floor(capture.elapsed);
@@ -142,6 +148,7 @@ export async function recordCameraVideo({
   const cleanup = () => {
     if (closed) return;
     closed=true; cameraGeneration++; countdown.cancel(); stopElapsed();
+    globalThis.removeEventListener?.('beforeunload', beforeUnload);
     capture.dispose(); stopTracks(); preview.pause();
     preview.removeAttribute('src'); preview.load();
     if (url) URL.revokeObjectURL(url);
