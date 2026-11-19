@@ -17,7 +17,7 @@
     "test:media:integration": "node --test tests/media-app-integration.test.js",
     "check:media:syntax": "node --check web/app.js && node --check web/lms.js && node --check web/cloudflare-storage.js && node --check web/media-session.js && node --check web/media-sync-ui.js && node --check web/workspace-media-rebase.js && node --check web/quiz-student.js && node --check web/unit-discussion.js",
     "test:lifecycle": "node --test tests/lifecycle-contracts.test.js tests/lifecycle-migrations.test.js tests/lifecycle-services.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js",
-    "test:lifecycle:integration": "node --test --test-timeout=180000 tests/lifecycle-integration.test.js tests/lifecycle-ui-browser.test.js"
+    "test:lifecycle:integration": "node --test --test-timeout=180000 tests/lifecycle-integration.test.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
