@@ -1,0 +1,24 @@
+name: Verify shared recording dialog
+
+on:
+  pull_request:
+    paths:
+      - 'web/app.js'
+      - 'web/student-recorder.js'
+      - 'web/unified-recorder.js'
+      - 'tests/shared-recorder-integration.test.js'
+      - '.github/workflows/test-shared-recorder.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  recorder:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check web/app.js
+      - run: node --test tests/shared-recorder-integration.test.js
