@@ -83,7 +83,7 @@ export function createTeacherFeedbackController({
     if (sourceReplaced) return 'This source video was replaced.';
     if (conflict) return 'Another device changed this review. Resolve the conflict.';
     if (frozen) return 'Done is saving.';
-    if (!locallyDone && editRevision < 1) return 'Press Done first.';
+    if ((!locallyDone && editRevision < 1) || ((dirty || pendingDone) && !locallyDone)) return 'Press Done first.';
     if (!hasPublicFeedback(draft)) return 'Add public feedback before publishing.';
     return null;
   }
@@ -113,7 +113,7 @@ export function createTeacherFeedbackController({
     draft = saved ? copy(saved.document) : copy(baseline);
     dirty = saved ? !!saved.dirty : false;
     pendingDone = saved?.pendingDone || null;
-    locallyDone = saved?.locallyDone || revision > 0;
+    locallyDone = !!saved?.locallyDone;
     // Whole-document timestamp comparison on tile selection replaces the
     // previous collaborative revision-conflict workflow.
     conflict = false;
