@@ -176,7 +176,7 @@ test('loading an assignment does not prefetch unrelated Library or feedback clip
   const end = app.indexOf('async function boot()',start);
   assert.ok(start > -1 && end > start);
   const cacheRoutine = app.slice(start, end);
-  assert.doesNotMatch(cacheRoutine, /state\\.library|feedback\\.clips|correction\\?\\.asset_id|libraryAssets/);
-  assert.match(cacheRoutine, /submission\\(\\)\\?\\.asset_id/);
-  assert.match(app, /storage\\.cacheMediaOnDemand\\(assetId\\)/);
+  assert.doesNotMatch(cacheRoutine, /state\.library|feedback\.clips|correction\?\.asset_id|libraryAssets/);
+  assert.match(cacheRoutine, /submission\(\)\?\.asset_id/);
+  assert.match(app, /storage\.cacheMediaOnDemand\(assetId\)/);
 });
