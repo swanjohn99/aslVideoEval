@@ -200,7 +200,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   // atomically, with no Blob rewrite. Wake the single upload pump afterward.
   async function acceptMedia(args) {
     if (!store.acceptMedia) throw new Error('Atomic media acceptance is unavailable.');
-    const receipt = await store.acceptMedia({...args,owner:account});
+    const receipt = await store.acceptMedia({...args,owner:account,
+      mutation:{...args.mutation,protocolVersion}});
     const job = await store.getJob(receipt.jobId,account);
     if (!job) throw new Error('Accepted media has no durable upload job.');
     abandoned.delete(job.id);

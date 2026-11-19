@@ -467,6 +467,18 @@ test('progress-aware wait survives a healthy upload longer than two minutes', as
   } finally { queue.stop(); }
 });
 
+test('v2 atomic acceptance persists the scheduler protocol before reload',async()=>{
+  const {store,transport}=setup();
+  await store.saveLocal({id:'v2-recording',blob,kind:'recording'});
+  const scheduler=createUploadManager({store,transport,accountId:'alice',protocolVersion:2,autoStart:false});
+  try {
+    await scheduler.acceptMedia({mediaId:'v2-recording',target:{kind:'review',id:'v2-review'},
+      destination:{kind:'feedback',feedback_id:'v2-review'},
+      mutation:{client_request_id:'v2-accept',filename:'feedback.mp4'}});
+    assert.equal((await store.getJob('v2-accept')).protocolVersion,2);
+  } finally {scheduler.stop();}
+});
+
 test('local-first acceptance reuses persisted Blob and starts the scheduler only after acceptance',async()=>{
   const {store,transport,calls}=setup();
   await store.saveLocal({id:'recording',blob,kind:'recording'});

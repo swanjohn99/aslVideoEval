@@ -165,6 +165,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             record.updatedAt = now();
             const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
               mediaId,destination,filename:mutation.filename || destination.filename || null,
+              protocolVersion:mutation.protocolVersion ?? 1,
               metadata:mutation.metadata || {},recordingSource:mutation.recordingSource || null,
               attemptMetadata:mutation.attemptMetadata || null,commitWorkflow:mutation.commitWorkflow !== false,
               stage:'local_persisted',status:'queued',attempts:0,nextAttemptAt:0,acknowledgedParts:[],
