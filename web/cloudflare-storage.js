@@ -56,6 +56,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async request(path, options = {}) {
     if (path === '/api/student/submit' && options.body instanceof Blob) {
+      await this.waitForMediaQueue();
       const headers = new Headers(options.headers);
       if (this.mediaSession?.queueAvailable) {
         return this.mediaSession.enqueue(options.body, {kind:'submission', assignment_id:headers.get('X-Assignment-Id'),
@@ -119,7 +120,15 @@ export class CloudflareStorage extends CloudCacheStorage {
     return cache.delete(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
   }
   inspectUploadMetadata(blob) {return probeVideo(blob);}
+  async waitForMediaQueue() {
+    const session = this.mediaSession;
+    await session?.ready;
+    if (session !== this.mediaSession) throw new Error('Your account changed. Select the video again.');
+    if (mediaModulesReady && !session?.queueAvailable)
+      throw new Error(session?.snapshot().error || 'Local video storage could not start. Reload and try again.');
+  }
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
+    await this.waitForMediaQueue();
     // Consumers that require an asset (publication, quiz authoring, unit posts)
     // wait on their durable queue receipt before committing metadata.
     if (this.mediaSession?.queueAvailable) {

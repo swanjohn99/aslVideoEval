@@ -3,6 +3,30 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {CloudflareStorage} from '../web/cloudflare-storage.js';
 
+test('uploads wait for module initialization rather than selecting legacy transport', async () => {
+  const storage = Object.create(CloudflareStorage.prototype);
+  let finish, enqueued = false;
+  storage.mediaSession = {ready:new Promise(resolve => {finish = resolve;}), queueAvailable:false,
+    enqueue:async () => {enqueued = true; return {pending:true,job_id:'local-job'};}};
+  const request = storage.request('/api/student/submit', {body:new Blob(['video']),
+    headers:{'X-Assignment-Id':'assignment'}});
+  await Promise.resolve();
+  assert.equal(enqueued, false);
+  storage.mediaSession.queueAvailable = true;
+  finish();
+  assert.deepEqual(await request, {pending:true,job_id:'local-job'});
+});
+
+test('account changes during media initialization abort the upload', async () => {
+  const storage = Object.create(CloudflareStorage.prototype);
+  let finish;
+  storage.mediaSession = {ready:new Promise(resolve => {finish = resolve;})};
+  const pending = storage.waitForMediaQueue();
+  storage.mediaSession = null;
+  finish();
+  await assert.rejects(pending, /account changed/);
+});
+
 test('all user-facing video players avoid direct /media streaming URLs', () => {
   const files = ['web/app.js', 'web/quiz-student.js', 'web/quiz-editor.js', 'web/cloud-portal.js'];
   for (const file of files) {
