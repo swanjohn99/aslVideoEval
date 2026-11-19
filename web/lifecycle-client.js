@@ -365,37 +365,13 @@ export function createLifecycleClient(storage) {
     if(storage.view==='teaching')for(const item of data.state.submissions) {
       if(item.published){reviews.delete(item.id);continue;}
       if(!item.asset_id)continue;
-      let remote=await json(reviewPath(item)+kindQuery(item));
-      const identity={accountId,reviewId:item.id,sourceAssetId:item.asset_id};
-      const saved=draftStore.load(identity);
-      if(saved?.pendingDone && reviewPendingWorkflowIds(saved.pendingDone.payload.review).length===0) {
-        try {
-          await session.requestDone({...target(item),payload:saved.pendingDone.payload});
-          const receipt=await json(reviewPath(item)+'/done'+kindQuery(item),saved.pendingDone.payload);
-          await session.store.acknowledgeAction('done',target(item),saved.pendingDone.payload.client_request_id,receipt);
-          remote=await json(reviewPath(item)+kindQuery(item));
-          if(receipt.edit_revision===remote.review_edit_revision)draftStore.remove(identity);
-          item.review_edit_revision=remote.review_edit_revision;
-          Object.assign(item,remote.review);
-          const fresh=await json('/api/state?view=teaching');data.revision=fresh.revision;
-        }catch(error){if(!['REVIEW_CONFLICT','SOURCE_CHANGED'].includes(error.code))console.warn('Done remains queued:',error.message);}
-      }
-      item.publication=remote.publication;
-      let entry=reviews.get(item.id);
-      if(entry)entry.controller.onWorkspaceUpdate({canonicalReview:remote.review,editRevision:remote.review_edit_revision,
-        sourceAssetId:remote.source_asset_id,publicationState:publicationState(remote.publication)});
-      else entry=review(item);
+      // Do not fetch every D1 review on workspace hydration. Each teacher
+      // tile click alone triggers a whole-document timestamp comparison.
+      const local=await localReviews.read(item);
+      const entry=review(item);
       if(entry) {
         entry.item=item;
-        entry.remote=remote;
-        Object.assign(item,entry.controller.snapshot().draft);
-        const project=clip=>{
-          const binding=remote.media_bindings.find(b=>b.attachment_token===clip?.attachment_token && b.state==='ready');
-          if(binding?.asset_id)clip.asset_id=binding.asset_id;
-          else if(clip?.job_id){const job=jobs.find(j=>j.id===clip.job_id);if(job)clip.asset_id='local:'+job.mediaId;}
-          else if(clip?.workflow_id){const job=jobs.find(j=>j.workflowId===clip.workflow_id);if(job)clip.asset_id='local:'+job.mediaId;}
-        };
-        item.feedback?.forEach(row=>row.clips?.forEach(project));project(item.correction);project(item.whole_video_correction);
+        if(local)applyWinner(item,local);
         item.lifecycle_dirty=entry.controller.snapshot().dirty;
       }
     }
@@ -425,13 +401,17 @@ export function createLifecycleClient(storage) {
         c.applyServerUpdate(await json(`/api/student/assignments/${id}/final`));
         if(c.snapshot().state!==before.state)window.dispatchEvent(new Event('still-media-synced'));
       }
+      for(const pending of await localReviews.pending()) {
+        const item=lastData?.state.submissions.find(s=>s.id===pending.id && s.asset_id===pending.assetId);
+        if(!item||item.published)continue;
+        // Never replace an open editor through background recovery.
+        if(lastData?.state.session.submission_id===item.id &&
+          document.getElementById('feedback-panel')?.hidden===false)continue;
+        if(pending.needsSave||pending.needsPublish)await flushReview(item);
+        else if(pending.needsStart)await flushStart(item);
+      }
       for(const {item,controller} of reviews.values()) {
         const before=controller.snapshot();
-        if(before.pendingDone && !before.conflicted) {
-          if(await controller.done())window.dispatchEvent(new Event('still-media-synced'));
-        }
-        if(localStorage.getItem(offlinePublishKey(item)) && controller.snapshot().canPublish)
-          await publish(item);
         if(['pending','blocked'].includes(before.publication?.status)) {
           const remote=await json(reviewPath(item)+kindQuery(item));
           controller.onWorkspaceUpdate({publicationState:publicationState(remote.publication)});
