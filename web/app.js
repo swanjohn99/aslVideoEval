@@ -13,7 +13,7 @@ import {scheduleContinuityInspection} from './upload-continuity.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
-import {hasPublishedStudentFeedback, resetStudentFeedbackPanel} from './student-feedback-panel.js';
+import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
@@ -193,6 +193,8 @@ function buildSubmissionView() {
   return {submissions: visibleSubmissions, submission: selectedSubmission, feedback: selectedFeedback};
 }
 const submission = () => submissions().find(item => item.id === state.session.submission_id);
+const publishedPlayback = (item = submission()) =>
+  isPublishedReviewViewer({cloud: cloudStorage, student: isLmsStudent, teacher: isLmsTeacher, submission: item});
 const reviewLocked = (item = submission()) => !!(item?.cleaned_at || item?.published || item?.read_only ||
   storage.lifecycle && (item?.media_ready===false || ['pending','blocked'].includes(item?.publication?.status)) || publishingReviews.has(item?.id));
 const feedback = () => {
@@ -734,7 +736,7 @@ function emptySubmissionCard(assignmentId, index = 0) {
       else applyAssignmentSelection(assignmentId);
       return;
     }
-    clearStudentFeedbackUi();
+    clearPublishedFeedbackUi();
     feedbackHandoff.cancel();
     selectedUnitVideo = null; unitDiscussionContext = null;
     requestedUnitVideoId = requestedUnitId = null;
@@ -1092,15 +1094,19 @@ function syncStudentUploadControls() {
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
-  const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
+  const publishedViewer = publishedPlayback(item);
+  const name = isLmsStudent || publishedViewer ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
-  const showUploadedVideo = !!(cloudStorage && isLmsTeacher && item && item.recording_source === 'uploaded');
+  const showUploadedVideo = !!(cloudStorage && isLmsTeacher && !publishedViewer && item && item.recording_source === 'uploaded');
   const showContinuityWarning = showUploadedVideo && item.continuity_analysis_status === 'possible_discontinuity';
   $('submission-origin-indicators').hidden = !showUploadedVideo;
   $('submission-uploaded-video').hidden = !showUploadedVideo;
   $('submission-continuity-warning').hidden = !showContinuityWarning;
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
+  // Match the student viewer's published-video heading and status while
+  // retaining the teacher's class browser and navigation outside the player.
+  if (cloudStorage && isLmsTeacher) $('student-status').hidden = !publishedViewer;
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
   $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
@@ -1135,7 +1141,7 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   const enabled = !!item && !item.cleaned_at;
   $('play').disabled = !enabled;
-  $('add-feedback').hidden = !!(cloudStorage && !isLmsTeacher);
+  $('add-feedback').hidden = !!(cloudStorage && (!isLmsTeacher || publishedPlayback(item)));
   $('add-feedback').disabled = !enabled || reviewLocked(item) || !!teacherFeedbackTransition;
   $('student-preview').disabled = !enabled || (isLmsStudent && !item?.feedback?.length && !item?.correction);
   if (isLmsStudent) {
@@ -1232,8 +1238,8 @@ function syncFeedbackClipPreview(clip) {
     });
   }
 }
-function clearStudentFeedbackUi() {
-  if (!cloudStorage || !isLmsStudent) return;
+function clearPublishedFeedbackUi() {
+  if (!cloudStorage || (!isLmsStudent && !isLmsTeacher)) return;
   resetStudentFeedbackPanel({
     panel: $('feedback-panel'),
     workspace: document.querySelector('.workspace'),
@@ -1254,23 +1260,23 @@ function renderEditor(view = buildSubmissionView()) {
   for (const id of ['editor-record', 'editor-library', 'remove-feedback']) {
     $(id).disabled = !canEditFeedback;
   }
-  // Students read plain text below the clip; teachers edit until publication.
-  const publishedFeedback = !!(cloudStorage && view.submission?.published);
-  $('feedback-text-editor').hidden = publishedFeedback || !!isLmsStudent;
-  $('published-feedback-text').hidden = !publishedFeedback || !!isLmsStudent;
-  $('feedback-clip-edit-controls').hidden = !!isLmsStudent;
+  // Published reviews use the student read-only panel in both roles.
+  const publishedViewer = publishedPlayback(view.submission);
+  $('feedback-text-editor').hidden = publishedViewer || !!isLmsStudent;
+  $('published-feedback-text').hidden = true; // Legacy teacher-only textarea; use the student text display.
+  $('feedback-clip-edit-controls').hidden = publishedViewer || !!isLmsStudent;
   const note = String(item?.note || item?.clip_subtitle || item?.clips?.[0]?.subtitle || '');
   $('feedback-note-display').textContent = note;
-  $('feedback-note-display').hidden = !isLmsStudent || !note.trim();
+  $('feedback-note-display').hidden = !publishedViewer || !note.trim();
   // Students see the published text response, never the instructor-only note.
-  $('private-note').closest('details').hidden = !!isLmsStudent;
-  $('no-feedback').textContent = isLmsStudent
+  $('private-note').closest('details').hidden = publishedViewer || !!isLmsStudent;
+  $('no-feedback').textContent = publishedViewer
     ? 'Press Play or select a timestamp to review your teacher’s feedback.'
     : 'Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.';
-  $('feedback-clip-empty').textContent = isLmsStudent
+  $('feedback-clip-empty').textContent = publishedViewer
     ? 'Text-only feedback · no signed video attached.'
     : 'No video clip attached. Record, upload, or choose a library clip below.';
-  $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item);
+  $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !publishedViewer);
   $('remove-feedback').hidden = !!(cloudStorage && reviewLocked(view.submission));
   if (!item) {
     syncFeedbackClipPreview(null);
@@ -1299,7 +1305,7 @@ function renderEditor(view = buildSubmissionView()) {
   } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
-  if (isLmsStudent) $('feedback-note').readOnly = true;
+  if (publishedViewer || isLmsStudent) $('feedback-note').readOnly = true;
   const replace = !!item.clips?.length;
   $('editor-record').textContent = replace ? 'Replace recording' : 'Record';
   $('editor-library').textContent = replace ? 'Replace clip' : 'Find clip';
@@ -1325,7 +1331,7 @@ function alignSubmissionToFolder() {
     previous.position = Math.max(0, video.currentTime || 0); localPositions[previous.id] = previous.position;
   }
   state.session.submission_id = next;
-  state.session.feedback_id = isLmsStudent ? null : visibleSubmissions[0]?.feedback?.[0]?.id || null;
+  state.session.feedback_id = isLmsStudent || publishedPlayback(visibleSubmissions[0]) ? null : visibleSubmissions[0]?.feedback?.[0]?.id || null;
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
@@ -1476,7 +1482,17 @@ function render() {
   syncStudentUploadControls();
   if (keepOneSectionClip(state)) dirty();
   alignSubmissionToFolder(); applyPreferences();
-  if (cloudStorage && isLmsTeacher && !teacherFeedbackOpen) state.session.feedback_id = null;
+  // A server-confirmed publication switches the teacher out of editing and
+  // into the same read-only viewer used for student playback.
+  if (cloudStorage && isLmsTeacher && publishedPlayback()) {
+    if (teacherFeedbackOpen) {
+      state.session.feedback_id = null;
+      feedbackHandoff.cancel();
+    }
+    teacherFeedbackOpen = false;
+    feedbackDraft = null;
+  }
+  if (cloudStorage && isLmsTeacher && !teacherFeedbackOpen && !publishedPlayback()) state.session.feedback_id = null;
   const view = buildSubmissionView();
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
@@ -1484,7 +1500,7 @@ function render() {
   const workspace = document.querySelector('.workspace');
   workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
   if (unitDiscussionContext) {
-    clearStudentFeedbackUi();
+    clearPublishedFeedbackUi();
     clearTeacherQuizSheet();
     workspace.classList.remove('with-feedback');
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
@@ -1497,7 +1513,7 @@ function render() {
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
   if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
-    clearStudentFeedbackUi();
+    clearPublishedFeedbackUi();
     renderProgress(view);
     renderStudentAssignmentLanding();
     // The video player normally updates the class/unit/assignment breadcrumb.
@@ -1515,13 +1531,13 @@ function render() {
   }
   clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
-  const studentHasFeedback = !!(cloudStorage && isLmsStudent && hasPublishedStudentFeedback(view.submission));
-  if (cloudStorage && isLmsStudent && !studentHasFeedback) clearStudentFeedbackUi();
+  const publishedHasFeedback = publishedPlayback(view.submission) && hasPublishedStudentFeedback(view.submission);
+  if (cloudStorage && (isLmsStudent || publishedPlayback(view.submission)) && !publishedHasFeedback) clearPublishedFeedbackUi();
   const permanentFeedback = !!(cloudStorage && view.submission &&
-    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || studentHasFeedback));
+    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || publishedHasFeedback));
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
-  $('close-feedback').hidden = !!(cloudStorage && isLmsStudent && view.submission?.published);
+  $('close-feedback').hidden = publishedPlayback(view.submission);
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
@@ -1637,19 +1653,19 @@ async function renderSubmissionView() {
 }
 function showFeedback() {
   if (cloudStorage && isLmsStudent && !submission()?.published) return;
-  if (cloudStorage && isLmsTeacher) teacherFeedbackOpen = true;
+  if (cloudStorage && isLmsTeacher && !publishedPlayback()) teacherFeedbackOpen = true;
   $('feedback-panel').hidden = false;
   document.querySelector('.workspace').classList.add('with-feedback');
   renderEditor();
   requestAnimationFrame(fitSofa);
 }
 function hideFeedback() {
-  // A published review keeps its feedback visible to both teacher and student.
+  // Both roles retain the published read-only panel during playback and seeks.
+  if (publishedPlayback() && !unitDiscussionContext) return;
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
     void requestTeacherAction({kind: 'close'});
     return;
   }
-  if (cloudStorage && !unitDiscussionContext && isLmsStudent && submission()?.published) return;
   feedbackHandoff.cancel();
   $('feedback-panel').hidden = true;
   document.querySelector('.workspace').classList.remove('with-feedback');
@@ -1762,7 +1778,7 @@ async function requestTeacherAction(action) {
 let lastFeedbackPlaybackTime = 0;
 let pausedAtFeedbackId = null;
 function pauseForFeedbackTimestamp() {
-  if (!cloudStorage || isLmsTeacher || !submission() || video.paused || showingCorrection || unitDiscussionContext) return;
+  if (!publishedPlayback() || video.paused || showingCorrection || unitDiscussionContext) return;
   const now = video.currentTime;
   const candidates = (submission().feedback || []).filter(item => Number.isFinite(Number(item.start)))
     .sort((a, b) => Number(a.start) - Number(b.start));
@@ -1872,7 +1888,7 @@ function selectSubmission(id) {
 }
 function applySubmissionSelection(id) {
   feedbackHandoff.cancel();
-  clearStudentFeedbackUi();
+  clearPublishedFeedbackUi();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
   hideCorrection(); video.pause();
@@ -1881,7 +1897,7 @@ function applySubmissionSelection(id) {
   feedbackDraft = null;
   teacherFeedbackOpen = false;
   studentAssignmentDetailsOpen = false;
-  state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = isLmsStudent ? null : item.feedback[0]?.id || null;
+  state.session.submission_id = id; state.session.assignment_id = item.assignment_id; state.session.feedback_id = isLmsStudent || publishedPlayback(item) ? null : item.feedback[0]?.id || null;
   const context = lmsAssignmentContext(item.assignment_id);
   if (context) {
     lmsClassId = context.course.id;
@@ -1896,7 +1912,7 @@ function applySubmissionSelection(id) {
 function applyAssignmentSelection(id) {
   const assignment = state.assignments.find(item => item.id === id);
   if (!assignment) return;
-  clearStudentFeedbackUi();
+  clearPublishedFeedbackUi();
   feedbackHandoff.cancel();
   selectedUnitVideo = null; unitDiscussionContext = null;
   requestedUnitVideoId = requestedUnitId = null;
@@ -1926,7 +1942,7 @@ function applyAssignmentSelection(id) {
 function nextStudent(direction) {const list = submissions(); if (!list.length) return; const index = list.findIndex(item => item.id === submission()?.id); selectSubmission(list[(index + direction + list.length) % list.length].id);}
 configureVideoInterface({mode: isLmsStudent ? 'student' : 'teacher', previousButton: $('previous-student'), nextButton: $('next-student'), onNavigate: nextStudent, canUseShortcut: event => !busy && !!state && !currentDialog() && !event.target.closest('.teacher-overlay')});
 function selectFeedback(id) {
-  if (cloudStorage && isLmsTeacher) {
+  if (cloudStorage && isLmsTeacher && !publishedPlayback()) {
     void requestTeacherAction({kind: 'feedback', id});
     return;
   }
@@ -1940,7 +1956,7 @@ function applyFeedbackSelection(id) {
   seek(feedback().start, id);
   // Clicking a timestamp intentionally pauses at that same feedback moment.
   // Mark it active just like a timestamp reached during normal playback.
-  if (cloudStorage && !isLmsTeacher) {
+  if (publishedPlayback()) {
     pausedAtFeedbackId = id;
     lastFeedbackPlaybackTime = video.currentTime;
   }
