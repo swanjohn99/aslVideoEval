@@ -1945,7 +1945,7 @@ async function selectTeacherReviewTile(id) {
     } catch(error) {
       // Local work stays durable; retry cloud operations on reconnection.
       console.warn('Teacher tile navigation:',error.message);
-      if(!studioConnectivity.isOffline())notify('Video sync will be retried: '+error.message,true);
+      $('save-state').textContent='Cloud check deferred · local copy available';
     }
   })().finally(()=>{
     sidebar.inert=false;stage.inert=false;
@@ -2098,7 +2098,7 @@ async function completeTeacherFeedback() {
     captureTeacherFeedbackInputs();
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
-      // Do not discard the editor before its D1 save is acknowledged.
+      // Stage the local feedback before closing; D1 Save is explicit.
       if (enteredFeedback(pending)) {
         remember();
         if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
@@ -2944,6 +2944,7 @@ async function saveCloudReview({publish=false}={}) {
 }
 async function publishCloudReview() {
   if(storage.lifecycle) return saveCloudReview({publish:true});
+  const item=submission();
   if (!item || reviewLocked(item) || !!feedbackDraft || !canExport(item) || (!item.generic && !item.in_progress_locked) || publishingReviews.has(item.id)) return;
   publishingReviews.add(item.id);
   renderPlayer(); renderEditor();
