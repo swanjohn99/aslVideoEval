@@ -181,7 +181,8 @@ export function createLifecycleClient(storage) {
       local:row.updatedAtMs>row.serverUpdatedAtMs,firstDone:row.firstDone});
     Object.assign(item,refreshClipAssets(document),{review_edit_revision:row.serverRevision});
     if(row.firstDone && !item.generic && !item.published){
-      item.in_progress_locked=true;item.status='In progress';
+      item.in_progress_locked=true;
+      if(!['Ready','Exported'].includes(item.status))item.status='In progress';
     }
     if(row.needsPublish)item.publication={status:'local_pending'};
   }
