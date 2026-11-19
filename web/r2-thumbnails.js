@@ -21,7 +21,7 @@ export function createR2ThumbnailManager({
         method:'HEAD', credentials:'same-origin', cache:'no-store'
       });
       if (String(getAccountId() || '') !== owner) throw new Error('The signed-in account changed.');
-      if (response.status === 404) missing.push(size);
+      if (response.status === 404 || response.headers?.get('X-Thumbnail-Missing') === '1') missing.push(size);
       else if (!response.ok) throw new Error(`Could not check ${size} thumbnail (HTTP ${response.status}).`);
     }
     return missing;
