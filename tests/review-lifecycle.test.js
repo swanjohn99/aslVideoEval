@@ -70,8 +70,8 @@ test('blank Done locks without an empty marker, returns durable receipt and is i
     assert.equal((await a.first('SELECT in_progress_locked,version FROM submissions WHERE id=?', 's1')).in_progress_locked, 1);
     assert.deepEqual(await a.done(input), ack); // dropped HTTP acknowledgement
     assert.equal((await a.first('SELECT revision FROM workspace_states WHERE user_id=?', 'teacher-1')).revision, 1);
-    await hasCode(() => a.done(a.note(), {request: 'done-1'}), 'IDEMPOTENCY_CONFLICT');
-    await hasCode(() => a.done(a.note(), {request: 'new', revision: 0}), 'STALE_REVIEW');
+    await hasCode(() => a.done(a.note(), {request: 'done-1'}), 'IDEMPOTENCY_KEY_REUSED');
+    await hasCode(() => a.done(a.note(), {request: 'new', revision: 0}), 'REVIEW_CONFLICT');
   } finally {await a.close();}
 });
 test('concurrent Done requests fence all dependent writes; unrelated videos have distinct revisions', async () => {
@@ -83,13 +83,13 @@ test('concurrent Done requests fence all dependent writes; unrelated videos have
     ]);
     assert.equal(responses.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(responses.filter(result => result.status === 'rejected').length, 1);
-    assert.equal((await a.first('SELECT COUNT(*) AS n FROM review_done_receipts')).n, 1);
+    assert.equal((await a.first("SELECT COUNT(*) AS n FROM lifecycle_operations WHERE operation='review_done'")).n, 1);
     assert.equal((await a.first('SELECT revision FROM workspace_states WHERE user_id=?', 'teacher-1')).revision, 1);
     const two = await a.done(a.note('Other'), {request: 'r-c', reviewId: 's2', source: 'source-2'});
     assert.equal(two.edit_revision, 1);
-    assert.equal((await a.first('SELECT version FROM submissions WHERE id=?', 's1')).version, 1);
-    assert.equal((await a.first('SELECT version FROM submissions WHERE id=?', 's2')).version, 1);
-    await hasCode(() => a.done(a.note(), {request: 'stale', reviewId: 's1', source: 'source-2'}), 'STALE_REVIEW');
+    assert.equal((await a.first('SELECT review_edit_revision FROM submissions WHERE id=?', 's1')).review_edit_revision, 1);
+    assert.equal((await a.first('SELECT review_edit_revision FROM submissions WHERE id=?', 's2')).review_edit_revision, 1);
+    await hasCode(() => a.done(a.note(), {request: 'stale', reviewId: 's1', source: 'source-2'}), 'REVIEW_CONFLICT');
     await hasCode(() => a.done(a.note(), {request: 'outsider', revision: 1, kind: 'inbox'}), 'FORBIDDEN');
   } finally {await a.close();}
 });
@@ -134,14 +134,14 @@ test('queued Publish freezes, resumes on commit, then finalizes exactly once and
     const queued = await a.publish();
     assert.equal(queued.status, 'pending');
     assert.equal(queued.http_status, 202);
-    await hasCode(() => a.done(a.note(), {request: 'frozen', revision: 1}), 'REVIEW_FROZEN');
+    await hasCode(() => a.done(a.note(), {request: 'frozen', revision: 1}), 'PUBLICATION_PENDING');
     assert.equal((await a.first('SELECT published FROM submissions WHERE id=?', 's1')).published, 0);
     await a.sql("UPDATE media_workflows SET status='committed',asset_id='clip-1' WHERE id='flow-1'");
     assert.equal((await resolveReviewMedia(a.env, {workflowId: 'flow-1'})).resolved, 1);
     const delivered = await reconcileReviewPublications(a.env, a.teacher);
     assert.equal(delivered[0].status, 'published');
     const published = await a.first('SELECT * FROM review_publications WHERE id=?', 'publication-1');
-    const publicDoc = JSON.parse(published.snapshot_json);
+    const publicDoc = JSON.parse(published.frozen_snapshot_json);
     assert.equal(JSON.stringify(publicDoc).includes('secret'), false);
     assert.equal(publicReviewSnapshot(a.note()).feedback[0].private_note, undefined);
     const source = await a.first('SELECT * FROM submissions WHERE id=?', 's1');
@@ -161,7 +161,7 @@ test('terminal workflow failure blocks; cancellation unlocks editing, not submis
     await a.publish();
     await a.sql("UPDATE media_workflows SET status='expired' WHERE id='flow-1'");
     assert.equal((await finalizeReviewPublication(a.env, a.teacher, 'publication-1')).status, 'blocked');
-    await hasCode(() => a.done(a.note(), {revision: 1, request: 'during-block'}), 'REVIEW_FROZEN');
+    await hasCode(() => a.done(a.note(), {revision: 1, request: 'during-block'}), 'PUBLICATION_PENDING');
     const cancelled = await cancelReviewPublication(a.env, a.teacher, 'publication-1');
     assert.equal(cancelled.cancelled, true);
     assert.equal((await a.first('SELECT in_progress_locked FROM submissions WHERE id=?', 's1')).in_progress_locked, 1);
@@ -181,7 +181,7 @@ test('publication versus cancellation has one winner (no cancelled publication c
     ]);
     assert.equal(cancel.cancelled, false);
     assert.equal(finalize.status, 'published');
-    assert.equal((await a.first('SELECT state FROM review_publications WHERE id=?', 'publication-1')).state, 'published');
+    assert.equal((await a.first('SELECT status FROM review_publications WHERE id=?', 'publication-1')).status, 'published');
   } finally {await a.close();}
 });
 test('metadata workspace save keeps ownership, asset and revision validation without feedback writes', async () => {
@@ -231,18 +231,20 @@ test('later Done keeps Ready status and snapshots library captions independent o
     assert.equal(saved.feedback[0].clips[0].subtitle, 'Caption at Done');
     const publication = await a.publish('captions', 3);
     assert.equal(publication.status, 'published');
-    const pub = await a.first('SELECT snapshot_json FROM review_publications WHERE id=?', 'captions');
-    assert.equal(JSON.parse(pub.snapshot_json).feedback[0].clips[0].subtitle, 'Caption at Done');
+    const pub = await a.first('SELECT frozen_snapshot_json FROM review_publications WHERE id=?', 'captions');
+    assert.equal(JSON.parse(pub.frozen_snapshot_json).feedback[0].clips[0].subtitle, 'Caption at Done');
   } finally {await a.close();}
 });
 test('teacher inbox Done saves without student lock and publishes through the same state machine', async () => {
   const a = await fixture();
   try {
-    await a.sql('INSERT INTO assignment_inbox_reviews(id,assignment_id,asset_id) VALUES(?,?,?)',
-      'inbox-1', 'a1', 'source-1');
+    await a.sql('INSERT INTO uploads(id,owner_id,kind,assignment_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      'inbox-1',a.teacher.id,'assignment_inbox','a1','source-1','media/source-1','multipart','teacher.webm','video/webm',20,'{}',Date.now());
+    await a.sql('INSERT INTO assignment_inbox_reviews(id,assignment_id,teacher_id,filename,asset_id,render_key,created_at) VALUES(?,?,?,?,?,?,?)',
+      'inbox-1','a1',a.teacher.id,'teacher.webm','source-1','initial',Date.now());
     const ack = await a.done(a.note(), {request:'inbox-done', reviewId:'inbox-1', source:'source-1', kind:'inbox'});
     assert.equal(ack.edit_revision, 1);
-    assert.equal((await a.first('SELECT version FROM assignment_inbox_reviews WHERE id=?', 'inbox-1')).version, 1);
+    assert.equal((await a.first('SELECT review_edit_revision FROM assignment_inbox_reviews WHERE id=?', 'inbox-1')).review_edit_revision, 1);
     const result = await createReviewPublication(a.env, a.teacher, {publication_id:'inbox-pub',
       submission_id:'inbox-1', asset_id:'source-1', kind:'inbox', edit_revision:1});
     assert.equal(result.status, 'published');
