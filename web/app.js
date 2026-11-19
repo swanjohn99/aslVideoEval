@@ -20,6 +20,7 @@ import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer} from './media-session.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
+import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -1715,6 +1716,17 @@ function applyTeacherAction(action) {
   return false;
 }
 async function requestTeacherAction(action) {
+  // Clicking an existing timestamp is navigation within the feedback editor,
+  // not an implicit Done. Keep the panel open, and retain an unsaved new
+  // section in the local review draft before selecting another section.
+  if (cloudStorage && isLmsTeacher && action?.kind === 'feedback' && !teacherFeedbackTransition) {
+    return navigateTeacherFeedbackTimestamp({
+      review: submission(), id: action.id, draft: feedbackDraft,
+      captureInputs: captureTeacherFeedbackInputs, hasContent: enteredFeedback,
+      beforeStage: remember, afterStage: dirty,
+      select: () => applyTeacherAction(action)
+    });
+  }
   if (!cloudStorage || !isLmsTeacher || !teacherFeedbackOpen) return applyTeacherAction(action);
   pendingTeacherAction = action;
   if (teacherFeedbackTransition) return teacherFeedbackTransition;
@@ -1734,7 +1746,9 @@ async function requestTeacherAction(action) {
     }
     const next = pendingTeacherAction;
     pendingTeacherAction = null;
-    closeTeacherFeedbackPanel();
+    // A timestamp selected during an already-running Done transition must
+    // reopen the chosen section without briefly hiding the feedback panel.
+    if (next?.kind !== 'feedback') closeTeacherFeedbackPanel();
     return applyTeacherAction(next);
   })().finally(() => {
     teacherFeedbackTransition = null;
