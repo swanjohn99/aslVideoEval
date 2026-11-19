@@ -1094,15 +1094,19 @@ function syncStudentUploadControls() {
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
-  const name = isLmsStudent ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
+  const publishedViewer = publishedPlayback(item);
+  const name = isLmsStudent || publishedViewer ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
-  const showUploadedVideo = !!(cloudStorage && isLmsTeacher && item && item.recording_source === 'uploaded');
+  const showUploadedVideo = !!(cloudStorage && isLmsTeacher && !publishedViewer && item && item.recording_source === 'uploaded');
   const showContinuityWarning = showUploadedVideo && item.continuity_analysis_status === 'possible_discontinuity';
   $('submission-origin-indicators').hidden = !showUploadedVideo;
   $('submission-uploaded-video').hidden = !showUploadedVideo;
   $('submission-continuity-warning').hidden = !showContinuityWarning;
   $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
+  // Match the student viewer's published-video heading and status while
+  // retaining the teacher's class browser and navigation outside the player.
+  if (cloudStorage && isLmsTeacher) $('student-status').hidden = !publishedViewer;
   $('student-status').classList.toggle('ready', ['Ready', 'Exported'].includes(item?.status));
   $('ready-review').disabled = !canExport(item) || reviewLocked(item) || ['Ready', 'Exported'].includes(item?.status);
   $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
