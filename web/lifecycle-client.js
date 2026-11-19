@@ -72,6 +72,9 @@ export function createLifecycleClient(storage) {
       target:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
         filename:details.filename,recordingSource:details.recording_source}});
     await controller.setDraft({takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id});
+    // These uploads finish asynchronously. Use the original browser Blob,
+    // never fetch the committed R2 video just to create thumbnail images.
+    storage.queueThumbnailsForJob(receipt.jobId, file);
     if(details.evaluation_attempt_id) {
       const assignment=lastData?.state.assignments.find(a=>a.id===details.assignment_id);
       const dashboard=await json('/api/lms/dashboard');
@@ -86,6 +89,7 @@ export function createLifecycleClient(storage) {
     const saved=await session.saveLocal({blob:file,kind:'correction'});
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:{kind:'correction',filename:file.name||'feedback.webm'},
       target:{accountId,kind:'clip',id:saved.media.id},mutation:{client_request_id:crypto.randomUUID(),filename:file.name||'feedback.webm'}});
+    storage.queueThumbnailsForJob(receipt.jobId, file);
     const measured=await storage.inspectUploadMetadata(file);
     const asset={id:'local:'+saved.media.id,job_id:receipt.jobId,kind:'correction',filename:file.name||'feedback.webm',
       mime:file.type,size:file.size,...measured};
