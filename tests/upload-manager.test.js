@@ -356,3 +356,113 @@ test('permanent content errors keep media and disable automatic retry', async ()
   assert.equal(saved.nextAttemptAt, Number.MAX_SAFE_INTEGER);
 });
 
+
+
+function fakeClock(initial = 1000) {
+  let time = initial, serial = 0;
+  const pending = new Map();
+  const create = (fn, delay, repeat = 0) => {
+    const id = ++serial;
+    pending.set(id, { fn, at: time + delay, repeat });
+    return id;
+  };
+  const timers = {
+    setTimeout: (fn, delay) => create(fn, delay),
+    clearTimeout: id => pending.delete(id),
+    setInterval: (fn, delay) => create(fn, delay, delay),
+    clearInterval: id => pending.delete(id),
+  };
+  return {
+    now: () => time, timers,
+    advance(ms) {
+      time += ms;
+      for (const [id, task] of [...pending]) {
+        if (task.at > time) continue;
+        if (task.repeat) task.at = time + task.repeat;
+        else pending.delete(id);
+        task.fn();
+      }
+    },
+    timerCount: () => [...pending.values()].filter(t => !t.repeat).length,
+  };
+}
+async function waitFor(predicate, message = 'Condition was not reached') {
+  for (let i = 0; i < 100; i++) {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error(message);
+}
+
+test('fake-clock backoff wakes once at 2s then 4s; offline pauses retry timers', async () => {
+  const clock = fakeClock();
+  const { store, transport } = setup(clock.now);
+  let attempts = 0;
+  transport.reserveDeferredUpload = async () => {
+    attempts++;
+    if (attempts <= 2) throw Object.assign(new Error('temporary'), { status: 503 });
+    return { upload_id: 'recovered', part_size: 6 };
+  };
+  const listeners = new Map();
+  const environment = {
+    navigator: { onLine: true },
+    addEventListener: (event, fn) => listeners.set(event, fn),
+    removeEventListener: event => listeners.delete(event),
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    now: clock.now, timers: clock.timers, random: () => 0.5, environment });
+  try {
+    await queue.enqueue(job('clock'));
+    await waitFor(async () => (await store.getJob('clock'))?.stage === 'retry_wait');
+    assert.equal((await store.getJob('clock')).nextAttemptAt, clock.now() + 2000);
+    assert.equal(clock.timerCount(), 1);
+    environment.navigator.onLine = false;
+    listeners.get('offline')();
+    assert.equal(clock.timerCount(), 0);
+    clock.advance(10000);
+    assert.equal(attempts, 1);
+    environment.navigator.onLine = true;
+    listeners.get('online')();
+    await waitFor(async () => (await store.getJob('clock'))?.attempts === 2);
+    assert.equal((await store.getJob('clock')).nextAttemptAt, clock.now() + 4000);
+    assert.equal(clock.timerCount(), 1);
+    clock.advance(4000);
+    await waitFor(async () => (await store.getJob('clock'))?.stage === 'media_committed');
+    assert.equal(attempts, 3);
+    assert.equal(clock.timerCount(), 0);
+  } finally { queue.stop(); }
+});
+
+test('progress-aware wait survives a healthy upload longer than two minutes', async () => {
+  const clock = fakeClock();
+  const { store, transport } = setup(clock.now);
+  let progress, finish;
+  const uploaded = new Promise(resolve => { finish = resolve; });
+  transport.uploadPart = async args => {
+    progress = args.onProgress;
+    await uploaded;
+    return { verified: true };
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    autoStart: false, now: clock.now, timers: clock.timers,
+    leaseMs: 1_000_000, renewalMs: 1_000_000 });
+  try {
+    await queue.enqueue(job('long'));
+    const pump = queue.pumpQueue();
+    await waitFor(() => !!progress);
+    const waiting = queue.awaitSynced('long', { timeoutMs: 120000, pollMs: 1000 });
+    let rejected = false;
+    void waiting.catch(() => { rejected = true; });
+    for (let i = 1; i <= 3; i++) {
+      progress(i, 6);
+      clock.advance(90000);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(rejected, false, 'healthy transfer must not time out');
+    }
+    progress(6, 6);
+    finish();
+    await pump;
+    clock.advance(1000);
+    assert.equal((await waiting).status, 'committed');
+  } finally { queue.stop(); }
+});
