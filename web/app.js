@@ -95,6 +95,10 @@ let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
 let lastServerWorkspace = null;
+window.addEventListener('still-review-cloud-saved',event=>{
+  const latest=event.detail?.workspaceRevision;
+  if(Number.isSafeInteger(latest))revision=Math.max(revision,latest);
+});
 let deferredOfflineWorkspaceSave = false;
 studioConnectivity.mount({header:document.querySelector('.topbar'),label:$('studio-connection-status')});
 window.addEventListener('still-studio-online', () => {
