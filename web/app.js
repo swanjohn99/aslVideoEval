@@ -22,6 +22,7 @@ import {clearMediaPlayer} from './media-session.js';
 import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
+import {studioConnectivity} from './studio-connectivity.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -94,6 +95,14 @@ let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
 let lastServerWorkspace = null;
+let deferredOfflineWorkspaceSave = false;
+studioConnectivity.mount({header:document.querySelector('.topbar'),label:$('studio-connection-status')});
+window.addEventListener('still-studio-online', () => {
+  if (!cloudStorage || !state || !deferredOfflineWorkspaceSave) return;
+  deferredOfflineWorkspaceSave = false;
+  savedCount = Math.min(savedCount, editCount - 1);
+  void saveNow().catch(error => console.warn('Deferred workspace metadata save:', error.message));
+});
 let libraryFilter = 'recent', libraryTags = new Set(), libraryTarget = 'correction', previewEntry = null, editEntryId = null, newEntryAsset = null;
 const libraryViewKey = 'still-library-view';
 const libraryViews = ['large', 'small', 'list'];
@@ -316,6 +325,13 @@ function dirty() {
 async function saveNow() {
   clearTimeout(saveTimer);
   if (cloudStorage && isLmsStudent) {savedCount = editCount; $('save-state').textContent = 'Saved in this browser'; return;}
+  if (cloudStorage && studioConnectivity.isOffline()) {
+    if (storage.lifecycle && isLmsTeacher && submission()) storage.lifecycle.captureReview(submission());
+    savedCount = editCount;
+    deferredOfflineWorkspaceSave = true;
+    $('save-state').textContent = 'Saved on device · cloud pending';
+    return;
+  }
   if (saving) {await saving; if (savedCount < editCount) return saveNow(); return;}
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
@@ -327,6 +343,12 @@ async function saveNow() {
     $('save-state').classList.remove('failed');
     if (browserStorage) {storage.pendingDraft = null; $('download-draft').hidden = true; $('reconnect-folder').hidden = true;}
   }).catch(error => {
+    if (cloudStorage && studioConnectivity.isOffline()) {
+      savedCount = count;
+      deferredOfflineWorkspaceSave = true;
+      $('save-state').textContent = 'Saved on device · cloud pending';
+      return;
+    }
     if (browserStorage && error.revision) revision = error.revision;
     $('save-state').textContent = 'Save failed · changes pending'; $('save-state').classList.add('failed');
     if (browserStorage) {storage.pendingDraft ||= {document: snapshot}; $('download-draft').hidden = false; $('reconnect-folder').hidden = !/permission|disconnected|not found/i.test(error.message);}
@@ -385,14 +407,14 @@ function labelExportButtons() {
   const exporting = !!(item && exportJobs.has(item.id));
   const exportable = canExport(item) && !reviewLocked(item);
   const count = exportCount(item);
-  const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}` : 'Export feedback';
+  const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}: 'Export feedback';
   const letter = shortcutLetter('exportFeedback');
   for (const id of ['export']) {
     const node = $(id);
     node.disabled = !exportable || exporting;
     node.classList.toggle('primary', !count);
     node.classList.toggle('exported', !!count);
-    node.title = exportable || exporting ? `Export feedback (${letter})` : 'Add a correction clip or written note before exporting feedback.';
+    node.title = exportable || exporting ? `Export feedback (${letter}): 'Add a correction clip or written note before exporting feedback.';
     if (id === 'export') {
       node.replaceChildren(document.createTextNode(exportLabel + ' '), element('kbd', '', letter));
       node.setAttribute('aria-keyshortcuts', letter);
@@ -2049,15 +2071,22 @@ async function completeTeacherFeedback() {
       }
     }
     if(storage.lifecycle) {
-      await storage.lifecycle.done(active);
-      // Done increments the workspace revision independently of metadata saves.
-      const fresh=await storage.loadWorkspace();
-      revision=fresh.revision;
-      const acknowledged=fresh.state.submissions.find(s=>s.id===active.id);
-      if(acknowledged)Object.assign(active,acknowledged);
+      if (studioConnectivity.isOffline()) {
+        // Stage a durable local Done intent. Recovery will perform D1 writes.
+        storage.lifecycle.deferDone(active);
+        active.in_progress_locked = true;
+        active.status = 'In progress';
+      } else {
+        await storage.lifecycle.done(active);
+        // Done increments the workspace revision independently of metadata saves.
+        const fresh=await storage.loadWorkspace();
+        revision=fresh.revision;
+        const acknowledged=fresh.state.submissions.find(s=>s.id===active.id);
+        if(acknowledged)Object.assign(active,acknowledged);
+      }
     }
     await saveNow();
-    if (!storage.lifecycle && !active.generic && !active.published && !active.in_progress_locked) {
+    if (!storage.lifecycle && !studioConnectivity.isOffline() && !active.generic && !active.published && !active.in_progress_locked) {
       // Legacy protocol: only this panel Done can initiate the one-way lock.
       // Save feedback first so a failed metadata write never locks an unsaved review.
       await storage.request('/api/teacher/review-in-progress', {
@@ -3424,7 +3453,7 @@ async function loadLmsContext() {
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
 }
 function cacheCurrentTeacherAssignment() {
-  if (browserStorage || !state) return;
+  if (browserStorage || !state || studioConnectivity.isOffline()) return;
   // Only pre-warm the selected submission video. Library and feedback clips
   // are intentionally lazy: Preview, Attach or opening their playback panel
   // initiates the shared cache check/download, never assignment navigation.
@@ -3935,7 +3964,7 @@ async function refreshLmsNavigation() {
   }
 }
 async function refreshCloudWorkspace() {
-  if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
+  if (!cloudStorage || studioConnectivity.isOffline() || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return;
   refreshingCloudWorkspace = true;
   try {
@@ -3954,12 +3983,10 @@ async function refreshCloudWorkspace() {
 }
 if (cloudStorage) {
   window.addEventListener('still-lifecycle-change',()=>{if(state&&!busy)renderPlayer();});
-  setInterval(() => void refreshCloudWorkspace(), 30000);
+  // Do not poll D1: keep review synchronization user/navigation driven.
   window.addEventListener('still-media-synced', () => {void refreshCloudWorkspace();});
-  window.addEventListener('focus', () => void refreshCloudWorkspace());
-  window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
-  document.addEventListener('visibilitychange', () => {if (!document.hidden) void refreshCloudWorkspace();});
-}
+   window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
+ }
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
