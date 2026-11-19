@@ -2547,14 +2547,17 @@ async function openRecorder(mode = 'section') {
   teacherRecorderActive = true;
   try {
     await recordStudentSubmission({
-      title: target === 'library' ? 'Record a library clip' :
-        target === 'section' ? 'Record signed feedback' : 'Record a correction',
-      defaultNoAudio: true,
-      countdownSeconds: Number(state?.session?.countdown ?? 3),
-      showClipDetails: true,
-      showFeedbackNote: target === 'submission',
+      // Feedback clips use the student assignment recorder's exact camera UI and
+      // defaults. Only the action label and attachment destination are different.
+      ...(target === 'section' ? {} : {
+        title: target === 'library' ? 'Record a library clip' : 'Record a correction',
+        defaultNoAudio: true,
+        countdownSeconds: Number(state?.session?.countdown ?? 3),
+        showClipDetails: true,
+        showFeedbackNote: target === 'submission',
+      }),
       submitLabel: target === 'library' ? 'Save to library' :
-        target === 'section' && feedback()?.clips?.length ? 'Replace clip' :
+        target === 'section' && feedback()?.clips?.length ? 'Replace recording' :
         target === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip',
       onClose: () => {teacherRecorderActive = false; updateHint();},
       onError: error => console.error('Teacher recording:', error),
