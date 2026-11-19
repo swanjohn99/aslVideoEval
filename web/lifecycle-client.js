@@ -209,7 +209,17 @@ export function createLifecycleClient(storage) {
     if(!item?.asset_id)return {winner:'none'};
     // A pending destructive Save must settle before the next D1 comparison.
     if(cloudWrites.has(item.id))await cloudWrites.get(item.id);
-    const local=await localReviews.read(item);
+    let local=await localReviews.read(item);
+    if(!local){
+      // Migrate pre-IndexedDB teacher drafts from the existing localStorage
+      // draft controller. Preserve them instead of treating a fresh D1 read
+      // as permission to discard feedback already saved on this device.
+      const legacy=review(item)?.controller.snapshot();
+      if(legacy?.dirty && legacy.draft){
+        local=await localReviews.localDone(item,legacy.draft);
+        review(item)?.controller.localDone();
+      }
+    }
     if(studioConnectivity.isOffline()){
       if(local)applyWinner(item,local);
       return {winner:'local',offline:true};
