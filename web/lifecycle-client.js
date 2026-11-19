@@ -1,6 +1,7 @@
 import {createStudentSubmissionController} from './student-submission-controller.js';
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
-import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds} from './teacher-feedback-controller.js';
+import {studioConnectivity} from './studio-connectivity.js';
+import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
 
 // The page facade owns one coordinator per authenticated account. Controllers
 // keep local acceptance, server acknowledgement, and media completion distinct.
@@ -18,6 +19,7 @@ export function createLifecycleClient(storage) {
   };
   const target=item=>({accountId,reviewId:item.id});
   const reviewPath=item=>`/api/teacher/reviews/${encodeURIComponent(item.id)}`;
+  const offlinePublishKey=item=>`clipresponse:offline-publish:v1:${accountId}:${item.id}:${item.asset_id}`;
   const kindQuery=item=>'?kind='+(item.generic?'inbox':'submission');
   const publicationState=pub=>pub?{...pub,frozen:['local_pending','pending','blocked'].includes(pub.status),published:pub.status==='published'}:null;
   async function localBlob(id) {
@@ -136,11 +138,29 @@ export function createLifecycleClient(storage) {
     const next=documentFor(item),snapshot=entry.controller.snapshot();
     if(canonicalLifecycleJson(next)!==canonicalLifecycleJson(documentFor(snapshot.draft||{})))entry.controller.edit(()=>next);
   }
+  function deferDone(item) {
+    captureReview(item);
+    const entry = review(item);
+    if (!entry) throw new Error('No review is open.');
+    return entry.controller.deferDone();
+  }
   async function done(item) {
     captureReview(item);
     const entry=review(item);
     if(!entry || !await entry.controller.done()) throw new Error(entry?.controller.snapshot().lastError||'Done could not be saved.');
     item.review_edit_revision=entry.controller.snapshot().editRevision;
+  }
+  function deferPublish(item) {
+    const entry=review(item);
+    if (!entry || item.published) throw new Error('Select an unpublished review.');
+    const snapshot=entry.controller.snapshot();
+    if (!hasPublicFeedback(snapshot.draft)) throw new Error('Add public feedback before publishing.');
+    if (snapshot.dirty && !snapshot.pendingDone) entry.controller.deferDone();
+    // The intent is a local journal entry, not a claim that D1 has published.
+    localStorage.setItem(offlinePublishKey(item),'1');
+    entry.controller.onWorkspaceUpdate({publicationState:{status:'local_pending'}});
+    notify();
+    return {pending:true};
   }
   async function publish(item) {
     const entry=review(item);
@@ -148,6 +168,8 @@ export function createLifecycleClient(storage) {
     const payload={protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,
       review_edit_revision:entry.controller.snapshot().editRevision};
     await session.requestPublish({...target(item),payload});
+    // The durable publication journal now owns retry; remove the offline marker.
+    localStorage.removeItem(offlinePublishKey(item));
     entry.controller.onWorkspaceUpdate({publicationState:publicationState({status:'local_pending'})});notify();
     return replayPublication(item,payload);
   }
@@ -261,7 +283,7 @@ export function createLifecycleClient(storage) {
       revision,state:{library,session:state.session}});
   }
   async function recover() {
-    if(disposed||recovering)return;recovering=true;
+    if(disposed||recovering||studioConnectivity.isOffline())return;recovering=true;
     try {
       await session.ready;
       for(const [id,c] of students) {
@@ -276,6 +298,8 @@ export function createLifecycleClient(storage) {
         if(before.pendingDone && !before.conflicted) {
           if(await controller.done())window.dispatchEvent(new Event('still-media-synced'));
         }
+        if(localStorage.getItem(offlinePublishKey(item)) && controller.snapshot().canPublish)
+          await publish(item);
         if(['pending','blocked'].includes(before.publication?.status)) {
           const remote=await json(reviewPath(item)+kindQuery(item));
           controller.onWorkspaceUpdate({publicationState:publicationState(remote.publication)});
@@ -342,10 +366,10 @@ export function createLifecycleClient(storage) {
     }
     panel.hidden=!panel.childNodes.length;
   }
-  const online=()=>void recover();window.addEventListener('online',online);
-  const timer=setInterval(online,2000);
-  const pagehide=()=>{disposed=true;clearInterval(timer);};window.addEventListener('pagehide',pagehide,{once:true});
-  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,done,publish,
-    review,recover,renderControls,dispose(){disposed=true;clearInterval(timer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('online',online);panel?.remove();
+  const online=()=>void recover();
+  window.addEventListener('still-studio-online',online);
+  const pagehide=()=>{disposed=true;};window.addEventListener('pagehide',pagehide,{once:true});
+  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,publish,
+    review,recover,deferPublish,renderControls,dispose(){disposed=true;window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }

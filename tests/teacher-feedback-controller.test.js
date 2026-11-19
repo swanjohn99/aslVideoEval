@@ -20,6 +20,20 @@ const setup = (overrides={}) => {
   controller.open({...identity,canonicalReview:{feedback:[section]},editRevision:1});
   return {controller,store,storage,saved,actions,sent};
 };
+test('offline Done is durable locally and replays without replacing the feedback document', async () => {
+  const x=setup();
+  x.controller.changeSection('f1',{note:'completed offline'});
+  const snapshot=x.controller.deferDone();
+  assert.equal(x.sent.length,0);
+  assert.equal(snapshot.pendingDone.payload.review.feedback[0].note,'completed offline');
+  assert.equal(x.store.load(identity).pendingDone.payload.review.feedback[0].note,'completed offline');
+  assert.equal(snapshot.saving,false);
+  assert.equal(await x.controller.done(),true);
+  assert.equal(x.sent.length,1);
+  assert.equal(x.sent[0].review.feedback[0].note,'completed offline');
+  assert.equal(x.controller.snapshot().pendingDone,null);
+});
+
 test('every editable field and deletion remains draft-only until Done', async () => {
   const x=setup();const c=x.controller;
   c.changeSection('f1',{start:8,end:10,note:'revised',private_note:'private changed',

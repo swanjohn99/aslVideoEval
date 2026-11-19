@@ -180,6 +180,27 @@ export function createTeacherFeedbackController({
     editRevision = revision; conflict = false; pendingDone = null; dirty = true;
     save(); emit(); return snapshot();
   }
+  // Queue Done without contacting D1. The same durable pending request is
+  // replayed by the existing recovery path after connectivity returns.
+  function preparePendingDone() {
+    if (pendingDone) return;
+    const captured = captureEditor(copy(draft));
+    if (captured !== undefined) draft = copy(captured);
+    const payload = {protocol_version:2, client_request_id:makeRequestId(),
+      review_id:identity.reviewId, source_asset_id:identity.sourceAssetId,
+      expected_review_edit_revision:editRevision, review:reviewDocument(draft)};
+    pendingDone = {requestId:payload.client_request_id, payload};
+    dirty = true;
+    save();
+  }
+  function deferDone() {
+    if (!identity || conflict || sourceReplaced || publication?.frozen || publication?.published)
+      throw new Error('Resolve the review before pressing Done.');
+    if (flight) throw new Error('The review is already saving.');
+    preparePendingDone();
+    emit();
+    return snapshot();
+  }
   async function done(action = null) {
     if (!identity || conflict || sourceReplaced || publication?.frozen || publication?.published)
       throw new Error('Resolve the review before pressing Done.');
@@ -189,17 +210,7 @@ export function createTeacherFeedbackController({
     frozen = true; lastError = null; emit();
     flight = (async () => {
       try {
-        if (!pendingDone) {
-          const captured = captureEditor(copy(draft));
-          if (captured !== undefined) draft = copy(captured);
-          const requestId = makeRequestId();
-          const payload = {protocol_version:2, client_request_id:requestId,
-            review_id:original.reviewId, source_asset_id:original.sourceAssetId,
-            expected_review_edit_revision:editRevision, review:reviewDocument(draft)};
-          // Persist a frozen request before any network activity.
-          pendingDone = {requestId:payload.client_request_id, payload};
-          dirty = true; save();
-        }
+        preparePendingDone();
         const {payload} = pendingDone;
         const registered = new Map();
         for (const id of reviewPendingWorkflowIds(payload.review))
@@ -260,5 +271,5 @@ export function createTeacherFeedbackController({
   }
 
   return {open, edit, changeSection, deleteSection, setCorrection, setMediaAvailability,
-    onWorkspaceUpdate, reloadServer, retainDraft, done, snapshot};
+    onWorkspaceUpdate, reloadServer, retainDraft, deferDone, done, snapshot};
 }

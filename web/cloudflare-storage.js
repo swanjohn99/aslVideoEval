@@ -7,6 +7,7 @@ import {mediaModulesReady} from './runtime-config.js';
 import {activeLifecycleProtocol} from './lifecycle-app-gate.js';
 import {createLifecycleClient} from './lifecycle-client.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
+import {studioConnectivity} from './studio-connectivity.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from './media-sync-ui.js';
 
@@ -117,7 +118,19 @@ export class CloudflareStorage extends CloudCacheStorage {
         return result;
       } finally {uploadStatus.remove();}
     }
-    const response = await fetch(path, {credentials: 'same-origin', ...options});
+    if (studioConnectivity.isOffline()) {
+      const error = new Error('Offline: cloud operation deferred until connectivity returns.');
+      error.code = 'OFFLINE';
+      throw error;
+    }
+    let response;
+    try {
+      response = await fetch(path, {credentials: 'same-origin', ...options});
+      studioConnectivity.reportSuccess();
+    } catch (error) {
+      studioConnectivity.reportFailure(error);
+      throw error;
+    }
     let result;
     try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
     if (!response.ok) {
@@ -408,7 +421,13 @@ export class CloudflareStorage extends CloudCacheStorage {
     };
     await Promise.all([worker(), worker()]);
   }
-  async ensureThumbnail(id) {if(!String(id).startsWith('local:')) await this.authorizeMedia(id); return super.ensureThumbnail(id);}
+  async ensureThumbnail(id) {
+    // Keep already-cached tile thumbnails visible without authorization requests
+    // while the authenticated Studio page is offline.
+    if (studioConnectivity.isOffline()) return this.records?.has(id) ? this.thumbnailUrl(id) : '';
+    if (!String(id).startsWith('local:')) await this.authorizeMedia(id);
+    return super.ensureThumbnail(id);
+  }
   async saveAsset(file, kind) {
     if(this.lifecycle && kind!=='reference') return this.lifecycle.stageFeedback(file);
     const result = await this.uploadVideo(file, {kind: kind === 'reference' ? 'reference' : 'correction',
