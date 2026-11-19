@@ -114,6 +114,8 @@ export function createTeacherFeedbackController({
     conflict = !!saved && saved.baselineRevision !== revision;
     sourceReplaced = false; frozen = false; availability = mediaAvailability;
     publication = publicationState; lastError = null; queuedAction = null; openedAt++;
+    // An old in-flight response must never block or update a newly opened video.
+    flight = null;
     emit();
     return snapshot();
   }
