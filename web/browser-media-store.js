@@ -56,7 +56,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return asPromise(db.transaction(store, 'readonly').objectStore(store).getAll());
   };
 
-  async function saveLocal({ id = uuid(), blob, owner, kind = 'upload', pins = [], job = null, disposable = false, metadata = {} } = {}) {
+  async function saveLocal({ id = uuid(), blob, owner, kind = 'upload', pins = [], job = null, disposable = false, metadata = {},
+    attemptMetadata = null, recordingSource = null, submitIntent = null } = {}) {
     if (!(blob instanceof Blob) || !blob.size) throw new TypeError('A nonempty Blob is required for a durable media save.');
     const account = ownerOf(owner);
     const key = makeKey(account, id);
@@ -71,12 +72,20 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         }
         const record = previous || { key, id, owner: account, createdAt: now() };
         Object.assign(record, { blob, size: blob.size, kind, metadata, updatedAt: now(),
-          status: previous?.status || 'local', disposable: previous?.disposable || disposable });
-        record.pins = [...new Set([...(previous?.pins || []), ...pins, ...(jobKey ? ['upload:' + jobKey] : [])])];
+          status: previous?.status || (kind === 'download' ? 'downloaded' : 'local'),
+          disposable: previous?.disposable || disposable });
+        record.pins = [...new Set([...(previous?.pins || []), ...pins,
+          ...(jobKey ? ['upload:' + jobKey] : []),
+          ...(submitIntent ? ['final-submission:' + jobKey] : [])])];
         media.put(record);
         if (job) {
           const entry = { ...job, key: jobKey, id: job.id, owner: account, mediaId: id,
-            createdAt: job.createdAt || now(), updatedAt: now() };
+            createdAt: job.createdAt || now(), updatedAt: now(),
+            attemptMetadata: attemptMetadata ?? job.attemptMetadata ?? null,
+            recordingSource: recordingSource ?? job.recordingSource ?? job.destination?.recording_source ?? null,
+            submitIntent: submitIntent ?? job.submitIntent ?? null,
+            stage: job.stage || 'local_persisted', manifest: job.manifest || null,
+            acknowledgedParts: job.acknowledgedParts || [] };
           // add() deliberately rejects duplicate job IDs and rolls back the blob write.
           tx.objectStore('jobs').add(entry);
           set({ media: record, job: entry });
@@ -110,38 +119,76 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   const addPin = (id, pin, owner) => changePins(id, pin, true, owner);
   const removePin = (id, pin, owner) => changePins(id, pin, false, owner);
 
-  function updateJob(id, patch, owner) {
-    const key = makeKey(ownerOf(owner), id);
-    return transact(['jobs'], 'readwrite', (tx, set) => {
-      const store = tx.objectStore('jobs');
-      const request = store.get(key);
-      request.onsuccess = () => {
-        if (!request.result) { tx.abort(); return; }
-        const next = { ...request.result, ...patch, key, owner: ownerOf(owner), updatedAt: now() };
-        store.put(next); set(next);
-      };
+  // Fence every scheduler mutation inside the same IndexedDB transaction as the job.
+  // A former tab cannot acknowledge bytes or mark a job committed after losing its lease.
+  function withLease(tx, owner, lease, proceed) {
+    if (!lease) return proceed();
+    const check = tx.objectStore('leases').get(makeKey(owner, 'upload-queue'));
+    check.onsuccess = () => {
+      const current = check.result;
+      if (!current || current.holder !== lease.holder || current.token !== lease.token ||
+          current.expiresAt <= now()) { tx.abort(); return; }
+      proceed();
+    };
+  }
+
+  function updateJob(id, patch, owner, lease) {
+    const account = ownerOf(owner), key = makeKey(account, id);
+    return transact(lease ? ['jobs', 'leases'] : ['jobs'], 'readwrite', (tx, set) => {
+      withLease(tx, account, lease, () => {
+        const store = tx.objectStore('jobs');
+        const request = store.get(key);
+        request.onsuccess = () => {
+          if (!request.result) { tx.abort(); return; }
+          const next = { ...request.result, ...patch, key, owner: account, updatedAt: now() };
+          store.put(next); set(next);
+        };
+      });
     });
   }
 
-  function completeJob(id, outcome, owner) {
-    const key = makeKey(ownerOf(owner), id);
-    return transact(['jobs', 'media'], 'readwrite', (tx, set) => {
-      const jobs = tx.objectStore('jobs');
-      const request = jobs.get(key);
-      request.onsuccess = () => {
-        const job = request.result;
-        if (!job) { tx.abort(); return; }
-        const mediaStore = tx.objectStore('media');
-        const mediaRequest = mediaStore.get(makeKey(job.owner, job.mediaId));
-        mediaRequest.onsuccess = () => {
-          const media = mediaRequest.result;
-          if (!media) { tx.abort(); return; }
-          job.status = 'synced'; job.outcome = outcome; job.nextAttemptAt = null; job.updatedAt = now();
-          media.status = 'synced'; media.disposable = true; media.updatedAt = now();
-          media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
-          jobs.put(job); mediaStore.put(media); set(job);
+  function completeJob(id, outcome, owner, lease) {
+    const account = ownerOf(owner), key = makeKey(account, id);
+    return transact(lease ? ['jobs', 'media', 'leases'] : ['jobs', 'media'], 'readwrite', (tx, set) => {
+      withLease(tx, account, lease, () => {
+        const jobs = tx.objectStore('jobs');
+        const request = jobs.get(key);
+        request.onsuccess = () => {
+          const job = request.result;
+          if (!job) { tx.abort(); return; }
+          const mediaStore = tx.objectStore('media');
+          const mediaRequest = mediaStore.get(makeKey(job.owner, job.mediaId));
+          mediaRequest.onsuccess = () => {
+            const media = mediaRequest.result;
+            if (!media) { tx.abort(); return; }
+            job.status = 'synced'; job.stage = 'media_committed'; job.outcome = outcome;
+            job.nextAttemptAt = null; job.updatedAt = now();
+            media.status = 'synced'; media.disposable = media.kind !== 'recording'; media.updatedAt = now();
+            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
+            jobs.put(job); mediaStore.put(media); set(job);
+          };
         };
-      };
+      });
+    });
+  }
+
+  // Acknowledgements are session-scoped; a replacement upload ID invalidates all of them.
+  function acknowledgePart(id, uploadId, part, owner, lease) {
+    const account = ownerOf(owner), key = makeKey(account, id);
+    return transact(lease ? ['jobs', 'leases'] : ['jobs'], 'readwrite', (tx, set) => {
+      withLease(tx, account, lease, () => {
+        const jobs = tx.objectStore('jobs'), request = jobs.get(key);
+        request.onsuccess = () => {
+          const job = request.result;
+          if (!job || job.uploadId !== uploadId) { tx.abort(); return; }
+          const acknowledgements = new Map((job.acknowledgedParts || []).map(x => [x.number, x]));
+          acknowledgements.set(part.number, part);
+          job.acknowledgedParts = [...acknowledgements.values()].sort((a, b) => a.number - b.number);
+          job.bytesSent = job.acknowledgedParts.reduce((n, x) => n + x.size, 0);
+          job.updatedAt = now();
+          jobs.put(job); set(job);
+        };
+      });
     });
   }
 
@@ -170,28 +217,44 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
-  // A lease is per account and is acquired atomically across all tabs. Expired leases
-  // can be taken over; callers must renew/re-check before every remote operation.
-  function acquireQueueLease(ownerId, holder, ttlMs = 15000) {
+  // A lease is account-scoped. The random token changes on every takeover and is
+  // checked in the same transaction as each scheduler write.
+  function claimQueueLease(ownerId, holder, ttlMs = 30000) {
     const key = makeKey(ownerOf(ownerId), 'upload-queue');
     return transact(['leases'], 'readwrite', (tx, set) => {
-      const store = tx.objectStore('leases');
-      const request = store.get(key);
+      const leases = tx.objectStore('leases'), request = leases.get(key);
       request.onsuccess = () => {
-        const lease = request.result;
-        if (lease && lease.expiresAt > now() && lease.holder !== holder) { set(false); return; }
-        store.put({ key, holder, expiresAt: now() + ttlMs });
-        set(true);
+        const prior = request.result;
+        if (prior && prior.expiresAt > now() && prior.holder !== holder) { set(null); return; }
+        const token = prior?.holder === holder && prior.expiresAt > now() ? prior.token : uuid();
+        const lease = { key, holder, token, expiresAt: now() + ttlMs };
+        leases.put(lease); set({ holder, token, expiresAt: lease.expiresAt });
       };
     });
   }
-  function releaseQueueLease(ownerId, holder) {
+  async function acquireQueueLease(ownerId, holder, ttlMs = 30000) {
+    return !!(await claimQueueLease(ownerId, holder, ttlMs));
+  }
+  function renewQueueLease(ownerId, holder, token, ttlMs = 30000) {
     const key = makeKey(ownerOf(ownerId), 'upload-queue');
     return transact(['leases'], 'readwrite', (tx, set) => {
-      const store = tx.objectStore('leases');
-      const request = store.get(key);
+      const leases = tx.objectStore('leases'), request = leases.get(key);
       request.onsuccess = () => {
-        if (request.result?.holder === holder) { store.delete(key); set(true); }
+        const prior = request.result;
+        if (!prior || prior.holder !== holder || prior.token !== token || prior.expiresAt <= now()) {
+          set(false); return;
+        }
+        leases.put({ ...prior, expiresAt: now() + ttlMs }); set(true);
+      };
+    });
+  }
+  function releaseQueueLease(ownerId, holder, token) {
+    const key = makeKey(ownerOf(ownerId), 'upload-queue');
+    return transact(['leases'], 'readwrite', (tx, set) => {
+      const leases = tx.objectStore('leases'), request = leases.get(key);
+      request.onsuccess = () => {
+        if (request.result?.holder === holder &&
+            (!token || request.result.token === token)) { leases.delete(key); set(true); }
         else set(false);
       };
     });
@@ -213,7 +276,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         const request = store.get(item.key);
         request.onsuccess = () => {
           const current = request.result;
-          if (!current || !current.disposable || (current.pins || []).length ||
+          if (!current || current.owner !== account || !current.disposable ||
+              (current.pins || []).length || now() - current.updatedAt < olderThan ||
               !['downloaded', 'synced'].includes(current.status)) { set(0); return; }
           const lookup = tx.objectStore('jobs').getAll();
           lookup.onsuccess = () => {
@@ -246,20 +310,39 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         if (!response) continue;
         const blob = await response.blob();
         const filename = decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4');
-        const job = { id: clientRequestId, clientRequestId, destination: { kind: 'submission', assignment_id: assignmentId,
-          filename, recording_source: response.headers.get('X-Recording-Source') || 'uploaded',
-          evaluation_attempt_id: response.headers.get('X-Evaluation-Attempt-Id') || undefined },
-          status: 'queued', attempts: 0, nextPart: 1, createdAt: now() };
-        try { await saveLocal({ id, blob, owner: account, kind: 'submission', job }); imported++; }
+        const recordingSource = response.headers.get('X-Recording-Source') || 'uploaded';
+        const attemptId = response.headers.get('X-Attempt-Id') ||
+          response.headers.get('X-Evaluation-Attempt-Id') || null;
+        const timedPlaybackManifest = response.headers.get('X-Timed-Playback-Manifest');
+        let playbackManifest = null;
+        if (timedPlaybackManifest) {
+          try { playbackManifest = JSON.parse(decodeURIComponent(timedPlaybackManifest)); }
+          catch { throw new Error('Legacy timed playback manifest is invalid; retaining the original cache entry.'); }
+        }
+        const submitIntentHeader = response.headers.get('X-Local-Submit-Intent');
+        let submitIntent = null;
+        if (submitIntentHeader) {
+          try { submitIntent = JSON.parse(decodeURIComponent(submitIntentHeader)); }
+          catch { throw new Error('Legacy submit intent is invalid; retaining the original cache entry.'); }
+        }
+        const job = { id: clientRequestId, clientRequestId,
+          destination: { kind: 'submission', assignment_id: assignmentId, filename,
+            recording_source: recordingSource, evaluation_attempt_id: attemptId || undefined },
+          filename, recordingSource, attemptMetadata: { attemptId, timedPlaybackManifest: playbackManifest },
+          submitIntent, stage: 'local_persisted', status: 'queued',
+          attempts: 0, nextPart: 1, createdAt: now() };
+        try { await saveLocal({ id, blob, owner: account, kind: 'submission', job,
+          recordingSource, attemptMetadata: job.attemptMetadata, submitIntent }); imported++; }
         catch (error) { if (!(await getJob(clientRequestId, account))) throw error; }
       }
       // Delete only after a committed replacement exists, never before.
-      if (await getJob(clientRequestId, account)) await cache.delete(request);
+      if ((await getJob(clientRequestId, account)) && (await readBlob(id, account))) await cache.delete(request);
     }
     return imported;
   }
 
   return { open, saveLocal, readBlob, getMedia, getJob, listJobs, listMedia, addPin, removePin,
-    updateJob, completeJob, discardJob, acquireQueueLease, releaseQueueLease,
+    updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
+    renewQueueLease, releaseQueueLease,
     importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };
 }
