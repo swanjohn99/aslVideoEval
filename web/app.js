@@ -19,6 +19,7 @@ import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer} from './media-session.js';
+import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 
@@ -47,6 +48,8 @@ sidebarToggle.addEventListener('click', () => {
 updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
+const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
+  onError:error => notify(error.message || 'The preview could not be loaded.', true)});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
   onReady: () => renderEditor(),
@@ -2366,14 +2369,18 @@ function librarySubtitle(libraryId) {
 function previewAsset(assetId, title, description = '', tags = []) {
   const entry = state.library.find(item => item.asset_id === assetId);
   previewEntry = entry?.id || null;
-  $('clip-title').textContent = title || 'Signed feedback'; $('clip-video').src = storage.mediaUrl(assetId); $('clip-video').dataset.asset = assetId;
-  if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {$('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;}, {once: true});
+  $('clip-title').textContent = title || 'Signed feedback';
+  if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {
+    if ($('clip-video').dataset.asset === String(assetId)) $('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;
+  }, {once: true});
   const caption = (description || entry?.description || '').trim();
   $('clip-description').textContent = caption; $('clip-description').hidden = !caption;
   $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
   $('clip-edit').hidden = !previewEntry;
   $('clip-attach').textContent = libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Attach to this section');
   $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
+  // Only the explicit Preview action starts the cache lookup/download.
+  libraryPreviewPlayer.preview(assetId);
 }
 function attachAsset(assetId, title, libraryId = null) {
   if (reviewLocked()) return false;
@@ -2418,7 +2425,17 @@ function attachSavedCorrection(assetId, title, libraryId = null) {
   return true;
 }
 function attachLibraryEntry(assetId, title, libraryId = null) {
-  return libraryTarget === 'correction' ? attachSavedCorrection(assetId, title, libraryId) : attachAsset(assetId, title, libraryId);
+  const attached = libraryTarget === 'correction'
+    ? attachSavedCorrection(assetId, title, libraryId)
+    : attachAsset(assetId, title, libraryId);
+  if (attached && cloudStorage && assetId) {
+    // Attach and Preview both explicitly trigger the same cache-first
+    // download. The feedback panel may already be binding this asset;
+    // the playback manager coalesces those requests into one transfer.
+    void storage.cacheMediaOnDemand(assetId).catch(error =>
+      notify('The attached clip could not be cached: ' + error.message, true));
+  }
+  return attached;
 }
 function editLibrary(id = null, assetId = null, clipId = null) {
   editEntryId = id; newEntryAsset = assetId; libraryClipId = clipId; const entry = state.library.find(item => item.id === id);
@@ -3390,17 +3407,11 @@ async function loadLmsContext() {
 }
 function cacheCurrentTeacherAssignment() {
   if (browserStorage || !state) return;
-  const assignmentAssets = state.submissions.filter(item => item.assignment_id === state.session.assignment_id).flatMap(item => [
-    item.asset_id,
-    item.correction?.asset_id,
-    ...(item.feedback || []).flatMap(feedback => (feedback.clips || []).map(clip => clip.asset_id)),
-  ]);
-  const libraryAssets = state.library.map(item => item.asset_id);
-  // Cache media for the next binding without hot-swapping an active player.
-  // Even when paused, load() can invalidate an in-flight play() promise
-  // initiated milliseconds earlier. Cached playback remains preferred by the
-  // resolver on the next selection, seek/reload or navigation.
-  void storage.cacheTeacherMedia([...assignmentAssets, ...libraryAssets]);
+  // Only pre-warm the selected submission video. Library and feedback clips
+  // are intentionally lazy: Preview, Attach or opening their playback panel
+  // initiates the shared cache check/download, never assignment navigation.
+  const assetId = submission()?.asset_id;
+  if (assetId) void storage.cacheTeacherMedia([assetId]);
 }
 
 async function boot() {
@@ -3515,7 +3526,7 @@ async function boot() {
   } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
-dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
+dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); updateHint();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 bindClick('studio-view-toggle', async () => {
   if (!cloudStorage || !lmsUser) return;
