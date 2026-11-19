@@ -195,7 +195,12 @@ export function createLifecycleClient(storage) {
       return {winner:'local',offline:true};
     }
     try {
-      const remote=await json(reviewPath(item)+kindQuery(item));
+      // A stalled Wi-Fi connection must not leave the feedback editor inert forever.
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),6000);
+      let remote;
+      try {remote=await storage.request(reviewPath(item)+kindQuery(item),{signal:controller.signal});}
+      finally {clearTimeout(timeout);}
       const newest=await localReviews.read(item);
       if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
       if(remote.published){
