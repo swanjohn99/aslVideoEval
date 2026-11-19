@@ -62,3 +62,28 @@ test('activated teacher review reads retain owner authorization and canonical re
   assert.equal(wrong.status,409);
   assert.equal((await wrong.json()).error.code,'SOURCE_CHANGED');
 });
+
+test('teacher tile GET reports D1 last-updated timestamp and Save replaces the review',async t=>{
+  const {db,close}=await lifecycleMiniflareFixture();t.after(close);
+  await seedLegacyLifecycleData(db);
+  await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
+    .bind(Date.now()).run();
+  await db.prepare('INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at) VALUES(?,?,?,?,?,?)')
+    .bind('new-review','assignment','student','asset','initial',1700000000000).run();
+  const env={DB:db},teacher={id:'teacher'},path='/api/teacher/reviews/new-review';
+  const started=await handleLifecycleRoute(req(path+'/start','POST',{
+    protocol_version:2,client_request_id:'start-one',source_asset_id:'asset'}),env,teacher,path+'/start');
+  assert.equal(started.status,200);
+  const data={protocol_version:2,client_request_id:'save-one',source_asset_id:'asset',
+    expected_review_edit_revision:999,review_updated_at_ms:1700000005000,
+    review:{status:'In progress',feedback:[{id:'f1',start:1,end:1,note:'saved',clips:[]}]}};
+  const saved=await handleLifecycleRoute(req(path+'/save','POST',data),env,teacher,path+'/save');
+  assert.equal(saved.status,200);
+  const get=await handleLifecycleRoute(req(path),env,teacher,path);
+  assert.equal(get.status,200);
+  const remote=await get.json();
+  assert.equal(remote.review_updated_at_ms,1700000005000);
+  assert.equal(remote.review.feedback[0].note,'saved');
+  const locked=await db.prepare('SELECT in_progress_locked FROM submissions WHERE id=?').bind('new-review').first();
+  assert.equal(locked.in_progress_locked,1);
+});
