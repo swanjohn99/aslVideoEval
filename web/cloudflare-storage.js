@@ -26,6 +26,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records = new Map();
     this.revokedMedia = new Set();
     this.mediaSession = null;
+    // Leases obtained for legacy URLs share the versioned playback-manager
+    // cache with Preview and the feedback-panel player.
+    this.mediaLeases = new Map();
     this.unmountSync = null;
     this.removePendingWarning = null;
     this.channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
@@ -236,6 +239,8 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async evictMedia(id, broadcast = false) {
     this.revokedMedia.add(id);
+    this.mediaLeases.get(id)?.release?.();
+    this.mediaLeases.delete(id);
     this.mediaSession?.invalidateAsset(id, {reason:'revoked'});
     const url = this.mediaUrls.get(id);
     if (url) URL.revokeObjectURL(url);
@@ -260,11 +265,24 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async cacheUploadedMedia(id, blob) {
     if (this.revokedMedia.has(id)) throw new Error('This video is no longer available to this account.');
+    // Do not retain an older manager lease when replacing a legacy local URL.
+    if (this.mediaLeases.has(id)) {
+      this.mediaLeases.get(id)?.release?.();
+      this.mediaLeases.delete(id);
+      this.mediaUrls.delete(id);
+    }
     return super.cacheUploadedMedia(id, blob);
   }
   async videoBlob(id) {
     if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localBlob(id);
     await this.legacyCacheCleanup;
+    const session = this.mediaSession;
+    await session?.ready;
+    if (session === this.mediaSession && session?.playbackManager?.resolveBlob) {
+      // Export, feedback handoff and Preview must read the same versioned
+      // IndexedDB file, not start a separate CacheStorage download.
+      return session.playbackManager.resolveBlob(session.describeAsset(id));
+    }
     await this.authorizeMedia(id);
     // Full local files take precedence, without bypassing account authorization.
     const stored = await this.mediaSession?.store?.readBlob?.(id, this.user?.id);
@@ -292,6 +310,21 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     if (!this.mediaDownloads.has(id)) {
       const pending = (async () => {
+        const session = this.mediaSession;
+        await session?.ready;
+        if (session === this.mediaSession && session?.playbackManager) {
+          // The handoff, correction and overlay players now share exactly
+          // the same download/cache and URL leases as the Preview popup.
+          const lease = await session.acquireUrl(id);
+          if (session !== this.mediaSession || this.revokedMedia.has(id)) {
+            lease.release?.();
+            throw new Error('This video is no longer available to this account.');
+          }
+          this.mediaLeases.set(id, lease);
+          this.mediaUrls.set(id, lease.url);
+          return lease.url;
+        }
+        // Older browser configurations still share their existing cache.
         const blob = await this.videoBlob(id);
         return this.cacheUploadedMedia(id, blob);
       })();
@@ -301,6 +334,22 @@ export class CloudflareStorage extends CloudCacheStorage {
       }).catch(() => {});
     }
     return this.mediaDownloads.get(id);
+  }
+  async cacheMediaOnDemand(id) {
+    // An Attach click is another explicit cache trigger, just like Preview.
+    const session = this.mediaSession;
+    await session?.ready;
+    if (session === this.mediaSession && session?.playbackManager) {
+      const lease = await session.acquireUrl(id);
+      lease.release?.();
+      return;
+    }
+    await this.cachedPlaybackUrl(id);
+  }
+  dispose() {
+    for (const lease of this.mediaLeases.values()) lease.release?.();
+    this.mediaLeases.clear();
+    super.dispose();
   }
   async cacheTeacherMedia(ids, onCached = () => {}) {
     const pending = [...new Set(ids.filter(Boolean))];
