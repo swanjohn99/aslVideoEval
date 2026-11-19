@@ -421,7 +421,13 @@ export class CloudflareStorage extends CloudCacheStorage {
     };
     await Promise.all([worker(), worker()]);
   }
-  async ensureThumbnail(id) {if(!String(id).startsWith('local:')) await this.authorizeMedia(id); return super.ensureThumbnail(id);}
+  async ensureThumbnail(id) {
+    // Keep already-cached tile thumbnails visible without authorization requests
+    // while the authenticated Studio page is offline.
+    if (studioConnectivity.isOffline()) return this.records?.has(id) ? this.thumbnailUrl(id) : '';
+    if (!String(id).startsWith('local:')) await this.authorizeMedia(id);
+    return super.ensureThumbnail(id);
+  }
   async saveAsset(file, kind) {
     if(this.lifecycle && kind!=='reference') return this.lifecycle.stageFeedback(file);
     const result = await this.uploadVideo(file, {kind: kind === 'reference' ? 'reference' : 'correction',
