@@ -1,0 +1,6 @@
+/* Connectivity appears in the existing header row immediately before Sign out. */
+.topbar.studio-offline{background:#56361f;border-bottom-color:#b67b45;transition:background .2s,border-color .2s}
+.studio-connection-status{flex:0 0 auto;font-size:.74rem;font-weight:600;white-space:nowrap;color:#bad6bb;display:inline-flex;align-items:center;gap:6px}
+.studio-connection-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#82c594}
+.studio-connection-status[data-connection="offline"]{color:#ffe0b5}
+.studio-connection-status[data-connection="offline"]::before{background:#ffcb7d}
