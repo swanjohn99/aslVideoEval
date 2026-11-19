@@ -415,7 +415,7 @@ test('fake-clock backoff wakes once at 2s then 4s; offline pauses retry timers',
     await queue.enqueue(job('clock'));
     await waitFor(async () => (await store.getJob('clock'))?.stage === 'retry_wait');
     assert.equal((await store.getJob('clock')).nextAttemptAt, clock.now() + 2000);
-    assert.equal(clock.timerCount(), 1);
+    await waitFor(() => clock.timerCount() === 1, 'First retry timer was not scheduled');
     environment.navigator.onLine = false;
     listeners.get('offline')();
     assert.equal(clock.timerCount(), 0);
@@ -425,7 +425,7 @@ test('fake-clock backoff wakes once at 2s then 4s; offline pauses retry timers',
     listeners.get('online')();
     await waitFor(async () => (await store.getJob('clock'))?.attempts === 2);
     assert.equal((await store.getJob('clock')).nextAttemptAt, clock.now() + 4000);
-    assert.equal(clock.timerCount(), 1);
+    await waitFor(() => clock.timerCount() === 1, 'Second retry timer was not scheduled');
     clock.advance(4000);
     await waitFor(async () => (await store.getJob('clock'))?.stage === 'media_committed');
     assert.equal(attempts, 3);
