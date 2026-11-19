@@ -2345,7 +2345,8 @@ function renderLibrary() {
     const card = element('article', 'library-card');
     if (libraryView !== 'list') {
       const image = element('img'); image.alt = ''; image.loading = 'lazy';
-      image.src = cloudStorage ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : storage.thumbnailUrl(entry.asset_id);
+      image.src = cloudStorage && !String(entry.asset_id).startsWith('local:')
+        ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : storage.thumbnailUrl(entry.asset_id);
       image.onerror = () => {
         const local = storage.thumbnailUrl(entry.asset_id);
         if (cloudStorage && local && image.src !== local) {image.src = local; return;}
