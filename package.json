@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/studio-sidebar-order.test.js tests/cloud-portal-order.test.js tests/student-feedback-panel.test.js",
+    "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/studio-sidebar-order.test.js tests/cloud-portal-order.test.js tests/student-feedback-panel.test.js tests/recorder-countdown.test.js tests/shared-recorder-integration.test.js",
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js",
     "test:personal": "node --test tests/personal-cloudflare.test.js tests/assignment-inbox.test.js tests/review-progress-lock.test.js tests/personal-cloudflare-browser.test.js tests/media-v2-browser.test.js tests/google-auth.test.js tests/media-workflows.test.js",
     "test:captions": "node scripts/test-caption-layout.cjs",
