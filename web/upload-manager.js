@@ -1,5 +1,6 @@
 // Durable, account-scoped media scheduler. All byte-transfer HTTP stays in the transport.
 import {LIFECYCLE_MEDIA_PART_SIZE,validateContentManifest} from './lifecycle-contracts.js';
+import {studioConnectivity} from './studio-connectivity.js';
 // "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
@@ -97,7 +98,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   const registerFlights = new Map();
   const progressActivity = new Map();
   const publish = job => { try { onChange(job); } catch (error) { console.error(error); } };
-  const online = () => environment?.navigator?.onLine !== false;
+  const online = () => environment?.navigator?.onLine !== false && !studioConnectivity.isOffline();
   const alive = (generationAtStart, owner, signal) => {
     if (generationAtStart !== generation || owner !== account || signal?.aborted) {
       const error = new Error('Upload stopped because ownership or account changed.');
@@ -603,11 +604,13 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   }
   const onlineListener = () => wake();
   const offlineListener = () => { clearRetryTimer(); active?.abort(new Error('Network is offline')); };
+  const connectivityListener = () => { if (online()) wake(); else offlineListener(); };
   const visibilityListener = () => {
     if (environment.document?.visibilityState !== 'hidden') wake();
   };
   environment.addEventListener?.('online', onlineListener);
   environment.addEventListener?.('offline', offlineListener);
+  environment.addEventListener?.('still-studio-connectivity-change', connectivityListener);
   environment.document?.addEventListener?.('visibilitychange', visibilityListener);
   if (autoStart) queueMicrotask(wake);
 
@@ -679,6 +682,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     clearRetryTimer(); clearRenewal();
     environment.removeEventListener?.('online', onlineListener);
     environment.removeEventListener?.('offline', offlineListener);
+    environment.removeEventListener?.('still-studio-connectivity-change', connectivityListener);
     environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
     return releasing;
   }
