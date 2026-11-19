@@ -1158,8 +1158,9 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   if(storage.lifecycle && isLmsTeacher) {
     const lifecycleReview=storage.lifecycle.review(item)?.controller.snapshot();
-    $('publish-review').disabled=!lifecycleReview?.canPublish;
-    $('publish-review').textContent=['pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
+    $('publish-review').disabled=!lifecycleReview?.canPublish ||
+      ['local_pending','pending','blocked'].includes(item?.publication?.status);
+    $('publish-review').textContent=['local_pending','pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
     $('publish-review').title=lifecycleReview?.publishDisabledReason||'';
   }
   renderVideoPath(item);
