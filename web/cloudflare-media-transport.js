@@ -5,6 +5,7 @@ export function createCloudflareMediaTransport({
   workflowsPath = '/api/media/workflows',
   uploadsPath = '/api/uploads',
   credentials = 'same-origin',
+  xhrFactory = globalThis.XMLHttpRequest ? () => new globalThis.XMLHttpRequest() : null,
 } = {}) {
   if (!fetchImpl) throw new TypeError('A fetch implementation is required.');
   const segment = value => encodeURIComponent(String(value));
@@ -15,11 +16,68 @@ export function createCloudflareMediaTransport({
     ...other, filename, mime, size, metadata, client_request_id: clientRequestId,
   });
 
-  async function request(path, { method = 'GET', json, blob, signal, clientRequestId, allowMissing = false } = {}) {
+  function decodeError(status, payload, retryAfter) {
+    const detail = payload?.error;
+    const message = typeof detail === 'string' ? detail : detail?.message || payload?.message;
+    const error = new Error(typeof message === 'string' ? message :
+      'Cloudflare media request failed (' + status + ')');
+    error.code = detail?.code || payload?.code ||
+      (typeof detail === 'string' && /^[A-Z][A-Z0-9_]+$/.test(detail) ? detail : null);
+    error.status = status;
+    error.retryAfter = retryAfter;
+    return error;
+  }
+  // Fetch cannot expose request-body byte progress. XHR reports it while the part
+  // is in flight, enabling inactivity-based rather than total-duration waits.
+  function uploadWithProgress(path, { method, blob, headers, signal, onProgress }) {
+    return new Promise((resolve, reject) => {
+      const xhr = xhrFactory();
+      xhr.open(method, path, true);
+      xhr.withCredentials = credentials !== 'omit';
+      for (const [name, value] of headers) xhr.setRequestHeader(name, value);
+      let settled = false;
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true; signal?.removeEventListener?.('abort', abort);
+        if (error) reject(error); else resolve(value);
+      };
+      const abort = () => xhr.abort();
+      if (signal?.aborted) return finish(signal.reason || new Error('Aborted'));
+      signal?.addEventListener('abort', abort, { once: true });
+      xhr.upload.onprogress = event => {
+        if (event.loaded > 0) onProgress(event.loaded, event.total || blob.size);
+      };
+      xhr.onerror = () => finish(Object.assign(new Error('Network error uploading media part.'), { status: 0 }));
+      xhr.onabort = () => finish(signal?.reason || new Error('Upload aborted.'));
+      xhr.ontimeout = () => finish(Object.assign(new Error('Upload network timeout.'), { status: 408 }));
+      xhr.onload = () => {
+        let payload = null;
+        try { if (xhr.responseText) payload = JSON.parse(xhr.responseText); }
+        catch { payload = { message: xhr.responseText.slice(0, 300) }; }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          return finish(decodeError(xhr.status, payload, xhr.getResponseHeader('Retry-After')));
+        }
+        onProgress(blob.size, blob.size);
+        finish(null, payload ?? { ok: true, etag: xhr.getResponseHeader('ETag') });
+      };
+      xhr.send(blob);
+    });
+  }
+
+  async function request(path, { method = 'GET', json, blob, signal, clientRequestId,
+    allowMissing = false, sha256, size, onProgress } = {}) {
     const headers = new Headers();
     if (json !== undefined) headers.set('Content-Type', 'application/json');
     if (blob) headers.set('Content-Type', blob.type || 'application/octet-stream');
     if (clientRequestId) headers.set('X-Client-Request-Id', String(clientRequestId));
+    if (sha256) {
+      headers.set('X-Part-SHA256', String(sha256));
+      headers.set('X-Content-SHA256', String(sha256));
+    }
+    if (size != null) headers.set('X-Part-Size', String(size));
+    if (blob && onProgress && xhrFactory) {
+      return uploadWithProgress(path, { method, blob, headers, signal, onProgress });
+    }
     const response = await fetchImpl(path, {
       credentials, method, headers, signal,
       body: json === undefined ? blob : JSON.stringify(json),
@@ -35,16 +93,9 @@ export function createCloudflareMediaTransport({
         try { payload = JSON.parse(text); } catch { payload = { message: text.slice(0, 300) }; }
       }
     }
-    if (!response.ok) {
-      const detail = payload?.error;
-      const message = typeof detail === 'string' ? detail : detail?.message || payload?.message;
-      const error = new Error(typeof message === 'string' ? message : 'Cloudflare media request failed (' + response.status + ')');
-      if (typeof detail?.code === 'string') error.code = detail.code;
-      error.status = response.status;
-      error.retryAfter = response.headers.get('Retry-After');
-      throw error;
-    }
-    return payload ?? { ok: true };
+    if (!response.ok) throw decodeError(response.status, payload, response.headers.get('Retry-After'));
+    if (blob && onProgress) onProgress(blob.size, blob.size);
+    return payload ?? { ok: true, etag: response.headers.get('ETag') };
   }
 
   const beginMediaWorkflow = ({ clientRequestId, signal, ...body }) => request(workflowsPath, {
@@ -68,9 +119,9 @@ export function createCloudflareMediaTransport({
   const initializeMultipartUpload = reserveDeferredUpload;
   const findUploadByClientRequest = ({ clientRequestId, signal }) =>
     request(uploadsPath + '/by-request/' + segment(clientRequestId), { signal, allowMissing: true });
-  const uploadPart = ({ uploadId, partNumber, blob, signal, clientRequestId }) =>
+  const uploadPart = ({ uploadId, partNumber, blob, signal, clientRequestId, sha256, size, onProgress }) =>
     request(uploadUrl(uploadId) + '/parts/' + segment(partNumber), {
-      method: 'PUT', blob, clientRequestId, signal,
+      method: 'PUT', blob, clientRequestId, signal, sha256, size, onProgress,
     });
   const completeUploadBytes = ({ uploadId, clientRequestId, signal, ...body }) =>
     request(uploadUrl(uploadId) + '/complete', { method: 'POST',
