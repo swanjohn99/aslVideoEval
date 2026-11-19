@@ -32,7 +32,7 @@ function harness(overrides={}) {
       if (!ack) throw Error('response lost');
       return {intent:{id:'final-1',workflow_id:payload.workflow_id,generation:payload.generation},media_ready:false};
     },
-    async getFinal(){return {media_ready:true,final_intent:{id:'final-1'}};}
+    async getFinal(){return {media_ready:true,final_intent:{id:'final-1',workflow_id:'workflow-job-1',generation:2}};}
   };
   const controller=createStudentSubmissionController({journal,uploads,api,makeRequestId:()=> 'request-'+(++request),...overrides});
   return {controller,journal,uploads,api,calls,online(value){online=value;},ack(value){ack=value;},
@@ -124,10 +124,10 @@ test('Studio and class submission surfaces consume identical projections', async
 });
 test('timed retakes share recorder pipeline, preserve warning and auto-finalize only last take', async () => {
   const warnings=[], recordings=[], h=harness();
-  let sequence=0;
+  let sequence=0, requestNumber=0;
   h.api.claimTimedAttempt=async () => ({attempt:{id:'attempt-'+(++sequence),number:sequence}});
   const controller=createStudentSubmissionController({journal:h.journal,uploads:h.uploads,api:h.api,
-    makeRequestId:()=> 'timed-'+(++sequence),
+    makeRequestId:()=> 'timed-'+(++requestNumber),
     recordTimed:async ({attempt,assignment})=>{
       recordings.push({attemptId:attempt.id,assignment});
       return new Blob(['video-'+attempt.id]);
