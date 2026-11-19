@@ -1942,8 +1942,14 @@ async function selectTeacherReviewTile(id) {
         closeTeacherFeedbackPanel();
       }
       // Leaving a changed video implicitly presses Save (which includes Done).
-      if(different && previous && await storage.lifecycle.hasUnsaved(previous))
-        await storage.lifecycle.saveCloud(previous,{onlyIfUnsaved:true});
+      if(different && previous && await storage.lifecycle.hasUnsaved(previous)) {
+        try {await storage.lifecycle.saveCloud(previous,{onlyIfUnsaved:true});}
+        catch(error) {
+          // The full local review is already in IndexedDB and queued for retry.
+          console.warn('Implicit cloud Save deferred:',error.message);
+          $('save-state').textContent='Cloud Save queued · local copy retained';
+        }
+      }
       applySubmissionSelection(id);
       const selected=submission();
       if(selected)await storage.lifecycle.syncTile(selected);
