@@ -7,6 +7,17 @@ const sample = content => new Blob([content], { type: 'video/mp4' });
 const make = (db, owner = 'student-a', now = () => 1000) =>
   createBrowserMediaStore({ indexedDB: db, dbName: 'media-test', accountId: owner, now });
 
+test('acknowledged Done can advance to a new immutable action and cancelled Publish unfreezes acceptance',async()=>{
+  const store=make(new FakeIndexedDB()),target={accountId:'student-a',reviewId:'r1'};
+  await store.requestDone({...target,payload:{client_request_id:'first',note:'one'}});
+  await store.acknowledgeAction('done',target,'first',{edit_revision:1});
+  await store.requestDone({...target,payload:{client_request_id:'second',note:'two'}});
+  assert.equal((await store.getDraft(target)).pendingActions.done.requestId,'second');
+  await store.requestPublish({...target,payload:{client_request_id:'publish'}});
+  await store.acknowledgeAction('publish',target,'publish',{status:'cancelled'});
+  assert.equal((await store.getDraft(target)).frozenPublish,false);
+});
+
 test('blob and job commit atomically; failed write leaves neither record', async () => {
   const idb = new FakeIndexedDB(), store = make(idb);
   const job = { id: 'request-1', clientRequestId: 'request-1', destination: { kind: 'submission' }, status: 'queued' };

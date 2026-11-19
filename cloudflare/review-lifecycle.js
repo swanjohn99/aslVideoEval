@@ -52,6 +52,7 @@ function cleanClip(clip, library, savedClip = null) {
   if (!safeObject(clip)) reject('BAD_REQUEST', 'Invalid clip', 400);
   const result = {};
   for (const key of ['id', 'title', 'subtitle', 'note', 'overlay', 'library_id']) {
+    if(key==='library_id' && clip[key]===null)continue;
     if (clip[key] !== undefined) result[key] = string(clip[key], key === 'subtitle' || key === 'note' ? 20000 : 200);
   }
   if (clip.workflow_id !== undefined && clip.workflow_id !== null) {

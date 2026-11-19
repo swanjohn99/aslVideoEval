@@ -235,6 +235,18 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
   const readFinalIntent = async identity => (await getDraft(identity,identity?.accountId))?.finalIntent || null;
+  function clearResetFinalIntent(identity,requestId) {
+    const owner=ownerOf(identity.accountId),key=draftKey(identity,owner);
+    return transact(['drafts'],'readwrite',(tx,set)=>{
+      const drafts=tx.objectStore('drafts'),read=drafts.get(key);
+      read.onsuccess=()=>{
+        const record=read.result;
+        if(record?.finalIntent?.requestId!==requestId){set(false);return;}
+        delete record.finalIntent;delete record.finalFingerprint;delete record.studentDraft;
+        record.updatedAt=now();drafts.put(record);set(true);
+      };
+    });
+  }
   function markFinalAcknowledged(identity, confirmed) {
     const owner=ownerOf(identity?.accountId),key=draftKey(identity,owner);
     return transact(['drafts'],'readwrite',(tx,set,fail)=>{
@@ -263,10 +275,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       const drafts=tx.objectStore('drafts'),read=drafts.get(key);
       read.onsuccess=()=>{
         const record=read.result || {key,owner,target:targetName(target),createdAt:now()};
-        const old=record.pendingActions?.[action];
+        const old=['server_acknowledged','server_rejected'].includes(record.pendingActions?.[action]?.status)?null:record.pendingActions?.[action];
         if(old && (old.requestId!==requestId || old.fingerprint!==fingerprint))
           return fail(new Error('An immutable '+action+' request is already pending.'));
-        if(action==='publish' && record.frozenPublish && !old)
+        if(action==='publish' && record.frozenPublish && !old && record.pendingActions?.publish?.receipt?.status!=='cancelled')
           return fail(new Error('Publication is already frozen.'));
         record.pendingActions={...(record.pendingActions||{}),[action]:old||
           {requestId,payload:structuredClone(payload),fingerprint,createdAt:now(),status:'local_pending'}};
@@ -288,7 +300,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         const record=read.result, pending=record?.pendingActions?.[action];
         if(!pending || pending.requestId!==requestId)
           return fail(new Error('Action acknowledgement does not match the local request.'));
-        record.pendingActions[action]={...pending,status:'server_acknowledged',receipt};
+        record.pendingActions[action]={...pending,status:receipt?.rejected?'server_rejected':'server_acknowledged',receipt};
+        if(action==='publish' && (receipt?.status==='cancelled'||receipt?.rejected))record.frozenPublish=false;
         record.updatedAt=now();drafts.put(record);set(record.pendingActions[action]);
       };
     });
@@ -554,7 +567,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   }
 
   return { open, saveLocal, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
-    requestDone, requestSubmit, requestPublish, acknowledgeAction,
+    requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, getAssetAlias,
     readBlob, getMedia, getJob, listJobs, listMedia, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,

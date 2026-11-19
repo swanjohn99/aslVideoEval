@@ -143,7 +143,7 @@ export function createStudentSubmissionController({
         const accepted = receipt?.intent || receipt?.final_intent ||
           (receipt?.intent_id || receipt?.submission_id ? {
             id:receipt.intent_id || receipt.submission_id,
-            workflow_id:receipt.workflow_id, generation:receipt.generation,
+            workflow_id:receipt.workflow_id, generation:receipt.workflow_generation ?? receipt.generation,
             media_ready:receipt.ready
           } : null);
         if (!accepted?.id || String(accepted.workflow_id || accepted.workflowId) !== String(workflowId) ||
@@ -187,12 +187,13 @@ export function createStudentSubmissionController({
     // Never infer finalization from an asset_id without a final intent.
     if (next?.final_intent && !intent) {
       intent = {takeId:next.final_intent.take_id || null,
-        workflowId:next.final_intent.workflow_id, generation:next.final_intent.generation,
+        acknowledgementId:next.final_intent.id,
+        workflowId:next.final_intent.workflow_id, generation:next.final_intent.workflow_generation ?? next.final_intent.generation,
         acknowledged:true,mediaReady:next.media_ready === true};
     } else if (intent?.acknowledged && next?.final_intent &&
         next.final_intent.id === intent.acknowledgementId &&
         next.final_intent.workflow_id === intent.workflowId &&
-        Number(next.final_intent.generation) === Number(intent.generation)) {
+        Number(next.final_intent.workflow_generation ?? next.final_intent.generation) === Number(intent.generation)) {
       intent.mediaReady = next.media_ready === true;
     }
     announce();

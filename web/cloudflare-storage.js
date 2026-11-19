@@ -4,6 +4,8 @@ import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {mediaModulesReady} from './runtime-config.js';
+import {activeLifecycleProtocol} from './lifecycle-app-gate.js';
+import {createLifecycleClient} from './lifecycle-client.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from './media-sync-ui.js';
 
@@ -41,6 +43,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   setUser(user) {
     if (this.user?.id === user?.id) return;
     this.mediaSession?.release();
+    this.lifecycle?.dispose(); this.lifecycle=null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.dispose();
@@ -49,15 +52,29 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
     this.legacyCacheCleanup = this.removeLegacyEvaluatedCaches();
     if (user?.id) {
-      this.mediaSession = createMediaSession({userId:user.id, storage:this, enableOptionalModules:mediaModulesReady});
+      this.mediaSession = createMediaSession({userId:user.id, storage:this,
+        enableOptionalModules:mediaModulesReady||activeLifecycleProtocol===2,protocolVersion:activeLifecycleProtocol});
+      if(activeLifecycleProtocol===2) this.lifecycle=createLifecycleClient(this);
       this.unmountSync = mountMediaSyncUi({session:this.mediaSession});
       this.removePendingWarning = installPendingUploadWarning({session:this.mediaSession});
     }
   }
   async request(path, options = {}) {
+    if(this.lifecycle && /\/api\/assignments\/[^/]+\/evaluation-attempts$/.test(path) && options.method==='POST') {
+      const assignmentId=path.split('/')[3], body=JSON.parse(options.body);
+      const attempt=await this.lifecycle.json(`/api/student/assignments/${assignmentId}/attempts`,
+        {protocol_version:2,client_request_id:body.request_id});
+      return {attempt};
+    }
     if (path === '/api/student/submit' && options.body instanceof Blob) {
       await this.waitForMediaQueue();
       const headers = new Headers(options.headers);
+      if(this.lifecycle) return this.lifecycle.stageStudent(options.body,{
+        assignment_id:headers.get('X-Assignment-Id'),filename:decodeURIComponent(headers.get('X-Filename')||'recording.webm'),
+        recording_source:headers.get('X-Recording-Source')||'uploaded',
+        evaluation_attempt_id:headers.get('X-Evaluation-Attempt-Id')||undefined,
+        timed_take_id:options.body.timedTakeId||undefined,
+        evaluation_manifest:headers.get('X-Evaluation-Manifest')?JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))):undefined});
       if (this.mediaSession?.queueAvailable) {
         return this.mediaSession.enqueue(options.body, {kind:'submission', assignment_id:headers.get('X-Assignment-Id'),
           filename:decodeURIComponent(headers.get('X-Filename') || 'submission.mp4'),
@@ -90,7 +107,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     let result;
     try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
     if (!response.ok) {
-      const error = new Error(result.error || `The Cloudflare request failed (${response.status}).`);
+      const error = new Error(result.error?.message || result.error || `The Cloudflare request failed (${response.status}).`);
+      error.code=result.error?.code;
       error.status = response.status; throw error;
     }
     return result;
@@ -102,6 +120,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     const file = new File([await response.blob()], decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4'),
       {type: response.headers.get('Content-Type') || 'video/mp4'});
     file.evaluationAttemptId = response.headers.get('X-Evaluation-Attempt-Id') || null;
+    file.timedTakeId = response.headers.get('X-Timed-Take-Id') || null;
     file.recordingSource = response.headers.get('X-Recording-Source') || 'uploaded';
     try {file.evaluationManifest = JSON.parse(decodeURIComponent(response.headers.get('X-Evaluation-Manifest') || ''));} catch {}
     return file;
@@ -112,6 +131,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     await cache.put(request, new Response(file, {headers:{'Content-Type':file.type || 'video/webm',
       'X-Filename':encodeURIComponent(file.name || 'timed-evaluation.webm'),
       'X-Evaluation-Attempt-Id':file.evaluationAttemptId || '',
+      'X-Timed-Take-Id':file.timedTakeId || '',
       'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {})),
       'X-Recording-Source':file.recordingSource || 'recorded'}}));
   }
@@ -124,7 +144,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     const session = this.mediaSession;
     await session?.ready;
     if (session !== this.mediaSession) throw new Error('Your account changed. Select the video again.');
-    if (mediaModulesReady && !session?.queueAvailable)
+    if ((mediaModulesReady||activeLifecycleProtocol===2) && !session?.queueAvailable)
       throw new Error(session?.snapshot().error || 'Local video storage could not start. Reload and try again.');
   }
   async uploadVideo(blob, details, {signal, onProgress = () => {}} = {}) {
@@ -196,6 +216,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     await this.removeLegacyEvaluatedCaches();
     const data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
+    if(this.lifecycle) await this.lifecycle.hydrate(data);
+    this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     const cache = await this.mediaCache();
     for (const request of await cache.keys()) {
       const id = decodeURIComponent(new URL(request.url).pathname.slice('/media/'.length));
@@ -208,6 +230,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     for (const name of await caches.keys()) if (name.startsWith('still-cloud-exports-')) await caches.delete(name);
   }
   saveWorkspace(state, revision) {
+    if(this.lifecycle) return this.lifecycle.saveWorkspace(state,revision);
     return this.request('/api/state?view=' + encodeURIComponent(this.view), {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({state, revision, local_view: true})});
   }
@@ -240,6 +263,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     return super.cacheUploadedMedia(id, blob);
   }
   async videoBlob(id) {
+    if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localBlob(id);
     await this.legacyCacheCleanup;
     await this.authorizeMedia(id);
     // Full local files take precedence, without bypassing account authorization.
@@ -255,10 +279,13 @@ export class CloudflareStorage extends CloudCacheStorage {
     return response.blob();
   }
   bindPlayer(element, assetId, options = {}) {
+    if(this.lifecycle && String(assetId).startsWith('local:'))
+      return bindMediaPlayer(element,assetId,{fallback:id=>this.lifecycle.localUrl(id),...options});
     return bindMediaPlayer(element, assetId, {session:this.mediaSession,
       fallback:id => this.cachedPlaybackUrl(id), ...options});
   }
   async cachedPlaybackUrl(id) {
+    if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localUrl(id);
     if (this.mediaUrls.has(id)) {
       await this.authorizeMedia(id);
       return this.mediaUrls.get(id);
@@ -288,8 +315,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     };
     await Promise.all([worker(), worker()]);
   }
-  async ensureThumbnail(id) {await this.authorizeMedia(id); return super.ensureThumbnail(id);}
+  async ensureThumbnail(id) {if(!String(id).startsWith('local:')) await this.authorizeMedia(id); return super.ensureThumbnail(id);}
   async saveAsset(file, kind) {
+    if(this.lifecycle && kind!=='reference') return this.lifecycle.stageFeedback(file);
     const result = await this.uploadVideo(file, {kind: kind === 'reference' ? 'reference' : 'correction',
       filename: file.name || `recording.${file.type.includes('mp4') ? 'mp4' : 'webm'}`});
     return result.asset;
@@ -303,6 +331,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async fingerprint(submission, library) {return reviewFingerprint(submission, this.records, library);}
   async publishReview(submission) {
+    if(this.lifecycle) return this.lifecycle.publish(submission);
     if (submission.published || submission.read_only) throw new Error('This review is already published.');
     const published = await this.request('/api/teacher/publish', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({submission_id: submission.id})});

@@ -160,6 +160,8 @@ export function createTeacherFeedbackController({
         baseline = reviewDocument(canonicalReview || {});
         draft = copy(baseline);
       }
+    } else if(canonicalReview && !dirty && !pendingDone && !frozen) {
+      baseline=reviewDocument(canonicalReview);draft=copy(baseline);
     }
     emit();
   }

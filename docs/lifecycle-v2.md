@@ -1,8 +1,11 @@
 # Lifecycle protocol v2 foundation (PR 1)
 
-This foundation deliberately **does not enable new routes**. Merge PR 1 to main
-first; branch PRs 2–8 from that merged commit. Those independent feature PRs
-remain inactive until PR 9 performs the integration and activation.
+The foundation and feature modules are now connected through the application
+integration. Activation remains server-authoritative in `lifecycle_policy`.
+The staging workflow runs lifecycle API and browser acceptance, deploys the
+client, and then activates only the isolated staging database. Production stays
+on its existing policy. See `docs/manual-tests/lifecycle-v2.md` for the user
+flows, activation verification, and maintenance procedure.
 
 | PR | Responsibility | Branch |
 |---|---|---|

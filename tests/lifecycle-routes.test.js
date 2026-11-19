@@ -30,11 +30,13 @@ test('future v2 activation fences every obsolete mutation path, not only known r
   await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
     .bind(Date.now()).run();
   const env={DB:db},user={id:'teacher'};
-  for(const path of ['/api/state','/api/uploads','/api/teacher/publish','/api/assignments/a/quiz/questions']){
+  for(const path of ['/api/state','/api/teacher/publish','/api/teacher/review-in-progress','/api/student/submit']){
     const response=await handleLifecycleRoute(req(path,'POST',{}),env,user,path);
     assert.equal(response.status,426,path);
     assert.equal((await response.json()).error.code,'CLIENT_UPDATE_REQUIRED');
   }
+  for(const path of ['/api/classes','/api/assignments/a/quiz/questions'])
+    assert.equal(await handleLifecycleRoute(req(path,'POST',{}),env,user,path),null);
   const r=await handleLifecycleRoute(req('/api/lifecycle/capabilities'),env,user,'/api/lifecycle/capabilities');
   assert.deepEqual([ (await r.json()).protocol_version, lifecycleCapabilities({active_protocol:2,writes_available:1}).writes_available ],
     [2,true]);

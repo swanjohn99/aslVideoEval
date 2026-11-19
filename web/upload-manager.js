@@ -679,7 +679,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
   }
   const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
+  function start() {if(stopped)throw new Error('Scheduler stopped.');autoStart=true;wake();}
   return { enqueue, acceptMedia, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
-    acquireQueueLease, handleAccountChange, stop, wake,
+    acquireQueueLease, handleAccountChange, stop, start, wake,
     get accountId() { return account; } };
 }

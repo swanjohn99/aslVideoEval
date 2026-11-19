@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+import {buildContentManifest} from '../web/lifecycle-contracts.js';
+import {lifecycleBackfillSql} from '../cloudflare/lifecycle-cutover.js';
+import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
+
+test('cutover adopts submissions written after the foundation migration and preserves publications',async()=>{
+  const app=await lifecycleMiniflareFixture();
+  try {
+    await seedLegacyLifecycleData(app.db);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM submission_intents').first()).n,0);
+    const before=await app.db.prepare('SELECT * FROM submissions WHERE id=?').bind('submission').first();
+    await app.db.exec(lifecycleBackfillSql.replace(/\n/g,' '));
+    await app.db.exec(lifecycleBackfillSql.replace(/\n/g,' '));
+    const after=await app.db.prepare('SELECT * FROM submissions WHERE id=?').bind('submission').first();
+    assert.deepEqual(after,before);
+    const intent=await app.db.prepare('SELECT * FROM submission_intents WHERE id=?').bind('submission').first();
+    assert.equal(intent.source,'legacy');assert.equal(intent.selected_asset_id,'asset');
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM review_publications').first()).n,2);
+  }finally{await app.close();}
+});
+
+export async function setupLifecycle() {
+  const app=await personalCloudflareFixture({mediaV2:true});
+  const teacher=await app.account('lifecycle-teacher'),student=await app.account('lifecycle-student');
+  const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Lifecycle'}},201);
+  const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
+  const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Response',description:'Record'}},201);
+  await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+  await app.db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1').bind(Date.now()).run();
+  return {...app,teacher,student,course,unit,assignment};
+}
+async function createWorkflow(app,actor,kind,id,details={}) {
+  const bytes=new Uint8Array([1,2,3,4]);
+  return (await app.ok('/api/media/workflows',{cookie:actor.cookie,body:{protocol_version:2,client_request_id:id,
+    kind,filename:'take.webm',mime:'video/webm',size:4,metadata:{duration:2,width:160,height:120},
+    manifest:await buildContentManifest(new Blob([bytes])),...details}},201)).workflow;
+}
+async function finishWorkflow(app,actor,wf) {
+  const session=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:actor.cookie,body:{}},201);
+  await app.ok(`/api/uploads/${session.upload_id}/parts/1`,{cookie:actor.cookie,method:'PUT',
+    body:new Uint8Array([1,2,3,4]),headers:{'Content-Length':'4'}});
+  await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:actor.cookie,body:{}},201);
+  return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
+}
+
+test('timed retakes keep earlier takes private and final take auto-submits; reset fences old takes',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,student,assignment}=app;
+    const prompt=await createWorkflow(app,teacher,'assignment','prompt',{assignment_id:assignment.id});
+    await finishWorkflow(app,teacher,prompt);
+    await app.db.prepare('UPDATE assignments SET extra_time_seconds=0,max_attempts=2 WHERE id=?').bind(assignment.id).run();
+    const path=`/api/student/assignments/${assignment.id}`;
+    const first=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'first'}},201);
+    const firstWf=await createWorkflow(app,student,'submission','first-recording',{
+      assignment_id:assignment.id,evaluation_attempt_id:first.id,timed_take_id:first.take_id,recording_source:'recorded',
+      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:first.teacher_asset_id,teacher_start_offset_seconds:0}});
+    await finishWorkflow(app,student,firstWf);
+    assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
+    const second=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'second'}},201);
+    assert.equal(second.attempt_count,2);assert.notEqual(second.take_id,first.take_id);
+    const secondWf=await createWorkflow(app,student,'submission','second-recording',{
+      assignment_id:assignment.id,evaluation_attempt_id:second.id,timed_take_id:second.take_id,recording_source:'recorded',
+      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:second.teacher_asset_id,teacher_start_offset_seconds:0}});
+    assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent.workflow_id,secondWf.id);
+    await finishWorkflow(app,student,secondWf);
+    assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).media_ready,true);
+    await app.ok(`/api/teacher/assignments/${assignment.id}/attempts/${second.id}/reset`,{cookie:teacher.cookie,
+      body:{protocol_version:2,client_request_id:'reset'}});
+    assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
+    assert.equal((await app.api(`/api/media/workflows/${secondWf.id}/commit`,{cookie:student.cookie,body:{}})).status,409);
+  }finally{await app.close();}
+});
+test('activated lifecycle keeps drafts private, verifies bytes and finalizes Submit/Done/Publish',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {student,teacher,assignment}=app, bytes=new Uint8Array([1,2,3,4]);
+    const manifest=await buildContentManifest(new Blob([bytes]));
+    const created=await app.ok('/api/media/workflows',{cookie:student.cookie,body:{protocol_version:2,
+      client_request_id:'draft',kind:'submission',assignment_id:assignment.id,filename:'take.webm',mime:'video/webm',
+      size:bytes.length,metadata:{duration:2,width:160,height:120},manifest}},201);
+    const wf=created.workflow;
+    const hidden=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    assert.equal(hidden.state.submissions.length,0);assert.equal(hidden.pending_media.length,0);
+    const submitted=await app.ok(`/api/student/assignments/${assignment.id}/submit`,{cookie:student.cookie,body:{protocol_version:2,
+      client_request_id:'final',workflow_id:wf.id,workflow_generation:wf.generation}},202);
+    assert.equal(submitted.ready,false);
+    const pending=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    assert.equal(pending.state.submissions[0].media_ready,false);
+    const reserved=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:student.cookie,body:{}},201);
+    const wrong=await app.api(`/api/uploads/${reserved.upload_id}/parts/1`,{cookie:student.cookie,method:'PUT',
+      body:new Uint8Array([4,3,2,1]),headers:{'Content-Length':'4'}});
+    assert.equal(wrong.status,422);
+    await app.ok(`/api/uploads/${reserved.upload_id}/parts/1`,{cookie:student.cookie,method:'PUT',body:bytes,headers:{'Content-Length':'4'}});
+    await app.ok(`/api/uploads/${reserved.upload_id}/complete`,{cookie:student.cookie,body:{}},201);
+    const committed=await app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:student.cookie,body:{}});
+    assert.equal(committed.status,'committed');
+    const workspace=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    const row=workspace.state.submissions[0];assert.equal(row.media_ready,true);
+    await app.ok(`/api/teacher/reviews/${row.id}/done`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'done',
+      source_asset_id:row.asset_id,expected_review_edit_revision:0,review:{feedback:[{id:'feedback',start:0,end:0,note:'Good signing',clips:[]}]}}});
+    await app.ok(`/api/teacher/reviews/${row.id}/publication`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'publish',
+      source_asset_id:row.asset_id,review_edit_revision:1}});
+    const final=await app.ok(`/api/student/assignments/${assignment.id}/final`,{cookie:student.cookie});
+    assert.equal(final.published,true);assert.equal(final.media_ready,true);
+    assert.equal((await app.api('/api/student/submit',{cookie:student.cookie,body:{}})).status,426);
+  }finally{await app.close();}
+});
+
+test('queued publication survives the client and resolves media without another Publish',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,student,assignment}=app,bytes=new Uint8Array([1,2,3,4]);
+    async function workflow(actor,kind,id) {
+      return (await app.ok('/api/media/workflows',{cookie:actor.cookie,body:{protocol_version:2,client_request_id:id,
+        kind,...(kind==='submission'?{assignment_id:assignment.id}:{}),filename:'clip.webm',mime:'video/webm',size:4,
+        metadata:{duration:2,width:160,height:120},manifest:await buildContentManifest(new Blob([bytes]))}},201)).workflow;
+    }
+    async function finish(actor,wf) {
+      const session=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:actor.cookie,body:{}},201);
+      await app.ok(`/api/uploads/${session.upload_id}/parts/1`,{cookie:actor.cookie,method:'PUT',body:bytes,headers:{'Content-Length':'4'}});
+      await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:actor.cookie,body:{}},201);
+      return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
+    }
+    const wf=await workflow(student,'submission','student-draft');
+    await finish(student,wf);
+    const final=await app.ok(`/api/student/assignments/${assignment.id}/submit`,{cookie:student.cookie,body:{protocol_version:2,
+      client_request_id:'final',workflow_id:wf.id,workflow_generation:wf.generation}});
+    const clip=await workflow(teacher,'correction','feedback-draft');
+    const review={feedback:[{id:'section',start:0,end:0,note:'Watch this clip',clips:[{id:'clip',workflow_id:clip.id,
+      workflow_generation:clip.generation,attachment_token:'attachment'}]}]};
+    const path=`/api/teacher/reviews/${final.submission_id}`;
+    await app.ok(path+'/done',{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'done',source_asset_id:final.asset_id,
+      expected_review_edit_revision:0,review}});
+    const pub=await app.ok(path+'/publication',{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'publish',
+      source_asset_id:final.asset_id,review_edit_revision:1}},202);
+    assert.equal(pub.status,'pending');
+    await app.db.prepare('UPDATE media_workflows SET expires_at=0 WHERE id=?').bind(clip.id).run();
+    const {scheduledCleanup}=await import('../cloudflare/lms.js');
+    await scheduledCleanup({DB:app.db,VIDEOS:await app.mf.getR2Bucket('VIDEOS')});
+    assert.equal((await app.db.prepare('SELECT status FROM media_workflows WHERE id=?').bind(clip.id).first()).status,'reserved');
+    const committed=await finish(teacher,clip);
+    const published=await app.ok('/api/state?view=participating',{cookie:student.cookie});
+    assert.equal(published.state.submissions[0].published,true);
+    assert.equal(published.state.submissions[0].feedback[0].clips[0].asset_id,committed.asset_id);
+    assert.equal((await app.api('/media/'+committed.asset_id,{cookie:student.cookie})).status,200);
+  }finally{await app.close();}
+});

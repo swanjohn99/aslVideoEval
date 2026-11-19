@@ -1,6 +1,10 @@
 import {reviewFingerprint} from '../web/review-version.js';
 import {hasRenderableContent, isReviewComplete} from '../web/core.js';
-import {handleLifecycleRoute} from './lifecycle-routes.js';
+import {handleLifecycleRoute,policyFor} from './lifecycle-routes.js';
+import {validateContentManifest,lifecycleSha256} from '../web/lifecycle-contracts.js';
+import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDraftMedia,
+  discardStudentDraftWorkflow,projectFinalSubmissionTiles} from './student-submissions.js';
+import {reconcileReviewPublications} from './review-lifecycle.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -25,6 +29,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
+  EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.asset_id=${alias}.id AND b.readiness='ready') OR
   EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=${alias}.id AND w.status='ready' AND w.expires_at>${Date.now()})`;
 export class HttpError extends Error {
   constructor(message, status = 400) {super(message); this.status = status;}
@@ -214,7 +219,7 @@ async function visibleAssets(env, user, view = 'all') {
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
-  return first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
+  const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
     ((v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
       EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
@@ -232,6 +237,21 @@ async function visibleAsset(env, user, id) {
     user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,
     user.id,user.id,Date.now(), user.id,user.id,Date.now(), user.id,user.id,Date.now(),
     user.id,user.id,user.id,user.id,user.id);
+  if(direct)return direct;
+  if(Number((await policyFor(env)).active_protocol)!==2)return null;
+  return (await boundAssets(env,user,'all',id))[0]||null;
+}
+async function boundAssets(env,user,view,id=null) {
+  return rows(statement(env,`SELECT DISTINCT v.* FROM assets v
+    JOIN review_media_bindings b ON b.asset_id=v.id AND b.readiness='ready'
+    JOIN (SELECT id,assignment_id,participant_id,published,'submission' AS kind FROM submissions
+      UNION ALL SELECT id,assignment_id,teacher_id,published,'inbox' FROM assignment_inbox_reviews) r
+      ON r.id=b.review_id AND r.kind=b.review_kind
+    JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE (? IS NULL OR v.id=?) AND v.archived_at IS NULL AND v.archive_deleted_at IS NULL
+    AND ((? <> 'participating' AND c.owner_id=?) OR (? <> 'teaching' AND r.kind='submission'
+      AND r.published=1 AND r.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))`,
+    id,id,view,user.id,view,user.id,user.id));
 }
 function publicCorrection(clip) {
   if (!clip) return undefined;
@@ -261,7 +281,7 @@ function submissionView(row, view) {
       : row.generic ? review.status || 'Unreviewed' : unlockedReviewStatus(review.status),
     in_progress_locked: !!row.in_progress_locked, position: review.position || 0,
     feedback: [], published, submission_locked: !!row.submission_locked, read_only: published || view === 'participating',
-    render_key: row.render_key, review_version: row.version,
+    render_key: row.render_key, review_version: row.version, review_edit_revision:row.review_edit_revision,
     activity_at: Math.max(Number(row.created_at) || 0, Number(row.published_at) || 0),
     ...(view === 'participating' ? {
       context: [row.course_name, row.unit_title, row.assignment_title].filter(Boolean).join(' › '),
@@ -297,6 +317,8 @@ async function classTree(env, user, view) {
     ev.filename AS evaluated_filename FROM submissions s JOIN assets v ON v.id=s.asset_id
     LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id) WHERE s.participant_id=?`, user.id)) : [];
   const byAssignment = new Map(submissions.map(source => [source.assignment_id, source]));
+  const finalTiles=Number((await policyFor(env)).active_protocol)===2 && view==='participating'
+    ? await projectFinalSubmissionTiles(env,user,view):[];
   const attempts = view === 'participating' ? await rows(statement(env,
     'SELECT id,assignment_id,status,started_at,submitted_at,attempt_count FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
   const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
@@ -314,6 +336,9 @@ async function classTree(env, user, view) {
             quiz_respondent_count: Number(stats?.respondent_count) || 0};
         }
         const source = byAssignment.get(assignment.id);
+        const final=finalTiles.find(x=>x.assignment_id===assignment.id);
+        if(final) return {...assignment,evaluation_attempt:attemptByAssignment.get(assignment.id)||null,
+          submission:{...final,final_intent:{id:final.id,workflow_id:final.workflow_id},locked:true}};
         return {...assignment, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
           evaluated_asset_id: source.published ? source.published_asset_id : null,
@@ -336,6 +361,8 @@ export async function workspace(env, user, view) {
   const tree = await classTree(env, user, view);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
+  const v2=Number((await policyFor(env)).active_protocol)===2;
+  if(v2)records.push(...await boundAssets(env,user,view));
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
   const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name,c.name AS course_name,
     u.title AS unit_title,a.title AS assignment_title FROM submissions s
@@ -349,7 +376,28 @@ export async function workspace(env, user, view) {
       JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
     sources.push(...inbox.map(row => ({...row,generic: true})));
   }
+  if(v2) for(const source of sources) {
+    const bindings=await rows(statement(env,`SELECT * FROM review_media_bindings WHERE review_kind=? AND review_id=?`,source.generic?'inbox':'submission',source.id));
+    const doc=parse(source.review_json);
+    const resolve=(clip,slot)=>{
+      const binding=bindings.find(b=>b.reference_key===slot && b.attachment_token===clip?.attachment_token);
+      if(binding?.asset_id && binding.readiness==='ready')clip.asset_id=binding.asset_id;
+    };
+    doc.feedback?.forEach(section=>section.clips?.forEach(clip=>resolve(clip,'feedback:'+section.id+':clip')));
+    if(doc.correction)resolve(doc.correction,'correction');
+    source.review_json=JSON.stringify(doc);
+  }
   const submissions = sources.map(source => submissionView(source, view));
+  if(Number((await policyFor(env)).active_protocol)===2) {
+    const finals=await projectFinalSubmissionTiles(env,user,view);
+    for(const tile of finals) {
+      const intent=await first(env,'SELECT * FROM submission_intents WHERE id=?',tile.id);
+      const existing=submissions.find(x=>x.id===tile.id);
+      if(existing) Object.assign(existing,{final_intent:intent,media_ready:tile.media_ready,submission_locked:true});
+      else submissions.push({...tile,feedback:[],position:0,final_intent:intent,submission_locked:true,
+        read_only:true,activity_at:tile.submitted_at});
+    }
+  }
   const unitVideos = await rows(statement(env, `SELECT f.*,a.filename,a.mime,a.size,a.metadata_json,
     u.class_id,u.title AS unit_title,c.name AS course_name,
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
@@ -474,6 +522,7 @@ class WorkflowError extends HttpError {
 }
 const workflowFail = (code, message, status) => {throw new WorkflowError(code, message, status);};
 function workflowException(error) {
+  if (error.code && error.status) return json({error:{code:error.code,message:error.message}},error.status);
   if (error instanceof WorkflowError) return json({error: {code: error.code, message: error.message}}, error.status);
   if (error instanceof HttpError) return json({error: {code: error.status === 403 ? 'FORBIDDEN' : error.status === 404 ? 'WORKFLOW_NOT_FOUND' : error.status === 503 ? 'STORAGE_UNAVAILABLE' : error.status === 409 ? 'DESTINATION_LOCKED' : 'BAD_REQUEST', message: error.message}}, error.status);
   throw error;
@@ -487,7 +536,8 @@ function workflowView(row) {
   return {id: row.id, client_request_id: row.client_request_id, kind: row.kind,
     destination_key: row.destination_key, generation: row.generation,
     status: row.status === 'reserved' && row.generation === 0 ? 'reserved' : row.status,
-    upload_id: row.current_upload_id || null, asset_id: row.asset_id || null, expires_at: row.expires_at};
+    upload_id: row.current_upload_id || null, asset_id: row.asset_id || null, expires_at: row.expires_at,
+    protocol_version:row.protocol_version,workflow_generation:row.generation};
 }
 function workflowResult(row) {
   return {workflow_id: row.id, status: 'committed', asset_id: row.asset_id,
@@ -546,6 +596,14 @@ async function validateWorkflowIntent(env, user, body, requestId) {
   return {assignmentId, expectedAssetId, destinationKey, teacherId};
 }
 export async function beginMediaWorkflow(env, user, body) {
+  if (body?.protocol_version===2 && body.kind==='submission') {
+    const result=await reserveStudentDraftWorkflow(env,user,{protocol_version:2,
+      client_request_id:body.client_request_id,assignment_id:body.assignment_id,
+      content_manifest:body.manifest,request:{...body,mime:String(body.mime).split(';')[0]}});
+    // Bind the timed take before a final Submit can refer to it.
+    await registerStudentDraftWorkflow(env,user,{workflow_id:result.workflow.id});
+    return {row:result.workflow,created:result.created};
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body))
     workflowFail('BAD_REQUEST', 'A JSON media intent is required.', 400);
   const requestId = text(body.client_request_id, 100);
@@ -560,14 +618,16 @@ export async function beginMediaWorkflow(env, user, body) {
     return {row: prior, created: false};
   }
   const intent = await validateWorkflowIntent(env, user, body, requestId);
+  const manifest=body.protocol_version===2?validateContentManifest(body.manifest,{maxSize:MAX_VIDEO}):null;
+  if(manifest && manifest.total_size!==body.size) workflowFail('CONTENT_MISMATCH','Manifest size differs from video.',422);
   const id = uid(), now = Date.now();
   const statements = [
     statement(env, `INSERT OR IGNORE INTO media_workflows
       (id,owner_id,client_request_id,kind,assignment_id,destination_key,request_json,request_fingerprint,
-       status,generation,expected_asset_id,expires_at,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?)`,
+       status,generation,expected_asset_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)
+      VALUES(?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,?)`,
       id, user.id, requestId, body.kind, intent.assignmentId, intent.destinationKey,
-      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now),
+      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now,manifest?2:1,manifest?JSON.stringify(manifest):null),
     statement(env, `INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at)
       SELECT destination_key,1,id,? FROM media_workflows WHERE id=? AND generation=0
       ON CONFLICT(destination_key) DO UPDATE SET generation=generation+1,
@@ -597,12 +657,16 @@ export async function getMediaWorkflow(env, user, id) {
 }
 async function assertWorkflowCurrent(env, row) {
   if (row.status === 'discarded') workflowFail('WORKFLOW_DISCARDED', 'This media workflow was discarded.');
-  if (row.status === 'expired' || row.expires_at <= Date.now())
+  if (row.status === 'expired' || row.expires_at <= Date.now() && !await protectedWorkflow(env,row.id))
     workflowFail('WORKFLOW_EXPIRED', 'This media workflow expired. Start a new workflow.', 410);
   if (row.status === 'superseded') workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
   const head = await first(env, 'SELECT * FROM media_destination_heads WHERE destination_key=?', row.destination_key);
   if (head?.latest_workflow_id !== row.id || head.generation !== row.generation)
     workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
+}
+async function protectedWorkflow(env,id) {
+  return !!await first(env,`SELECT 1 FROM submission_intents WHERE workflow_id=?
+    UNION ALL SELECT 1 FROM review_media_bindings WHERE workflow_id=? LIMIT 1`,id,id);
 }
 export async function findUploadByClientRequest(env, user, requestId) {
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, text(requestId, 100));
@@ -700,7 +764,8 @@ export async function projectPendingMedia(env, user, view = 'both') {
   const result = [];
   for (const entry of pending) {
     try {
-      if (entry.relationship === 'teacher') {
+    if (entry.relationship === 'teacher') {
+        if(entry.protocol_version===2 && entry.kind==='submission') continue;
         if (view === 'participating' || !entry.assignment_id) continue;
         await assignmentFor(env, user, entry.assignment_id, 'owner');
       } else if (entry.assignment_id) {
@@ -752,7 +817,8 @@ async function startUpload(env, user, body) {
     if (body.evaluation_attempt_id) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
         String(body.evaluation_attempt_id || ''), assignment.id, user.id);
-      if (!attempt || attempt.status !== 'started') throw new HttpError('This timed evaluation attempt is unavailable. Ask your teacher to reset it.', 409);
+      if (!attempt || (attempt.status !== 'started' && !(body.protocol_version===2 && attempt.status==='submitted')))
+        throw new HttpError('This timed evaluation attempt is unavailable. Ask your teacher to reset it.', 409);
       const manifest = body.evaluation_manifest;
       if (manifest?.version === 2) {
         if (manifest.format !== 'separate' || manifest.teacher_asset_id !== attempt.teacher_asset_id ||
@@ -942,6 +1008,10 @@ export async function commitMediaWorkflow(env, user, workflowId) {
   if (workflow.status === 'committed') return workflowResult(workflow);
   await assertWorkflowCurrent(env, workflow);
   if (workflow.status !== 'ready') workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
+  if(workflow.protocol_version===2 && workflow.kind==='submission') {
+    const receipt=await commitStudentDraftMedia(env,user,{workflow_id:workflow.id});
+    return {...receipt,workflow_generation:workflow.generation,generation:workflow.generation};
+  }
   await assertAssignmentMediaReady(env, user, workflow);
   const upload = await workflowUploadFor(env, user, workflow);
   if (workflow.kind === 'unit_feedback') await unitFor(env, user, upload.unit_id, true);
@@ -997,10 +1067,13 @@ export async function commitMediaWorkflow(env, user, workflowId) {
   }
   workflow = await getMediaWorkflow(env, user, workflow.id);
   if (workflow.status !== 'committed') workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
+  if(workflow.protocol_version===2) await reconcileReviewPublications(env,user);
   return workflowResult(workflow);
 }
 export async function discardMediaWorkflow(env, user, id) {
   const workflow = await getMediaWorkflow(env, user, id);
+  if(workflow.protocol_version===2 && workflow.kind==='submission')
+    return discardStudentDraftWorkflow(env,user,id);
   if (workflow.status === 'discarded') return {workflow_id: id,status: 'discarded'};
   if (workflow.status === 'committed') workflowFail('WORKFLOW_COMMITTED', 'Committed media cannot be discarded.');
   const now = Date.now();
@@ -1026,7 +1099,10 @@ export async function discardMediaWorkflow(env, user, id) {
 }
 async function mediaWorkflowRoute(req, env, user, path) {
   if (path === '/api/media/workflows' && req.method === 'POST') {
-    const result = await beginMediaWorkflow(env, user, await req.json());
+    const body=await req.json();
+    if(body.protocol_version===2 && Number((await policyFor(env)).active_protocol)!==2)
+      return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Lifecycle v2 is not active.'}},426);
+    const result = await beginMediaWorkflow(env, user, body);
     return json({workflow: workflowView(result.row)}, result.created ? 201 : 200);
   }
   const byRequest = path.match(/^\/api\/uploads\/by-request\/([^/]+)$/);
@@ -1035,8 +1111,14 @@ async function mediaWorkflowRoute(req, env, user, path) {
   const match = path.match(/^\/api\/media\/workflows\/([^/]+)(?:\/(uploads|commit))?$/);
   if (!match) return null;
   const id = decodeURIComponent(match[1]);
-  if (req.method === 'GET' && !match[2])
-    return json({workflow: workflowView(await getMediaWorkflow(env,user,id))});
+  if (req.method === 'GET' && !match[2]) {
+    const workflow=await getMediaWorkflow(env,user,id);
+    const parts=workflow.current_upload_id?await rows(statement(env,
+      'SELECT part_number,part_number AS number,size,etag,verified_sha256 AS sha256 FROM upload_parts WHERE upload_id=? ORDER BY part_number',workflow.current_upload_id)):[];
+    return json({workflow:workflowView(workflow),workflow_id:id,workflow_generation:workflow.generation,
+      upload_id:workflow.current_upload_id,part_size:PART_SIZE,verified_parts:parts,
+      status:workflow.status,asset_id:workflow.asset_id,bytes_complete:['ready','committed'].includes(workflow.status)});
+  }
   if (req.method === 'POST' && match[2] === 'uploads') {
     const reserved = await reserveDeferredUpload(env,user,id);
     return json(reserved.body,reserved.created ? 201 : 200);
@@ -1087,11 +1169,25 @@ async function uploadRoute(req, env, user, path) {
     if (Number(req.headers.get('Content-Length')) !== expected) throw new HttpError('The upload part has an incorrect size.');
     const bytes = await req.arrayBuffer();
     if (bytes.byteLength !== expected) throw new HttpError('The upload was interrupted. Retry this part.');
+    const workflow=deferred && await getMediaWorkflow(env,user,deferred.workflow_id);
+    const digest=workflow?.protocol_version===2?await lifecycleSha256(new Uint8Array(bytes)):null;
+    if(digest) {
+      const manifest=validateContentManifest(parse(workflow.content_manifest_json));
+      if(manifest.sha256_parts[number-1]!==digest)
+        return json({error:{code:'CONTENT_MISMATCH',message:'Upload bytes differ from the frozen manifest.'}},422);
+    }
     if (upload.kind === 'evaluated' && number === 1 && new TextDecoder().decode(bytes.slice(4, 8)) !== 'ftyp') throw new HttpError('Publish requires an exported MP4.');
     const part = await multipart.uploadPart(number, bytes);
-    await run(env, `INSERT INTO upload_parts(upload_id,part_number,etag,size) VALUES(?,?,?,?)
-      ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size`, upload.id, number, part.etag, expected);
-    return json(part);
+    const stored=await run(env, `INSERT INTO upload_parts(upload_id,part_number,etag,size,verified_sha256,verified_at)
+      SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM media_workflows w
+        JOIN media_destination_heads h ON h.destination_key=w.destination_key
+        WHERE w.id=? AND w.current_upload_id=? AND w.status='uploading'
+        AND h.latest_workflow_id=w.id AND h.generation=w.generation)
+      ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size,
+        verified_sha256=excluded.verified_sha256,verified_at=excluded.verified_at`,
+      upload.id,number,part.etag,expected,digest,digest?Date.now():null,digest,workflow?.id||null,upload.id);
+    if(!changes(stored)) return json({error:{code:'UPLOAD_EXPIRED',message:'Upload session changed.'}},409);
+    return json({...part,number,size:expected,...(digest?{sha256:digest}:{})});
   }
   if (match[2] === 'complete' && req.method === 'POST') {
     if (deferred) {
@@ -1105,6 +1201,13 @@ async function uploadRoute(req, env, user, path) {
         if (deferred.expires_at <= Date.now())
           workflowFail('UPLOAD_EXPIRED', 'This upload session expired. Reserve another session.');
         if (workflow.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
+        if(workflow.protocol_version===2) {
+          const manifest=validateContentManifest(parse(workflow.content_manifest_json));
+          const verified=await rows(statement(env,'SELECT * FROM upload_parts WHERE upload_id=? ORDER BY part_number',upload.id));
+          if(verified.length!==manifest.sha256_parts.length || verified.some((p,i)=>p.part_number!==i+1 ||
+            p.verified_sha256!==manifest.sha256_parts[i] || p.size!==Math.min(PART_SIZE,upload.size-i*PART_SIZE)))
+            workflowFail('CONTENT_MISMATCH','Verified parts do not match the frozen manifest.',422);
+        }
         if (upload.kind === 'evaluated') {
           const source = await teacherSubmission(env, user, upload.submission_id);
           if (source.published || source.asset_id !== upload.source_asset_id ||
@@ -1282,6 +1385,20 @@ export async function handleLms(req, env, user, path) {
   // before they can bypass final-intent and review guards.
   const lifecycle = await handleLifecycleRoute(req, env, user, path);
   if (lifecycle) return lifecycle;
+  const policy=await policyFor(env);
+  if(Number(policy.active_protocol)===2 && ['POST','PUT','DELETE','PATCH'].includes(req.method) &&
+    (path.startsWith('/api/uploads')||path.startsWith('/api/media/workflows'))) {
+    let wf=null;
+    if(path==='/api/media/workflows'||path==='/api/uploads') {
+      const body=await req.clone().json();
+      if(body.workflow_id) wf=await first(env,'SELECT * FROM media_workflows WHERE id=? AND owner_id=?',body.workflow_id,user.id);
+      else if(path==='/api/media/workflows' && body.protocol_version===2) wf={protocol_version:2};
+    } else if(path.startsWith('/api/uploads/')) {
+      wf=await first(env,`SELECT w.* FROM media_workflows w JOIN media_workflow_sessions s ON s.workflow_id=w.id
+        WHERE s.upload_id=? AND w.owner_id=?`,path.split('/')[3],user.id);
+    } else wf=await first(env,'SELECT * FROM media_workflows WHERE id=? AND owner_id=?',path.split('/')[4],user.id);
+    if(wf?.protocol_version!==2) return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'A manifested v2 workflow is required.'}},426);
+  }
   if (path === '/api/lms/studio-view' && req.method === 'PUT') {
     const view = (await req.json()).view;
     if (!['teaching', 'participating'].includes(view)) throw new HttpError('Choose a teaching or participating view.');
@@ -1671,6 +1788,15 @@ export async function handleLms(req, env, user, path) {
 export async function scheduledCleanup(env) {
   if (!env.DB) return;
   const now = Date.now();
+  const v2=Number((await policyFor(env)).active_protocol)===2;
+  if(v2) {
+    const owners=await rows(statement(env,`SELECT DISTINCT c.owner_id AS id FROM review_publications p
+      JOIN (SELECT id,assignment_id,'submission' AS kind FROM submissions UNION ALL
+        SELECT id,assignment_id,'inbox' FROM assignment_inbox_reviews) r ON r.id=p.review_id AND r.kind=p.review_kind
+      JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+      WHERE p.status='pending'`));
+    for(const owner of owners) await reconcileReviewPublications(env,owner);
+  }
   await run(env, 'DELETE FROM sessions WHERE expires_at<?', now);
   await run(env, 'DELETE FROM email_tokens WHERE expires_at<?', now);
   await run(env, 'DELETE FROM oauth_states WHERE expires_at<?', now);
@@ -1679,6 +1805,7 @@ export async function scheduledCleanup(env) {
   // Preserve idempotency receipts: expire active intents but keep identity for 90 days.
   const expiredWorkflows = await rows(statement(env, "SELECT * FROM media_workflows WHERE status IN ('reserved','uploading','ready','superseded') AND expires_at<=? LIMIT 100", now));
   for (const entry of expiredWorkflows) {
+    if(v2 && await protectedWorkflow(env,entry.id)) continue;
     try {
       const changed = await run(env, "UPDATE media_workflows SET status='expired',updated_at=? WHERE id=? AND status IN ('reserved','uploading','ready','superseded')", now,entry.id);
       if (!changes(changed)) continue;
@@ -1691,9 +1818,11 @@ export async function scheduledCleanup(env) {
         await run(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)', upload.object_key,now);
     } catch (error) {console.error('Media workflow expiration will retry', error);}
   }
+  if(!v2) {
   await run(env, "DELETE FROM media_workflow_grants WHERE workflow_id IN (SELECT id FROM media_workflows WHERE status IN ('committed','discarded','superseded','expired') AND updated_at<?)",now - 90 * DAY);
   await run(env, "DELETE FROM media_workflow_sessions WHERE workflow_id IN (SELECT id FROM media_workflows WHERE status IN ('committed','discarded','superseded','expired') AND updated_at<?)",now - 90 * DAY);
   await run(env, "DELETE FROM media_workflows WHERE status IN ('committed','discarded','superseded','expired') AND updated_at<?",now - 90 * DAY);
+  }
   if (!env.VIDEOS) return;
   const expired = await rows(statement(env, 'SELECT id,object_key FROM assets WHERE archive_expires_at<=? AND archive_deleted_at IS NULL ORDER BY archive_expires_at LIMIT 100', now));
   for (const asset of expired) {
@@ -1715,6 +1844,10 @@ export async function scheduledCleanup(env) {
       JOIN media_workflows w ON w.id=s.workflow_id WHERE s.upload_id=u.id
       AND w.status IN ('reserved','uploading','ready') AND w.expires_at>?) LIMIT 100`, now - DAY,now));
   for (const upload of stale) {
+    if(v2) {
+      const wf=await first(env,'SELECT workflow_id FROM media_workflow_sessions WHERE upload_id=?',upload.id);
+      if(wf && await protectedWorkflow(env,wf.workflow_id)) continue;
+    }
     try {
       // Never remove an object already referenced by an active or published submission.
       const used = await first(env, `SELECT 1 FROM assets v WHERE v.id=? AND (${liveAssetReferences('v')})`, upload.asset_id);

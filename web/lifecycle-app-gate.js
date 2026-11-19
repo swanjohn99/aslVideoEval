@@ -2,6 +2,7 @@
 // CloudflareStorage.setUser() or any upload scheduler / media recovery starts.
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,mountActiveAppNotice} from './active-app-session.js';
+export let activeLifecycleProtocol = 1;
 
 function showBlockedNotice({session,accountId,onReady,document,window}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
@@ -53,6 +54,7 @@ export async function runGuardedLifecycleApp({
   }
   if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
   const caps=await response.json();
+  activeLifecycleProtocol=caps.protocol_version;
   if(caps.protocol_version===1){
     await initialize();return 'started';
   }
@@ -72,6 +74,7 @@ export async function runGuardedLifecycleApp({
   }});
   const close=()=>{closed=true;session.release();};
   window?.addEventListener?.('pagehide',close,{once:true});
+  window?.addEventListener?.('pageshow',event=>{if(event.persisted)window.location.reload();});
   const begin=async()=>{
     if(started)return;
     started=true;

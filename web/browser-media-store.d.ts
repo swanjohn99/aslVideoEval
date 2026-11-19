@@ -81,6 +81,7 @@ export interface BrowserMediaStore {
   listDrafts(owner?:string):Promise<unknown[]>;
   stageFinalIntent(selected:Record<string,unknown>):Promise<Record<string,unknown>>;
   readFinalIntent(identity:Record<string,unknown>):Promise<Record<string,unknown>|null>;
+  clearResetFinalIntent(identity:Record<string,unknown>,requestId:string):Promise<boolean>;
   markFinalAcknowledged(identity:Record<string,unknown>,confirmed:Record<string,unknown>):Promise<Record<string,unknown>>;
   requestDone(target:Record<string,unknown>):Promise<{requestId:string;localRevision:number;state:string;action:string}>;
   requestSubmit(target:Record<string,unknown>):Promise<{requestId:string;localRevision:number;state:string;action:string}>;

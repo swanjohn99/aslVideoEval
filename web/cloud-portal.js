@@ -1,4 +1,4 @@
-import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
+import {runGuardedLifecycleApp,activeLifecycleProtocol} from './lifecycle-app-gate.js';
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
 import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
@@ -84,6 +84,11 @@ async function uploadAssignmentVideo(file, assignmentId) {
 
 
 async function request(path, options = {}) {
+  const reset=path.match(/^\/api\/assignments\/([^/]+)\/evaluation-attempts\/([^/]+)$/);
+  if(activeLifecycleProtocol===2 && reset && options.method==='DELETE') {
+    path=`/api/teacher/assignments/${reset[1]}/attempts/${reset[2]}/reset`;
+    options={...options,method:'POST',body:JSON.stringify({protocol_version:2,client_request_id:crypto.randomUUID()})};
+  }
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...(options.headers || {})}});
   let result = {};
   try { result = await response.json(); } catch {}

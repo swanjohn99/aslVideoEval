@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      lifecycle_mode:
+        description: Staging lifecycle policy after successful deployment
+        type: choice
+        default: activate
+        options: [activate, maintenance, status]
 
 permissions:
   contents: read
@@ -98,3 +104,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config .wrangler.deploy.jsonc
+      - name: Verify and activate staging lifecycle
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'activate' }}
+        run: node scripts/lifecycle-staging.mjs "$LIFECYCLE_MODE"

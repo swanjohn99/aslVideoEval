@@ -1,7 +1,7 @@
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
 import {validateLifecycleMutation} from '../web/lifecycle-contracts.js';
-import {finalizeStudentSubmission,startStudentTimedAttempt,
+import {finalizeStudentSubmission,startStudentTimedAttempt,resetStudentTimedAttempt,
   projectFinalSubmissionTiles} from './student-submissions.js';
 import {saveReviewDone,projectReviewMedia,createReviewPublication,
   cancelReviewPublication,saveWorkspaceMetadata} from './review-lifecycle.js';
@@ -11,7 +11,7 @@ const error=(code,message,status=409)=>respond({error:{code,message}},status);
 const activeMethods=new Set(['POST','PUT','PATCH','DELETE']);
 const first=(env,sql,...bindings)=>env.DB.prepare(sql).bind(...bindings).first();
 const cleanId=value=>typeof value==='string'&&value.length>0&&value.length<=100;
-async function policyFor(env) {
+export async function policyFor(env) {
   try {
     return await first(env,'SELECT active_protocol,writes_available FROM lifecycle_policy WHERE singleton=1') ||
       {active_protocol:1,writes_available:1};
@@ -28,6 +28,7 @@ export function lifecycleCapabilities(policy) {
 }
 const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|publication)(?:\/([^/]+)\/cancel)?)?$/;
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
+const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
   const code=typeof cause?.code==='string'?cause.code:'LIFECYCLE_ERROR';
   const status=Number.isInteger(cause?.status)?cause.status:500;
@@ -58,7 +59,7 @@ const reviewInfo=async (env,user,id,kind)=>{
 /** Returns null only when the legacy router should continue. */
 export async function handleLifecycleRoute(req,env,user,path) {
   const v2Route=path==='/api/lifecycle/capabilities'||
-    path==='/api/teacher/workspace-metadata'||reviewPath.test(path)||submitPath.test(path);
+    path==='/api/teacher/workspace-metadata'||reviewPath.test(path)||submitPath.test(path)||resetPath.test(path);
   const mutating=activeMethods.has(req.method);
   if(!v2Route&&!mutating) return null;
   const policy=await policyFor(env);
@@ -70,7 +71,11 @@ export async function handleLifecycleRoute(req,env,user,path) {
   // Every obsolete mutation path is fenced after activation, whether or not
   // its caller sends a purported v2 protocol_version header.
   if(!v2Route && mutating){
-    if(caps.protocol_version===2) return error('CLIENT_UPDATE_REQUIRED',
+    if(caps.protocol_version===2 && !caps.writes_available)
+      return error('CLIENT_UPDATE_REQUIRED','Lifecycle writes are temporarily unavailable.',503);
+    if(caps.protocol_version===2 && (
+      path==='/api/state'||path==='/api/student/submit'||path==='/api/teacher/publish'||
+      path==='/api/teacher/review-in-progress'||/\/evaluation-attempts/.test(path))) return error('CLIENT_UPDATE_REQUIRED',
       'This client uses a mutation path that predates lifecycle protocol 2.',426);
     return null;
   }
@@ -79,14 +84,24 @@ export async function handleLifecycleRoute(req,env,user,path) {
       'Lifecycle-v2 writes are unavailable until the server is activated.',426);
   try{
     const url=new URL(req.url);
+    const reset=path.match(resetPath);
+    if(reset && req.method==='POST') {
+      const body=requireV2(await req.json());
+      return respond(await resetStudentTimedAttempt(env,user,{...body,assignment_id:reset[1],attempt_id:reset[2]}));
+    }
     const matchReview=path.match(reviewPath);
     const matchSubmission=path.match(submitPath);
     if(matchSubmission){
       const [,assignmentId,action]=matchSubmission;
       if(!cleanId(assignmentId))return error('BAD_REQUEST','Invalid assignment ID.',400);
       if(action==='final'&&req.method==='GET'){
+        if(!await first(env,`SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id
+          JOIN class_memberships m ON m.class_id=u.class_id WHERE a.id=? AND m.user_id=?`,assignmentId,user.id))
+          return error('FORBIDDEN','Assignment unavailable.',403);
         const tiles=await projectFinalSubmissionTiles(env,user,'participating');
-        return respond({final_intent:tiles.find(x=>x.assignment_id===assignmentId)||null});
+        const tile=tiles.find(x=>x.assignment_id===assignmentId);
+        const intent=tile&&await first(env,'SELECT * FROM submission_intents WHERE id=?',tile.id);
+        return respond(tile?{...tile,final_intent:intent,media_ready:tile.media_ready}: {final_intent:null});
       }
       if(req.method!=='POST')return error('BAD_REQUEST','Unsupported student lifecycle action.',405);
       const body=requireV2(await req.json());
@@ -130,6 +145,7 @@ export async function handleLifecycleRoute(req,env,user,path) {
       }
       if(action==='publication'){
         const result=await createReviewPublication(env,user,{...body,kind,submission_id:reviewId,
+          publication_id:body.publication_id||body.client_request_id,
           asset_id:body.asset_id||body.source_asset_id,
           edit_revision:body.edit_revision??body.review_edit_revision});
         return respond(result,result.http_status||202);

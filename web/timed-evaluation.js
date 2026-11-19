@@ -105,6 +105,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
         const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
         const file = new File([blob], `timed-response.${extension}`, {type:blob.type});
         file.evaluationAttemptId = attempt.id;
+        file.timedTakeId = attempt.take_id || null;
         file.evaluationManifest = timedRecordingManifest(attempt, teacherOffsetSeconds);
         await storage.savePendingEvaluation(assignment.id, file);
         try {await onSubmit(file, attempt.id); await storage.clearPendingEvaluation(assignment.id); cleanup();}
