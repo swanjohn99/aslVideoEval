@@ -1,0 +1,22 @@
+name: PR — Student submission controller
+on:
+  push:
+    branches:
+      - codex/student-submission-controller
+  pull_request:
+    paths:
+      - web/student-submission-controller.js
+      - tests/student-submission-controller.test.js
+      - .github/workflows/test-student-submission-controller.yml
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check controller syntax
+        run: node --check web/student-submission-controller.js
+      - name: Run focused tests
+        run: node --test tests/student-submission-controller.test.js
