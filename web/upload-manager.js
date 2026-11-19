@@ -55,7 +55,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
   let account = String(accountId), generation = 0, running = null, active = null;
   let activeJob = null, retryTimer = null, renewalTimer = null, currentLease = null;
-  let stopped = false, waitingForLease = false;
+  let stopped = false, waitingForLease = false, pendingWake = false;
   const abandoned = new Set();
   const registration = new Map();
   const progressActivity = new Map();
@@ -461,12 +461,16 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     finally {
       if (running === operation) running = null;
       if (owner === account) await scheduleRetry(owner);
+      // A visibility/online/enqueue wake that arrived during the previous pump
+      // must not disappear in the narrow gap before it settles.
+      if (pendingWake) { pendingWake = false; wake(); }
     }
   }
 
   function wake() {
     clearRetryTimer();
     if (!autoStart || stopped || !online()) return;
+    if (running) { pendingWake = true; return; }
     void pumpQueue().catch(error => console.warn('Upload queue paused:', errorMessage(error)));
   }
   const onlineListener = () => wake();
