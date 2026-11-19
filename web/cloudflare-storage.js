@@ -341,6 +341,12 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async cacheMediaOnDemand(id) {
     // An Attach click is another explicit cache trigger, just like Preview.
+    // Existing local blob URLs may already come from prior previews/uploads;
+    // do not force an additional download just to populate another cache.
+    if (this.mediaUrls.has(id)) {
+      await this.authorizeMedia(id);
+      return;
+    }
     const session = this.mediaSession;
     await session?.ready;
     if (session === this.mediaSession && session?.playbackManager) {
