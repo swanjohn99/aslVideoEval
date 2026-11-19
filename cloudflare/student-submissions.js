@@ -84,7 +84,9 @@ async function lookupOperation(env, actor, requestId, operation, fingerprint) {
     fail('IDEMPOTENCY_KEY_REUSED', 'The request ID belongs to a different operation.');
   const target = await first(env, 'SELECT id FROM submission_intents WHERE id=?', row.target_id);
   if (!target) fail('STALE_DESTINATION', 'The original submission was reset.');
-  return JSON.parse(row.acknowledgement_json);
+  const ack = JSON.parse(row.acknowledgement_json);
+  if (operation === 'student_submit') ack.ready = Boolean(ack.ready);
+  return ack;
 }
 function attachmentStatements(env, intentId, stamp) {
   // Inserts the review and advances readiness in the *same* D1 batch as
