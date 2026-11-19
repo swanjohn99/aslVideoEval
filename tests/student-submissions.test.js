@@ -1,0 +1,302 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {
+  finalizeStudentSubmission, commitStudentDraftMedia, registerStudentDraftWorkflow,
+  startStudentTimedAttempt, reserveStudentDraftWorkflow, supersedeStudentDraftHead, discardStudentDraftWorkflow,
+  resetStudentTimedAttempt, projectFinalSubmissionTiles, teacherCanPlayFinalMedia
+} from '../cloudflare/student-submissions.js';
+
+// D1-compatible, atomic SQLite harness: verifies actual SQL/CAS fences without
+// editing the production migration ownership of foundation PR 1.
+function fixture({timed = false, maxAttempts = 3} = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec([
+    'PRAGMA foreign_keys=ON;',
+    'CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);',
+    'CREATE TABLE classes(id TEXT PRIMARY KEY,owner_id TEXT);',
+    'CREATE TABLE class_memberships(class_id TEXT,user_id TEXT);',
+    'CREATE TABLE units(id TEXT PRIMARY KEY,class_id TEXT);',
+    'CREATE TABLE assignments(id TEXT PRIMARY KEY,unit_id TEXT,title TEXT,extra_time_seconds INTEGER,video_asset_id TEXT,max_attempts INTEGER,has_submissions INTEGER DEFAULT 0);',
+    'CREATE TABLE assets(id TEXT PRIMARY KEY,metadata_json TEXT);',
+    'CREATE TABLE media_destination_heads(destination_key TEXT PRIMARY KEY,generation INTEGER,latest_workflow_id TEXT,committed_workflow_id TEXT,committed_asset_id TEXT,updated_at INTEGER);',
+    'CREATE TABLE media_workflows(id TEXT PRIMARY KEY,owner_id TEXT,client_request_id TEXT,assignment_id TEXT,kind TEXT,destination_key TEXT,generation INTEGER,status TEXT,request_json TEXT,request_fingerprint TEXT,expected_asset_id TEXT,expires_at INTEGER,created_at INTEGER,current_upload_id TEXT,asset_id TEXT,updated_at INTEGER,UNIQUE(owner_id,client_request_id));',
+    'CREATE TABLE media_workflow_grants(workflow_id TEXT,grantee_id TEXT,relationship TEXT,created_at INTEGER DEFAULT 0);',
+    'CREATE TABLE uploads(id TEXT PRIMARY KEY,asset_id TEXT,state TEXT,recording_source TEXT,evaluation_manifest_json TEXT,evaluation_attempt_id TEXT);',
+    "CREATE TABLE evaluation_attempts(id TEXT PRIMARY KEY,request_id TEXT,assignment_id TEXT,participant_id TEXT,status TEXT NOT NULL DEFAULT 'started',started_at INTEGER,submitted_at INTEGER,attempt_count INTEGER,teacher_asset_id TEXT,teacher_duration INTEGER,extra_time_seconds INTEGER,UNIQUE(assignment_id,participant_id));",
+    "CREATE TABLE submission_intents(id TEXT PRIMARY KEY,assignment_id TEXT,participant_id TEXT,workflow_id TEXT,generation INTEGER,evaluation_attempt_id TEXT,request_id TEXT,status TEXT CHECK(status IN ('accepted','attached','invalidated')),asset_id TEXT,accepted_at INTEGER,attached_at INTEGER,UNIQUE(participant_id,request_id));",
+    "CREATE UNIQUE INDEX one_active_intent ON submission_intents(assignment_id,participant_id) WHERE status IN ('accepted','attached');",
+    "CREATE TABLE submissions(id TEXT PRIMARY KEY,assignment_id TEXT,participant_id TEXT,asset_id TEXT,render_key TEXT,created_at INTEGER,recording_source TEXT,timed_playback_json TEXT,published INTEGER DEFAULT 0,in_progress_locked INTEGER DEFAULT 0,submission_locked INTEGER DEFAULT 0,UNIQUE(assignment_id,participant_id));",
+    'CREATE TABLE workspace_states(user_id TEXT PRIMARY KEY,revision INTEGER DEFAULT 0);'
+  ].join('\n'));
+  const sql = (statement, ...args) => sqlite.prepare(statement).run(...args);
+  const get = (statement, ...args) => sqlite.prepare(statement).get(...args);
+  let queue = Promise.resolve();
+  const env = {DB: {
+    prepare(statement) {
+      return {bind(...params) {
+        return {
+          first: async () => get(statement, ...params) || null,
+          all: async () => ({results: sqlite.prepare(statement).all(...params)}),
+          run: async () => {
+            const result = sql(statement, ...params);
+            return {meta: {changes: result.changes}};
+          }
+        };
+      }};
+    },
+    async batch(statements) {
+      // D1 serializes atomic batches; queue transactions in the test harness too.
+      const previous = queue;
+      let release;
+      queue = new Promise(resolve => { release = resolve; });
+      await previous;
+      try {
+        sqlite.exec('BEGIN IMMEDIATE');
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      } finally {
+        release();
+      }
+    }
+  }};
+  const teacher = {id:'teacher'}, student = {id:'student'}, outsider = {id:'outsider'};
+  sql("INSERT INTO users VALUES ('teacher','Teacher'),('student','Student'),('outsider','Outsider')");
+  sql("INSERT INTO classes VALUES('class','teacher')");
+  sql("INSERT INTO class_memberships VALUES('class','student')");
+  sql("INSERT INTO units VALUES('unit','class')");
+  sql('INSERT INTO assignments(id,unit_id,title,extra_time_seconds,video_asset_id,max_attempts) VALUES(?,?,?,?,?,?)',
+    'assignment','unit','ASL submission',timed ? 10 : null,timed ? 'prompt' : null,maxAttempts);
+  sql("INSERT INTO workspace_states VALUES('teacher',0)");
+  sql("INSERT INTO workspace_states VALUES('student',0)");
+  if (timed) sql("INSERT INTO assets VALUES('prompt',?)",JSON.stringify({duration:60}));
+  let serial = 0;
+  function workflow({attemptId = null, id, makeHead = true, status = 'uploading'} = {}) {
+    const number = ++serial;
+    const workflowId = id || 'workflow-' + number;
+    const assetId = 'asset-' + number;
+    const uploadId = 'upload-' + number;
+    const key = 'submission:assignment:student';
+    const generation = number;
+    const manifest = attemptId ? JSON.stringify({version:2,format:'separate',teacher_asset_id:'prompt',
+      teacher_duration:60,extra_time_seconds:10,teacher_start_offset_seconds:0}) : null;
+    sql('INSERT INTO uploads(id,asset_id,state,recording_source,evaluation_manifest_json,evaluation_attempt_id) VALUES(?,?,?,?,?,?)',
+      uploadId,assetId,'pending','recorded',manifest,attemptId);
+    sql('INSERT INTO media_workflows(id,owner_id,assignment_id,kind,destination_key,generation,status,request_json,current_upload_id,asset_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      workflowId,student.id,'assignment','submission',key,generation,status,JSON.stringify({evaluation_attempt_id:attemptId}),uploadId,null,Date.now());
+    if (makeHead) {
+      sql('INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at) VALUES(?,?,?,?) ON CONFLICT(destination_key) DO UPDATE SET generation=excluded.generation,latest_workflow_id=excluded.latest_workflow_id,updated_at=excluded.updated_at',
+        key,generation,workflowId,Date.now());
+    }
+    sql("INSERT INTO media_workflow_grants(workflow_id,grantee_id,relationship) VALUES(?,?,'teacher')",workflowId,'teacher');
+    function bytesReady() {
+      sql("INSERT OR IGNORE INTO assets VALUES(?,?)",assetId,JSON.stringify({duration:3}));
+      sql("UPDATE uploads SET state='complete' WHERE id=?",uploadId);
+      sql("UPDATE media_workflows SET status='ready',asset_id=? WHERE id=?",assetId,workflowId);
+    }
+    return {id:workflowId,assetId,uploadId,bytesReady,generation};
+  }
+  const start = request_id => startStudentTimedAttempt(env,student,{assignment_id:'assignment',request_id});
+  const submit = (w, request_id = 'submit-1') => finalizeStudentSubmission(env,student,
+    {assignment_id:'assignment',workflow_id:w?.id,request_id});
+  const finish = w => commitStudentDraftMedia(env,student,{workflow_id:w.id});
+  const tiles = view => projectFinalSubmissionTiles(env,view === 'participating' ? student : teacher,view);
+  const rows = table => sqlite.prepare('SELECT * FROM '+table).all();
+  return {sqlite,env,teacher,student,outsider,workflow,start,submit,finish,tiles,rows,get,sql};
+}
+
+test('Submit before byte completion makes one pending tile, then attaches the same intent ID', async () => {
+  const f = fixture();
+  try {
+    const w = f.workflow();
+    const intent = await f.submit(w);
+    assert.equal(intent.ready,false);
+    assert.equal((await f.tiles('teaching')).length,1);
+    assert.equal((await f.tiles('teaching'))[0].asset_id,null);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),false);
+    w.bytesReady();
+    assert.equal((await f.finish(w)).attached,true);
+    const tile = (await f.tiles('teaching'))[0];
+    assert.equal(tile.id,intent.intent_id);
+    assert.equal(tile.asset_id,w.assetId);
+    assert.equal(f.rows('submissions')[0].id,intent.intent_id);
+    assert.equal(f.get("SELECT has_submissions FROM assignments WHERE id='assignment'").has_submissions,1);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),true);
+  } finally {f.sqlite.close();}
+});
+
+test('committing bytes first stays private until Submit, then attaches immediately', async () => {
+  const f = fixture();
+  try {
+    const w = f.workflow(); w.bytesReady();
+    await f.finish(w);
+    assert.deepEqual(await f.tiles('teaching'),[]);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),false);
+    const intent = await f.submit(w);
+    assert.equal(intent.ready,true);
+    assert.equal(f.rows('submissions').length,1);
+  } finally {f.sqlite.close();}
+});
+
+test('duplicate and simultaneous Submit requests result in one active intent and one submission', async () => {
+  const f = fixture();
+  try {
+    const w = f.workflow(); w.bytesReady(); await f.finish(w);
+    const [a,b] = await Promise.all([f.submit(w),f.submit(w)]);
+    assert.equal(a.intent_id,b.intent_id);
+    assert.equal(f.rows('submission_intents').length,1);
+    assert.equal(f.rows('submissions').length,1);
+    assert.equal((await f.submit(w)).submission_id,a.intent_id);
+    assert.equal((await f.tiles('participating')).length,1);
+  } finally {f.sqlite.close();}
+});
+
+test('final intent blocks supersession, discard, new workflows and losing commit', async () => {
+  const f = fixture();
+  try {
+    const winner = f.workflow();
+    const intent = await f.submit(winner);
+    assert.equal(intent.ready,false);
+    await assert.rejects(() => discardStudentDraftWorkflow(f.env,f.student,winner.id),{code:'FINALIZED'});
+    await assert.rejects(() => supersedeStudentDraftHead(f.env,f.student,
+      {assignment_id:'assignment',workflow_id:'other'}),{code:'FINALIZED'});
+    const loser = f.workflow({makeHead:false});
+    await assert.rejects(() => registerStudentDraftWorkflow(f.env,f.student,{workflow_id:loser.id}),{code:'FINALIZED'});
+    loser.bytesReady();
+    await assert.rejects(() => f.finish(loser),{code:'FINALIZED'});
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',winner.uploadId).state,'pending');
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',loser.uploadId).state,'complete');
+  } finally {f.sqlite.close();}
+});
+
+test('guarded begin allocates one private generation and rejects new recordings after final Submit', async () => {
+  const f = fixture();
+  try {
+    const request = {assignment_id:'assignment',client_request_id:'begin-1',request:{filename:'one.mp4',size:10}};
+    const a = await reserveStudentDraftWorkflow(f.env,f.student,request);
+    const b = await reserveStudentDraftWorkflow(f.env,f.student,request);
+    assert.equal(a.created,true);
+    assert.equal(b.created,false);
+    assert.equal(a.workflow.id,b.workflow.id);
+    assert.equal(a.workflow.generation,1);
+    assert.equal(f.get('SELECT count(*) AS n FROM media_workflow_grants').n,1);
+    assert.equal(f.get("SELECT relationship FROM media_workflow_grants").relationship,'owner');
+    assert.equal((await f.submit({id:a.workflow.id})).ready,false);
+    await assert.rejects(() => reserveStudentDraftWorkflow(f.env,f.student,
+      {assignment_id:'assignment',client_request_id:'begin-2',request:{filename:'two.mp4',size:10}}),{code:'FINALIZED'});
+    assert.equal(f.get('SELECT count(*) AS n FROM media_workflows').n,1);
+  } finally {f.sqlite.close();}
+});
+
+test('registration strips teacher draft grants and never creates a reviewable submission', async () => {
+  const f = fixture();
+  try {
+    const w = f.workflow();
+    await registerStudentDraftWorkflow(f.env,f.student,{workflow_id:w.id});
+    assert.equal(f.get('SELECT count(*) AS n FROM media_workflow_grants WHERE workflow_id=?',w.id).n,0);
+    assert.deepEqual(await f.tiles('teaching'),[]);
+  } finally {f.sqlite.close();}
+});
+
+test('retake uses same attempt state, preserves drafts, and increments teacher revision', async () => {
+  const f = fixture({timed:true,maxAttempts:3});
+  try {
+    const firstAttempt = await f.start('start-one');
+    assert.equal(firstAttempt.attempt_count,1);
+    const w1 = f.workflow({attemptId:firstAttempt.id});
+    w1.bytesReady(); await f.finish(w1);
+    const next = await f.start('start-two');
+    assert.equal(next.attempt_count,2);
+    assert.notEqual(next.id,firstAttempt.id);
+    assert.equal(f.get("SELECT revision FROM workspace_states WHERE user_id='teacher'").revision,1);
+    assert.equal(f.get("SELECT revision FROM workspace_states WHERE user_id='student'").revision,0);
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',w1.uploadId).state,'attached');
+    assert.deepEqual(await f.tiles('teaching'),[]);
+    assert.equal((await f.start('start-two')).id,next.id);
+  } finally {f.sqlite.close();}
+});
+
+test('last allowed timed take is automatically finalized on content-bound registration', async () => {
+  const f = fixture({timed:true,maxAttempts:2});
+  try {
+    const firstAttempt = await f.start('one');
+    const w1 = f.workflow({attemptId:firstAttempt.id});
+    w1.bytesReady(); await f.finish(w1);
+    const secondAttempt = await f.start('two');
+    const w2 = f.workflow({attemptId:secondAttempt.id});
+    const final = await registerStudentDraftWorkflow(f.env,f.student,{workflow_id:w2.id});
+    assert.equal(final.ready,false);
+    assert.equal((await f.tiles('teaching')).length,1);
+    await assert.rejects(() => f.start('three'),{code:'FINALIZED'});
+    w2.bytesReady();
+    await f.finish(w2);
+    const tile = (await f.tiles('teaching'))[0];
+    assert.equal(tile.id,final.intent_id);
+    assert.equal(tile.asset_id,w2.assetId);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w1.assetId),false);
+    assert.equal(f.get('SELECT count(*) AS n FROM submissions').n,1);
+  } finally {f.sqlite.close();}
+});
+
+test('early timed Submit forfeits unused attempts and protects chosen bytes', async () => {
+  const f = fixture({timed:true,maxAttempts:5});
+  try {
+    const attempt = await f.start('one');
+    const w = f.workflow({attemptId:attempt.id});
+    const final = await f.submit(w,'manual-submit');
+    assert.equal(final.ready,false);
+    await assert.rejects(() => f.start('two'),{code:'FINALIZED'});
+    w.bytesReady(); await f.finish(w);
+    assert.equal((await f.tiles('teaching'))[0].id,final.intent_id);
+  } finally {f.sqlite.close();}
+});
+
+test('concurrent retake and Submit have one winner without deleting the recording', async () => {
+  const f = fixture({timed:true,maxAttempts:3});
+  try {
+    const attempt = await f.start('one');
+    const w = f.workflow({attemptId:attempt.id});
+    const settled = await Promise.allSettled([f.submit(w,'submit-race'),f.start('two')]);
+    assert.equal(settled.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',w.uploadId).state,'pending');
+    assert.equal(f.get('SELECT count(*) AS n FROM uploads').n,1);
+    if (settled[0].status === 'fulfilled') {
+      w.bytesReady(); await f.finish(w);
+      assert.equal((await f.tiles('teaching'))[0].asset_id,w.assetId);
+    } else {
+      assert.deepEqual(await f.tiles('teaching'),[]);
+    }
+  } finally {f.sqlite.close();}
+});
+
+test('teacher reset invalidates intent and old recovery without deleting media', async () => {
+  const f = fixture({timed:true,maxAttempts:2});
+  try {
+    const attempt = await f.start('one');
+    const w = f.workflow({attemptId:attempt.id});
+    const accepted = await f.submit(w);
+    await resetStudentTimedAttempt(f.env,f.teacher,{assignment_id:'assignment',attempt_id:attempt.id});
+    assert.deepEqual(await f.tiles('teaching'),[]);
+    assert.equal(f.get('SELECT status FROM submission_intents WHERE id=?',accepted.intent_id).status,'invalidated');
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',w.uploadId).state,'aborted');
+    w.bytesReady();
+    await assert.rejects(() => f.finish(w),{code:'STALE_DESTINATION'});
+    assert.equal((await f.start('new-session')).attempt_count,1);
+  } finally {f.sqlite.close();}
+});
+
+test('only assignment owner may reset or play another student draft', async () => {
+  const f = fixture({timed:true});
+  try {
+    const attempt = await f.start('one');
+    const w = f.workflow({attemptId:attempt.id});
+    await assert.rejects(() => resetStudentTimedAttempt(f.env,f.outsider,
+      {assignment_id:'assignment',attempt_id:attempt.id}),{code:'FORBIDDEN'});
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),false);
+  } finally {f.sqlite.close();}
+});
