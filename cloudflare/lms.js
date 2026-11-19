@@ -9,6 +9,12 @@ import {reconcileReviewPublications} from './review-lifecycle.js';
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
 const PART_SIZE = 10 * 1024 ** 2;
+const THUMBNAIL_SIZES = new Set(['small', 'large']);
+const MAX_THUMBNAIL = 512 * 1024;
+const thumbnailKey = (id, size) => `thumbnails/${id}/${size}.jpg`;
+async function removeThumbnails(env, id) {
+  await Promise.all([...THUMBNAIL_SIZES].map(size => env.VIDEOS.delete(thumbnailKey(id, size))));
+}
 const uid = () => crypto.randomUUID();
 const json = (data, status = 200) => Response.json(data, {status, headers: {'Cache-Control': 'private, no-store'}});
 const parse = value => JSON.parse(value || '{}');
@@ -1386,12 +1392,48 @@ export async function serveMedia(req, env, user) {
   if (range) headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
   return new Response(req.method === 'HEAD' ? null : object.body, {status: range ? 206 : 200, headers});
 }
+// Thumbnails are separate private R2 objects; the existing D1 asset record
+// supplies stable identity and ownership, so no second image database is needed.
+export async function serveThumbnail(req, env, user, path) {
+  if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
+  const match = /^\/api\/thumbnails\/([^/]+)\/(small|large)$/.exec(path);
+  if (!match) throw new HttpError('Thumbnail not found.', 404);
+  const [, id, size] = match;
+  if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(id)) throw new HttpError('Invalid thumbnail asset.', 400);
+  if (!['GET', 'HEAD', 'PUT'].includes(req.method)) throw new HttpError('Unsupported thumbnail action.', 405);
+  const asset = await visibleAsset(env, user, id);
+  const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
+  if (!asset || uncommitted || asset.archive_deleted_at ||
+      (asset.archive_expires_at && asset.archive_expires_at <= Date.now()))
+    throw new HttpError('This video is unavailable to this account.', 403);
+  const key = thumbnailKey(id, size);
+  if (req.method === 'PUT') {
+    if (asset.owner_id !== user.id) throw new HttpError('Only the video owner may upload thumbnails.', 403);
+    if (req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'image/jpeg')
+      throw new HttpError('Thumbnails must be JPEG images.', 415);
+    const length = Number(req.headers.get('Content-Length') || 0);
+    if (length > MAX_THUMBNAIL) throw new HttpError('Thumbnail is too large.', 413);
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (!bytes.length || bytes.length > MAX_THUMBNAIL ||
+        bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9)
+      throw new HttpError('Invalid JPEG thumbnail.', 400);
+    await env.VIDEOS.put(key, bytes, {httpMetadata: {contentType:'image/jpeg'}});
+    return json({asset_id:id, size}, 201);
+  }
+  const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  if (!object) return new Response(null, {status:404, headers:{'Cache-Control':'private, no-store'}});
+  const headers = new Headers({'Content-Type':'image/jpeg', 'Content-Length':String(object.size),
+    'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'});
+  if (object.httpEtag) headers.set('ETag', object.httpEtag);
+  return new Response(req.method === 'HEAD' ? null : object.body, {headers});
+}
 export async function handleLms(req, env, user, path) {
   // The additive v2 endpoints are inaccessible until the database policy
   // explicitly activates them. After activation, legacy writes fail closed
   // before they can bypass final-intent and review guards.
   const lifecycle = await handleLifecycleRoute(req, env, user, path);
   if (lifecycle) return lifecycle;
+  if (path.startsWith('/api/thumbnails/')) return serveThumbnail(req, env, user, path);
   const policy=await policyFor(env);
   if(Number(policy.active_protocol)===2 && ['POST','PUT','DELETE','PATCH'].includes(req.method) &&
     (path.startsWith('/api/uploads')||path.startsWith('/api/media/workflows'))) {
@@ -1840,7 +1882,7 @@ export async function scheduledCleanup(env) {
   if (!env.VIDEOS) return;
   const expired = await rows(statement(env, 'SELECT id,object_key FROM assets WHERE archive_expires_at<=? AND archive_deleted_at IS NULL ORDER BY archive_expires_at LIMIT 100', now));
   for (const asset of expired) {
-    try {await env.VIDEOS.delete(asset.object_key); await run(env, 'UPDATE assets SET archive_deleted_at=? WHERE id=?', now, asset.id);}
+    try {await env.VIDEOS.delete(asset.object_key); await removeThumbnails(env, asset.id); await run(env, 'UPDATE assets SET archive_deleted_at=? WHERE id=?', now, asset.id);}
     catch (error) {console.error('Archive deletion will retry', error);}
   }
   const deletions = await rows(statement(env, `SELECT d.object_key FROM object_deletions d
@@ -1849,6 +1891,8 @@ export async function scheduledCleanup(env) {
   for (const entry of deletions) {
     try {
       await env.VIDEOS.delete(entry.object_key);
+      const deletedAssets = await rows(statement(env, 'SELECT id FROM assets WHERE object_key=?', entry.object_key));
+      for (const deleted of deletedAssets) await removeThumbnails(env, deleted.id);
       await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
       await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
     } catch (error) {console.error('Object deletion will retry', error);}
