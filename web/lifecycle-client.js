@@ -192,17 +192,22 @@ export function createLifecycleClient(storage) {
       const newest=await localReviews.read(item);
       if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
       if(remote.published){
-        item.publication=remote.publication;item.published=true;
+        Object.assign(item,remote.review,{publication:remote.publication,published:true});
+        await localReviews.acknowledgeCheck(item);
         return {winner:'published'};
       }
       const winner=chooseReviewWinner(newest,remote);
       const chosen=winner==='cloud' ? await localReviews.acceptCloud(item,remote) : newest;
       if(chosen)applyWinner(item,chosen);
       else if(remote.review)Object.assign(item,remote.review);
+      await localReviews.acknowledgeCheck(item);
       item.publication=remote.publication;
+      review(item)?.controller.onWorkspaceUpdate({publicationState:publicationState(remote.publication)});
       return {winner};
     }catch(error) {
       if(local)applyWinner(item,await localReviews.read(item));
+      if(error.code!=='FORBIDDEN'&&error.status!==401)
+        await localReviews.queueCheck(item);
       if(error.code!=='OFFLINE')console.warn('Review D1 check deferred:',error.message);
       return {winner:'local',deferred:true};
     }
@@ -409,6 +414,7 @@ export function createLifecycleClient(storage) {
           document.getElementById('feedback-panel')?.hidden===false)continue;
         if(pending.needsSave||pending.needsPublish)await flushReview(item);
         else if(pending.needsStart)await flushStart(item);
+        if(pending.needsCheck)await syncTile(item);
       }
       for(const {item,controller} of reviews.values()) {
         const before=controller.snapshot();
