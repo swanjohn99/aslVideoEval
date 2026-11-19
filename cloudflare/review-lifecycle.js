@@ -6,7 +6,7 @@ const stmt = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
 const one = (env, sql, ...values) => stmt(env, sql, ...values).first();
 const many = async (env, sql, ...values) => (await stmt(env, sql, ...values).all()).results;
 const count = result => result?.meta?.changes || 0;
-const tables = Object.freeze({student: 'submissions', inbox: 'assignment_inbox_reviews'});
+const tables = Object.freeze({submission: 'submissions', inbox: 'assignment_inbox_reviews'});
 const failureStates = new Set(['discarded', 'superseded', 'expired', 'failed']);
 
 export class ReviewLifecycleError extends Error {
@@ -37,7 +37,8 @@ const ownership = table => [
   'EXISTS (SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id',
   'JOIN classes c ON c.id=u.class_id WHERE a.id=' + table + '.assignment_id AND c.owner_id=?)'
 ].join(' ');
-const sourceTable = kind => tables[kind] || reject('BAD_REQUEST', 'Invalid review kind', 400);
+const reviewKind = kind => kind === 'student' ? 'submission' : kind;
+const sourceTable = kind => tables[reviewKind(kind)] || reject('BAD_REQUEST', 'Invalid review kind', 400);
 
 async function sourceFor(env, teacherId, reviewId, kind) {
   const table = sourceTable(kind);
@@ -55,6 +56,9 @@ function cleanClip(clip, library, savedClip = null) {
   }
   if (clip.workflow_id !== undefined && clip.workflow_id !== null) {
     result.workflow_id = requireId(clip.workflow_id, 'workflow');
+    if (!Number.isSafeInteger(clip.workflow_generation) || clip.workflow_generation < 1)
+      reject('MEDIA_REFERENCE_INVALID', 'Workflow generation required', 400);
+    result.workflow_generation = clip.workflow_generation;
     result.attachment_token = requireId(clip.attachment_token, 'attachment token');
     // Never persist a caller-supplied asset for a workflow. Only the resolver may bind it.
   } else {
@@ -70,6 +74,7 @@ function cleanClip(clip, library, savedClip = null) {
     // Repeated Done keeps the previously acknowledged caption for an unchanged binding.
     const unchanged = savedClip && savedClip.library_id === result.library_id &&
       savedClip.asset_id === result.asset_id && savedClip.workflow_id === result.workflow_id &&
+      savedClip.workflow_generation === result.workflow_generation &&
       savedClip.attachment_token === result.attachment_token;
     result.subtitle = result.subtitle ?? (unchanged ? savedClip.subtitle : undefined) ?? string(entry.description || '');
   }
@@ -122,7 +127,7 @@ function attachments(review) {
   return result;
 }
 function publicClip(clip) {
-  const keys = ['id', 'title', 'subtitle', 'note', 'overlay', 'workflow_id', 'attachment_token', 'asset_id'];
+  const keys = ['id', 'title', 'subtitle', 'note', 'overlay', 'workflow_id', 'workflow_generation', 'attachment_token', 'asset_id'];
   return Object.fromEntries(keys.filter(k => clip[k] !== undefined).map(k => [k, clip[k]]));
 }
 export function publicReviewSnapshot(review) {
@@ -141,101 +146,126 @@ function hasVisibleFeedback(review) {
 async function checkedAttachments(env, teacherId, review, revision) {
   const result = [];
   for (const {slot, clip} of attachments(review)) {
-    const binding = {slot, workflow_id: clip.workflow_id || null, attachment_token: clip.attachment_token,
-      asset_id: null, state: 'pending', revision};
+    const binding = {
+      id: uid(), slot, workflow_id: null, workflow_generation: null,
+      attachment_token: clip.attachment_token, asset_id: null, readiness: 'pending'
+    };
     if (clip.workflow_id) {
-      const workflow = await one(env, 'SELECT id,owner_id,kind,status,asset_id FROM media_workflows WHERE id=?',
-        clip.workflow_id);
-      if (!workflow || workflow.owner_id !== teacherId || !['correction', 'reference'].includes(workflow.kind)
-        || failureStates.has(workflow.status)) reject('MEDIA_UNAVAILABLE', 'Feedback media workflow unavailable', 409);
-      if (workflow.status === 'committed') binding.asset_id = workflow.asset_id;
-    } else binding.asset_id = clip.asset_id;
+      const w = await one(env, 'SELECT id,owner_id,kind,status,asset_id,generation FROM media_workflows WHERE id=?', clip.workflow_id);
+      if (!w || w.owner_id !== teacherId || !['correction','reference'].includes(w.kind) ||
+        w.generation !== clip.workflow_generation || failureStates.has(w.status))
+        reject('MEDIA_REFERENCE_INVALID', 'Invalid feedback workflow or generation', 409);
+      if (w.status === 'committed') {
+        binding.asset_id = w.asset_id;
+        binding.readiness = 'ready';
+      } else {
+        binding.workflow_id = w.id;
+        binding.workflow_generation = w.generation;
+      }
+    } else {
+      binding.asset_id = clip.asset_id;
+      binding.readiness = 'ready';
+    }
     if (binding.asset_id) {
-      const asset = await one(env, 'SELECT id FROM assets WHERE id=? AND owner_id=? AND kind IN (?,?) ' +
-        'AND archived_at IS NULL AND archive_deleted_at IS NULL', binding.asset_id, teacherId, 'correction', 'reference');
-      if (!asset) reject('MEDIA_UNAVAILABLE', 'Feedback media unavailable', 409);
-      binding.state = 'ready';
+      const asset = await one(env, "SELECT id FROM assets WHERE id=? AND owner_id=? AND kind IN ('correction','reference') " +
+        'AND archived_at IS NULL AND archive_deleted_at IS NULL', binding.asset_id, teacherId);
+      if (!asset) reject('MEDIA_REFERENCE_INVALID', 'Feedback asset unavailable', 409);
     }
     result.push(binding);
   }
   return result;
 }
-async function acknowledgement(env, id) {
-  return one(env, 'SELECT * FROM review_done_receipts WHERE request_id=?', id);
+async function requestHash(value) {
+  const bytes = new TextEncoder().encode(signature(value));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...hash].map(b => b.toString(16).padStart(2,'0')).join('');
+}
+async function acknowledgement(env, actor, requestId) {
+  return one(env, 'SELECT * FROM lifecycle_operations WHERE actor_id=? AND client_request_id=?', actor, requestId);
 }
 function ackResult(receipt) {
-  return {saved: true, acknowledged: true, review_id: receipt.review_id,
-    edit_revision: receipt.edit_revision, request_id: receipt.request_id};
+  return json(receipt.acknowledgement_json);
 }
-
-/** One document per video. No workspace- or browser-level review serialization. */
+/** An acknowledged Done is the only server mutation permitted to save feedback. */
 export async function saveReviewDone(env, user, body) {
   const teacherId = requireId(user?.id, 'teacher');
   const reviewId = requireId(body?.submission_id, 'review id');
-  const kind = body.kind || 'student', table = sourceTable(kind);
-  const requestId = requireId(body.request_id, 'request id');
+  const kind = reviewKind(body.kind || 'submission'), table = sourceTable(kind);
+  const requestId = requireId(body.client_request_id || body.request_id, 'request id');
   const assetId = requireId(body.asset_id, 'source asset');
-  if (!Number.isSafeInteger(body.expected_revision) || body.expected_revision < 0)
+  const expected = body.expected_edit_revision ?? body.expected_revision;
+  if (!Number.isSafeInteger(expected) || expected < 0)
     reject('BAD_REQUEST', 'Invalid expected edit revision', 400);
-  const fingerprint = signature({reviewId, kind, assetId, expected: body.expected_revision, document: body.review});
-  const old = await acknowledgement(env, requestId);
-  if (old) {
-    if (old.teacher_id !== teacherId || old.fingerprint !== fingerprint) reject('IDEMPOTENCY_CONFLICT', 'Request ID reused', 409);
-    return ackResult(old);
+  const fingerprint = await requestHash({reviewId, kind, assetId, expected, document: body.review});
+  const previous = await acknowledgement(env, teacherId, requestId);
+  if (previous) {
+    if (previous.operation !== 'review_done' || previous.canonical_request_sha256 !== fingerprint)
+      reject('IDEMPOTENCY_KEY_REUSED', 'Client request ID reused', 409);
+    return ackResult(previous);
   }
   const source = await sourceFor(env, teacherId, reviewId, kind);
-  if (source.asset_id !== assetId || source.version !== body.expected_revision)
-    reject('STALE_REVIEW', 'Source or review revision changed', 409);
-  if (source.published) reject('REVIEW_FROZEN', 'Review already published', 409);
-  const frozen = await one(env, "SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND state IN ('pending','blocked','published')",
+  if (source.asset_id !== assetId || source.review_edit_revision !== expected)
+    reject('REVIEW_CONFLICT', 'Source or review edit revision changed', 409);
+  if (source.published) reject('REVIEW_PUBLISHED', 'Review already published', 409);
+  const frozen = await one(env, "SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",
     kind, reviewId);
-  if (frozen) reject('REVIEW_FROZEN', 'Publication freezes edits', 409);
+  if (frozen) reject('PUBLICATION_PENDING', 'Publication freezes edits', 409);
   const state = await one(env, 'SELECT library_json FROM workspace_states WHERE user_id=?', teacherId);
   const previousReview = json(source.review_json);
-  const review = normalizeReview(body.review, json(state?.library_json || '[]'), previousReview.status, previousReview);
+  const review = normalizeReview(body.review, json(state?.library_json || '[]'),
+    previousReview.status, previousReview);
   const duration = await one(env, 'SELECT metadata_json FROM assets WHERE id=?', assetId);
-  if (!duration) reject('STALE_REVIEW', 'Source asset unavailable', 409);
+  if (!duration) reject('SOURCE_CHANGED', 'Source asset unavailable', 409);
   const seconds = Number(json(duration.metadata_json).duration);
-  if (Number.isFinite(seconds)) for (const section of review.feedback) {
-    if (section.end > seconds + 0.2) reject('BAD_REQUEST', 'Timestamp exceeds source video', 400);
+  if (Number.isFinite(seconds)) for (const row of review.feedback) {
+    if (row.end > seconds + .2) reject('BAD_REQUEST', 'Timestamp exceeds source video', 400);
   }
-  const bindings = await checkedAttachments(env, teacherId, review, body.expected_revision + 1);
-  const attemptToken = uid(), now = Date.now();
-  const lock = kind === 'student' ? ',in_progress_locked=1' : '';
-  const conditional = [
-    'UPDATE ' + table + ' SET review_json=?,version=version+1' + lock,
-    'WHERE id=? AND asset_id=? AND version=? AND published=0',
+  const bindings = await checkedAttachments(env, teacherId, review, expected + 1);
+  const writeToken = uid(), now = Date.now();
+  const renderKey = await requestHash(publicReviewSnapshot(review));
+  const lock = kind === 'submission' ? ',in_progress_locked=1' : '';
+  const validWriter = 'EXISTS(SELECT 1 FROM ' + table + ' WHERE id=? AND review_write_token=? AND review_edit_revision=?)';
+  const guard = [
+    'UPDATE ' + table + ' SET review_json=?,review_edit_revision=review_edit_revision+1,review_write_token=?' + lock,
+    ',version=version+CASE WHEN render_key<>? THEN 1 ELSE 0 END,render_key=?',
+    'WHERE id=? AND asset_id=? AND review_edit_revision=? AND published=0',
     'AND ' + ownership(table),
-    "AND NOT EXISTS(SELECT 1 FROM review_publications p WHERE p.review_kind=? AND p.review_id=" + table + ".id AND p.state IN ('pending','blocked','published'))",
-    'AND NOT EXISTS(SELECT 1 FROM review_done_receipts WHERE request_id=?)'
+    "AND NOT EXISTS(SELECT 1 FROM review_publications p WHERE p.review_kind=? AND p.review_id=" + table + ".id AND p.status IN ('pending','blocked','published'))",
+    'AND NOT EXISTS(SELECT 1 FROM lifecycle_operations WHERE actor_id=? AND client_request_id=?)'
   ].join(' ');
-  const eligible = 'EXISTS(SELECT 1 FROM review_done_receipts WHERE request_id=? AND attempt_token=?)';
+  const response = {saved:true,acknowledged:true,review_id:reviewId,edit_revision:expected + 1,request_id:requestId};
   const batch = [
-    stmt(env, conditional, JSON.stringify(review), reviewId, assetId, body.expected_revision, teacherId, kind, requestId),
-    stmt(env, 'INSERT INTO review_done_receipts (request_id,teacher_id,review_kind,review_id,source_asset_id,edit_revision,fingerprint,attempt_token,created_at) ' +
-      'SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1',
-    requestId, teacherId, kind, reviewId, assetId, body.expected_revision + 1, fingerprint, attemptToken, now),
-    stmt(env, 'DELETE FROM review_media_bindings WHERE review_kind=? AND review_id=? AND ' + eligible,
-      kind, reviewId, requestId, attemptToken)
+    stmt(env, guard, JSON.stringify(review), writeToken, renderKey, renderKey, reviewId, assetId,
+      expected, teacherId, kind, teacherId, requestId),
+    stmt(env, 'INSERT INTO lifecycle_operations ' +
+      '(actor_id,client_request_id,operation,target_kind,target_id,canonical_request_sha256,acknowledgement_json,created_at) ' +
+      'SELECT ?,?,?,?,?,?,?,? WHERE ' + validWriter,
+      teacherId,requestId,'review_done',kind,reviewId,fingerprint,JSON.stringify(response),now,
+      reviewId,writeToken,expected + 1),
+    stmt(env, 'DELETE FROM review_media_bindings WHERE review_kind=? AND review_id=? AND ' + validWriter,
+      kind,reviewId,reviewId,writeToken,expected + 1)
   ];
   for (const binding of bindings) {
     batch.push(stmt(env, 'INSERT INTO review_media_bindings ' +
-      '(review_kind,review_id,slot_key,workflow_id,attachment_token,asset_id,state,edit_revision,updated_at) ' +
-      'SELECT ?,?,?,?,?,?,?,?,? WHERE ' + eligible,
-      kind, reviewId, binding.slot, binding.workflow_id, binding.attachment_token, binding.asset_id,
-      binding.state, binding.revision, now, requestId, attemptToken));
+      '(id,review_kind,review_id,reference_key,attachment_token,workflow_id,workflow_generation,asset_id,readiness,created_at,updated_at) ' +
+      'SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ' + validWriter,
+      binding.id,kind,reviewId,binding.slot,binding.attachment_token,binding.workflow_id,
+      binding.workflow_generation,binding.asset_id,binding.readiness,now,now,
+      reviewId,writeToken,expected + 1));
   }
-  batch.push(stmt(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ' + eligible,
-    teacherId, requestId, attemptToken));
+  batch.push(stmt(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ' + validWriter,
+    teacherId,reviewId,writeToken,expected + 1));
   const results = await env.DB.batch(batch);
   if (!count(results[0])) {
-    const replay = await acknowledgement(env, requestId);
-    if (replay && replay.teacher_id === teacherId && replay.fingerprint === fingerprint) return ackResult(replay);
-    reject('STALE_REVIEW', 'Review changed or publication froze it', 409);
+    const replay = await acknowledgement(env, teacherId, requestId);
+    if (replay && replay.operation === 'review_done' && replay.canonical_request_sha256 === fingerprint)
+      return ackResult(replay);
+    reject('REVIEW_CONFLICT', 'Review changed or publication froze edits', 409);
   }
-  const receipt = await acknowledgement(env, requestId);
-  if (!receipt || receipt.attempt_token !== attemptToken) reject('SAVE_UNCERTAIN', 'Cannot verify saved review receipt', 503);
-  return ackResult(receipt);
+  const saved = await acknowledgement(env, teacherId, requestId);
+  if (!saved || saved.canonical_request_sha256 !== fingerprint)
+    reject('SAVE_UNCERTAIN', 'Unable to confirm Done acknowledgement', 503);
+  return ackResult(saved);
 }
 
 /** Resolver may run after Done, upload commit, publication creation, or cron. */
