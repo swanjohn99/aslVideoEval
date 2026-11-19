@@ -58,6 +58,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   let stopped = false, waitingForLease = false, pendingWake = false;
   const abandoned = new Set();
   const registration = new Map();
+  const registerFlights = new Map();
   const progressActivity = new Map();
   const publish = job => { try { onChange(job); } catch (error) { console.error(error); } };
   const online = () => environment?.navigator?.onLine !== false;
@@ -198,6 +199,17 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     return job;
   }
 
+  // A pump and an explicit Done/Submit may race to register the same request.
+  // Share that flight, so neither creates an independent workflow/session.
+  async function registerOnce(job, blob, lease, owner, token, signal) {
+    const key = owner + ':' + job.id;
+    if (registerFlights.has(key)) return registerFlights.get(key);
+    const flight = registerJob(job, blob, lease, owner, token, signal);
+    registerFlights.set(key, flight);
+    try { return await flight; }
+    finally { if (registerFlights.get(key) === flight) registerFlights.delete(key); }
+  }
+
   // Done/Submit can register the durable workflow without sending any media bytes.
   async function ensureWorkflow(id) {
     const owner = account, token = generation;
@@ -215,7 +227,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         await ensureLease(lease, owner, token, controller.signal);
         const blob = await store.readBlob(existing.mediaId, owner);
         if (!blob) throw new Error('Local media is unavailable.');
-        return await registerJob(existing, blob, lease, owner, token, controller.signal);
+        return await registerOnce(existing, blob, lease, owner, token, controller.signal);
       } finally {
         if (independent) await store.releaseQueueLease(owner, lease.holder, lease.token);
       }
@@ -304,7 +316,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!job || finished(job) || abandoned.has(job.id)) return;
     const blob = await store.readBlob(job.mediaId, owner);
     if (!blob) throw Object.assign(new Error('Local media is missing; restore the recording.'), { code: 'CONTENT_MISMATCH' });
-    if (!job.workflowId && !job.uploadId) job = await registerJob(job, blob, lease, owner, token, signal);
+    if (!job.workflowId && !job.uploadId) job = await registerOnce(job, blob, lease, owner, token, signal);
     if (finished(job)) return;
     if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
     if (!job.uploadId || !job.partSize) job = await reserveSession(job, blob, lease, owner, token, signal);
