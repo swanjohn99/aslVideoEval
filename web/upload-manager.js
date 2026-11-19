@@ -11,8 +11,12 @@ const validMetadata = value => ['duration', 'width', 'height'].every(key =>
   Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
 const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
   .map(byte => byte.toString(16).padStart(2, '0')).join('');
-const retryable = error => error?.code === 'WORKFLOW_BUSY' ||
-  !error?.status || [408, 425, 429].includes(error.status) || error.status >= 500;
+const retryable = error => {
+  if (['FORBIDDEN', 'SUPERSEDED', 'STALE_DESTINATION', 'CONTENT_MISMATCH',
+    'INVALID_MEDIA', 'INVALID_MANIFEST', 'BAD_REQUEST', 'ALREADY_SUBMITTED'].includes(error?.code)) return false;
+  return error?.code === 'WORKFLOW_BUSY' || !error?.status ||
+    [408, 425, 429].includes(error.status) || error.status >= 500;
+};
 const retryAfterMs = (value, now) => {
   if (value == null) return null;
   const raw = String(value).trim();
@@ -51,7 +55,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
   let account = String(accountId), generation = 0, running = null, active = null;
   let activeJob = null, retryTimer = null, renewalTimer = null, currentLease = null;
-  let stopped = false;
+  let stopped = false, waitingForLease = false;
   const abandoned = new Set();
   const registration = new Map();
   const progressActivity = new Map();
@@ -166,8 +170,13 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     let job = await store.getJob(start.id, owner);
     if (job.workflowId || job.uploadId) return job;
     if (!validMetadata(job.metadata) && inspectMetadata) {
-      const metadata = await inspectMetadata(blob);
-      if (!validMetadata(metadata)) throw new Error('The video has invalid duration or dimensions.');
+      let metadata;
+      try { metadata = await inspectMetadata(blob); }
+      catch (error) {
+        throw Object.assign(new Error(errorMessage(error)), { code: 'INVALID_MEDIA' });
+      }
+      if (!validMetadata(metadata)) throw Object.assign(
+        new Error('The video has invalid duration or dimensions.'), { code: 'INVALID_MEDIA' });
       job = await save(job, { metadata }, lease, owner, token, signal);
     }
     if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
@@ -236,6 +245,12 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       alive(token, owner, signal);
       if (committed(outcome)) return complete(job, outcome, lease, owner, token, signal);
     }
+    // After UPLOAD_EXPIRED, never revive the old R2 upload handle returned by a
+    // stale by-request lookup. Reserve a fresh session under the SAME workflow.
+    if (job.renewUpload) return save(job, {
+      uploadId: null, acknowledgedParts: [], bytesSent: 0, nextPart: 1,
+      stage: 'workflow_registered', status: 'queued'
+    }, lease, owner, token, signal);
     const remoteId = field(result, 'upload_id', 'uploadId') || null;
     let remoteSize = field(result, 'part_size', 'partSize') || job.partSize;
     const workflowId = field(result, 'workflow_id', 'workflowId') || job.workflowId;
@@ -247,7 +262,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       remoteSize = field(ticket, 'part_size', 'partSize');
     }
     const sameSession = !!remoteId && remoteId === job.uploadId;
-    const verified = result && remoteId ? acknowledged(result, job.manifest) : [];
+    const verified = result && remoteId && remoteSize === job.manifest?.part_size
+      ? acknowledged(result, job.manifest) : [];
     job = await save(job, {
       workflowId, uploadId: remoteId, partSize: remoteSize,
       acknowledgedParts: verified, nextPart: 1,
@@ -277,8 +293,9 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (job.manifest?.part_size !== size) job = await prepareManifest(job, blob, lease, owner, token, signal, size);
     return save(job, { uploadId, partSize: size,
       workflowId: field(ticket, 'workflow_id', 'workflowId') || job.workflowId,
-      acknowledgedParts: uploadId === job.uploadId ? job.acknowledgedParts : [],
-      bytesSent: uploadId === job.uploadId ? job.bytesSent : 0,
+      acknowledgedParts: uploadId === job.uploadId && job.partSize === size ? job.acknowledgedParts : [],
+      bytesSent: uploadId === job.uploadId && job.partSize === size ? job.bytesSent : 0,
+      renewUpload: false, errorCode: null,
       stage: 'uploading', status: 'queued' }, lease, owner, token, signal);
   }
 
@@ -357,6 +374,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (error?.code === 'UPLOAD_EXPIRED') {
       const updated = await save(latest, { uploadId: null, acknowledgedParts: [],
         bytesSent: 0, nextPart: 1, stage: 'workflow_registered', status: 'queued',
+        renewUpload: true, errorCode: 'UPLOAD_EXPIRED',
         attempts, nextAttemptAt: now(), lastError: errorMessage(error) },
       lease, owner, token);
       noteProgress(job.id, 0);
@@ -365,7 +383,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     const auth = error?.status === 401;
     const again = !auth && retryable(error);
     const backoff = Math.min(60000, 2000 * 2 ** Math.min(attempts - 1, 10));
-    const jittered = Math.round(backoff * (0.8 + random() * 0.4));
+    const jittered = Math.min(60000, Math.round(backoff * (0.8 + random() * 0.4)));
     const retryDelay = retryAfterMs(error?.retryAfter, now);
     const nextAttemptAt = again ? now() + (retryDelay == null ? jittered : Math.max(jittered, retryDelay))
       : Number.MAX_SAFE_INTEGER;
@@ -380,8 +398,15 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!autoStart || stopped || !online() || owner !== account) return;
     const jobs = await store.listJobs(owner);
     if (owner !== account || stopped || !online()) return;
-    const next = jobs.filter(job => recoverable(job) && (job.nextAttemptAt || 0) > now())
+    const available = jobs.filter(job => recoverable(job));
+    if (!available.length) { waitingForLease = false; return; }
+    const due = available.some(job => (job.nextAttemptAt || 0) <= now());
+    const future = available.filter(job => (job.nextAttemptAt || 0) > now())
       .reduce((min, job) => Math.min(min, job.nextAttemptAt), Infinity);
+    // A successful pump that leaves immediately runnable work (notably renewal)
+    // needs another turn. If a competing tab has the lease, periodically check
+    // availability; never spin or allocate more than one timer.
+    const next = due ? now() + (waitingForLease ? renewalMs : 0) : future;
     if (next !== Infinity) {
       retryTimer = timers.setTimeout(() => { retryTimer = null; wake(); }, Math.max(0, next - now()));
       retryTimer?.unref?.();
@@ -394,8 +419,10 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     const owner = account, token = generation;
     const operation = (async () => {
       const lease = await acquire(owner);
-      if (!lease || owner !== account || token !== generation) return false;
-      currentLease = lease;
+      if (!lease || owner !== account || token !== generation) {
+        waitingForLease = !lease; return false;
+      }
+      waitingForLease = false; currentLease = lease;
       const controller = new AbortController();
       active = controller;
       renewalTimer = timers.setInterval(() => {
