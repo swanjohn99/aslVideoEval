@@ -216,11 +216,12 @@ export function createStudentSubmissionController({
     // API claim is the authority for the attempt number and immutable ID.
     const claim = await api.claimTimedAttempt({assignment_id:context.assignmentId,
       request_id:makeRequestId()});
-    const attempt = claim?.attempt;
-    if (!attempt?.id || !Number.isInteger(Number(attempt.number ?? attempt.attempt_number)))
+    const attempt = claim?.attempt || claim;
+    const attemptNumber = Number(attempt?.attempt_count ?? attempt?.number ?? attempt?.attempt_number);
+    if (!attempt?.id || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1)
       throw new Error('The timed attempt was not acknowledged with its sequence number.');
     activeAttemptId = attempt.id;
-    attemptsUsed = Number(attempt.number ?? attempt.attempt_number); announce();
+    attemptsUsed = attemptNumber; announce();
     // All attempts, including retakes, use one injected teacher-video/camera/
     // countdown/timer/synchronized-playback recording callback.
     const file = await recordTimed({assignment,attempt});
