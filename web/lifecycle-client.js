@@ -1,5 +1,6 @@
 import {createStudentSubmissionController} from './student-submission-controller.js';
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
+import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
 
@@ -8,6 +9,8 @@ import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,re
 export function createLifecycleClient(storage) {
   const accountId=storage.user.id, students=new Map(), reviews=new Map(), urls=new Map();
   const draftStore=createReviewDraftStore();
+  const localReviews=createLocalReviewStore({accountId});
+  const cloudWrites=new Map();
   let disposed=false, recovering=false, panel=null, lastData=null;
   const session=storage.mediaSession;
   const json=(path,body)=>storage.request(path,{method:body?'POST':'GET',
@@ -117,15 +120,19 @@ export function createLifecycleClient(storage) {
     const controller=createTeacherFeedbackController({store:draftStore,onChange:()=>renderControls(),
       ensureWorkflow:id=>session.ensureWorkflow(id),
       async sendDone(payload) {
-        await session.requestDone({...target(item),payload});
+        // The explicit Save sends the complete local review (never Done).
+        const local=await localReviews.read(item);
+        if(!local)throw new Error('The review must be saved on this device first.');
+        const body={...payload,review_updated_at_ms:local.updatedAtMs};
+        await session.requestDone({...target(item),payload:body});
         let receipt;
-        try {receipt=await json(reviewPath(item)+'/done'+kindQuery(item),payload);}
+        try {receipt=await json(reviewPath(item)+'/save'+kindQuery(item),body);}
         catch(error) {
-          if(['REVIEW_CONFLICT','SOURCE_CHANGED'].includes(error.code))
+          if(['REVIEW_CONFLICT','SOURCE_CHANGED','REVIEW_PUBLISHED'].includes(error.code))
             await session.store.acknowledgeAction('done',target(item),payload.client_request_id,{rejected:true,code:error.code});
           throw error;
         }
-        await session.store.acknowledgeAction('done',target(item),payload.client_request_id,receipt);
+        await session.store.acknowledgeAction('done',target(item),body.client_request_id,receipt);
         return receipt;
       }});
     reviews.set(item.id,{controller,item});
@@ -150,6 +157,139 @@ export function createLifecycleClient(storage) {
     if(!entry || !await entry.controller.done()) throw new Error(entry?.controller.snapshot().lastError||'Done could not be saved.');
     item.review_edit_revision=entry.controller.snapshot().editRevision;
   }
+
+  const refreshClipAssets=document=>{
+    const attach=clip=>{
+      if(!clip?.job_id)return;
+      for(const asset of storage.records.values())
+        if(asset.job_id===clip.job_id){clip.asset_id=asset.id;return;}
+    };
+    document.feedback?.forEach(row=>row.clips?.forEach(attach));
+    attach(document.correction);attach(document.whole_video_correction);
+    return document;
+  };
+  function applyWinner(item,row) {
+    if(!row)return;
+    const entry=review(item);
+    const document=structuredClone(row.document);
+    entry?.controller.adoptWinner({document,editRevision:row.serverRevision,
+      local:row.updatedAtMs>row.serverUpdatedAtMs,firstDone:row.firstDone});
+    Object.assign(item,refreshClipAssets(document),{review_edit_revision:row.serverRevision});
+    if(row.firstDone && !item.generic && !item.published){
+      item.in_progress_locked=true;item.status='In progress';
+    }
+    if(row.needsPublish)item.publication={status:'local_pending'};
+  }
+  async function syncTile(item) {
+    if(!item?.asset_id)return {winner:'none'};
+    const local=await localReviews.read(item);
+    if(studioConnectivity.isOffline()){
+      if(local)applyWinner(item,local);
+      return {winner:'local',offline:true};
+    }
+    try {
+      const remote=await json(reviewPath(item)+kindQuery(item));
+      const newest=await localReviews.read(item);
+      if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
+      if(remote.published){
+        item.publication=remote.publication;item.published=true;
+        return {winner:'published'};
+      }
+      const winner=chooseReviewWinner(newest,remote);
+      const chosen=winner==='cloud' ? await localReviews.acceptCloud(item,remote) : newest;
+      if(chosen)applyWinner(item,chosen);
+      else if(remote.review)Object.assign(item,remote.review);
+      item.publication=remote.publication;
+      return {winner};
+    }catch(error) {
+      if(local)applyWinner(item,await localReviews.read(item));
+      if(error.code!=='OFFLINE')console.warn('Review D1 check deferred:',error.message);
+      return {winner:'local',deferred:true};
+    }
+  }
+  async function localDone(item) {
+    if(!item)return null;
+    if(!item.published){
+      item.status='In progress';
+      if(!item.generic)item.in_progress_locked=true;
+    }
+    captureReview(item);
+    const entry=review(item);
+    if(!entry)throw new Error('No review is available.');
+    entry.controller.localDone();
+    const record=await localReviews.localDone(item,entry.controller.snapshot().draft);
+    if(record.needsStart && !studioConnectivity.isOffline())
+      void flushStart(item).catch(error=>console.warn('First Done status queued:',error.message));
+    notify();
+    return record;
+  }
+  async function flushStart(item) {
+    if(studioConnectivity.isOffline())return false;
+    const record=await localReviews.read(item);
+    if(!record?.needsStart)return true;
+    await json(reviewPath(item)+'/start'+kindQuery(item),
+      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id});
+    await localReviews.acknowledgeStart(item);
+    return true;
+  }
+  async function hasUnsaved(item) {
+    const row=item && await localReviews.read(item);
+    return !!row && (row.needsSave||row.needsPublish||row.updatedAtMs>row.serverUpdatedAtMs);
+  }
+  async function flushReview(item) {
+    const key=item.id;
+    if(cloudWrites.has(key))return cloudWrites.get(key);
+    const operation=(async()=>{
+      if(studioConnectivity.isOffline())return {queued:true};
+      let record=await localReviews.read(item);
+      if(!record)return {unchanged:true};
+      if(record.needsStart)await flushStart(item);
+      if(record.needsSave) {
+        // A Save is a complete replacement of the D1 document, with no merge.
+        // Controller.done is the existing validated workflow-binding transport.
+        const entry=review(item);
+        entry.controller.adoptWinner({document:record.document,editRevision:record.serverRevision,
+          local:true,firstDone:record.firstDone});
+        if(!await entry.controller.done())
+          throw new Error(entry.controller.snapshot().lastError||'Cloud Save could not complete.');
+        const newRevision=entry.controller.snapshot().editRevision;
+        await localReviews.acknowledgeSave(item,record.updatedAtMs,newRevision);
+        item.review_edit_revision=newRevision;
+        record=await localReviews.read(item);
+      }
+      if(record?.needsPublish && !record.needsSave){
+        const entry=review(item);
+        const requestId=record.publishRequestId||crypto.randomUUID();
+        const payload={protocol_version:2,client_request_id:requestId,source_asset_id:item.asset_id,
+          review_edit_revision:record.serverRevision};
+        await session.requestPublish({...target(item),payload});
+        entry.controller.onWorkspaceUpdate({publicationState:publicationState({status:'local_pending'})});
+        const receipt=await replayPublication(item,payload);
+        await localReviews.acknowledgePublish(item);
+        item.publication={status:receipt.status||'pending',id:receipt.publication_id};
+      }
+      notify();
+      return {saved:true};
+    })().finally(()=>cloudWrites.delete(key));
+    cloudWrites.set(key,operation);
+    return operation;
+  }
+  async function saveCloud(item,{publish=false,onlyIfUnsaved=false}={}) {
+    if(!item||item.published)return {unchanged:true};
+    const pending=await hasUnsaved(item);
+    if(onlyIfUnsaved&&!pending)return {unchanged:true};
+    await localDone(item);
+    if(publish)await localReviews.queuePublish(item);
+    else await localReviews.queueSave(item);
+    if(studioConnectivity.isOffline())return {queued:true};
+    try{return await flushReview(item);}
+    catch(error){
+      if(studioConnectivity.isOffline()||error.code==='OFFLINE'||error.name==='TypeError')
+        return {queued:true};
+      throw error;
+    }
+  }
+
   function deferPublish(item) {
     const entry=review(item);
     if (!entry || item.published) throw new Error('Select an unpublished review.');
@@ -163,15 +303,7 @@ export function createLifecycleClient(storage) {
     return {pending:true};
   }
   async function publish(item) {
-    const entry=review(item);
-    if(!entry?.controller.snapshot().canPublish)throw new Error(entry?.controller.snapshot().publishDisabledReason||'Press Done first.');
-    const payload={protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,
-      review_edit_revision:entry.controller.snapshot().editRevision};
-    await session.requestPublish({...target(item),payload});
-    // The durable publication journal now owns retry; remove the offline marker.
-    localStorage.removeItem(offlinePublishKey(item));
-    entry.controller.onWorkspaceUpdate({publicationState:publicationState({status:'local_pending'})});notify();
-    return replayPublication(item,payload);
+    return saveCloud(item,{publish:true});
   }
   async function replayPublication(item,payload) {
     let receipt;
@@ -369,7 +501,7 @@ export function createLifecycleClient(storage) {
   const online=()=>void recover();
   window.addEventListener('still-studio-online',online);
   const pagehide=()=>{disposed=true;};window.addEventListener('pagehide',pagehide,{once:true});
-  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,publish,
+  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,localDone,syncTile,hasUnsaved,saveCloud,publish,
     review,recover,deferPublish,renderControls,dispose(){disposed=true;window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }
