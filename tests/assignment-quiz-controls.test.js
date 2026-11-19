@@ -34,3 +34,15 @@ test('Create quiz sits below Record and Upload inside assignment video actions',
   assert.match(block, /id="create-quiz"[^>]*disabled/);
   assert.equal(html.match(/id="create-quiz"/g).length, 1);
 });
+
+test('timed attempt limit sits below the toggle and restores saved settings', async () => {
+  const html = await readFile(new URL('../web/cloud-portal.html', import.meta.url), 'utf8');
+  const script = await readFile(new URL('../web/cloud-portal.js', import.meta.url), 'utf8');
+  const toggle = html.indexOf('id="assignment-timed-toggle"');
+  const attemptLabel = html.indexOf('id="assignment-attempts-label"');
+  assert.ok(toggle >= 0 && attemptLabel > toggle, 'attempt limit appears below the timed mode toggle');
+  assert.match(html, /id="assignment-max-attempts"[^>]*min="1"[^>]*max="100"/);
+  assert.match(script, /\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
+  assert.match(script, /\$\('assignment-max-attempts'\)\.value = current\?\.max_attempts \?\? 1/);
+  assert.match(script, /toggle\.setAttribute\('aria-expanded', String\(timedAssignmentEnabled\)\)/);
+});

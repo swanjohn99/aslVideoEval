@@ -22,6 +22,7 @@ function updateTimedControls() {
   toggle.disabled = !hasVideo;
   toggle.textContent = timedAssignmentEnabled ? 'Use as Regular Assignment' : 'Turn into a Timed Assignment';
   toggle.setAttribute('aria-pressed', String(timedAssignmentEnabled));
+  toggle.setAttribute('aria-expanded', String(timedAssignmentEnabled));
   $('assignment-extra-time').disabled = false;
   $('assignment-attempts-label').hidden = !timedAssignmentEnabled;
   const continuousEligible = $('text-form').elements.action.value === 'assignment' && !timedAssignmentEnabled && !$('text-form').dataset.hasQuiz;
