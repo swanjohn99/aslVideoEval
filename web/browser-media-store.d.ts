@@ -1,6 +1,26 @@
 /** Shared browser media store contract; remains strict when imported from recorder TypeScript. */
 export type MediaStatus = 'local' | 'downloaded' | 'synced';
 export type UploadStatus = 'queued' | 'uploading' | 'failed' | 'synced' | 'discarded';
+export type UploadStage = 'local_persisted' | 'manifest_preparing' | 'manifest_ready' |
+  'workflow_registering' | 'workflow_registered' | 'uploading' | 'retry_wait' |
+  'media_committed' | 'authentication_required' | 'terminal_failure';
+export interface UploadPartDigest {
+  part_number: number;
+  size: number;
+  sha256: string;
+}
+export interface UploadPartReceipt {
+  number: number;
+  size: number;
+  sha256: string;
+  etag?: string | null;
+}
+export interface UploadLease {
+  holder: string;
+  token: string;
+  expiresAt?: number;
+}
+
 export interface MediaJob {
   id: string;
   key: string;
@@ -9,6 +29,12 @@ export interface MediaJob {
   clientRequestId: string;
   destination: Record<string, unknown>;
   status: UploadStatus;
+  stage?: UploadStage;
+  manifest?: { part_size: number; parts: UploadPartDigest[] } | null;
+  acknowledgedParts?: UploadPartReceipt[];
+  attemptMetadata?: Record<string, unknown> | null;
+  recordingSource?: string | null;
+  submitIntent?: { accepted?: boolean; [key: string]: unknown } | null;
   workflowId?: string | null;
   uploadId?: string | null;
   partSize?: number | null;
@@ -41,6 +67,8 @@ export interface BrowserMediaStore {
     id?: string; blob: Blob; owner?: string; kind?: string;
     pins?: string[]; job?: Partial<MediaJob> & Pick<MediaJob, 'id'>;
     disposable?: boolean; metadata?: Record<string, unknown>;
+    attemptMetadata?: Record<string, unknown> | null; recordingSource?: string | null;
+    submitIntent?: { accepted?: boolean; [key: string]: unknown } | null;
   }): Promise<{ media: LocalMedia; job?: MediaJob }>;
   readBlob(id: string, owner?: string): Promise<Blob | null>;
   getMedia(id: string, owner?: string): Promise<LocalMedia | undefined>;
@@ -49,11 +77,15 @@ export interface BrowserMediaStore {
   listMedia(owner?: string): Promise<LocalMedia[]>;
   addPin(id: string, reason: string, owner?: string): Promise<LocalMedia>;
   removePin(id: string, reason: string, owner?: string): Promise<LocalMedia>;
-  updateJob(id: string, changes: Partial<MediaJob>, owner?: string): Promise<MediaJob>;
-  completeJob(id: string, outcome: unknown, owner?: string): Promise<MediaJob>;
+  updateJob(id: string, changes: Partial<MediaJob>, owner?: string, lease?: UploadLease): Promise<MediaJob>;
+  completeJob(id: string, outcome: unknown, owner?: string, lease?: UploadLease): Promise<MediaJob>;
+  acknowledgePart(id: string, uploadId: string, receipt: UploadPartReceipt,
+    owner?: string, lease?: UploadLease): Promise<MediaJob>;
   discardJob(id: string, owner?: string): Promise<boolean>;
   acquireQueueLease(owner: string, holder: string, ttlMs?: number): Promise<boolean>;
-  releaseQueueLease(owner: string, holder: string): Promise<boolean>;
+  claimQueueLease(owner: string, holder: string, ttlMs?: number): Promise<UploadLease | null>;
+  renewQueueLease(owner: string, holder: string, token: string, ttlMs?: number): Promise<boolean>;
+  releaseQueueLease(owner: string, holder: string, token?: string): Promise<boolean>;
   importLegacyPending(options?: {
     owner?: string; cacheStorage?: CacheStorage; origin?: string;
   }): Promise<number>;
