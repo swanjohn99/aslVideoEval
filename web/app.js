@@ -407,14 +407,14 @@ function labelExportButtons() {
   const exporting = !!(item && exportJobs.has(item.id));
   const exportable = canExport(item) && !reviewLocked(item);
   const count = exportCount(item);
-  const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}: 'Export feedback';
+  const exportLabel = exporting ? 'Exporting…' : count ? `Export feedback ${count}` : 'Export feedback';
   const letter = shortcutLetter('exportFeedback');
   for (const id of ['export']) {
     const node = $(id);
     node.disabled = !exportable || exporting;
     node.classList.toggle('primary', !count);
     node.classList.toggle('exported', !!count);
-    node.title = exportable || exporting ? `Export feedback (${letter}): 'Add a correction clip or written note before exporting feedback.';
+    node.title = exportable || exporting ? `Export feedback (${letter})` : 'Add a correction clip or written note before exporting feedback.';
     if (id === 'export') {
       node.replaceChildren(document.createTextNode(exportLabel + ' '), element('kbd', '', letter));
       node.setAttribute('aria-keyshortcuts', letter);
@@ -3995,8 +3995,8 @@ if (cloudStorage) {
   window.addEventListener('still-lifecycle-change',()=>{if(state&&!busy)renderPlayer();});
   // Do not poll D1: keep review synchronization user/navigation driven.
   window.addEventListener('still-media-synced', () => {void refreshCloudWorkspace();});
-   window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
- }
+  window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
+}
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
