@@ -1422,11 +1422,11 @@ export async function serveThumbnail(req, env, user, path) {
   }
   const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
   if (!object) {
-    if (req.method === 'HEAD') return new Response(null, {status:404,
-      headers:{'Cache-Control':'private, no-store'}});
+    if (req.method === 'HEAD') return new Response(null, {status:204,
+      headers:{'Cache-Control':'private, no-store','X-Thumbnail-Missing':'1'}});
     // Missing thumbnails are normal for pre-migration Library assets.
     // A 200 placeholder keeps cards useful and avoids browser console 404s,
-    // while HEAD still signals that Preview must backfill this resolution.
+    // while HEAD's X-Thumbnail-Missing header signals that Preview must backfill.
     const [width,height] = size === 'small' ? [160,90] : [640,360];
     const placeholder = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#18211f"/><g transform="translate(${width / 2} ${height / 2})"><circle r="${Math.round(height * .2)}" fill="none" stroke="#53645f" stroke-width="2"/><path d="M-${Math.round(height * .055)} -${Math.round(height * .09)} L${Math.round(height * .12)} 0 L-${Math.round(height * .055)} ${Math.round(height * .09)} Z" fill="#7e9690"/></g></svg>`;
     return new Response(placeholder, {headers:{'Content-Type':'image/svg+xml',
