@@ -1,78 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
+import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
 import {
   ReviewLifecycleError, saveReviewDone, resolveReviewMedia, projectReviewMedia,
   createReviewPublication, finalizeReviewPublication, cancelReviewPublication,
   reconcileReviewPublications, saveWorkspaceMetadata, publicReviewSnapshot
 } from '../cloudflare/review-lifecycle.js';
 
-// Contract-only D1 fixture. PR1 owns the production migration; PR3 owns no migration.
-const schema = [
-  'CREATE TABLE users (id TEXT PRIMARY KEY)',
-  'CREATE TABLE classes (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL)',
-  'CREATE TABLE units (id TEXT PRIMARY KEY,class_id TEXT NOT NULL)',
-  'CREATE TABLE assignments (id TEXT PRIMARY KEY,unit_id TEXT NOT NULL)',
-  "CREATE TABLE workspace_states (user_id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0,library_json TEXT NOT NULL DEFAULT '[]',session_json TEXT NOT NULL DEFAULT '{}',write_token TEXT NOT NULL DEFAULT '')",
-  "CREATE TABLE assets (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT NOT NULL,metadata_json TEXT NOT NULL DEFAULT '{}',archived_at INTEGER,archive_deleted_at INTEGER)",
-  "CREATE TABLE submissions (id TEXT PRIMARY KEY,assignment_id TEXT NOT NULL,asset_id TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0,review_json TEXT NOT NULL DEFAULT '{}',in_progress_locked INTEGER NOT NULL DEFAULT 0,published INTEGER NOT NULL DEFAULT 0,submission_locked INTEGER NOT NULL DEFAULT 0,publish_id TEXT,published_at INTEGER)",
-  "CREATE TABLE assignment_inbox_reviews (id TEXT PRIMARY KEY,assignment_id TEXT NOT NULL,asset_id TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0,review_json TEXT NOT NULL DEFAULT '{}',published INTEGER NOT NULL DEFAULT 0,submission_locked INTEGER NOT NULL DEFAULT 0,publish_id TEXT,published_at INTEGER)",
-  'CREATE TABLE media_workflows (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,asset_id TEXT)',
-  'CREATE TABLE review_done_receipts (request_id TEXT PRIMARY KEY,teacher_id TEXT NOT NULL,review_kind TEXT NOT NULL,review_id TEXT NOT NULL,source_asset_id TEXT NOT NULL,edit_revision INTEGER NOT NULL,fingerprint TEXT NOT NULL,attempt_token TEXT NOT NULL,created_at INTEGER NOT NULL)',
-  'CREATE TABLE review_media_bindings (review_kind TEXT NOT NULL,review_id TEXT NOT NULL,slot_key TEXT NOT NULL,workflow_id TEXT,attachment_token TEXT NOT NULL,asset_id TEXT,state TEXT NOT NULL,edit_revision INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(review_kind,review_id,slot_key))',
-  'CREATE TABLE review_publications (id TEXT PRIMARY KEY,review_kind TEXT NOT NULL,review_id TEXT NOT NULL,teacher_id TEXT NOT NULL,source_asset_id TEXT NOT NULL,edit_revision INTEGER NOT NULL,snapshot_json TEXT NOT NULL,required_bindings_json TEXT NOT NULL,state TEXT NOT NULL,created_at INTEGER NOT NULL,published_at INTEGER,cancelled_at INTEGER,cancel_token TEXT,error_code TEXT)',
-  "CREATE UNIQUE INDEX review_one_open_publication ON review_publications(review_kind,review_id) WHERE state IN ('pending','blocked','published')"
-].join(';\n') + ';';
-
+// Run the feature tests against PR1's real migrated D1 schema.
 async function fixture() {
-  const mf = new Miniflare(convertV4MiniflareOptions({
-    modules: true, script: "export default {fetch(){return new Response('ok')}}",
-    compatibilityDate: '2026-11-05', d1Databases: ['DB'], cf: false
-  }));
-  const db = await mf.getD1Database('DB');
-  await db.exec(schema);
-  const env = {DB: db}, teacher = {id: 'teacher-1'}, outsider = {id: 'outsider'};
-  const sql = (query, ...args) => db.prepare(query).bind(...args).run();
-  const first = (query, ...args) => db.prepare(query).bind(...args).first();
-  const list = async (query, ...args) => (await db.prepare(query).bind(...args).all()).results;
-  for (const id of [teacher.id, outsider.id]) {
-    await sql('INSERT INTO users(id) VALUES(?)', id);
-    await sql('INSERT INTO workspace_states(user_id) VALUES(?)', id);
+  const base=await lifecycleMiniflareFixture(),db=base.db;
+  const env={DB:db},teacher={id:'teacher-1'},outsider={id:'outsider'};
+  const sql=(query,...args)=>db.prepare(query).bind(...args).run();
+  const first=(query,...args)=>db.prepare(query).bind(...args).first();
+  const list=async(query,...args)=>(await db.prepare(query).bind(...args).all()).results;
+  const now=Date.now();
+  for(const id of [teacher.id,outsider.id]){
+    await sql('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',
+      id,id+'@example.test',id,'s','hash',now,now);
+    await sql('INSERT INTO workspace_states(user_id) VALUES(?)',id);
   }
-  await sql('INSERT INTO classes(id,owner_id) VALUES(?,?)', 'c1', teacher.id);
-  await sql('INSERT INTO units(id,class_id) VALUES(?,?)', 'u1', 'c1');
-  for (const [assignment, submission, asset] of [['a1','s1','source-1'], ['a2','s2','source-2']]) {
-    await sql('INSERT INTO assignments(id,unit_id) VALUES(?,?)', assignment, 'u1');
-    await sql('INSERT INTO assets(id,owner_id,kind,metadata_json) VALUES(?,?,?,?)',
-      asset, outsider.id, 'submission', JSON.stringify({duration: 30}));
-    await sql('INSERT INTO submissions(id,assignment_id,asset_id) VALUES(?,?,?)',
-      submission, assignment, asset);
+  await sql('INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)','c1','Review class',teacher.id,now);
+  await sql('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)','u1','c1','Unit',0);
+  for(const [assignment,submission,asset] of [['a1','s1','source-1'],['a2','s2','source-2']]){
+    await sql('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)',assignment,'u1','Review',0);
+    await sql('INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      asset,outsider.id,'submission','media/'+asset,asset+'.webm','video/webm',20,JSON.stringify({duration:30}),now);
+    await sql('INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at) VALUES(?,?,?,?,?,?)',
+      submission,assignment,outsider.id,asset,'initial',now);
   }
-  await sql('INSERT INTO assets(id,owner_id,kind,metadata_json) VALUES(?,?,?,?)',
-    'clip-1', teacher.id, 'correction', JSON.stringify({duration: 3}));
-  await sql('INSERT INTO assets(id,owner_id,kind,metadata_json) VALUES(?,?,?,?)',
-    'clip-2', teacher.id, 'reference', JSON.stringify({duration: 3}));
-  await sql('INSERT INTO media_workflows(id,owner_id,kind,status,asset_id) VALUES(?,?,?,?,?)',
-    'flow-1', teacher.id, 'correction', 'uploading', null);
-  await sql('INSERT INTO media_workflows(id,owner_id,kind,status,asset_id) VALUES(?,?,?,?,?)',
-    'flow-2', teacher.id, 'reference', 'committed', 'clip-2');
-  const blank = () => ({feedback: []});
-  const note = (value = 'Visible correction') => ({feedback: [
-    {id: 'f1', start: 2, end: 2, note: value, private_note: 'Never deliver this', clips: []}
-  ], private_note: 'Confidential teacher note', position: 4, student_id: 'spoof', assignment_id: 'wrong'});
-  const clip = (workflow = 'flow-1', token = 'token-1') => ({feedback: [
-    {id: 'f1', start: 3, end: 3, note: '', private_note: '', clips: [
-      {id: 'clip', workflow_id: workflow, attachment_token: token, title: 'Try again'}
+  for(const [asset,kind] of [['clip-1','correction'],['clip-2','reference']]){
+    await sql('INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      asset,teacher.id,kind,'media/'+asset,asset+'.webm','video/webm',20,JSON.stringify({duration:3}),now);
+  }
+  for(const [workflow,kind,status,asset] of [['flow-1','correction','uploading',null],['flow-2','reference','committed','clip-2']]){
+    await sql('INSERT INTO media_workflows ' +
+      '(id,owner_id,client_request_id,kind,assignment_id,destination_key,request_json,request_fingerprint,status,generation,asset_id,expires_at,created_at,updated_at) ' +
+      'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      workflow,teacher.id,'req-'+workflow,kind,'a1','reference:'+teacher.id+':'+workflow,
+      '{}','hash-'+workflow,status,1,asset,now+86400000,now,now);
+  }
+  const blank=()=>({feedback:[]});
+  const note=(value='Visible correction')=>({feedback:[
+    {id:'f1',start:2,end:2,note:value,private_note:'Never deliver this',clips:[]}
+  ],private_note:'Confidential teacher note',position:4,student_id:'spoof',assignment_id:'wrong'});
+  const clip=(workflow='flow-1',token='token-1')=>({feedback:[
+    {id:'f1',start:3,end:3,note:'',private_note:'',clips:[
+      {id:'clip',workflow_id:workflow,workflow_generation:1,attachment_token:token,title:'Try again'}
     ]}
   ]});
-  const done = (review, {request = 'done-1', reviewId = 's1', source = 'source-1', revision = 0, kind = 'student'} = {}) =>
-    saveReviewDone(env, teacher, {submission_id: reviewId, asset_id: source,
-      expected_revision: revision, request_id: request, kind, review});
-  const publish = (id = 'publication-1', revision = 1, reviewId = 's1') =>
-    createReviewPublication(env, teacher, {publication_id: id, submission_id: reviewId,
-      asset_id: reviewId === 's1' ? 'source-1' : 'source-2', edit_revision: revision});
-  return {mf, db, env, teacher, outsider, sql, first, list, blank, note, clip, done, publish,
-    close: () => mf.dispose()};
+  const done=(review,{request='done-1',reviewId='s1',source='source-1',revision=0,kind='submission'}={})=>
+    saveReviewDone(env,teacher,{submission_id:reviewId,asset_id:source,
+      expected_edit_revision:revision,client_request_id:request,kind,review});
+  const publish=(id='publication-1',revision=1,reviewId='s1')=>
+    createReviewPublication(env,teacher,{publication_id:id,client_request_id:'publish-'+id,submission_id:reviewId,
+      asset_id:reviewId==='s1'?'source-1':'source-2',edit_revision:revision});
+  return {...base,db,env,teacher,outsider,sql,first,list,blank,note,clip,done,publish,close:base.close};
 }
 async function hasCode(call, code) {
   await assert.rejects(call, error => error instanceof ReviewLifecycleError && error.code === code);
