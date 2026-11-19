@@ -94,7 +94,9 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
   const acknowledgeStart=item=>mutate(item,row=>({...row,needsStart:false}));
   const acknowledgeSave=(item,sentTimestamp,editRevision)=>mutate(item,row=>{
     row.serverRevision=Number(editRevision)||row.serverRevision;
-    row.serverUpdatedAtMs=Math.max(time(row.serverUpdatedAtMs),sentTimestamp);
+    // Destructive Save may intentionally replace a newer D1 copy with a locally
+    // edited older-clock document. Its authoritative server clock is the sent one.
+    row.serverUpdatedAtMs=sentTimestamp;
     // A response for an old snapshot never clears a newer local edit.
     if(row.updatedAtMs===sentTimestamp)row.needsSave=false;
     return row;
