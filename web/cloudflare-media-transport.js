@@ -98,8 +98,9 @@ export function createCloudflareMediaTransport({
     return payload ?? { ok: true, etag: response.headers.get('ETag') };
   }
 
-  const beginMediaWorkflow = ({ clientRequestId, signal, ...body }) => request(workflowsPath, {
-    method: 'POST', json: intent({ ...body, clientRequestId }), clientRequestId, signal,
+  const beginMediaWorkflow = ({ clientRequestId, signal, protocolVersion, ...body }) => request(workflowsPath, {
+    method: 'POST', json: intent({ ...body,
+      ...(protocolVersion === 2 ? {protocol_version:2} : {}),clientRequestId }), clientRequestId, signal,
   });
   const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
   const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>

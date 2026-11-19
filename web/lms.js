@@ -1,3 +1,4 @@
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {parseLmsPackage} from './lms-import.js';
 import {cachedThumbnailUrl, localThumbnailUrl} from './local-thumbnails.js';
 import {configureVideoInterface} from './video-interface.js';
@@ -713,7 +714,8 @@ function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 }
 
-boot().catch(error => message(error.message, true));
+void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
+  .catch(error=>message(error.message,true));
 
 if (cloudStorage) {
   let refreshing = false;

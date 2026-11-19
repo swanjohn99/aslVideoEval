@@ -1,6 +1,6 @@
 // Durable, account-scoped browser media and upload journal. No network or UI dependencies.
 // PR4 owns wiring this module into the current page/storage facades.
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const DB_NAME = 'clipresponse-media-v1';
 const asPromise = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -19,6 +19,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       if (!db.objectStoreNames.contains('media')) db.createObjectStore('media', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('jobs')) db.createObjectStore('jobs', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('leases')) db.createObjectStore('leases', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('assetAliases')) db.createObjectStore('assetAliases', { keyPath: 'key' });
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -34,12 +36,13 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(stores, mode);
       let value;
-      let failed = false;
+      let failed = false, failure = null;
       const set = result => { value = result; };
+      const fail = error => { failure = error; transaction.abort(); };
       transaction.oncomplete = () => resolve(value);
-      transaction.onabort = () => { failed = true; reject(transaction.error || new Error('Media transaction aborted')); };
+      transaction.onabort = () => { failed = true; reject(failure || transaction.error || new Error('Media transaction aborted')); };
       transaction.onerror = () => { /* onabort rejects the entire transaction */ };
-      try { schedule(transaction, set); }
+      try { schedule(transaction, set, fail); }
       catch (error) {
         if (!failed) { try { transaction.abort(); } catch {} reject(error); }
       }
@@ -62,15 +65,15 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     const account = ownerOf(owner);
     const key = makeKey(account, id);
     const jobKey = job ? makeKey(account, job.id) : null;
-    return transact(job ? ['media', 'jobs'] : ['media'], 'readwrite', (tx, set) => {
+    return transact(job ? ['media', 'jobs'] : ['media'], 'readwrite', (tx, set, fail) => {
       const media = tx.objectStore('media');
       const lookup = media.get(key);
       lookup.onsuccess = () => {
         const previous = lookup.result;
-        if (previous && (previous.size !== blob.size || previous.blob.type !== blob.type)) {
-          tx.abort(); return;
-        }
-        const record = previous || { key, id, owner: account, createdAt: now() };
+        // An ID identifies immutable bytes. A retry must use getMedia()/acceptMedia(),
+        // never overwrite (or quietly reuse) an existing Blob under the same ID.
+        if (previous) { fail(new Error('MEDIA_ID_REUSED: choose a new immutable media ID')); return; }
+        const record = { key, id, owner: account, createdAt: now() };
         Object.assign(record, { blob, size: blob.size, kind, metadata, updatedAt: now(),
           status: previous?.status || (kind === 'download' ? 'downloaded' : 'local'),
           disposable: previous?.disposable || disposable });
@@ -99,6 +102,196 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   const getJob = (id, owner) => get('jobs', makeKey(ownerOf(owner), id));
   const listJobs = async owner => (await all('jobs')).filter(job => job.owner === ownerOf(owner));
   const listMedia = async owner => (await all('media')).filter(media => media.owner === ownerOf(owner));
+
+
+  // A draft record owns local attachment and final-action intents. The account
+  // scope is always part of the physical key, even for identical assignment IDs.
+  const targetName = target => {
+    if (typeof target === 'string' && target.trim()) return target;
+    if (!target || typeof target !== 'object') throw new TypeError('A durable draft target is required.');
+    const category = target.kind || target.type ||
+      (target.reviewId ? 'review' : target.assignmentId ? 'assignment' : 'editor');
+    const id = target.id || target.reviewId || target.assignmentId || target.targetId;
+    if (!id) throw new TypeError('Draft target needs a stable entity ID.');
+    return String(category) + ':' + String(id);
+  };
+  const draftKey = (target, owner) => makeKey(ownerOf(owner ?? target?.accountId), 'draft:' + targetName(target));
+  const canonical = value => JSON.stringify((function sort(item) {
+    if (Array.isArray(item)) return item.map(sort);
+    if (item && typeof item === 'object') return Object.fromEntries(
+      Object.keys(item).sort().filter(key => item[key] !== undefined).map(key => [key, sort(item[key])]));
+    return item;
+  })(value));
+  const getDraft = (target, owner) => get('drafts', draftKey(target, owner));
+  const listDrafts = async owner => (await all('drafts')).filter(x => x.owner === ownerOf(owner));
+  const getAssetAlias = (assetId, owner) => get('assetAliases', makeKey(ownerOf(owner), assetId));
+
+  // Use an existing immutable media record without copying or rewriting its Blob.
+  // Job, target attachment, and pins become visible in ONE committed transaction.
+  function acceptMedia({mediaId, destination, target, mutation, owner} = {}) {
+    if (!mediaId || !destination || !target || !mutation) throw new TypeError('Media acceptance requires media, destination, target and mutation.');
+    const account = ownerOf(owner ?? target.accountId);
+    const requestId = mutation.client_request_id || mutation.clientRequestId || mutation.requestId;
+    if (!requestId) throw new TypeError('Media acceptance needs a stable client request ID.');
+    const key = makeKey(account, String(requestId)), mediaKey = makeKey(account, mediaId);
+    const targetKey = draftKey(target, account);
+    const fingerprint = canonical({mediaId,destination,target:targetName(target),mutation});
+    return transact(['media','jobs','drafts'], 'readwrite', (tx,set,fail) => {
+      const jobs = tx.objectStore('jobs'), media = tx.objectStore('media'), drafts = tx.objectStore('drafts');
+      const request = jobs.get(key);
+      request.onsuccess = () => {
+        if (request.result) {
+          if (request.result.acceptanceFingerprint !== fingerprint) return fail(new Error('IDEMPOTENCY_KEY_REUSED'));
+          set({mediaId,jobId:String(requestId),localRevision:request.result.localRevision});
+          return;
+        }
+        const check = media.get(mediaKey);
+        check.onsuccess = () => {
+          const saved = check.result;
+          if (!saved) return fail(new Error('Local media must be durably saved before acceptance.'));
+          const lookup = drafts.get(targetKey);
+          lookup.onsuccess = () => {
+            const previous = lookup.result;
+            if (previous?.frozenPublish || previous?.finalIntent)
+              return fail(new Error('The target is finalized or frozen for publication.'));
+            const localRevision = (previous?.localRevision || 0) + 1;
+            const attachment = mutation.attachment_token || destination.attachment_token || 'media';
+            const pin = 'attachment:' + targetKey + ':' + attachment;
+            saved.pins = [...new Set([...(saved.pins || []),'upload:' + key,pin])];
+            saved.updatedAt = now();
+            const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
+            record.localRevision = localRevision;
+            record.attachments = {...(record.attachments || {}),[attachment]:{mediaId,jobId:String(requestId),destination}};
+            record.updatedAt = now();
+            const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
+              mediaId,destination,filename:mutation.filename || destination.filename || null,
+              metadata:mutation.metadata || {},recordingSource:mutation.recordingSource || null,
+              attemptMetadata:mutation.attemptMetadata || null,commitWorkflow:mutation.commitWorkflow !== false,
+              stage:'local_persisted',status:'queued',attempts:0,nextAttemptAt:0,acknowledgedParts:[],
+              acceptanceFingerprint:fingerprint,localRevision,createdAt:now(),updatedAt:now()};
+            media.put(saved); jobs.add(job); drafts.put(record);
+            set({mediaId,jobId:job.id,localRevision});
+          };
+        };
+      };
+    });
+  }
+
+  function saveDraft(identity, value) {
+    const owner = ownerOf(identity?.accountId), key = draftKey(identity,owner);
+    return transact(['drafts'], 'readwrite', (tx,set,fail) => {
+      const store = tx.objectStore('drafts'), request = store.get(key);
+      request.onsuccess = () => {
+        const prior = request.result;
+        if (prior?.finalIntent || prior?.frozenPublish) return fail(new Error('Draft is finalized or frozen.'));
+        const record = prior || {key,owner,target:targetName(identity),createdAt:now()};
+        record.studentDraft = structuredClone(value); record.localRevision = (record.localRevision || 0)+1;
+        record.updatedAt = now(); store.put(record); set(value);
+      };
+    });
+  }
+  const readDraft = async identity => (await getDraft(identity,identity?.accountId))?.studentDraft || null;
+
+  // Student Submit must be pinned in the SAME write as the selected job.
+  function stageFinalIntent(selected) {
+    if (!selected?.accountId || !selected?.assignmentId || !selected?.requestId ||
+        !selected?.jobId || !selected?.mediaId || !selected?.takeId)
+      throw new TypeError('Final Submit needs an exact account, assignment, take, job, media and request ID.');
+    const owner = ownerOf(selected.accountId), target = {accountId:owner,assignmentId:selected.assignmentId};
+    const key = draftKey(target,owner), jobKey = makeKey(owner,selected.jobId);
+    const fingerprint = canonical(selected);
+    return transact(['media','jobs','drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts = tx.objectStore('drafts'), jobs=tx.objectStore('jobs'), media=tx.objectStore('media');
+      const read = drafts.get(key);
+      read.onsuccess = () => {
+        const prior = read.result || {key,owner,target:targetName(target),createdAt:now()};
+        if (prior.finalIntent) {
+          if (prior.finalFingerprint !== fingerprint) return fail(new Error('SUBMISSION_FINALIZED'));
+          set(prior.finalIntent); return;
+        }
+        if (prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||
+            prior.studentDraft.mediaId !== selected.mediaId || prior.studentDraft.jobId !== selected.jobId))
+          return fail(new Error('Selected recording does not match the durable draft.'));
+        const jobRead=jobs.get(jobKey);
+        jobRead.onsuccess=()=>{
+          const job=jobRead.result;
+          if(!job || job.mediaId !== selected.mediaId || job.owner !== owner)
+            return fail(new Error('Selected submission upload job is missing or changed.'));
+          const blobRead=media.get(makeKey(owner,selected.mediaId));
+          blobRead.onsuccess=()=>{
+            const saved=blobRead.result;
+            if(!saved) return fail(new Error('The selected submission has no durable Blob.'));
+            const pinned={...selected,accepted:false,acknowledged:false};
+            prior.finalIntent=pinned;prior.finalFingerprint=fingerprint;
+            prior.localRevision=(prior.localRevision||0)+1;prior.updatedAt=now();
+            saved.pins=[...new Set([...(saved.pins||[]),'final-submission:'+key])];
+            saved.updatedAt=now();
+            job.submitIntent={...pinned,accepted:true};job.updatedAt=now();
+            drafts.put(prior);jobs.put(job);media.put(saved);set(pinned);
+          };
+        };
+      };
+    });
+  }
+  const readFinalIntent = async identity => (await getDraft(identity,identity?.accountId))?.finalIntent || null;
+  function markFinalAcknowledged(identity, confirmed) {
+    const owner=ownerOf(identity?.accountId),key=draftKey(identity,owner);
+    return transact(['drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts=tx.objectStore('drafts'),request=drafts.get(key);
+      request.onsuccess=()=>{
+        const draft=request.result,original=draft?.finalIntent;
+        if(!original || original.requestId!==confirmed?.requestId ||
+           original.takeId!==confirmed.takeId || original.jobId!==confirmed.jobId ||
+           original.mediaId!==confirmed.mediaId)
+          return fail(new Error('Final Submit acknowledgement does not match its local intent.'));
+        draft.finalIntent={...original,...confirmed,acknowledged:true};
+        draft.updatedAt=now();drafts.put(draft);set(draft.finalIntent);
+      };
+    });
+  }
+
+  // Persist immutable final action requests before any network call. Callers
+  // can replay pendingActions after reload and separate local from remote success.
+  function requestAction(action,target) {
+    const payload=target?.payload || target?.request || target;
+    const requestId=payload?.client_request_id || payload?.requestId;
+    if(!requestId) throw new TypeError('An immutable local action requires a stable request ID.');
+    const owner=ownerOf(target?.accountId),key=draftKey(target,owner);
+    const fingerprint=canonical(payload);
+    return transact(['drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts=tx.objectStore('drafts'),read=drafts.get(key);
+      read.onsuccess=()=>{
+        const record=read.result || {key,owner,target:targetName(target),createdAt:now()};
+        const old=record.pendingActions?.[action];
+        if(old && (old.requestId!==requestId || old.fingerprint!==fingerprint))
+          return fail(new Error('An immutable '+action+' request is already pending.'));
+        if(action==='publish' && record.frozenPublish && !old)
+          return fail(new Error('Publication is already frozen.'));
+        record.pendingActions={...(record.pendingActions||{}),[action]:old||
+          {requestId,payload:structuredClone(payload),fingerprint,createdAt:now(),status:'local_pending'}};
+        if(action==='publish')record.frozenPublish=true;
+        record.localRevision=(record.localRevision||0)+(old?0:1);
+        record.updatedAt=now();drafts.put(record);
+        set({requestId,localRevision:record.localRevision,state:'local_pending',action});
+      };
+    });
+  }
+  const requestDone=target=>requestAction('done',target);
+  const requestSubmit=target=>requestAction('submit',target);
+  const requestPublish=target=>requestAction('publish',target);
+  function acknowledgeAction(action,target,requestId,receipt) {
+    const owner=ownerOf(target?.accountId),key=draftKey(target,owner);
+    return transact(['drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts=tx.objectStore('drafts'),read=drafts.get(key);
+      read.onsuccess=()=>{
+        const record=read.result, pending=record?.pendingActions?.[action];
+        if(!pending || pending.requestId!==requestId)
+          return fail(new Error('Action acknowledgement does not match the local request.'));
+        record.pendingActions[action]={...pending,status:'server_acknowledged',receipt};
+        record.updatedAt=now();drafts.put(record);set(record.pendingActions[action]);
+      };
+    });
+  }
 
   function changePins(id, pin, add, owner) {
     if (!pin) throw new TypeError('A nonempty pin reason is required.');
@@ -149,7 +342,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   function completeJob(id, outcome, owner, lease) {
     const account = ownerOf(owner), key = makeKey(account, id);
-    return transact(lease ? ['jobs', 'media', 'leases'] : ['jobs', 'media'], 'readwrite', (tx, set) => {
+    return transact(lease ? ['jobs', 'media', 'assetAliases', 'leases'] : ['jobs', 'media', 'assetAliases'], 'readwrite', (tx, set, fail) => {
       withLease(tx, account, lease, () => {
         const jobs = tx.objectStore('jobs');
         const request = jobs.get(key);
@@ -165,7 +358,24 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             job.nextAttemptAt = null; job.updatedAt = now();
             media.status = 'synced'; media.disposable = media.kind !== 'recording'; media.updatedAt = now();
             media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
-            jobs.put(job); mediaStore.put(media); set(job);
+            // The alias and completed job are one transaction. A partial
+            // success cannot make playback resolve to a different media ID.
+            const assetId=outcome?.committed_receipt?.asset_id || outcome?.committedReceipt?.asset_id ||
+              outcome?.canonical_receipt?.asset_id || outcome?.asset_id || outcome?.assetId;
+            const persist=()=>{
+              jobs.put(job);mediaStore.put(media);set(job);
+            };
+            if (assetId) {
+              const aliases=tx.objectStore('assetAliases'), aliasKey=makeKey(job.owner,String(assetId));
+              const existing=aliases.get(aliasKey);
+              existing.onsuccess=()=>{
+                if(existing.result && existing.result.mediaId!==job.mediaId)
+                  return fail(new Error('Committed asset alias conflicts with another local media ID.'));
+                aliases.put({key:aliasKey,owner:job.owner,assetId:String(assetId),mediaId:job.mediaId,
+                  workflowId:job.workflowId||null,receipt:outcome,updatedAt:now()});
+                persist();
+              };
+            } else persist();
           };
         };
       });
@@ -200,6 +410,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       request.onsuccess = () => {
         const job = request.result;
         if (!job) { set(false); return; }
+        if (job.submitIntent?.accepted) { tx.abort(); return; }
         const mediaStore = tx.objectStore('media');
         const mediaKey = makeKey(job.owner, job.mediaId);
         const mediaRequest = mediaStore.get(mediaKey);
@@ -341,7 +552,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return imported;
   }
 
-  return { open, saveLocal, readBlob, getMedia, getJob, listJobs, listMedia, addPin, removePin,
+  return { open, saveLocal, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+    requestDone, requestSubmit, requestPublish, acknowledgeAction,
+    stageFinalIntent, readFinalIntent, markFinalAcknowledged, getAssetAlias,
+    readBlob, getMedia, getJob, listJobs, listMedia, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
     importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };

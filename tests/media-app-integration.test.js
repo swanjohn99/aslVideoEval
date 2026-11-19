@@ -206,3 +206,26 @@ test('legacy asynchronous upload progress is inline with cancel and verification
     globalThis.document = oldDocument;
   }
 });
+
+test('media session exposes local acceptance and final-action journals without waiting for uploads',async()=>{
+  const {createBrowserMediaStore}=await import('../web/browser-media-store.js');
+  const {FakeIndexedDB}=await import('./helpers/fake-indexeddb.js');
+  const store=createBrowserMediaStore({indexedDB:new FakeIndexedDB(),dbName:'session-durable',accountId:'student-a'});
+  const accepted=[];
+  const mock={acceptMedia:async args=>{accepted.push(args);return store.acceptMedia(args);},
+    pumpQueue:()=>new Promise(()=>{}),ensureWorkflow:async()=>({workflowId:'wf',workflowGeneration:1}),stop(){}};
+  const s=createMediaSession({userId:'student-a',store,uploadManager:mock,playbackManager:player()});
+  const saved=await s.saveLocal({id:'media-local',blob:new Blob(['local']),context:{type:'feedback'}});
+  assert.equal(saved.media.id,'media-local');
+  assert.equal((await s.recover()).jobs.length,0);
+  const result=await s.acceptMedia({mediaId:'media-local',target:{kind:'review',id:'r1'},
+    destination:{kind:'feedback'},mutation:{client_request_id:'req-1'}});
+  assert.equal(result.jobId,'req-1');
+  assert.equal(accepted.length,1);
+  assert.equal((await s.recover()).jobs.length,1);
+  const req=await s.requestDone({kind:'review',id:'r1',payload:{client_request_id:'done-1'}});
+  assert.equal(req.state,'local_pending');
+  assert.equal((await store.getDraft({kind:'review',id:'r1'})).pendingActions.done.requestId,'done-1');
+  s.dispose();
+  assert.equal((await store.getJob('req-1')).status,'queued');
+});

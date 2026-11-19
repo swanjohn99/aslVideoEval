@@ -1,7 +1,7 @@
 // Minimal transaction-faithful IndexedDB test double (no production dependency).
 export class FakeIndexedDB {
   constructor() { this.databases = new Map(); this.failNextWrite = false; }
-  open(name) {
+  open(name, version = 1) {
     const request = {};
     queueMicrotask(() => {
       let db = this.databases.get(name);
@@ -13,11 +13,13 @@ export class FakeIndexedDB {
           createObjectStore: name => { maps.set(name, new Map()); },
           transaction: (stores, mode) => transaction(this, maps, Array.isArray(stores) ? stores : [stores], mode),
           close: () => {},
+          version: 0,
         };
         this.databases.set(name, db);
       }
       request.result = db;
-      if (first) request.onupgradeneeded?.();
+      if (version < db.version) { request.onerror?.(new Error('VersionError')); return; }
+      if (first || version > db.version) { db.version = version; request.onupgradeneeded?.(); }
       request.onsuccess?.();
     });
     return request;

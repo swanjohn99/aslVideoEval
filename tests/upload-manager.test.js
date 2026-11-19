@@ -466,3 +466,81 @@ test('progress-aware wait survives a healthy upload longer than two minutes', as
     assert.equal((await waiting).status, 'committed');
   } finally { queue.stop(); }
 });
+
+test('local-first acceptance reuses persisted Blob and starts the scheduler only after acceptance',async()=>{
+  const {store,transport,calls}=setup();
+  await store.saveLocal({id:'recording',blob,kind:'recording'});
+  const scheduler=createUploadManager({store,transport,accountId:'alice',autoStart:false});
+  assert.equal((await store.listJobs()).length,0);
+  const args={mediaId:'recording',target:{kind:'review',id:'feedback-1'},
+    destination:{kind:'feedback',feedback_id:'feedback-1'},
+    mutation:{client_request_id:'accept-1',filename:'feedback.mp4',
+      metadata:{duration:2,width:320,height:240}}};
+  const receipt=await scheduler.acceptMedia(args);
+  assert.equal(receipt.jobId,'accept-1');
+  assert.equal((await store.getJob('accept-1')).status,'queued');
+  assert.equal(calls.length,0);
+  await scheduler.pumpQueue();
+  assert.equal((await store.getJob('accept-1')).status,'synced');
+  assert.equal(await (await store.readBlob('recording')).text(),'abcdef');
+  assert.ok((await store.getMedia('recording')).pins.some(x=>x.startsWith('attachment:')));
+  scheduler.stop();
+});
+
+test('opt-in protocol v2 freezes a canonical 10 MiB manifest and registers generation before bytes',async()=>{
+  const {store,transport}=setup();
+  let registration=null,parts=0;
+  transport.beginMediaWorkflow=async args=>{
+    registration=args;
+    assert.equal(args.protocolVersion,2);
+    assert.deepEqual(Object.keys(args.manifest).sort(),
+      ['part_size','sha256_parts','total_size','version']);
+    assert.equal(args.manifest.part_size,10485760);
+    assert.equal(args.manifest.total_size,blob.size);
+    assert.equal(args.manifest.sha256_parts.length,1);
+    return {workflow_id:'wf-v2',workflow_generation:3};
+  };
+  transport.uploadPart=async()=>{parts++;return {verified:true};};
+  const scheduler=createUploadManager({store,transport,accountId:'alice',
+    protocolVersion:2,partSize:3,autoStart:false});
+  await scheduler.enqueue(job('v2-test'));
+  const registered=await scheduler.ensureWorkflow('v2-test');
+  assert.equal(registered.workflowId,'wf-v2');
+  assert.equal(registered.workflowGeneration,3);
+  assert.equal(registered.manifestFrozen,true);
+  assert.equal(parts,0);
+  assert.ok(registration);
+  await scheduler.ensureWorkflow('v2-test');
+  assert.equal((await store.getJob('v2-test')).manifest.sha256_parts[0],
+    registered.manifest.sha256_parts[0]);
+  scheduler.stop();
+});
+
+test('v2 cannot claim remote commit from a bare success or missing canonical identity',async()=>{
+  const {store,transport}=setup();
+  transport.beginMediaWorkflow=async()=>({workflow_id:'wf-v2',workflow_generation:4});
+  transport.reserveDeferredUpload=async()=>({
+    workflow_id:'wf-v2',upload_id:'up-v2',part_size:10485760});
+  transport.completeUploadBytes=async()=>({status:'committed',asset_id:'asset-v2'});
+  const scheduler=createUploadManager({store,transport,accountId:'alice',protocolVersion:2,
+    autoStart:false,random:()=>.5});
+  await scheduler.enqueue(job('v2-strict'));
+  await scheduler.pumpQueue();
+  assert.notEqual((await store.getJob('v2-strict')).status,'synced');
+  transport.findUploadByClientRequest=async()=>({
+    status:'committed',asset_id:'asset-v2',workflow_id:'wf-v2',workflow_generation:4});
+  await scheduler.retry('v2-strict');
+  await scheduler.pumpQueue();
+  assert.equal((await store.getJob('v2-strict')).status,'synced');
+  assert.equal((await store.getAssetAlias('asset-v2')).mediaId,'media-v2-strict');
+  scheduler.stop();
+});
+
+test('v2 rejects reusing a workflow request ID with different immutable intent',async()=>{
+  const {store,transport}=setup();
+  const scheduler=createUploadManager({store,transport,accountId:'alice',protocolVersion:2,autoStart:false});
+  await scheduler.enqueue(job('reuse-v2'));
+  await assert.rejects(scheduler.enqueue({...job('reuse-v2'),destination:{kind:'assignment'}}),
+    /IDEMPOTENCY_KEY_REUSED/);
+  scheduler.stop();
+});

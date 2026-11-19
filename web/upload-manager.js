@@ -1,7 +1,37 @@
 // Durable, account-scoped media scheduler. All byte-transfer HTTP stays in the transport.
+import {LIFECYCLE_MEDIA_PART_SIZE,validateContentManifest} from './lifecycle-contracts.js';
 // "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
+// Do not treat a byte-complete response or a bare asset ID as a v2 commit.
+const authoritativeCommit = (response, job) => {
+  if (!response || !job) return false;
+  const receipt = response.committed_receipt || response.committedReceipt ||
+    response.canonical_receipt || response.workflow?.committed_receipt || response;
+  const asset = receipt?.asset_id || receipt?.assetId;
+  const workflow = receipt?.workflow_id || receipt?.workflowId;
+  const generation = receipt?.workflow_generation ?? receipt?.generation;
+  return !!asset && !!workflow && Number.isSafeInteger(Number(generation)) &&
+    Number(generation) >= 1 &&
+    (!job.workflowId || String(workflow) === String(job.workflowId)) &&
+    (!job.workflowGeneration || Number(generation) === Number(job.workflowGeneration)) &&
+    (receipt.status === 'committed' || response.status === 'committed' ||
+      receipt.media_committed === true || response.media_committed === true);
+};
+const manifestParts = (manifest, totalSize) => {
+  if (manifest?.version === 1 && Array.isArray(manifest.sha256_parts)) {
+    return manifest.sha256_parts.map((sha256, index) => ({
+      part_number:index + 1,sha256,size:Math.min(manifest.part_size,totalSize - index * manifest.part_size)
+    }));
+  }
+  return manifest?.parts || [];
+};
+const manifestReady = (manifest, size, v2) => v2
+  ? manifest?.version === 1 && manifest.total_size === size &&
+    Array.isArray(manifest.sha256_parts) &&
+    manifest.sha256_parts.length === Math.ceil(size / LIFECYCLE_MEDIA_PART_SIZE)
+  : !!manifest?.parts?.length;
+
 const committed = response => response?.committed === true || response?.media_committed === true ||
   ['committed', 'synced', 'media_committed'].includes(response?.status) ||
   ['committed', 'media_committed'].includes(response?.state) ||
@@ -12,7 +42,9 @@ const validMetadata = value => ['duration', 'width', 'height'].every(key =>
 const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
   .map(byte => byte.toString(16).padStart(2, '0')).join('');
 const retryable = error => {
-  if (['FORBIDDEN', 'SUPERSEDED', 'STALE_DESTINATION', 'CONTENT_MISMATCH',
+  if (['CLIENT_UPDATE_REQUIRED','SUBMISSION_FINALIZED','IDEMPOTENCY_KEY_REUSED',
+    'REVIEW_CONFLICT','PUBLICATION_PENDING','SOURCE_CHANGED',
+    'FORBIDDEN', 'SUPERSEDED', 'STALE_DESTINATION', 'CONTENT_MISMATCH',
     'INVALID_MEDIA', 'INVALID_MANIFEST', 'BAD_REQUEST', 'ALREADY_SUBMITTED'].includes(error?.code)) return false;
   return error?.code === 'WORKFLOW_BUSY' || !error?.status ||
     [408, 425, 429].includes(error.status) || error.status >= 500;
@@ -31,7 +63,7 @@ const recoverable = job => !finished(job) && !permanent(job) &&
 const acknowledged = (result, manifest) => {
   const list = field(result, 'verified_parts', 'verifiedParts') ??
     field(result, 'uploaded_parts', 'uploadedParts') ?? [];
-  const known = new Map((manifest?.parts || []).map(part => [part.part_number, part]));
+  const known = new Map(manifestParts(manifest,manifest?.total_size || 0).map(part => [part.part_number, part]));
   const verified = [];
   for (const value of Array.isArray(list) ? list : []) {
     const number = Number(typeof value === 'number' ? value : value?.part_number ?? value?.number);
@@ -49,10 +81,13 @@ const acknowledged = (result, manifest) => {
 
 export function createUploadManager({ store, transport, accountId, ownerId = randomId(),
   inspectMetadata, leaseMs = 30000, renewalMs = 10000, partSize = 8 * 1024 * 1024,
+  protocolVersion = 1,
   now = Date.now, random = Math.random, timers = globalThis, environment = globalThis,
   autoStart = true, onChange = () => {} } = {}) {
   if (!store || !transport) throw new TypeError('Upload manager requires a store and transport.');
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
+  if (![1,2].includes(protocolVersion)) throw new TypeError('Unsupported media protocol version.');
+  if (protocolVersion === 2) partSize = LIFECYCLE_MEDIA_PART_SIZE;
   let account = String(accountId), generation = 0, running = null, active = null;
   let activeJob = null, retryTimer = null, renewalTimer = null, currentLease = null;
   let stopped = false, waitingForLease = false, pendingWake = false;
@@ -113,7 +148,10 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     publish(next); return next;
   };
   const complete = async (job, result, lease, owner, token, signal) => {
-    if (!committed(result)) throw new Error('Server has not confirmed media commit.');
+    if (!committed(result) || (job.protocolVersion === 2 && !authoritativeCommit(result,job))) {
+      const error = new Error('Server has not supplied a canonical workflow commit receipt.');
+      error.code = 'WORKFLOW_BUSY'; throw error;
+    }
     await ensureLease(lease, owner, token, signal);
     const next = await store.completeJob(job.id, result, owner, lease);
     alive(token, owner, signal);
@@ -128,8 +166,15 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!(blob instanceof Blob) || !blob.size) throw new TypeError('A nonempty Blob is required.');
     const owner = account, id = String(clientRequestId);
     const prior = await store.getJob(id, owner);
-    if (prior) return prior;
+    const fingerprint = JSON.stringify({mediaId,destination,metadata,recordingSource,
+      attemptMetadata,submitIntent,commitWorkflow});
+    if (prior) {
+      if (protocolVersion === 2 && (prior.clientFingerprint !== fingerprint ||
+          prior.protocolVersion !== 2)) throw new Error('IDEMPOTENCY_KEY_REUSED');
+      return prior;
+    }
     const job = { id, clientRequestId: id, destination, workflowId, filename,
+      protocolVersion,clientFingerprint:fingerprint,
       metadata, attemptMetadata, recordingSource, submitIntent, commitWorkflow,
       stage: 'local_persisted', status: 'queued', attempts: 0, nextAttemptAt: 0,
       uploadId: null, partSize: null, manifest: null, acknowledgedParts: [], bytesSent: 0 };
@@ -139,7 +184,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         job, pins, attemptMetadata, recordingSource, submitIntent });
     } catch (error) {
       const duplicate = await store.getJob(id, owner);
-      if (duplicate) return duplicate;
+      if (duplicate && (protocolVersion !== 2 ||
+          (duplicate.protocolVersion === 2 && duplicate.clientFingerprint === fingerprint))) return duplicate;
       throw error;
     }
     abandoned.delete(id);
@@ -149,9 +195,51 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     return saved.job;
   }
 
+  // Acceptance after Use/Save/Post is separate from recording persistence.
+  // The store creates the upload job, attachment journal, and recovery pins
+  // atomically, with no Blob rewrite. Wake the single upload pump afterward.
+  async function acceptMedia(args) {
+    if (!store.acceptMedia) throw new Error('Atomic media acceptance is unavailable.');
+    const receipt = await store.acceptMedia({...args,owner:account});
+    const job = await store.getJob(receipt.jobId,account);
+    if (!job) throw new Error('Accepted media has no durable upload job.');
+    abandoned.delete(job.id);
+    noteProgress(job.id,0);publish(job);wake();
+    return receipt;
+  }
+
   // Incremental hashing: only one part is ever materialized in memory at a time,
   // and every completed digest is durably journaled before the next digest.
   async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
+    const v2 = job.protocolVersion === 2;
+    if (v2) {
+      if (job.manifestFrozen) {
+        validateContentManifest(job.manifest);
+        if (job.manifest.total_size !== blob.size) throw Object.assign(
+          new Error('Frozen media manifest does not match its local Blob.'),{code:'CONTENT_MISMATCH'});
+        return job;
+      }
+      const part_size = LIFECYCLE_MEDIA_PART_SIZE;
+      const old = job.manifest;
+      const hashes = old?.version === 1 && old.part_size === part_size &&
+        old.total_size === blob.size && Array.isArray(old.sha256_parts)
+          ? [...old.sha256_parts] : [];
+      if (hashes.length > Math.ceil(blob.size / part_size) ||
+          hashes.some(digest => !/^[0-9a-f]{64}$/.test(digest)))
+        throw Object.assign(new Error('Interrupted manifest journal is invalid.'),{code:'CONTENT_MISMATCH'});
+      job = await save(job,{stage:'manifest_preparing',status:'queued'},lease,owner,token,signal);
+      for(let index=hashes.length;index<Math.ceil(blob.size/part_size);index++){
+        alive(token,owner,signal);
+        const part=blob.slice(index*part_size,Math.min((index+1)*part_size,blob.size));
+        hashes.push(await sha256(part)); // Exactly one part held in memory at once.
+        job=await save(job,{manifest:{version:1,part_size,total_size:blob.size,
+          sha256_parts:[...hashes]}},lease,owner,token,signal);
+      }
+      const manifest=validateContentManifest({version:1,part_size,total_size:blob.size,sha256_parts:hashes});
+      // Registration observes only this frozen complete manifest. Replays reuse
+      // exactly these bytes, irrespective of a later server session replacement.
+      return save(job,{manifest,manifestFrozen:true,stage:'manifest_ready'},lease,owner,token,signal);
+    }
     const old = job.manifest?.part_size === size ? job.manifest.parts || [] : [];
     const parts = [...old];
     job = await save(job, { stage: 'manifest_preparing', status: 'queued' }, lease, owner, token, signal);
@@ -182,21 +270,32 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         new Error('The video has invalid duration or dimensions.'), { code: 'INVALID_MEDIA' });
       job = await save(job, { metadata }, lease, owner, token, signal);
     }
-    if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
+    if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
+        (job.protocolVersion === 2 && !job.manifestFrozen))
+      job = await prepareManifest(job, blob, lease, owner, token, signal);
     job = await save(job, { stage: 'workflow_registering' }, lease, owner, token, signal);
     const args = { clientRequestId: job.clientRequestId, destination: job.destination,
       filename: job.filename || job.destination?.filename || 'submission.webm',
       mime: blob.type, size: blob.size, metadata: job.metadata,
-      manifest: job.manifest, attemptMetadata: job.attemptMetadata,
+      manifest: job.manifest,protocolVersion:job.protocolVersion,
+      attemptMetadata: job.attemptMetadata,
       recordingSource: job.recordingSource, signal };
     const registered = transport.beginMediaWorkflow
       ? await transport.beginMediaWorkflow(args)
       : await transport.reserveDeferredUpload(args);
     alive(token, owner, signal);
     if (committed(registered)) return complete(job, registered, lease, owner, token, signal);
+    const workflowGeneration = field(registered,'workflow_generation','workflowGeneration') ??
+      registered?.workflow?.generation ?? null;
+    if (job.protocolVersion === 2 && (!Number.isSafeInteger(Number(workflowGeneration)) ||
+        Number(workflowGeneration) < 1)) {
+      const error = new Error('A canonical workflow generation is required for protocol v2.');
+      error.code = 'WORKFLOW_BUSY'; throw error;
+    }
     const workflowId = field(registered, 'workflow_id', 'workflowId') || registered?.workflow?.id || null;
     const uploadId = field(registered, 'upload_id', 'uploadId') || null;
-    job = await save(job, { workflowId, uploadId, partSize: field(registered, 'part_size', 'partSize') || null,
+    job = await save(job, { workflowId, workflowGeneration, uploadId,
+      partSize: field(registered, 'part_size', 'partSize') || null,
       acknowledgedParts: [], stage: 'workflow_registered' }, lease, owner, token, signal);
     return job;
   }
@@ -248,7 +347,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       clientRequestId: job.clientRequestId, workflowId: job.workflowId,
       destination: job.destination, signal });
     alive(token, owner, signal);
-    if (committed(result)) return complete(job, result, lease, owner, token, signal);
+    if (committed(result) && (job.protocolVersion !== 2 || authoritativeCommit(result,job)))
+      return complete(job, result, lease, owner, token, signal);
     if (result?.status === 'ready' && (field(result, 'workflow_id', 'workflowId') || job.workflowId) &&
         job.commitWorkflow) {
       const workflowId = field(result, 'workflow_id', 'workflowId') || job.workflowId;
@@ -257,7 +357,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         workflowId, clientRequestId: job.clientRequestId,
         uploadId: field(result, 'upload_id', 'uploadId') || job.uploadId, signal });
       alive(token, owner, signal);
-      if (committed(outcome)) return complete(job, outcome, lease, owner, token, signal);
+      if (committed(outcome) && (job.protocolVersion !== 2 || authoritativeCommit(outcome,job)))
+        return complete(job, outcome, lease, owner, token, signal);
     }
     // After UPLOAD_EXPIRED, never revive the old R2 upload handle returned by a
     // stale by-request lookup. Reserve a fresh session under the SAME workflow.
@@ -276,8 +377,13 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       remoteSize = field(ticket, 'part_size', 'partSize');
     }
     const sameSession = !!remoteId && remoteId === job.uploadId;
+    if (job.protocolVersion === 2 && remoteSize && remoteSize !== LIFECYCLE_MEDIA_PART_SIZE)
+      throw Object.assign(new Error('The server session changed the frozen part size.'),{code:'CONTENT_MISMATCH'});
     const verified = result && remoteId && remoteSize === job.manifest?.part_size
-      ? acknowledged(result, job.manifest) : [];
+      ? acknowledged(result, job.manifest).filter(part => job.protocolVersion !== 2 ||
+          (result.verified_parts || []).some(remote =>
+            Number(remote.part_number) === part.number &&
+            remote.sha256 === part.sha256 && Number(remote.size) === part.size)) : [];
     job = await save(job, {
       workflowId, uploadId: remoteId, partSize: remoteSize,
       acknowledgedParts: verified, nextPart: 1,
@@ -304,6 +410,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!uploadId || !Number.isSafeInteger(size) || size <= 0) {
       throw new Error('The server did not provide a valid upload session and part size.');
     }
+    if (job.protocolVersion === 2 && size !== LIFECYCLE_MEDIA_PART_SIZE)
+      throw Object.assign(new Error('The server cannot change a frozen v2 manifest part size.'),{code:'CONTENT_MISMATCH'});
     if (job.manifest?.part_size !== size) job = await prepareManifest(job, blob, lease, owner, token, signal, size);
     return save(job, { uploadId, partSize: size,
       workflowId: field(ticket, 'workflow_id', 'workflowId') || job.workflowId,
@@ -320,14 +428,16 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!blob) throw Object.assign(new Error('Local media is missing; restore the recording.'), { code: 'CONTENT_MISMATCH' });
     if (!job.workflowId && !job.uploadId) job = await registerOnce(job, blob, lease, owner, token, signal);
     if (finished(job)) return;
-    if (!job.manifest?.parts?.length) job = await prepareManifest(job, blob, lease, owner, token, signal);
+    if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
+        (job.protocolVersion === 2 && !job.manifestFrozen))
+      job = await prepareManifest(job, blob, lease, owner, token, signal);
     if (!job.uploadId || !job.partSize) job = await reserveSession(job, blob, lease, owner, token, signal);
     if (finished(job)) return;
     if (job.manifest.part_size !== job.partSize) job = await prepareManifest(job, blob, lease, owner, token, signal, job.partSize);
     job = await save(job, { status: 'uploading', stage: 'uploading', lastError: null },
       lease, owner, token, signal);
     const verified = new Set((job.acknowledgedParts || []).map(part => part.number));
-    for (const item of job.manifest.parts) {
+    for (const item of manifestParts(job.manifest,blob.size)) {
       if (verified.has(item.part_number)) continue;
       await ensureLease(lease, owner, token, signal);
       if (abandoned.has(job.id)) throw new Error('Upload discarded.');
@@ -375,8 +485,10 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
         clientRequestId: job.clientRequestId, workflowId: job.workflowId, signal });
       alive(token, owner, signal);
     }
-    if (!committed(outcome)) throw Object.assign(
-      new Error('Media bytes finished but commit acknowledgement is pending.'), { code: 'WORKFLOW_BUSY' });
+    if (!committed(outcome) || (job.protocolVersion === 2 && !authoritativeCommit(outcome,job)))
+      throw Object.assign(
+        new Error('Media bytes finished but canonical commit acknowledgement is pending.'),
+        { code:'WORKFLOW_BUSY' });
     if (!abandoned.has(job.id)) await complete(job, outcome, lease, owner, token, signal);
   }
 
@@ -566,7 +678,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     environment.document?.removeEventListener?.('visibilitychange', visibilityListener);
   }
   const acquireQueueLease = () => store.acquireQueueLease(account, ownerId, leaseMs);
-  return { enqueue, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
+  return { enqueue, acceptMedia, retry, discard, awaitSynced, pumpQueue, reconcileJob, ensureWorkflow,
     acquireQueueLease, handleAccountChange, stop, wake,
     get accountId() { return account; } };
 }
