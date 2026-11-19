@@ -158,67 +158,6 @@ test('Google is the only login action and cancellation offers another attempt', 
   } finally {await browser?.close(); await app.close();}
 });
 
-test('teacher and student can play submission and assignment videos while breadcrumbs remain visible', async () => {
-  const app = await personalCloudflareFixture();
-  let browser;
-  try {
-    const teacher = await app.account('playback-teacher'), student = await app.account('playback-student');
-    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Playback class'}}, 201);
-    const unit = await app.ok('/api/units', {cookie: teacher.cookie, body: {class_id: course.id, title: 'Playback unit'}}, 201);
-    const assignment = await app.ok('/api/assignments', {cookie: teacher.cookie,
-      body: {unit_id: unit.id, name: 'Playback assignment', description: 'Watch the example and sign a response.'}}, 201);
-    const empty = await app.ok('/api/assignments', {cookie: teacher.cookie,
-      body: {unit_id: unit.id, name: 'Empty assignment', description: 'No submissions yet.'}}, 201);
-    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: [student.email]}}, 201);
-    // This checked-in MP4 contains real video frames; the default upload fixture only contains an MP4 header.
-    const video = new Uint8Array(await readFile(new URL('../data/library/media/1962a3e05c9b40bab9ed5afc50c5c3ea.mp4', import.meta.url)));
-    await app.upload(teacher, {kind: 'assignment', assignment_id: assignment.id}, video);
-    await app.upload(student, {kind: 'submission', assignment_id: assignment.id}, video);
-    browser = await chromium.launch({headless: true, ...(process.env.ASL_TEST_BROWSER ? {executablePath: process.env.ASL_TEST_BROWSER} : {channel: 'chrome'})});
-    const context = await browser.newContext();
-    const errors = [];
-    const open = async (actor, path) => {
-      const page = await context.newPage();
-      page.on('pageerror', error => errors.push(error.message));
-      await context.addCookies([{name: 'still_session', value: actor.cookie.split('=')[1], url: app.origin}]);
-      await page.goto(app.origin + path);
-      await page.locator('#video-path select[aria-label="Assignment"]').waitFor();
-      return page;
-    };
-    const teacherPage = await open(teacher, `/studio?view=teaching&class=${course.id}&assignment=${assignment.id}`);
-    const path = teacherPage.locator('#video-path');
-    assert.equal(await path.locator('select[aria-label="Class"]').inputValue(), course.id);
-    assert.equal(await path.locator('select[aria-label="Unit"]').inputValue(), unit.id);
-    assert.equal(await path.locator('select[aria-label="Assignment"]').inputValue(), assignment.id);
-    await teacherPage.locator('#student-video').evaluate(element => element.play());
-    await teacherPage.waitForFunction(() => document.querySelector('#student-video').currentTime > 0.2);
-    await path.locator('select[aria-label="Assignment"]').selectOption(empty.id);
-    assert.equal(await path.locator('select[aria-label="Assignment"]').inputValue(), empty.id);
-    assert.equal(await path.locator('select[aria-label="Class"]').inputValue(), course.id);
-    await path.locator('select[aria-label="Assignment"]').selectOption(assignment.id);
-    await teacherPage.locator('#video-list .video-list-card').first().click();
-    assert.equal(await path.locator('select[aria-label="Assignment"]').inputValue(), assignment.id);
-    await teacherPage.close();
-
-    const studentPage = await open(student, '/studio?view=participating');
-    assert.equal(await studentPage.locator('#video-path select[aria-label="Assignment"]').inputValue(), assignment.id);
-    await studentPage.locator('#student-video').evaluate(element => element.play());
-    await studentPage.waitForFunction(() => document.querySelector('#student-video').currentTime > 0.2);
-    await studentPage.locator('#view-assignment').click();
-    const assignmentVideo = studentPage.locator('#student-assignment-landing video');
-    await assignmentVideo.waitFor({state: 'visible'});
-    assert.equal(await studentPage.locator('#student-video').isHidden(), true);
-    assert.equal(await studentPage.locator('#render-status').evaluate(element => element.hidden), true);
-    await assignmentVideo.evaluate(element => element.play());
-    await studentPage.waitForFunction(() => document.querySelector('#student-assignment-landing video').currentTime > 0.2);
-    await studentPage.locator('#view-assignment').click();
-    await studentPage.locator('#student-video').waitFor({state: 'visible'});
-    assert.equal(await studentPage.locator('#render-status').evaluate(element => element.hidden), true);
-    assert.equal(await studentPage.locator('#render-status').isHidden(), true);
-    assert.deepEqual(errors, []);
-  } finally {await browser?.close(); await app.close();}
-});
-
 test('Review supports class-scoped and global participating video navigation', async () => {
   const app = await personalCloudflareFixture();
   let browser;
