@@ -30,7 +30,7 @@ function harness(overrides={}) {
     async submitFinal(payload){
       calls.push('d1:'+payload.take_id);
       if (!ack) throw Error('response lost');
-      return {intent:{id:'final-1',workflow_id:payload.workflow_id,generation:payload.generation},media_ready:false};
+      return {intent:{id:'final-1',workflow_id:payload.workflow_id,generation:payload.workflow_generation},media_ready:false};
     },
     async getFinal(){return {media_ready:true,final_intent:{id:'final-1',workflow_id:'workflow-job-1',generation:2}};}
   };
