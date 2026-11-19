@@ -45,6 +45,15 @@ test('blank Done starts an acknowledged review without empty timestamp; private 
   assert.match(x.controller.snapshot().publishDisabledReason,/public feedback/i);
   assert.equal(hasPublicFeedback({feedback:[{private_note:'only private'}]}),false);
 });
+test('a fresh review cannot Publish before its first acknowledged Done', async () => {
+  const x=setup();
+  x.controller.open({...identity,canonicalReview:{feedback:[section]},editRevision:0});
+  assert.equal(x.controller.snapshot().canPublish,false);
+  assert.match(x.controller.snapshot().publishDisabledReason,/Press Done/);
+  assert.equal(await x.controller.done(),true);
+  assert.equal(x.controller.snapshot().canPublish,true);
+});
+
 test('unrelated library media update never acknowledges a local feedback draft', () => {
   const x=setup();
   x.controller.changeSection('f1',{note:'not yet saved'});

@@ -1105,9 +1105,6 @@ function renderPlayer(view = buildSubmissionView()) {
   $('publish-review').hidden = !!(cloudStorage && (isLmsStudent || item?.published));
   $('publish-review').disabled = !item || (!['Ready', 'Exported'].includes(item.status) || reviewLocked(item)) || !!item.published || publishingReviews.has(item.id);
   $('publish-review').textContent = item?.published ? 'Published' : 'Publish';
-  $('save-preview').hidden = !cloudStorage || !isLmsTeacher || !item || !!item.published || !!item.generic;
-  $('save-preview').textContent = item?.in_progress_locked ? 'Saved' : 'Save';
-  $('save-preview').disabled = !item || !!item.in_progress_locked || reviewLocked(item);
   if (cloudStorage && isLmsTeacher) {
     $('student-preview').closest('.preview-toggle').hidden = true;
     $('student-preview').checked = false;
@@ -1119,9 +1116,6 @@ function renderPlayer(view = buildSubmissionView()) {
   }
   if(storage.lifecycle && isLmsTeacher) {
     const lifecycleReview=storage.lifecycle.review(item)?.controller.snapshot();
-    $('save-preview').hidden=!item||!!item.published;
-    $('save-preview').textContent=lifecycleReview?.dirty?'Done · save feedback':'Done';
-    $('save-preview').disabled=!lifecycleReview?.canDone;
     $('publish-review').disabled=!lifecycleReview?.canPublish;
     $('publish-review').textContent=['pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
     $('publish-review').title=lifecycleReview?.publishDisabledReason||'';
@@ -2026,6 +2020,16 @@ async function completeTeacherFeedback() {
       if(acknowledged)Object.assign(active,acknowledged);
     }
     await saveNow();
+    if (!storage.lifecycle && !active.generic && !active.published && !active.in_progress_locked) {
+      // Legacy protocol: only this panel Done can initiate the one-way lock.
+      // Save feedback first so a failed metadata write never locks an unsaved review.
+      await storage.request('/api/teacher/review-in-progress', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({submission_id: active.id, asset_id: active.asset_id})
+      });
+      active.in_progress_locked = true;
+      active.status = 'In progress';
+    }
     feedbackDraft = null;
     return true;
   } catch (error) {
@@ -3380,7 +3384,6 @@ async function boot() {
       $('ready-review').hidden = true;
       $('publish-review').hidden = false;
       $('student-status').hidden = true;
-      $('save-preview').hidden = false;
     }
     if (isLmsTeacher) {
       $('submission-mode').hidden = cloudStorage;
@@ -3509,32 +3512,6 @@ bindClick('publish-review', async () => {
   if (!submission()) return;
   if (cloudStorage) {await publishCloudReview(); return;}
   try {await saveNow(); await storage.request('/api/teacher/publish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submission_id:submission().id})}); submission().published = true; renderPlayer(); notify('Feedback published to the student.');} catch (error) {notify(error.message, true);}
-});
-bindClick('save-preview', async () => {
-  const item = submission();
-  if(storage.lifecycle) {
-    if(!item)return;
-    if(await completeTeacherFeedback()) {applyWorkspace(await storage.loadWorkspace());render();}
-    return;
-  }
-  if (!cloudStorage || !isLmsTeacher || !item || item.generic || item.published || item.in_progress_locked || reviewLocked(item)) return;
-  const button = $('save-preview');
-  button.disabled = true;
-  try {
-    // Save does only one thing: set the one-way server-side review lock.
-    // The student can no longer replace or re-record this video; playback
-    // and the teacher's unsaved feedback draft remain unchanged.
-    await storage.request('/api/teacher/review-in-progress', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({submission_id: item.id, asset_id: item.asset_id})
-    });
-    item.in_progress_locked = true;
-    item.status = 'In progress';
-    renderPlayer();
-  } catch (error) {
-    notify('Could not lock the student video: ' + error.message, true);
-    renderPlayer();
-  }
 });
 bindClick('done-feedback', () => {
   void requestTeacherAction({kind: 'transport', time: studentPosition(), playing: true});

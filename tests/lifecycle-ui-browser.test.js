@@ -68,9 +68,20 @@ test('student drafts and final Submit, teacher draft reload, Done and Publish us
     await teacherPage.locator('#add-feedback').waitFor({state:'visible'});
     const stored=await app.db.prepare('SELECT review_json FROM submissions WHERE assignment_id=?').bind(assignment.id).first();
     assert.equal(JSON.parse(stored.review_json).feedback?.length||0,0);
-    await teacherPage.locator('#save-preview').click();
+    // The feedback-panel Done is the only explicit save action.
+    assert.equal(await teacherPage.locator('#save-preview').count(),0);
+    assert.equal(await teacherPage.locator('#publish-review').isDisabled(),true);
+    const beforeDone=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    assert.equal(beforeDone.state.submissions[0].in_progress_locked,false);
+    await teacherPage.locator('#timeline-markers button').first().click();
+    await teacherPage.locator('#done-feedback').click();
+    // The first acknowledged Done locks the assignment and permits Publish.
     // A discarded document can retain its queue lease for up to 30 seconds.
     await teacherPage.waitForFunction(()=>!document.getElementById('publish-review').disabled,null,{timeout:60000});
+    const afterDone=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    assert.equal(afterDone.state.submissions[0].status,'In progress');
+    assert.equal(afterDone.state.submissions[0].in_progress_locked,true);
+    assert.equal((await app.ok('/api/student/replace-check',{cookie:student.cookie,body:{assignment_id:assignment.id}})).in_progress,true);
     await teacherPage.locator('#publish-review').click();
     await teacherPage.getByRole('button',{name:'Cancel publication',exact:true}).waitFor();
     await teacherPage.getByRole('button',{name:'Cancel publication',exact:true}).click();

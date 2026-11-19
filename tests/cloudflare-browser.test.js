@@ -50,8 +50,9 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     assert.equal(await teacherPage.locator('#add-feedback').isVisible(), true);
     assert.equal(await teacherPage.locator('#feedback-panel').isHidden(), true, 'feedback editor starts closed');
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
-    // A fresh review remains unlocked until the teacher explicitly presses Save.
-    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Save');
+    // A fresh review remains unlocked until the teacher presses panel Done.
+    assert.equal(await teacherPage.locator('#save-preview').count(), 0);
+    assert.equal(await teacherPage.locator('#publish-review').isDisabled(), true);
     assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
       body: {assignment_id: assignment.id}})).in_progress, false);
 
@@ -71,6 +72,10 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(() => !document.querySelector('#student-video').paused);
     assert.equal(await teacherPage.locator('#timeline-markers button').count(), 0);
     assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].feedback.length, 0);
+    assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].status, 'In progress');
+    assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
+      body: {assignment_id: assignment.id}})).in_progress, true);
+    assert.equal(await teacherPage.locator('#publish-review').isDisabled(), true, 'blank Done is not publishable');
 
     // A nonempty draft remains anchored at its creation time when seeking saves it.
     await teacherPage.locator('#add-feedback').click();
@@ -110,8 +115,9 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     await teacherPage.waitForFunction(() => document.querySelector('#save-state').textContent.includes('Saved'));
     let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.equal(workspace.state.submissions[0].feedback.length, 1);
-    assert.equal(workspace.state.submissions[0].status, 'Unreviewed', 'saving feedback must not advance review status');
-    assert.equal(workspace.state.submissions[0].in_progress_locked, false);
+    assert.equal(workspace.state.submissions[0].status, 'In progress');
+    assert.equal(workspace.state.submissions[0].in_progress_locked, true);
+    assert.equal(await teacherPage.locator('#publish-review').isDisabled(), false);
     assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape.');
     assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - draftTimestamp) < .03,
       'transport navigation preserves the draft anchor');
@@ -143,8 +149,8 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
     assert.equal(workspace.state.submissions[0].feedback.length, 1);
     assert.equal(workspace.state.submissions[0].feedback[0].id, savedId);
     assert.equal(workspace.state.submissions[0].feedback[0].note, 'Watch your handshape, palm orientation, and movement.');
-    assert.equal(workspace.state.submissions[0].status, 'Unreviewed', 'editing existing feedback must not change status');
-    assert.equal(workspace.state.submissions[0].in_progress_locked, false);
+    assert.equal(workspace.state.submissions[0].status, 'In progress', 'later Done saves retain the one-way lock');
+    assert.equal(workspace.state.submissions[0].in_progress_locked, true);
     assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - draftTimestamp) < .03,
       'editing and seeking never replaces or moves saved feedback');
     assert.ok(Number(await seekControl.inputValue()) - beforeStep > .04, 'keyboard shortcut seeks forward after saving');
@@ -169,17 +175,12 @@ test('teacher and student complete the Cloudflare workflow in separate browser s
 
     workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
     assert.ok(Math.abs(workspace.state.submissions[0].feedback[0].start - 1) < .03);
-    assert.equal(workspace.state.submissions[0].status, 'Unreviewed', 'Done must not change the workflow status');
-    assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
-      body: {assignment_id: assignment.id}})).in_progress, false);
-    // Only the explicit Save button sets the durable lock and the In progress status.
-    await teacherPage.locator('#save-preview').click();
-    await teacherPage.waitForFunction(() => document.querySelector('#save-preview').textContent === 'Saved');
+    assert.equal(workspace.state.submissions[0].status, 'In progress', 'panel Done preserves the review lock');
     assert.equal((await app.ok('/api/student/replace-check', {cookie: student.cookie,
       body: {assignment_id: assignment.id}})).in_progress, true);
     await teacherPage.reload();
     await teacherPage.waitForFunction(() => document.querySelector('#student-video').src.startsWith('blob:'));
-    assert.equal(await teacherPage.locator('#save-preview').textContent(), 'Saved');
+    assert.equal(await teacherPage.locator('#save-preview').count(), 0);
     assert.equal((await app.ok('/api/state?view=teaching', {cookie: teacher.cookie})).state.submissions[0].status, 'In progress');
     const originalAssetId = workspace.state.submissions[0].asset_id;
     await teacherPage.locator('#publish-review').click();
