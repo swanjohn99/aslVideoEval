@@ -2505,7 +2505,7 @@ async function openRecorder(mode = 'section') {
   if (target === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
   const sourceSubmission = submission()?.id || null;
   const sourceFeedback = target === 'section' ? feedback()?.id || null : null;
-  let uploadedAsset = null;
+  let uploadedAsset = null, uploadedFile = null;
   hideCorrection(); pausePreview();
   teacherRecorderActive = true;
   try {
@@ -2529,7 +2529,10 @@ async function openRecorder(mode = 'section') {
           if (target === 'section' && feedback()?.id !== sourceFeedback)
             throw new Error('The selected feedback changed. The recording was not attached.');
           // A failed workspace save can be retried with the same uploaded asset.
-          uploadedAsset ||= await upload(file, target === 'library' ? 'reference' : 'correction');
+          if (uploadedFile !== file) {
+            uploadedAsset = await upload(file, target === 'library' ? 'reference' : 'correction');
+            uploadedFile = file;
+          }
           const asset = uploadedAsset, title = metadata.title || 'Signed correction';
           const tags = metadata.tags || [];
           if (target === 'library') {
@@ -3436,7 +3439,7 @@ async function boot() {
   } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
-dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) {event.preventDefault(); return;} if (dialog === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();}});});
+dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 bindClick('studio-view-toggle', async () => {
   if (!cloudStorage || !lmsUser) return;
@@ -3700,7 +3703,6 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
     touch(); dirty(); updateProgressLabel(); renderPlayer();
   });
 }
-$('record-note').addEventListener('input', syncRecordSubtitle);
 $('feedback-start').addEventListener('change', () => {
   const item = feedback();
   if (!item || reviewLocked()) return;
