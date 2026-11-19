@@ -260,7 +260,9 @@ export function createLifecycleClient(storage) {
   async function localDone(item) {
     if(!item)return null;
     if(!item.published){
-      item.status='In progress';
+      // First Done moves Unreviewed to In progress, but repeated Done or Save
+      // must not regress an explicitly Ready/Exported review.
+      if(!['Ready','Exported'].includes(item.status))item.status='In progress';
       if(!item.generic)item.in_progress_locked=true;
     }
     captureReview(item);
