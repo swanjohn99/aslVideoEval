@@ -3146,7 +3146,7 @@ function renderBindings() {
 }
 function openControls() {renderBindings(); openDialog('controller-dialog');}
 function padDispatch(command, argument) {
-  if (busy || !state || teacherRecorderActive) return;
+  if (busy || !state || teacherRecorderActive || document.querySelector('dialog.student-record-dialog[open]')) return;
   if (isLmsStudent && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (evaluatedFolderSelected() && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (command === 'back') {
