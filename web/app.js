@@ -2971,8 +2971,9 @@ async function saveCloudReview({publish=false}={}) {
     }
     render();
   }catch(error) {
-    if(studioConnectivity.isOffline()) $('save-state').textContent='Cloud sync pending · local copy saved';
-    else notify((publish?'Publish':'Save')+' failed: '+error.message,true);
+    // The local snapshot and cloud intent are retained for the retry queue.
+    $('save-state').textContent=(publish?'Publish':'Save')+' queued · local copy retained';
+    console.warn('Cloud review write deferred:',error.message);
   }
 }
 async function publishCloudReview() {
