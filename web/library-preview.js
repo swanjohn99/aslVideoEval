@@ -32,7 +32,7 @@ export function createLibraryPreviewPlayer({video, storage, onError = () => {}, 
     if (!assetId) return;
     const id = String(assetId), request = generation;
     video.dataset.asset = id;
-    if (storage.mode === 'cloudflare' && storage.thumbnailRemoteUrl)
+    if (storage.mode === 'cloudflare' && storage.thumbnailRemoteUrl && !id.startsWith('local:'))
       video.poster = storage.thumbnailRemoteUrl(id, 'large');
     const local = storage.mediaUrl(id);
     if (local) {
