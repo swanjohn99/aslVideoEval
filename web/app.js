@@ -2894,6 +2894,16 @@ async function refreshEvaluatedFolder() {
 }
 async function publishCloudReview() {
   const item = submission();
+  if (storage.lifecycle && studioConnectivity.isOffline()) {
+    if (!item) return;
+    try {
+      if (teacherFeedbackOpen && !await completeTeacherFeedback()) return;
+      storage.lifecycle.deferPublish(submission());
+      $('save-state').textContent = 'Publish queued on device';
+      renderPlayer();
+    } catch (error) {notify(error.message, true);}
+    return;
+  }
   if(storage.lifecycle) {
     if(!item)return;
     try {
