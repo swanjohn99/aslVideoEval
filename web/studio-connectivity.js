@@ -69,3 +69,15 @@ export function createStudioConnectivity({navigator: nav = globalThis.navigator,
 }
 
 export const studioConnectivity = createStudioConnectivity();
+
+// The same upload scheduler runs in the student and recorder applications.
+// Keep its shared connectivity state fresh even when the Studio header has
+// not been mounted on the current page.
+if (typeof window !== 'undefined') {
+  window.addEventListener('offline', () => studioConnectivity.reportFailure({name:'TypeError'}));
+  window.addEventListener('online', () => {void studioConnectivity.probe();});
+  window.addEventListener('focus', () => {
+    if (studioConnectivity.isOffline() && navigator.onLine !== false)
+      void studioConnectivity.probe();
+  });
+}
