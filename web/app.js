@@ -9,7 +9,6 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
-import {createCameraRecorder} from './camera-recorder.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
@@ -112,9 +111,7 @@ let folderPaths = {source: '', output: ''};
 let notSubmitted = [];
 
 const exportJobs = new Map();
-let rec = {phase: 'idle', stream: null, media: null, blob: null, url: null, interval: null, timeout: null, elapsed: 0, asset: null};
-let teacherCapture = null;
-let recorderMode = 'submission';
+let teacherRecorderActive = false;
 const viewKeys = ['source_folder', 'assignment_id', 'submission_id', 'feedback_id', 'marked_in', 'marked_out'];
 let windowViewKey = 'still-window-view';
 let localPositions = {}, windowSession = null, evaluatedRefresh = null, evaluatedLoading = false;
@@ -200,7 +197,7 @@ const feedback = () => {
   return item?.feedback.find(row => row.id === state.session.feedback_id)
     || (feedbackDraft && item && feedbackDraft.submissionId === item.id && feedbackDraft.item.id === state.session.feedback_id ? feedbackDraft.item : null);
 };
-const currentDialog = () => dialogs.filter(dialog => dialog.open).at(-1);
+const currentDialog = () => [...document.querySelectorAll('dialog[open]')].at(-1);
 const evaluatedFolderSelected = () => isEvaluatedFolder(state?.session.source_folder);
 const evaluatedPlaybackControls = new Set(['play', 'back', 'forward', 'seek', 'speed', 'loop', 'fullscreen', 'student-preview', 'previous-student', 'next-student', 'video-folders']);
 const evaluatedDisabledControls = new Map();
@@ -405,7 +402,7 @@ function updateHint() {
   const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
   const browse = shortcutLetter('browseVideos');
   const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · < / > Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal === $('recorder-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · < / > Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
+  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · < / > Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal?.classList.contains('student-record-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · < / > Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
   applyShortcutLabels();
 }
 function libraryTagList() {
@@ -2487,25 +2484,8 @@ async function importReference(file) {
   if (asset && !referenceReplace) editLibrary(null, asset.id);
   referenceReplace = null; renderLibrary();
 }
-function stopCamera() {rec.stream?.getTracks().forEach(track => track.stop()); rec.stream = null; $('camera-video').srcObject = null;}
-function resetRecording() {
-  clearInterval(rec.interval); clearTimeout(rec.timeout);
-  teacherCapture?.dispose(); teacherCapture = null;
-  if (rec.url) URL.revokeObjectURL(rec.url);
-  rec.blob = rec.url = rec.asset = null; rec.elapsed = 0; rec.previewed = false;
-  $('recorded-video').pause(); $('recorded-video').removeAttribute('src');
-  syncRecordSubtitle();
-}
-function syncRecordSubtitle() {
-  const caption = $('record-subtitle');
-  if (!caption || rec.phase !== 'preview' || recorderMode !== 'submission') {
-    if (caption) {caption.textContent = ''; caption.hidden = true;}
-    return;
-  }
-  const note = $('record-note').value.trim();
-  caption.textContent = note;
-  caption.hidden = !note;
-}
+// All ordinary camera captures use recordStudentSubmission. These callbacks
+// only decide where the resulting clip is saved and how it is attached.
 function syncCorrectionSubtitle() {
   const caption = $('correction-subtitle');
   if (!caption) return;
@@ -2514,179 +2494,95 @@ function syncCorrectionSubtitle() {
   caption.textContent = note;
   caption.hidden = !note;
 }
-async function prepareCamera() {
-  stopCamera(); $('record-start').disabled = true; rec.phase = 'camera'; setRecorderView();
-  try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires HTTPS or localhost in a supported browser.');
-    rec.stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: $('microphone').checked});
-    if (!$('recorder-dialog').open) {stopCamera(); return;}
-    $('camera-video').srcObject = rec.stream; $('record-start').disabled = false; $('record-start').focus();
-    $('recorder-message').textContent = cameraReadyMessage();
-    rec.stream.getVideoTracks()[0].addEventListener('ended', () => {if (['recording', 'paused'].includes(rec.phase)) stopRecording(); notify('Camera disconnected. Your review is preserved.', true);});
-  } catch (error) {$('recorder-message').textContent = 'Camera unavailable. Check browser permission or use an existing clip; your review is preserved.'; notify(error.message, true);}
-}
-function cameraReadyMessage() {
-  if (recorderMode !== 'submission') return 'Check that your face, hands, and signing space are visible. The countdown gives you time to put the controller down.';
-  return submission()?.correction?.asset_id
-    ? 'Recording again replaces the saved correction. It plays in the main video window and is not placed on the student timeline.'
-    : 'This correction is not placed on the student timeline. Play it in the main video window from the button beside Record a correction.';
-}
-function previewReadyMessage() {
-  if (recorderMode !== 'submission') return feedback()?.clips.length ? 'Your correction is ready. Choose "Replace this clip" to use it, or adjust the trim and preview again.' : 'Your correction is ready. Choose "Use this clip" to attach it, or adjust the trim and preview again.';
-  return submission()?.correction?.asset_id
-    ? 'Your correction is ready. Choose Replace correction to overwrite the saved video.'
-    : 'Your correction is ready. Choose Use this clip to save it. It plays in the main video window and is not placed on the student timeline.';
-}
-async function openRecorder(mode = 'submission') {
-  if (reviewLocked()) return;
-  if (!submission()) return;
-  const next = mode === 'section' ? 'section' : 'submission';
-  if (next === 'section' && cloudStorage && isLmsTeacher && (!teacherFeedbackOpen || !feedback())) {
+async function openRecorder(mode = 'section') {
+  const target = mode === 'library' ? 'library' : mode === 'submission' ? 'submission' : 'section';
+  if (teacherRecorderActive || busy || (target !== 'library' && (reviewLocked() || !submission()))) return;
+  if (target === 'library' && isLmsStudent) return;
+  if (target === 'section' && cloudStorage && isLmsTeacher && (!teacherFeedbackOpen || !feedback())) {
     notify('Choose Add feedback or select a feedback timestamp before recording a response.', true);
     return;
   }
-  if (next === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
-  recorderMode = next;
-  $('recorder-title').textContent = next === 'submission' ? 'Record a correction' : 'Show the correction in ASL';
-  $('recorder-message').textContent = cameraReadyMessage();
-  $('record-title').value = ''; $('record-tags').value = '';
-  $('record-note').value = next === 'submission' ? (submission()?.correction?.note || '') : '';
-  $('record-note-field').hidden = next !== 'submission';
-  resetRecording(); openDialog('recorder-dialog', 'record-start'); await prepareCamera();
-}
-function setRecorderView() {
-  const preview = rec.phase === 'preview', recording = ['recording', 'paused'].includes(rec.phase), counting = rec.phase === 'countdown';
-  $('camera-video').hidden = preview; $('recorded-video').hidden = !preview; $('trim-controls').hidden = !preview;
-  $('record-details').hidden = !preview;
-  $('record-note-field').hidden = recorderMode !== 'submission' || !preview;
-  $('camera-options').hidden = preview || recording || counting; $('record-start').hidden = preview || recording || counting;
-  $('record-stop').hidden = true; $('record-pause').hidden = !recording;
-  $('record-pause').textContent = rec.phase === 'paused' ? 'Resume' : 'Pause';
-  $('record-retake').hidden = !preview; $('record-use').hidden = !preview;
-  $('recording-badge').hidden = !recording; $('recording-state').textContent = rec.phase === 'paused' ? 'Paused' : 'Rec'; $('countdown-overlay').hidden = !counting;
-  $('record-cancel').textContent = counting ? 'Cancel countdown' : recording ? 'Stop and preview' : 'Cancel';
-  $('record-start').textContent = recording ? 'Stop' : 'Record';
-  $('record-start').hidden = preview || counting || rec.phase === 'stopping';
-  $('record-start').disabled = rec.phase === 'stopping';
-  $('record-use').textContent = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
-  syncRecordSubtitle();
-}
-function startCountdown() {
-  if (!rec.stream || rec.phase !== 'camera') return;
-  let remaining = Number(state.session.countdown ?? 3); rec.phase = 'countdown'; setRecorderView();
-  const tick = () => {if (remaining <= 0) {clearInterval(rec.interval); startRecording();} else {$('countdown-overlay').textContent = remaining--;}};
-  tick(); if (rec.phase === 'countdown') rec.interval = setInterval(tick, 1000);
-}
-function startRecording() {
+  if (target === 'section' && (!hasResponseRange() || !ensureFeedback())) return;
+  const sourceSubmission = submission()?.id || null;
+  const sourceFeedback = target === 'section' ? feedback()?.id || null : null;
+  let uploadedAsset = null;
+  hideCorrection(); pausePreview();
+  teacherRecorderActive = true;
   try {
-    teacherCapture?.dispose();
-    teacherCapture = createCameraRecorder({
-      onStateChange: (status, elapsed) => {
-        if (status === 'recording' || status === 'paused') rec.phase = status;
-        if (status === 'stopping') rec.phase = 'stopping';
-        if (status === 'recording' || status === 'paused') {
-          $('recording-time').textContent = clock(elapsed);
-        }
-        setRecorderView();
-      },
-      onComplete: (blob, elapsed) => {
-        clearInterval(rec.interval);
-        rec.elapsed = elapsed; rec.blob = blob;
-        if (rec.url) URL.revokeObjectURL(rec.url);
-        rec.url = URL.createObjectURL(blob);
-        rec.phase = 'preview'; stopCamera(); $('recorded-video').src = rec.url;
-        $('trim-start').max = $('trim-end').max = rec.elapsed; $('trim-start').value = 0; $('trim-end').value = rec.elapsed;
-        setRecorderView(); updateTrim(); $('play-trim').focus();
-        $('recorder-message').textContent = 'Starting your preview… You can trim the beginning or end before using this clip.';
-        $('recorded-video').play().catch(() => {
-          if (rec.phase !== 'preview' || rec.previewed) return;
-          const action = recorderMode === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : recorderMode !== 'submission' && feedback()?.clips.length ? 'Replace this clip' : 'Use this clip';
-          $('recorder-message').textContent = `Select "Preview selected trim" to watch your recording and enable "${action}".`;
+    await recordStudentSubmission({
+      title: target === 'library' ? 'Record a library clip' :
+        target === 'section' ? 'Record signed feedback' : 'Record a correction',
+      defaultNoAudio: true,
+      countdownSeconds: Number(state?.session?.countdown ?? 3),
+      showClipDetails: true,
+      showFeedbackNote: target === 'submission',
+      submitLabel: target === 'library' ? 'Save to library' :
+        target === 'section' && feedback()?.clips?.length ? 'Replace clip' :
+        target === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip',
+      onClose: () => {teacherRecorderActive = false; updateHint();},
+      onError: error => console.error('Teacher recording:', error),
+      onSubmit: async (file, metadata) => {
+        let committed = false;
+        await work('Saving your signed correction…', async () => {
+          if (target !== 'library' && submission()?.id !== sourceSubmission)
+            throw new Error('The selected submission changed. The recording was not attached.');
+          if (target === 'section' && feedback()?.id !== sourceFeedback)
+            throw new Error('The selected feedback changed. The recording was not attached.');
+          // A failed workspace save can be retried with the same uploaded asset.
+          uploadedAsset ||= await upload(file, target === 'library' ? 'reference' : 'correction');
+          const asset = uploadedAsset, title = metadata.title || 'Signed correction';
+          const tags = metadata.tags || [];
+          if (target === 'library') {
+            if (!state.library.some(item => item.asset_id === asset.id)) {
+              remember();
+              state.library.push({id:uid(),asset_id:asset.id,title,tags,description:'',
+                aliases:[],category:'General feedback',favorite:false,archived:false,
+                inbox:false,version:1,used_at:now()});
+              dirty();
+            }
+            renderLibrary();
+          } else if (target === 'submission') {
+            remember();
+            submission().correction = {asset_id:asset.id,title};
+            if (metadata.note) submission().correction.note = metadata.note;
+            if (tags.length) {
+              let entry = state.library.find(item => item.asset_id === asset.id);
+              if (!entry) {
+                entry = {id:uid(),asset_id:asset.id,title,tags,description:'',
+                  aliases:[],category:'General feedback',favorite:false,archived:false,
+                  inbox:false,version:1,used_at:now()};
+                state.library.push(entry);
+              }
+              submission().correction.library_id = entry.id;
+            }
+            touch(); dirty(); render();
+          } else {
+            if (feedback()?.clips?.[0]?.asset_id !== asset.id && !attachAsset(asset.id,title))
+              throw new Error('Could not attach the signed feedback clip.');
+            if (tags.length) {
+              let entry = state.library.find(item => item.asset_id === asset.id);
+              if (!entry) {
+                entry = {id:uid(),asset_id:asset.id,title,tags,description:'',
+                  aliases:[],category:feedback()?.category || 'General feedback',
+                  favorite:false,archived:false,inbox:false,version:1,used_at:now()};
+                state.library.push(entry);
+              }
+              if (feedback()?.clips?.[0]) feedback().clips[0].library_id = entry.id;
+              dirty(); renderEditor();
+            }
+          }
+          await saveNow();
+          committed = true;
+          if (target === 'library') notify('Recording saved to your clip shelf.');
+          else if (target === 'submission') notify('Correction saved.');
+          else notify('Signed feedback clip attached.');
         });
+        if (!committed) throw new Error('The recording could not be saved. Retry without re-recording.');
       },
-      onError: error => {clearInterval(rec.interval); rec.phase = 'camera'; setRecorderView(); notify('Recording failed: ' + error.message, true);},
     });
-    teacherCapture.start(rec.stream);
-    $('record-start').focus();
-    clearInterval(rec.interval);
-    rec.interval = setInterval(() => {
-      if (['recording', 'paused'].includes(rec.phase)) $('recording-time').textContent = clock(teacherCapture.elapsed);
-    }, 200);
-  } catch (error) {rec.phase = 'camera'; setRecorderView(); notify('Recording could not start: ' + error.message, true);}
-}
-function stopRecording() {
-  if (['recording', 'paused'].includes(rec.phase)) teacherCapture?.stop();
-}
-function toggleRecording() {
-  if (['recording', 'paused'].includes(rec.phase)) stopRecording();
-  else if (rec.phase === 'camera') startCountdown();
-}
-function togglePauseRecording() {
-  if (rec.phase === 'recording') teacherCapture?.pause();
-  else if (rec.phase === 'paused') teacherCapture?.resume();
-}
-function cancelRecorder() {
-  if (['recording', 'paused'].includes(rec.phase) || rec.phase === 'stopping') {stopRecording(); return;}
-  if (rec.phase === 'countdown') {clearInterval(rec.interval); rec.phase = 'camera'; setRecorderView(); return;}
-  if (rec.blob && !confirm('Discard this unaccepted take? Your existing feedback stays intact.')) return;
-  resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
-}
-function updateTrim() {
-  $('trim-start-label').value = `${Number($('trim-start').value).toFixed(2)} s`; $('trim-end-label').value = `${Number($('trim-end').value).toFixed(2)} s`;
-  $('record-use').disabled = !rec.previewed || Number($('trim-end').value) <= Number($('trim-start').value);
-}
-async function useRecording() {
-  if (!rec.blob || rec.phase !== 'preview') return;
-  const tags = [...new Map($('record-tags').value.split(',').map(tag => tag.trim()).filter(Boolean).map(tag => [tag.toLowerCase(), tag])).values()];
-  if (tags.length > 100 || tags.some(tag => tag.length > 200)) {notify('Use up to 100 tags, each 200 characters or fewer.', true); return;}
-  const title = $('record-title').value.trim() || (tags.length ? tags.join(', ').slice(0, 200) : 'Signed correction');
-  const note = recorderMode === 'submission' ? $('record-note').value.trim() : '';
-  let libraryId = null;
-  let result;
-  let replaced = false;
-  let committed = false;
-  await work('Saving your signed correction…', async () => {
-    const extension = rec.blob.type.includes('mp4') ? 'mp4' : 'webm';
-    rec.asset ||= await upload(new File([rec.blob], `Correction-${Date.now()}.${extension}`, {type: rec.blob.type}), 'correction');
-    const start = Number($('trim-start').value), end = Math.min(Number($('trim-end').value), rec.asset.duration || rec.elapsed);
-    result = rec.asset;
-    if (start > .04 || end < (rec.asset.duration || rec.elapsed) - .15) {
-      result = await storage.trimAsset(rec.asset.id, start, end); assets.set(result.id, result);
-    }
-    if (recorderMode === 'submission') {
-      if (!submission()) return;
-      replaced = !!submission().correction?.asset_id;
-      remember();
-      submission().correction = {asset_id: result.id, title};
-      if (note) submission().correction.note = note;
-      if (tags.length) {
-        libraryId = uid();
-        state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
-        submission().correction.library_id = libraryId;
-      }
-      touch(); dirty(); render();
-    } else {
-      attachAsset(result.id, title);
-      if (tags.length) {
-        libraryId = uid();
-        state.library.push({id: libraryId, asset_id: result.id, title, tags, description: '', aliases: [], category: feedback()?.category || 'General feedback', favorite: false, archived: false, inbox: false, version: 1, used_at: now()});
-        feedback().clips.at(-1).library_id = libraryId;
-        dirty(); renderEditor();
-      }
-    }
-    await saveNow();
-    committed = true;
-  });
-  const saved = recorderMode === 'submission'
-    ? submission()?.correction?.asset_id === result?.id
-    : !!feedback()?.clips.some(clip => clip.asset_id === result?.id);
-  if (result && saved && committed) {
-    resetRecording(); stopCamera(); rec.phase = 'idle'; closeDialog($('recorder-dialog'));
-    if (recorderMode === 'submission') {
-      hideCorrection();
-      correctionVideo.removeAttribute('src'); correctionVideo.dataset.asset = '';
-      notify(libraryId ? 'Saved to your clip shelf. The play button uses this correction.' : replaced ? 'Correction replaced.' : 'Correction saved.');
-    } else if (libraryId) notify('Saved to your clip shelf. Find this recording again by searching its tags.');
+  } catch (error) {
+    teacherRecorderActive = false;
+    notify('Could not open the recorder: '+error.message,true);
   }
 }
 function syncCorrectionControl() {
@@ -3250,13 +3146,13 @@ function renderBindings() {
 }
 function openControls() {renderBindings(); openDialog('controller-dialog');}
 function padDispatch(command, argument) {
-  if (busy || !state) return;
+  if (busy || !state || teacherRecorderActive) return;
   if (isLmsStudent && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (evaluatedFolderSelected() && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (command === 'back') {
-    if (currentDialog() === $('recorder-dialog')) cancelRecorder(); else if (currentDialog()) closeDialog(); else hideFeedback(); return;
+    if (currentDialog()) closeDialog(); else hideFeedback(); return;
   }
-  if (command === 'menu') {if (['recording', 'paused', 'countdown', 'stopping'].includes(rec.phase)) return notify('Finish recording before checking the server.'); openServer(); return;}
+  if (command === 'menu') {openServer(); return;}
   const modal = currentDialog();
   if (!modal && unitDiscussionContext && ['confirm', 'seek'].includes(command)) {
     const activePlayer = $('unit-discussion').querySelector('video');
@@ -3265,11 +3161,6 @@ function padDispatch(command, argument) {
     return;
   }
   if (command === 'confirm') {
-    if (modal === $('recorder-dialog')) {
-      if (['recording', 'paused'].includes(rec.phase)) stopRecording(); else if (rec.phase === 'countdown' || rec.phase === 'stopping') return;
-      else if (document.activeElement?.tagName === 'BUTTON' && modal.contains(document.activeElement)) document.activeElement.click();
-      return;
-    }
     if (modal) {const active = document.activeElement; if (active?.tagName === 'BUTTON' && modal.contains(active)) active.click(); else modal.querySelector('button:not([disabled])')?.focus();}
     else if (padFocused && document.activeElement?.tagName === 'BUTTON' && document.activeElement.getClientRects().length) {document.activeElement.click(); padFocused = false;}
     else playPause(); return;
@@ -3870,6 +3761,7 @@ bindClick('download-draft', () => {
 });
 bindClick('cleanup-confirm', cleanSelectedReviews);
 bindClick('library-import', () => beginReferenceImport());
+bindClick('library-record', () => openRecorder('library'));
 bindClick('library-bulk-import', () => $('library-folder-import').click());
 $('library-folder-import').addEventListener('change', event => {const files = [...event.target.files]; event.target.value = ''; void importLibraryFolder(files).catch(error => notify(error.message, true));});
 $('reference-import').addEventListener('change', event => {if (event.target.files[0]) importReference(event.target.files[0]); event.target.value = '';});
@@ -3893,18 +3785,6 @@ $('library-form').addEventListener('submit', event => {
 bindClick('archive-library', () => {const entry = state.library.find(item => item.id === editEntryId); if (!entry) return; remember(); entry.archived = !entry.archived; dirty(); closeDialog($('library-edit-dialog')); closeDialog($('clip-dialog')); renderLibrary(); notify(entry.archived ? 'Clip archived. Existing student feedback remains playable.' : 'Clip restored.');});
 bindClick('replace-library-video', () => beginReferenceImport(editEntryId));
 bindClick('delete-library', () => deleteLibraryClip(editEntryId));
-bindClick('record-start', toggleRecording); bindClick('record-pause', togglePauseRecording); bindClick('record-cancel', cancelRecorder); bindClick('recorder-close', cancelRecorder); bindClick('record-use', useRecording);
-bindClick('record-retake', () => {resetRecording(); prepareCamera();}); $('microphone').addEventListener('change', prepareCamera);
-$('mirror-preview').addEventListener('change', event => {$('camera-video').style.transform = event.target.checked ? 'scaleX(-1)' : '';});
-$('trim-start').addEventListener('input', () => {updateTrim(); $('recorded-video').currentTime = Number($('trim-start').value);}); $('trim-end').addEventListener('input', updateTrim);
-bindClick('play-trim', () => {$('recorded-video').currentTime = Number($('trim-start').value); $('recorded-video').play().catch(error => notify(error.message, true));});
-$('recorded-video').addEventListener('timeupdate', () => {if ($('recorded-video').currentTime >= Number($('trim-end').value)) $('recorded-video').pause();});
-$('recorded-video').addEventListener('playing', () => {
-  if (rec.phase !== 'preview') return;
-  rec.previewed = true; updateTrim();
-  $('recorder-message').textContent = previewReadyMessage();
-});
-$('recorded-video').addEventListener('loadedmetadata', () => {if (Number.isFinite($('recorded-video').duration)) {$('trim-start').max = $('trim-end').max = $('recorded-video').duration; $('trim-end').value = $('recorded-video').duration; updateTrim();}});
 bindClick('export', () => {if (!cloudStorage) exportFeedback();});
 $('student-preview').addEventListener('change', () => {
   if (cloudStorage) { $('student-preview').checked = false; return; }
@@ -3923,7 +3803,8 @@ document.addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const modal = currentDialog(); if (modal) {
     if (event.key.startsWith('Arrow')) {event.preventDefault(); navigateController({vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0, horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0});}
-    if (event.key === 'Escape' && modal === $('recorder-dialog')) {event.preventDefault(); cancelRecorder();} return;
+    if (modal.classList.contains('student-record-dialog')) return;
+    return;
   }
   if (unitDiscussionContext && [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !event.target.closest('button')) {
     const activePlayer = $('unit-discussion').querySelector('video');
@@ -3963,12 +3844,12 @@ async function refreshLmsNavigation() {
 }
 async function refreshCloudWorkspace() {
   if (!cloudStorage || !state || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
-      feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || rec.phase !== 'idle') return;
+      feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return;
   refreshingCloudWorkspace = true;
   try {
     await refreshLmsNavigation();
     const fresh = await storage.loadWorkspace();
-    if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || rec.phase !== 'idle') return;
+    if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
     const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at]));
     if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) || unitVideoShape(fresh.unit_videos) !== unitVideoShape(unitVideos)) {
@@ -3990,7 +3871,7 @@ window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
 document.addEventListener('visibilitychange', () => {if (document.hidden) {pausePreview(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
-window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || rec.blob || ['recording', 'countdown'].includes(rec.phase)) {event.preventDefault(); event.returnValue = '';}});
+window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive) {event.preventDefault(); event.returnValue = '';}});
 boot();
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
