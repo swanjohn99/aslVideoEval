@@ -298,8 +298,10 @@ export function createLifecycleClient(storage) {
     const pending=await hasUnsaved(item);
     if(onlyIfUnsaved&&!pending)return {unchanged:true};
     await localDone(item);
-    if(publish)await localReviews.queuePublish(item);
-    else await localReviews.queueSave(item);
+    if(publish){
+      await localReviews.queuePublish(item);
+      item.publication={status:'local_pending'};
+    }else await localReviews.queueSave(item);
     if(studioConnectivity.isOffline())return {queued:true};
     try{return await flushReview(item);}
     catch(error){
