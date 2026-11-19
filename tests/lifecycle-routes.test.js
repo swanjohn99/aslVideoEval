@@ -68,8 +68,10 @@ test('teacher tile GET reports D1 last-updated timestamp and Save replaces the r
   await seedLegacyLifecycleData(db);
   await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
     .bind(Date.now()).run();
+  await db.prepare('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)')
+    .bind('assignment-new','unit','New review',1).run();
   await db.prepare('INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at) VALUES(?,?,?,?,?,?)')
-    .bind('new-review','assignment','student','asset','initial',1700000000000).run();
+    .bind('new-review','assignment-new','student','asset','initial',1700000000000).run();
   const env={DB:db},teacher={id:'teacher'},path='/api/teacher/reviews/new-review';
   const started=await handleLifecycleRoute(req(path+'/start','POST',{
     protocol_version:2,client_request_id:'start-one',source_asset_id:'asset'}),env,teacher,path+'/start');
