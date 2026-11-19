@@ -1,5 +1,6 @@
 import {createStudentSubmissionController} from './student-submission-controller.js';
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
+import {studioConnectivity} from './studio-connectivity.js';
 import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds} from './teacher-feedback-controller.js';
 
 // The page facade owns one coordinator per authenticated account. Controllers
@@ -136,6 +137,12 @@ export function createLifecycleClient(storage) {
     const next=documentFor(item),snapshot=entry.controller.snapshot();
     if(canonicalLifecycleJson(next)!==canonicalLifecycleJson(documentFor(snapshot.draft||{})))entry.controller.edit(()=>next);
   }
+  function deferDone(item) {
+    captureReview(item);
+    const entry = review(item);
+    if (!entry) throw new Error('No review is open.');
+    return entry.controller.deferDone();
+  }
   async function done(item) {
     captureReview(item);
     const entry=review(item);
@@ -261,7 +268,7 @@ export function createLifecycleClient(storage) {
       revision,state:{library,session:state.session}});
   }
   async function recover() {
-    if(disposed||recovering)return;recovering=true;
+    if(disposed||recovering||studioConnectivity.isOffline())return;recovering=true;
     try {
       await session.ready;
       for(const [id,c] of students) {
@@ -342,10 +349,10 @@ export function createLifecycleClient(storage) {
     }
     panel.hidden=!panel.childNodes.length;
   }
-  const online=()=>void recover();window.addEventListener('online',online);
-  const timer=setInterval(online,2000);
-  const pagehide=()=>{disposed=true;clearInterval(timer);};window.addEventListener('pagehide',pagehide,{once:true});
-  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,done,publish,
-    review,recover,renderControls,dispose(){disposed=true;clearInterval(timer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('online',online);panel?.remove();
+  const online=()=>void recover();
+  window.addEventListener('still-studio-online',online);
+  const pagehide=()=>{disposed=true;};window.addEventListener('pagehide',pagehide,{once:true});
+  return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,publish,
+    review,recover,renderControls,dispose(){disposed=true;window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }
