@@ -3315,16 +3315,11 @@ function cacheCurrentTeacherAssignment() {
     ...(item.feedback || []).flatMap(feedback => (feedback.clips || []).map(clip => clip.asset_id)),
   ]);
   const libraryAssets = state.library.map(item => item.asset_id);
-  void storage.cacheTeacherMedia([...assignmentAssets, ...libraryAssets], (id, url) => {
-    if (selectedAsset !== id || video.src === url) return;
-    const time = video.currentTime || submission()?.position || 0;
-    const playing = !video.paused;
-    video.src = url; video.load();
-    video.addEventListener('loadedmetadata', () => {
-      video.currentTime = Math.min(time, activeDuration());
-      if (playing) video.play().catch(() => {});
-    }, {once: true});
-  });
+  // Cache media for the next binding without hot-swapping an active player.
+  // Even when paused, load() can invalidate an in-flight play() promise
+  // initiated milliseconds earlier. Cached playback remains preferred by the
+  // resolver on the next selection, seek/reload or navigation.
+  void storage.cacheTeacherMedia([...assignmentAssets, ...libraryAssets]);
 }
 
 async function boot() {
