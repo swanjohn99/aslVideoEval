@@ -1,5 +1,6 @@
 import {reviewFingerprint} from '../web/review-version.js';
 import {hasRenderableContent, isReviewComplete} from '../web/core.js';
+import {handleLifecycleRoute} from './lifecycle-routes.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -1276,6 +1277,11 @@ export async function serveMedia(req, env, user) {
   return new Response(req.method === 'HEAD' ? null : object.body, {status: range ? 206 : 200, headers});
 }
 export async function handleLms(req, env, user, path) {
+  // The additive v2 endpoints are inaccessible until the database policy
+  // explicitly activates them. After activation, legacy writes fail closed
+  // before they can bypass final-intent and review guards.
+  const lifecycle = await handleLifecycleRoute(req, env, user, path);
+  if (lifecycle) return lifecycle;
   if (path === '/api/lms/studio-view' && req.method === 'PUT') {
     const view = (await req.json()).view;
     if (!['teaching', 'participating'].includes(view)) throw new HttpError('Choose a teaching or participating view.');

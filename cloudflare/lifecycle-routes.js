@@ -1,0 +1,147 @@
+// Protocol-v2 authenticated boundary. The existing single D1 policy row is
+// authoritative; an environment flag or client header can never force a cutover.
+import {validateLifecycleMutation} from '../web/lifecycle-contracts.js';
+import {finalizeStudentSubmission,startStudentTimedAttempt,
+  projectFinalSubmissionTiles} from './student-submissions.js';
+import {saveReviewDone,projectReviewMedia,createReviewPublication,
+  cancelReviewPublication,saveWorkspaceMetadata} from './review-lifecycle.js';
+
+const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
+const error=(code,message,status=409)=>respond({error:{code,message}},status);
+const activeMethods=new Set(['POST','PUT','PATCH','DELETE']);
+const first=(env,sql,...bindings)=>env.DB.prepare(sql).bind(...bindings).first();
+const cleanId=value=>typeof value==='string'&&value.length>0&&value.length<=100;
+async function policyFor(env) {
+  try {
+    return await first(env,'SELECT active_protocol,writes_available FROM lifecycle_policy WHERE singleton=1') ||
+      {active_protocol:1,writes_available:1};
+  } catch(cause) {
+    // An older test/staging schema has no v2 policy; preserve protocol 1.
+    if (/no such table:\s*lifecycle_policy/i.test(String(cause))) return {active_protocol:1,writes_available:1};
+    throw cause;
+  }
+}
+export function lifecycleCapabilities(policy) {
+  const active=Number(policy?.active_protocol)===2;
+  return {protocol_version:active?2:1,writes_available:active&&Number(policy?.writes_available)===1,
+    required_capabilities:{manifest_sha256:true,persistent_uploads:true,single_active_tab:true}};
+}
+const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|publication)(?:\/([^/]+)\/cancel)?)?$/;
+const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
+const serviceError=cause=>{
+  const code=typeof cause?.code==='string'?cause.code:'LIFECYCLE_ERROR';
+  const status=Number.isInteger(cause?.status)?cause.status:500;
+  return error(code,status===500?'Lifecycle request could not be completed.':String(cause?.message||code),status);
+};
+const requireV2=body=>{
+  validateLifecycleMutation(body);
+  return body;
+};
+const reviewInfo=async (env,user,id,kind)=>{
+  if(!['submission','inbox'].includes(kind)) return null;
+  const table=kind==='inbox'?'assignment_inbox_reviews':'submissions';
+  const source=await first(env,`SELECT r.id,r.asset_id,r.review_json,r.review_edit_revision,
+    r.published,r.render_key FROM ${table} r
+    JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
+    JOIN classes c ON c.id=u.class_id
+    WHERE r.id=? AND c.owner_id=?`,id,user.id);
+  if(!source) return null;
+  const publication=await first(env,
+    'SELECT id,status,review_edit_revision,source_asset_id FROM review_publications '+
+    'WHERE review_kind=? AND review_id=? ORDER BY created_at DESC LIMIT 1',kind,id);
+  const media=await projectReviewMedia(env,kind,id);
+  return {id:source.id,review_id:source.id,kind,source_asset_id:source.asset_id,
+    review_edit_revision:source.review_edit_revision,review:JSON.parse(source.review_json||'{}'),
+    published:Boolean(source.published),publication,media_bindings:media};
+};
+
+/** Returns null only when the legacy router should continue. */
+export async function handleLifecycleRoute(req,env,user,path) {
+  const v2Route=path==='/api/lifecycle/capabilities'||
+    path==='/api/teacher/workspace-metadata'||reviewPath.test(path)||submitPath.test(path);
+  const mutating=activeMethods.has(req.method);
+  if(!v2Route&&!mutating) return null;
+  const policy=await policyFor(env);
+  const caps=lifecycleCapabilities(policy);
+  if(path==='/api/lifecycle/capabilities'){
+    if(req.method!=='GET') return error('BAD_REQUEST','Unsupported capability request.',405);
+    return respond(caps);
+  }
+  // Every obsolete mutation path is fenced after activation, whether or not
+  // its caller sends a purported v2 protocol_version header.
+  if(!v2Route && mutating){
+    if(caps.protocol_version===2) return error('CLIENT_UPDATE_REQUIRED',
+      'This client uses a mutation path that predates lifecycle protocol 2.',426);
+    return null;
+  }
+  if(caps.protocol_version!==2 || !caps.writes_available)
+    return error('CLIENT_UPDATE_REQUIRED',
+      'Lifecycle-v2 writes are unavailable until the server is activated.',426);
+  try{
+    const url=new URL(req.url);
+    const matchReview=path.match(reviewPath);
+    const matchSubmission=path.match(submitPath);
+    if(matchSubmission){
+      const [,assignmentId,action]=matchSubmission;
+      if(!cleanId(assignmentId))return error('BAD_REQUEST','Invalid assignment ID.',400);
+      if(action==='final'&&req.method==='GET'){
+        const tiles=await projectFinalSubmissionTiles(env,user,'participating');
+        return respond({final_intent:tiles.find(x=>x.assignment_id===assignmentId)||null});
+      }
+      if(req.method!=='POST')return error('BAD_REQUEST','Unsupported student lifecycle action.',405);
+      const body=requireV2(await req.json());
+      if(body.assignment_id && body.assignment_id!==assignmentId)
+        return error('STALE_DESTINATION','Assignment URL and request differ.',409);
+      const request={...body,assignment_id:assignmentId};
+      if(action==='submit'){
+        const receipt=await finalizeStudentSubmission(env,user,request);
+        return respond(receipt,receipt.ready?200:202);
+      }
+      if(action==='attempts')return respond(await startStudentTimedAttempt(env,user,request),201);
+      return error('BAD_REQUEST','Unsupported student lifecycle action.',405);
+    }
+    if(matchReview){
+      const [,reviewId,action,publicationId]=matchReview;
+      if(!cleanId(reviewId))return error('BAD_REQUEST','Invalid review ID.',400);
+      const kind=url.searchParams.get('kind')||'submission';
+      if(!['submission','inbox'].includes(kind))
+        return error('BAD_REQUEST','Invalid review type.',400);
+      if(!action&&req.method==='GET'){
+        const review=await reviewInfo(env,user,reviewId,kind);
+        return review?respond(review):error('FORBIDDEN','Review unavailable.',403);
+      }
+      if(!action||req.method!=='POST')
+        return error('BAD_REQUEST','Unsupported review lifecycle action.',405);
+      const body=requireV2(await req.json());
+      if(body.review_id&&body.review_id!==reviewId)
+        return error('SOURCE_CHANGED','Review ID changed.',409);
+      if(body.kind&&body.kind!==kind)return error('SOURCE_CHANGED','Review kind changed.',409);
+      if(publicationId){
+        const pub=await first(env,'SELECT review_id,review_kind FROM review_publications WHERE id=?',publicationId);
+        if(!pub||pub.review_id!==reviewId||pub.review_kind!==kind)
+          return error('FORBIDDEN','Publication unavailable.',403);
+        return respond(await cancelReviewPublication(env,user,publicationId));
+      }
+      if(action==='done'){
+        const result=await saveReviewDone(env,user,{...body,kind,submission_id:reviewId,
+          asset_id:body.asset_id||body.source_asset_id,
+          expected_edit_revision:body.expected_edit_revision??body.expected_review_edit_revision});
+        return respond(result);
+      }
+      if(action==='publication'){
+        const result=await createReviewPublication(env,user,{...body,kind,submission_id:reviewId,
+          asset_id:body.asset_id||body.source_asset_id,
+          edit_revision:body.edit_revision??body.review_edit_revision});
+        return respond(result,result.http_status||202);
+      }
+      return error('BAD_REQUEST','Unsupported review lifecycle action.',405);
+    }
+    if(path==='/api/teacher/workspace-metadata'&&req.method==='POST'){
+      const body=requireV2(await req.json());
+      return respond(await saveWorkspaceMetadata(env,user,body));
+    }
+    return error('BAD_REQUEST','Unsupported lifecycle action.',405);
+  }catch(cause){
+    return serviceError(cause);
+  }
+}
