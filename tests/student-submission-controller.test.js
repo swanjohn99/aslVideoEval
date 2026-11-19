@@ -183,3 +183,15 @@ test('submitted and published restrictions remain after refresh and remote updat
   assert.equal(c.snapshot().state,'published');
   await assert.rejects(c.setDraft(take('new')),/cannot be replaced/);
 });
+
+test('PR2 attempt_count receipt works without a browser-specific nested attempt shape', async () => {
+  const h=harness();
+  h.api.claimTimedAttempt=async()=>({id:'attempt-service',attempt_count:1,teacher_asset_id:'teacher',teacher_duration:50,extra_time_seconds:4});
+  const c=createStudentSubmissionController({journal:h.journal,uploads:h.uploads,api:h.api,
+    recordTimed:async ({attempt})=>{assert.equal(attempt.id,'attempt-service');return new Blob(['bytes']);},
+    queueRecording:async()=>take('service')});
+  await c.open({...id,timed:true,maxAttempts:2});
+  await c.beginTimedAttempt({assignment:{id:'assignment'}});
+  assert.equal(c.snapshot().attemptsUsed,1);
+  assert.equal(c.snapshot().state,'draft');
+});
