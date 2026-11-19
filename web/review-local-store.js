@@ -7,7 +7,7 @@ const copy=value=>structuredClone(value);
 const keyFor=(owner,item)=>[owner,item.generic?'inbox':'submission',item.id,item.asset_id].join(':');
 const initial=(owner,item)=>({
   key:keyFor(owner,item),owner,kind:item.generic?'inbox':'submission',id:item.id,assetId:item.asset_id,
-  document:{feedback:[]},updatedAtMs:0,serverRevision:Number(item.review_edit_revision)||0,
+  document:{feedback:[]},updatedAtMs:0,serverUpdatedAtMs:0,serverRevision:Number(item.review_edit_revision)||0,
   firstDone:false,needsStart:false,needsSave:false,needsPublish:false
 });
 const time=value=>Number.isSafeInteger(Number(value)) && Number(value)>=0 ? Number(value):0;
@@ -77,6 +77,7 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
       row.document=copy(remote.review||{feedback:[]});
       row.updatedAtMs=time(remote.review_updated_at_ms);
       row.serverRevision=Number(remote.review_edit_revision)||0;
+      row.serverUpdatedAtMs=time(remote.review_updated_at_ms);
       row.firstDone=!!remote.review_edit_revision || !!remote.review?.feedback?.length;
       row.needsStart=false;
       row.needsSave=false;
@@ -89,6 +90,7 @@ export function createLocalReviewStore({indexedDB=globalThis.indexedDB,accountId
   const acknowledgeStart=item=>mutate(item,row=>({...row,needsStart:false}));
   const acknowledgeSave=(item,sentTimestamp,editRevision)=>mutate(item,row=>{
     row.serverRevision=Number(editRevision)||row.serverRevision;
+    row.serverUpdatedAtMs=Math.max(time(row.serverUpdatedAtMs),sentTimestamp);
     // A response for an old snapshot never clears a newer local edit.
     if(row.updatedAtMs===sentTimestamp)row.needsSave=false;
     return row;
