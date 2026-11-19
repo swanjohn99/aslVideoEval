@@ -298,6 +298,47 @@ test('teacher reset invalidates intent and old recovery without deleting media',
   } finally {f.sqlite.close();}
 });
 
+test('teacher reset cancels queued publication and rejects retry of previously committed final asset', async () => {
+  const f = fixture({timed:true,maxAttempts:2});
+  try {
+    const attempt = await f.start('start-one');
+    const w = f.workflow({attemptId:attempt.id,takeId:attempt.take_id});
+    await registerStudentDraftWorkflow(f.env,f.student,{workflow_id:w.id});
+    w.bytesReady();
+    await f.finish(w);
+    const final = await f.submit(w);
+    assert.equal(final.ready,true);
+    f.sql("INSERT INTO review_publications(id,review_kind,review_id,status,updated_at) VALUES(?,?,?,?,?)",
+      'publication-1','submission',final.intent_id,'pending',Date.now());
+    f.sql("INSERT INTO review_media_bindings VALUES(?,?,?)",'binding-1','submission',final.intent_id);
+    await resetStudentTimedAttempt(f.env,f.teacher,{assignment_id:'assignment',attempt_id:attempt.id});
+    assert.equal(f.get("SELECT status FROM review_publications WHERE id='publication-1'").status,'cancelled');
+    assert.equal(f.get("SELECT count(*) AS n FROM review_media_bindings").n,0);
+    assert.equal(f.get('SELECT status FROM media_workflows WHERE id=?',w.id).status,'superseded');
+    assert.equal(f.get('SELECT state FROM uploads WHERE id=?',w.uploadId).state,'attached');
+    assert.equal(f.get('SELECT count(*) AS n FROM assets WHERE id=?',w.assetId).n,1);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),false);
+    await assert.rejects(() => f.finish(w),{code:'STALE_DESTINATION'});
+    assert.equal((await f.start('fresh-attempt')).attempt_count,1);
+  } finally {f.sqlite.close();}
+});
+
+test('Submit requires exact generation and rejects missing generation', async () => {
+  const f = fixture();
+  try {
+    const w = f.workflow();
+    await assert.rejects(() => finalizeStudentSubmission(f.env,f.student,{
+      protocol_version:2,client_request_id:'bad-generation',assignment_id:'assignment',
+      workflow_id:w.id
+    }),{code:'MEDIA_REFERENCE_INVALID'});
+    await assert.rejects(() => finalizeStudentSubmission(f.env,f.student,{
+      protocol_version:2,client_request_id:'stale-generation',assignment_id:'assignment',
+      workflow_id:w.id,workflow_generation:w.generation+1
+    }),{code:'STALE_DESTINATION'});
+    assert.equal(f.get('SELECT count(*) AS n FROM submission_intents').n,0);
+  } finally {f.sqlite.close();}
+});
+
 test('only assignment owner may reset or play another student draft', async () => {
   const f = fixture({timed:true});
   try {
