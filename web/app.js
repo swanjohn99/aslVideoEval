@@ -19,6 +19,7 @@ import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer} from './media-session.js';
+import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 
@@ -47,6 +48,8 @@ sidebarToggle.addEventListener('click', () => {
 updateSidebarVisibility();
 const video = $('student-video');
 const correctionVideo = $('correction-video');
+const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
+  onError:error => notify(error.message || 'The preview could not be loaded.', true)});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
   onReady: () => renderEditor(),
@@ -2366,14 +2369,18 @@ function librarySubtitle(libraryId) {
 function previewAsset(assetId, title, description = '', tags = []) {
   const entry = state.library.find(item => item.asset_id === assetId);
   previewEntry = entry?.id || null;
-  $('clip-title').textContent = title || 'Signed feedback'; $('clip-video').src = storage.mediaUrl(assetId); $('clip-video').dataset.asset = assetId;
-  if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {$('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;}, {once: true});
+  $('clip-title').textContent = title || 'Signed feedback';
+  if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {
+    if ($('clip-video').dataset.asset === String(assetId)) $('clip-video').currentTime = Number(assets.get(assetId)?.trim_start) || 0;
+  }, {once: true});
   const caption = (description || entry?.description || '').trim();
   $('clip-description').textContent = caption; $('clip-description').hidden = !caption;
   $('clip-tags').replaceChildren(); tags.forEach(tag => $('clip-tags').append(element('span', 'tag', tag)));
   $('clip-edit').hidden = !previewEntry;
   $('clip-attach').textContent = libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Attach to this section');
   $('clip-attach').disabled = !submission(); openDialog('clip-dialog', 'clip-attach');
+  // Only the explicit Preview action starts the cache lookup/download.
+  libraryPreviewPlayer.preview(assetId);
 }
 function attachAsset(assetId, title, libraryId = null) {
   if (reviewLocked()) return false;
@@ -3515,7 +3522,7 @@ async function boot() {
   } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
-dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', updateHint); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
+dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); updateHint();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 bindClick('studio-view-toggle', async () => {
   if (!cloudStorage || !lmsUser) return;
