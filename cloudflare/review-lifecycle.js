@@ -1,6 +1,8 @@
 // Opt-in review lifecycle service. Routes are wired by the integration PR.
 // Requires the review_done_receipts, review_media_bindings and review_publications
 // tables from the lifecycle foundation contract. All mutation authority is server-side.
+import {lockReviewedSubmissionStatement} from './media-replacement-locks.js';
+
 const uid = () => crypto.randomUUID();
 const stmt = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
 const one = (env, sql, ...values) => stmt(env, sql, ...values).first();
@@ -277,6 +279,10 @@ export async function saveReviewDone(env, user, body) {
   }
   batch.push(stmt(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ' + validWriter,
     teacherId,reviewId,writeToken,expected + 1));
+  if (kind === 'submission') batch.push(lockReviewedSubmissionStatement(env, {
+    reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_done',stamp:now,
+    writeToken,revision:expected + 1
+  }));
   const results = await env.DB.batch(batch);
   if (!count(results[0])) {
     const replay = await acknowledgement(env, teacherId, requestId);
@@ -305,9 +311,12 @@ export async function markReviewStarted(env,user,body) {
   if(kind==='inbox')return {started:true,review_id:reviewId};
   const frozen=await one(env,"SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",kind,reviewId);
   if(frozen)reject('PUBLICATION_PENDING','Publication freezes edits',409);
-  const result=await stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
-    reviewId,assetId,teacherId).run();
-  if(!count(result))reject('SOURCE_CHANGED','The student replaced this video. Reload the review.',409);
+  const results=await env.DB.batch([
+    stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
+      reviewId,assetId,teacherId),
+    lockReviewedSubmissionStatement(env, {reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_started'})
+  ]);
+  if(!count(results[0]))reject('SOURCE_CHANGED','The student replaced this video. Reload the review.',409);
   return {started:true,review_id:reviewId};
 }
 
