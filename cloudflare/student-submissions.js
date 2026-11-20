@@ -5,6 +5,7 @@
  * Uses PR 1's real submission_intents/timed_attempt_takes schema unchanged.
  */
 import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
+import {VIDEO_LIFECYCLE_EVENTS,mediaStartedStatement,mediaCompletedStatement} from './media-lifecycle-events.js';
 import {
   validateLifecycleMutation, validateContentManifest, canonicalLifecycleJson,
   lifecycleRequestFingerprint
@@ -105,7 +106,7 @@ async function lookupOperation(env, actor, requestId, operation, fingerprint) {
   if (operation === 'student_submit') ack.ready = Boolean(ack.ready);
   return ack;
 }
-function attachmentStatements(env, intentId, stamp) {
+function attachmentStatements(env, intentId, stamp, workflowId) {
   // Inserts the review and advances readiness in the *same* D1 batch as
   // final Submit if already committed, or as workflow commit otherwise.
   return [
@@ -132,7 +133,17 @@ function attachmentStatements(env, intentId, stamp) {
       'SELECT s.asset_id FROM submissions s WHERE s.id=submission_intents.id),updated_at=?',
       "WHERE id=? AND status='pending_media'",
       'AND EXISTS(SELECT 1 FROM submissions s WHERE s.id=submission_intents.id)'
-    ].join(' '), stamp, intentId)
+    ].join(' '), stamp, intentId),
+    // Both uploads and replacements have the same completion gate. Infer the
+    // specific event from the previously accepted start event in D1, not UI.
+    mediaCompletedStatement(env,{
+      workflowId,occurredAt:stamp,
+      readySql:[
+        'EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=?',
+        "AND i.status='ready' AND i.workflow_id=w.id",
+        'AND i.workflow_generation=w.generation AND i.selected_asset_id=w.asset_id)'
+      ].join(' '),readyArgs:[intentId]
+    })
   ];
 }
 
@@ -160,6 +171,16 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
     ].join(' '),body.client_request_id,wf.id,wf.generation,stamp,stamp,
       prior.id,assignmentId,student.id,prior.client_request_id,
       wf.id,student.id,assignmentId,wf.generation),
+    // Only a successful, fenced intent mutation may emit REPLACEMENT_STARTED.
+    mediaStartedStatement(env,{
+      eventType:VIDEO_LIFECYCLE_EVENTS.REPLACEMENT_STARTED,
+      workflowId:wf.id,occurredAt:stamp,supersededAssetId:prior.selected_asset_id||null,
+      acceptedSql:[
+        'EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=?',
+        'AND i.client_request_id=? AND i.workflow_id=w.id',
+        "AND i.workflow_generation=w.generation AND i.status IN ('pending_media','ready'))"
+      ].join(' '),acceptedArgs:[prior.id,body.client_request_id]
+    }),
     // Queue the superseded object in the same transaction as D1 invalidation.
     // The old submission still exists at this point, so its object key is
     // captured before DELETE; canceling a recorder never reaches this path.
@@ -180,7 +201,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
       'JOIN classes c ON c.id=u.class_id WHERE a.id=?)',
       'AND EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=? AND i.client_request_id=?)'
     ].join(' '),assignmentId,prior.id,body.client_request_id),
-    ...attachmentStatements(env,prior.id,stamp),
+    ...attachmentStatements(env,prior.id,stamp,wf.id),
     st(env,[
       'INSERT OR IGNORE INTO lifecycle_operations',
       '(actor_id,client_request_id,operation,target_kind,target_id,canonical_request_sha256,acknowledgement_json,created_at)',
@@ -264,6 +285,16 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
       "AND t.workflow_generation=w.generation AND t.status IN ('recording','completed'))))"
     ].join(' '), intentId,body.client_request_id,attemptId,source,stamp,stamp,stamp,
     wf.id,student.id,attemptId,attemptId,takeId),
+    // UPLOAD_STARTED describes the accepted pending submission intent.
+    mediaStartedStatement(env,{
+      eventType:VIDEO_LIFECYCLE_EVENTS.UPLOAD_STARTED,
+      workflowId:wf.id,occurredAt:stamp,
+      acceptedSql:[
+        'EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=?',
+        'AND i.client_request_id=? AND i.workflow_id=w.id',
+        "AND i.workflow_generation=w.generation AND i.status IN ('pending_media','ready'))"
+      ].join(' '),acceptedArgs:[intentId,body.client_request_id]
+    }),
     st(env, [
       'UPDATE workspace_states SET revision=revision+1 WHERE changes()=1 AND',
       'user_id=(SELECT c.owner_id FROM assignments a JOIN units u ON u.id=a.unit_id',
@@ -280,7 +311,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
       "UPDATE timed_attempt_takes SET status='submitted'",
       'WHERE id=? AND EXISTS(SELECT 1 FROM submission_intents WHERE id=?)'
     ].join(' '), takeId,intentId),
-    ...attachmentStatements(env,intentId,stamp),
+    ...attachmentStatements(env,intentId,stamp,wf.id),
     st(env, [
       'INSERT OR IGNORE INTO lifecycle_operations',
       '(actor_id,client_request_id,operation,target_kind,target_id,canonical_request_sha256,acknowledgement_json,created_at)',
@@ -502,7 +533,7 @@ export async function commitStudentDraftMedia(env, student, body) {
       "WHERE workflow_id=? AND workflow_generation=? AND status IN ('recording','submitted')"
     ].join(' '),wf.asset_id,stamp,wf.id,wf.id,wf.generation)
   ];
-  if(matchingIntent) list.push(...attachmentStatements(env,intent.id,stamp));
+  if(matchingIntent) list.push(...attachmentStatements(env,intent.id,stamp,wf.id));
   await batch(env,list);
   const current=await first(env,'SELECT status,asset_id FROM media_workflows WHERE id=?',wf.id);
   if(current?.status!=='committed' || current.asset_id!==wf.asset_id)
