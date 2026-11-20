@@ -383,7 +383,7 @@ function updateStudentVideo(source, pending = false) {
     video.src = source;
     video.hidden = false;
     empty.hidden = true;
-    $('student-upload-status').textContent = pending ? 'This video is saved on this Chromebook and waiting to upload.' : '';
+    $('student-upload-status').textContent = pending ? 'This video is saved on this device.' : '';
   } else {
     video.pause();
     video.removeAttribute('src');
@@ -402,7 +402,7 @@ function studentVideoEntries(assignment) {
   const entries = [];
   const pending = pendingUploads.filter(item => item.assignment_id === assignment.id).sort((a, b) => b.updated_at - a.updated_at)[0];
   if (pending && !assignment.submission?.published) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: '',
-    status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Upload pending', asset_id: pending.local_id,
+    status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Saved on this device', asset_id: pending.local_id,
     blob: pending.blob, pending, assignment});
   const submission = assignment.submission;
   if (submission?.original_asset_id) entries.push({key: `${assignment.id}:original`, type: 'original', label: '',
@@ -554,7 +554,7 @@ function renderStudentSubmissions() {
     button.onclick = () => {
       void chooseStudentAssignment(entry.assignment, {videoKey: entry.key});
     };
-    if (entry.type === 'pending' && entry.pending.status !== 'uploaded') {
+    if (!cloudStorage && entry.type === 'pending' && entry.pending.status !== 'uploaded') {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'student-submission-retry';

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createMediaSession, bindMediaPlayer} from '../web/media-session.js';
-import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from '../web/media-sync-ui.js';
+import {mountInlineUploadProgress, installPendingUploadWarning} from '../web/media-sync-ui.js';
 import {rebaseMediaWorkspace, mergeMediaWorkflowReceipt, queueFeedbackMedia, resolvePendingFeedbackMedia} from '../web/workspace-media-rebase.js';
 
 const user = () => 'media-user-' + crypto.randomUUID();
@@ -45,18 +45,15 @@ test('legacy uploads are tracked rather than silently claiming a pending save su
   s.dispose();
 });
 
-test('warning only blocks leaving with unsynchronized uploads', async () => {
+test('safely persisted uploads do not block leaving the page', async () => {
   const s = createMediaSession({userId:user(), uploadManager:queue(), playbackManager:player()});
   let handler = null;
   const target = {addEventListener:(name,fn) => {if(name==='beforeunload')handler=fn;},
     removeEventListener:(name,fn) => {if(handler===fn)handler=null;}};
   const detach = installPendingUploadWarning({session:s,target});
-  const event = () => ({prevented:false,preventDefault() {this.prevented=true;}});
-  let e=event();handler(e);assert.equal(e.prevented,false);
+  assert.equal(handler,null);
   const receipt = await s.enqueue(new Blob(['x']),{filename:'still.webm'});
-  e=event();handler(e);assert.equal(e.prevented,true);
   await s.awaitSynced(receipt.job_id);
-  e=event();handler(e);assert.equal(e.prevented,false);
   detach();assert.equal(handler,null);s.dispose();
 });
 
@@ -136,49 +133,13 @@ function fakeElement(tagName = 'div') {
   };
 }
 
-test('async upload status appears below studio media controls with retry and discard', () => {
+test('studio does not mount synchronization progress or manual upload retry controls', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-  const controls = html.indexOf('<div class="transport">');
-  const slot = html.indexOf('<div id="media-sync-slot"', controls);
-  const endOfStage = html.indexOf('</section>', controls);
-  assert.ok(controls >= 0 && slot > controls && slot < endOfStage, 'inline slot follows playback controls');
-  const oldDocument = globalThis.document;
-  const root = fakeElement('body'), target = fakeElement('div');
-  root.append(target);
-  root.querySelector = selector => selector === '#media-sync-slot' ? target : null;
-  globalThis.document = {createElement: fakeElement};
-  let render, retries = 0, discards = 0, dispose;
-  const session = {
-    subscribe(listener) {
-      render = listener;
-      listener({jobs:[{id:'one', direction:'upload', name:'signing.webm', status:'failed', error:'Network offline'}]});
-      return () => {render = null;};
-    },
-    retry:async () => {retries++;},
-    discard:async () => {discards++;}
-  };
-  try {
-    dispose = mountMediaSyncUi({session, root});
-    assert.equal(root.children.length, 1, 'no fixed overlay appended to the page');
-    const bar = target.children[0];
-    assert.equal(bar.className, 'media-sync-bar');
-    assert.equal(bar.hidden, false);
-    const jobs = bar.children[2];
-    assert.equal(jobs.hidden, true);
-    bar.children[1].onclick();
-    assert.equal(jobs.hidden, false);
-    assert.equal(jobs.children[0].children[0].textContent, 'signing.webm · failed: Network offline');
-    jobs.children[0].children[1].onclick();
-    jobs.children[0].children[2].onclick();
-    assert.equal(retries, 1);
-    assert.equal(discards, 1);
-    render({jobs:[]});
-    assert.equal(bar.hidden, true);
-  } finally {
-    dispose?.();
-    globalThis.document = oldDocument;
-  }
-  assert.equal(target.children.length, 0);
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../web/cloud-portal.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(html,/media-sync-slot/);
+  assert.doesNotMatch(app,/mountMediaSyncUi|Retry upload/);
+  assert.doesNotMatch(portal,/Retry upload|Video uploading in background|Video queued on this device/);
 });
 
 test('legacy asynchronous upload progress is inline with cancel and verification states', () => {

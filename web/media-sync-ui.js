@@ -86,12 +86,8 @@ export function mountInlineUploadProgress({root = globalThis.document?.body, onC
 }
 
 export function installPendingUploadWarning({session, target = globalThis.window} = {}) {
-  if (!session || !target?.addEventListener) return () => {};
-  const warn = event => {
-    if (session.snapshot().pending <= 0) return;
-    event.preventDefault();
-    event.returnValue = ''; // Browsers decide whether to show their own warning.
-  };
-  target.addEventListener('beforeunload', warn);
-  return () => target.removeEventListener('beforeunload', warn);
+  // Upload jobs are recoverable from IndexedDB after navigation or reload.
+  // Only unsaved foreground work should participate in beforeunload handling.
+  void session; void target;
+  return () => {};
 }

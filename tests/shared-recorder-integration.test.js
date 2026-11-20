@@ -16,6 +16,19 @@ test('teacher, library and student entries share the same recorder',()=>{
   assert.match(recorder,/Do not record audio/);
   assert.match(recorder,/audio:!noAudio\.checked/);
   assert.match(recorder,/continuousRecordingOnly/);
+  for (const label of ['Record','Stop','Save','Record again','Close']) assert.match(recorder,new RegExp(`['"]${label}['"]`));
+  assert.doesNotMatch(recorder,/titleInput|tagInput|feedbackNote|Save to Library|Attach recording|Submit recording/);
+});
+
+test('timed evaluation and standalone Slide Recorder remain separate capture interfaces',()=>{
+  const timed=source('timed-evaluation.js');
+  const shared=source('student-recorder.js');
+  const slide=readFileSync(new URL('../slide-recorder/src/direct-recording.ts',import.meta.url),'utf8');
+  assert.match(timed,/new MediaRecorder/);
+  assert.match(slide,/getUserMedia/);
+  assert.doesNotMatch(timed,/recordCameraVideo/);
+  assert.doesNotMatch(slide,/recordCameraVideo/);
+  assert.match(shared,/recordCameraVideo as recordStudentSubmission/);
 });
 
 test('startup event registrations refer to existing elements and handlers',()=>{
@@ -39,7 +52,7 @@ for (const retake of [false,true]) {
       recordStudentSubmission:async value=>{options=value;},
       work:async(_label,operation)=>{try {await operation();} catch {}},
       upload:async file=>{uploads.push(file);return {id:file.name};},
-      remember(){},dirty(){},renderLibrary(){},uid:()=>String(state.library.length),now:()=>0,
+      remember(){},dirty(){},renderLibrary(){},editLibrary(){},uid:()=>String(state.library.length),now:()=>0,
       saveNow:async()=>{if (++saves===1) throw new Error('Temporary save failure');},notify(){},console};
     vm.createContext(context);
     vm.runInContext(recorder+';globalThis.openRecorder=openRecorder;',context);

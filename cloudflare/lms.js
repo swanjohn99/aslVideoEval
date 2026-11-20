@@ -1048,6 +1048,52 @@ async function mediaWorkflowRoute(req, env, user, path) {
   workflowFail('BAD_REQUEST', 'Unsupported workflow action.', 400);
 }
 
+async function attachPrivateMedia(env, user, body) {
+  const assetId = text(body.asset_id, 100);
+  const asset = await first(env, 'SELECT * FROM assets WHERE id=? AND owner_id=?', assetId, user.id);
+  if (!asset) throw new HttpError('This private video is unavailable.', 404);
+  const object = await env.VIDEOS?.head(asset.object_key);
+  if (!object || object.size !== asset.size) throw new HttpError('This private video is not ready yet.', 409);
+  const now = Date.now();
+  if (body.kind === 'assignment') {
+    if (!['reference','assignment'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    const expected = body.expected_asset_id || null;
+    if (assignment.video_asset_id === assetId) return {asset_id:assetId,kind:'assignment',attached:true};
+    if ((assignment.video_asset_id || null) !== expected)
+      throw new HttpError('This assignment video changed in another window.', 409);
+    const batch = [
+      statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS ?', assetId,assignment.id,expected),
+      statement(env, "UPDATE assets SET kind='assignment' WHERE id=? AND owner_id=? AND kind='reference'", assetId,user.id),
+      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
+    ];
+    if (expected) batch.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+      SELECT object_key,? FROM assets WHERE id=?`,now,expected));
+    const result = await env.DB.batch(batch);
+    if (!changes(result[0])) throw new HttpError('This assignment video changed in another window.', 409);
+    return {asset_id:assetId,kind:'assignment',attached:true};
+  }
+  if (body.kind === 'unit_feedback') {
+    if (!['reference','unit_feedback'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const unit = await unitFor(env, user, body.unit_id, true);
+    const bindingId = text(body.client_request_id, 100);
+    const prior = await first(env, 'SELECT * FROM unit_feedback_videos WHERE id=?', bindingId);
+    if (prior) {
+      if (prior.unit_id !== unit.id || prior.asset_id !== assetId)
+        throw new HttpError('This attachment ID belongs to another video.', 409);
+      return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+    }
+    await env.DB.batch([
+      statement(env, `INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
+        VALUES(?,?,?,?,?)`,bindingId,unit.id,assetId,text(body.title || asset.filename),now),
+      statement(env, "UPDATE assets SET kind='unit_feedback' WHERE id=? AND owner_id=? AND kind='reference'",assetId,user.id),
+      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id),
+    ]);
+    return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+  }
+  throw new HttpError('This video destination is unavailable.', 400);
+}
+
 async function uploadRoute(req, env, user, path) {
   if (path === '/api/uploads' && req.method === 'POST') {
     const body = await req.json();
@@ -1274,6 +1320,8 @@ export async function handleLms(req, env, user, path, ctx) {
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
+  if (path === '/api/media/attachments' && req.method === 'POST')
+    return json(await attachPrivateMedia(env,user,await req.json()));
 
   // Quiz questions share the assignment's class membership permissions. Correct choices
   // and editing controls never leave this endpoint for student accounts.

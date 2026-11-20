@@ -193,7 +193,7 @@ export async function recordCameraVideo({
       render();onError(error);
     }
   });
-  const cancelButton=button('Cancel',close);
+  const cancelButton=button('Close',close);
   noAudio.addEventListener('change',()=>{
     if (phase==='camera' && !closed) void openCamera();
   });

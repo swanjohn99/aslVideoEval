@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const assetStorage = new CloudflareStorage();
 const assignmentId = new URLSearchParams(location.search).get('assignment');
 const video = $('quiz-video');
-let assignment = null, questions = [], editing = null, duration = 0, pendingVideoId = null;
+let assignment = null, questions = [], editing = null, duration = 0, pendingVideoId = null, pendingVideoJobId = null;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options,
@@ -190,23 +190,36 @@ $('quiz-upload').onchange = async event => {
   try {
     const saved = await assetStorage.saveVideo(file,{kind:'assignment',assignment_id:assignment.id,filename:file.name || 'quiz-video.webm'});
     pendingVideoId = saved.id;
+    pendingVideoJobId = saved.job_id;
     video.src = await assetStorage.cachedPlaybackUrl(saved.id);
     video.load();$('quiz-empty').hidden=true;$('add-quiz').disabled=true;
-    status('Video saved. You can preview it while it uploads.');
+    status('Video saved. You can preview it now.');
   } catch(error) {status(error.message,true);}
   event.target.value='';
 };
-window.addEventListener('still-video-saved', async event => {
-  if (event.detail?.localId !== pendingVideoId || event.detail.details?.assignment_id !== assignmentId) return;
+async function enableQuestionsForSavedVideo(expectedAssetId = null) {
+  if (!pendingVideoId) return;
   try {
     const dash = await api('/api/lms/dashboard');
     const current = dash.classes_teaching.flatMap(c=>c.units.flatMap(u=>u.assignments)).find(a=>a.id===assignmentId);
-    if (pendingVideoId !== event.detail.localId || current?.video_asset_id !== event.detail.assetId) return;
+    if (!current?.video_asset_id || expectedAssetId && current.video_asset_id !== expectedAssetId) return;
     assignment = current;
     pendingVideoId = null;
+    pendingVideoJobId = null;
     $('add-quiz').disabled = false;
     status('Video ready. Add questions at any timestamp.');
   } catch (error) {status(error.message,true);}
+}
+window.addEventListener('still-video-saved', async event => {
+  if (event.detail?.localId !== pendingVideoId || event.detail.details?.assignment_id !== assignmentId) return;
+  await enableQuestionsForSavedVideo(event.detail.assetId);
 });
+window.addEventListener('still-media-synced',()=>{void (async()=>{
+  if (!pendingVideoJobId) return;
+  const job=await assetStorage.mediaSession.store.getJob(pendingVideoJobId,assetStorage.user.id);
+  if (job?.status !== 'synced') return;
+  const expected=job.outcome?.asset_id || job.outcome?.asset?.id || job.outcome?.receipt?.asset_id;
+  if (expected) await enableQuestionsForSavedVideo(expected);
+})().catch(error=>console.warn('Quiz video recovery:',error.message));});
 void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
   .catch(error=>status(error.message,true));

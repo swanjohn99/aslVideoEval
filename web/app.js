@@ -98,7 +98,7 @@ function showTeacherQuizSheet(assignment) {
 }
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
-let editCount = 0, savedCount = 0, saveTimer, saving = null, busy = false;
+let editCount = 0, savedCount = 0, saveTimer, saving = null, pendingLibrarySaves = Promise.resolve(), busy = false;
 let lastServerWorkspace = null;
 window.addEventListener('still-review-cloud-saved',event=>{
   const latest=event.detail?.workspaceRevision;
@@ -362,6 +362,30 @@ async function saveNow() {
     savedCount = editCount;
     deferredOfflineWorkspaceSave = true;
     $('save-state').textContent = 'Saved on device · cloud pending';
+    return;
+  }
+  if (cloudStorage && isLmsTeacher && state.library.some(entry => String(entry.asset_id).startsWith('local:'))) {
+    keepOneSectionClip(state);
+    const count = editCount, snapshot = clone(state);
+    savedCount = count;
+    persistPendingLibrary();
+    $('save-state').textContent = 'Saved locally';
+    $('save-state').classList.remove('failed');
+    pendingLibrarySaves = pendingLibrarySaves.catch(() => {}).then(async () => {
+      let result;
+      try {result = await storage.saveWorkspace(snapshot,revision);}
+      catch (error) {
+        if (error.code !== 'STALE_WORKSPACE') throw error;
+        const latest = await storage.request('/api/state?view='+encodeURIComponent(storage.view));
+        revision = latest.revision;
+        result = await storage.saveWorkspace(snapshot,revision);
+      }
+      revision = result.revision;
+      if (count === editCount) {
+        try {localStorage.removeItem(pendingLibraryKey());} catch {}
+        void refreshCloudWorkspace();
+      }
+    }).catch(error => console.warn('Library metadata will retry after media synchronization:',error.message));
     return;
   }
   if (saving) {await saving; if (savedCount < editCount) return saveNow(); return;}
@@ -1116,10 +1140,8 @@ async function renderPendingStudentUpload() {
     if (!box) {box = element('div'); box.id = 'pending-cloud-upload'; $('source-note').after(box);}
     box.replaceChildren(); box.hidden = !file;
     if (!file) return;
-    box.append(element('p', '', file.evaluationAttemptId ? 'Your completed timed evaluation is saved on this device and waiting to upload.' : 'Your video is saved on this device and waiting to upload.'));
-    const retry = button('Retry upload', () => {void uploadStudentVideo(file, file.evaluationAttemptId).catch(() => {});}, 'small');
-    retry.disabled = !file.evaluationAttemptId && $('student-upload').disabled;
-    box.append(retry, videoDownloadButton({filename: file.name, getBlob: async () => file, notify}));
+    box.append(element('p', '', file.evaluationAttemptId ? 'Your completed timed evaluation is saved on this device.' : 'Your video is saved on this device.'));
+    box.append(videoDownloadButton({filename: file.name, getBlob: async () => file, notify}));
   } catch (error) {console.warn('Pending student video:', error.message);}
 }
 function isTimedStudentAssignment() {
@@ -2338,7 +2360,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   }
   // A regular student may freely replace their own saved recording until the
   // teacher's first Done; the server rechecks that lock atomically.
-  const result = await work('Uploading your video…', async () => {
+  const result = await work('Saving your video…', async () => {
     const uploadReceipt = await storage.request('/api/student/submit', {
       method: 'POST',
       headers: {
@@ -2776,7 +2798,15 @@ async function importReference(file) {
   };
   if (cloudStorage) await save();
   else await work(referenceReplace ? 'Saving a new clip version…' : 'Importing your reference clip…', save);
-  if (asset && !referenceReplace) editLibrary(null, asset.id);
+  if (asset && !referenceReplace) {
+    if (cloudStorage) {
+      remember();
+      const entry={id:uid(),asset_id:asset.id,job_id:asset.job_id,
+        title:file.name || 'Library clip',tags:[],description:'',aliases:[],
+        category:'General feedback',favorite:false,archived:false,inbox:false,version:1,used_at:0};
+      state.library.push(entry); dirty(); renderLibrary(); editLibrary(entry.id);
+    } else editLibrary(null, asset.id);
+  }
   referenceReplace = null; renderLibrary();
 }
 // All ordinary camera captures use recordStudentSubmission. These callbacks
@@ -2816,6 +2846,7 @@ async function openRecorder(mode = 'section') {
       onClose: () => {teacherRecorderActive = false; updateHint();},
       onError: error => console.error('Teacher recording:', error),
       onSubmit: async file => {
+        let committed = !!cloudStorage;
         const save = async () => {
           if (target !== 'library' && submission()?.id !== sourceSubmission)
             throw new Error('The selected submission changed. The recording was not attached.');
@@ -2867,10 +2898,11 @@ async function openRecorder(mode = 'section') {
             }
           }
           if (target === 'library') editLibrary(state.library.find(item => item.asset_id === asset.id)?.id || null);
-          if (!cloudStorage) await saveNow();
+          if (!cloudStorage) {await saveNow(); committed = true;}
         };
         if (cloudStorage) await save();
         else await work('Saving your signed correction…', save);
+        if (!committed) throw new Error('The recording could not be saved. Retry without re-recording.');
       },
     });
   } catch (error) {
@@ -4084,6 +4116,8 @@ bindClick('clip-edit', () => editLibrary(previewEntry));
 $('library-form').addEventListener('submit', event => {
   event.preventDefault(); const title = $('library-title').value.trim(); if (!title) return;
   const tags = chosenLibraryTags();
+  const pendingDetails = !editEntryId || String(state.library.find(item => item.id === editEntryId)?.asset_id || '').startsWith('local:');
+  if (pendingDetails && !tags.length) {notify('Add at least one tag before saving this Library clip.', true); return;}
   if (tags.length > 100 || tags.some(tag => tag.length > 200)) {notify('Use up to 100 tags, each 200 characters or fewer.', true); return;}
   remember(); const values = {title, tags, aliases: $('library-aliases').value.split(',').map(value => value.trim()).filter(Boolean), description: $('library-description').value, favorite: $('library-favorite').checked, inbox: false};
   let entry;

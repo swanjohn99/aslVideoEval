@@ -45,6 +45,35 @@ async function finishWorkflow(app,actor,wf) {
   return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
 }
 
+test('private owner video uploads attach later without uploading a second copy',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,assignment,unit}=app;
+    const assignmentVideo=await createWorkflow(app,teacher,'reference','private-assignment-video');
+    const assignmentReceipt=await finishWorkflow(app,teacher,assignmentVideo);
+    const attached=await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:{
+      client_request_id:'attach-assignment',asset_id:assignmentReceipt.asset_id,kind:'assignment',
+      assignment_id:assignment.id,expected_asset_id:null}});
+    assert.equal(attached.asset_id,assignmentReceipt.asset_id);
+    assert.equal((await app.db.prepare('SELECT video_asset_id FROM assignments WHERE id=?').bind(assignment.id).first()).video_asset_id,
+      assignmentReceipt.asset_id);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM assets WHERE id=?').bind(assignmentReceipt.asset_id).first()).n,1);
+    await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:{
+      client_request_id:'attach-assignment',asset_id:assignmentReceipt.asset_id,kind:'assignment',
+      assignment_id:assignment.id,expected_asset_id:null}});
+
+    const unitVideo=await createWorkflow(app,teacher,'reference','private-unit-video');
+    const unitReceipt=await finishWorkflow(app,teacher,unitVideo);
+    const unitAttachment={client_request_id:'attach-unit',asset_id:unitReceipt.asset_id,kind:'unit_feedback',
+      unit_id:unit.id,title:'Unit introduction'};
+    await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:unitAttachment});
+    await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:unitAttachment});
+    const row=await app.db.prepare('SELECT * FROM unit_feedback_videos WHERE id=?').bind('attach-unit').first();
+    assert.equal(row.asset_id,unitReceipt.asset_id);
+    assert.equal(row.title,'Unit introduction');
+  }finally{await app.close();}
+});
+
 test('timed retakes keep earlier takes private and final take auto-submits; reset fences old takes',async()=>{
   const app=await setupLifecycle();
   try {

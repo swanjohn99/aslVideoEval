@@ -7,7 +7,6 @@ import {createLifecycleClient} from './lifecycle-client.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
-import {installPendingUploadWarning} from './media-sync-ui.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.

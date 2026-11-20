@@ -10,8 +10,6 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;
 const videoStorage = new CloudflareStorage();
-let observedUploadSession = null;
-let stopObservingUploads = () => {};
 let assignmentVideoFile = null;
 let assignmentMediaId = null, assignmentMediaJobId = null;
 let assignmentPreviewUrl = null;
@@ -19,6 +17,33 @@ let timedAssignmentEnabled = false;
 let quizRedirectPending = false;
 let assignmentVideoValidated = false;
 let assignmentValidationToken = 0;
+const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');
+function pendingAttachments() {
+  try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}
+}
+function retainAttachments(items) {
+  try {
+    if (items.length) localStorage.setItem(attachmentKey(),JSON.stringify(items));
+    else localStorage.removeItem(attachmentKey());
+  } catch (error) {console.warn('Could not retain pending media attachments:',error.message);}
+}
+async function resumePreparedAttachment(bindingId) {
+  const binding = pendingAttachments().find(item => item.id === bindingId);
+  if (!binding) return null;
+  const synced = await videoStorage.mediaSession.awaitSynced(binding.job_id);
+  if (!pendingAttachments().some(item => item.id === binding.id)) return null;
+  const assetId = synced?.asset_id || synced?.asset?.id || synced?.receipt?.asset_id;
+  if (!assetId) throw new Error('The saved video has no server asset.');
+  const result = await request('/api/media/attachments',{method:'POST',body:JSON.stringify({
+    client_request_id:binding.id,asset_id:assetId,...binding.destination,
+  })});
+  retainAttachments(pendingAttachments().filter(item => item.id !== binding.id));
+  return result;
+}
+function resumePreparedAttachments() {
+  for (const binding of pendingAttachments()) void resumePreparedAttachment(binding.id)
+    .catch(error => console.warn('Private media attachment will retry:',error.message));
+}
 function updateTimedControls() {
   const savedAssetId = $('text-form').dataset.videoAssetId;
   const hasVideo = assignmentVideoFile ? assignmentVideoValidated : Boolean(savedAssetId);
@@ -83,21 +108,21 @@ async function queueAssignmentVideo(file, assignmentId) {
 
 async function attachPreparedVideo(file, destination) {
   if (!assignmentMediaId) throw new Error('The video has not been saved on this device.');
-  if (assignmentMediaJobId) return {jobId:assignmentMediaJobId};
-  await videoStorage.waitForMediaQueue();
-  const receipt = await videoStorage.mediaSession.acceptMedia({mediaId:assignmentMediaId,
-    destination,target:{accountId:videoStorage.user.id,kind:destination.kind,
-      id:destination.assignment_id || destination.unit_id},
-    mutation:{client_request_id:crypto.randomUUID(),filename:destination.filename}});
-  assignmentMediaJobId = receipt.jobId;
-  videoStorage.queueThumbnailsForJob(receipt.jobId,file);
-  return receipt;
+  if (!assignmentMediaJobId) throw new Error('The private video upload is not queued.');
+  const id = crypto.randomUUID();
+  const binding = {id,job_id:assignmentMediaJobId,destination:{...destination,
+    ...(destination.kind === 'assignment' ? {expected_asset_id:$('text-form').dataset.videoAssetId || null} : {})}};
+  retainAttachments([...pendingAttachments().filter(item => item.job_id !== assignmentMediaJobId &&
+    !(item.destination.kind === destination.kind &&
+      (item.destination.assignment_id || item.destination.unit_id) === (destination.assignment_id || destination.unit_id))),binding]);
+  void resumePreparedAttachment(id).catch(error => console.warn('Private media attachment will retry:',error.message));
+  return {jobId:assignmentMediaJobId,bindingId:id};
 }
 
 async function uploadAssignmentVideo(file, assignmentId) {
   const receipt = await queueAssignmentVideo(file,assignmentId);
   $('assignment-video-status').textContent = 'Waiting for the saved video to finish synchronizing…';
-  await videoStorage.mediaSession.awaitSynced(receipt.jobId);
+  await resumePreparedAttachment(receipt.bindingId);
 }
 
 
@@ -152,12 +177,11 @@ async function prepareAssignmentVideo(file, source) {
   assignmentVideoValidated = false;
   if (!file || !file.size || file.size > 2 * 1024 ** 3)
     throw new Error('Choose a video no larger than 2 GB.');
-  await videoStorage.waitForMediaQueue();
-  const saved = await videoStorage.mediaSession.saveLocal({blob:file,kind:'assignment-material',
-    context:{form_id:$('text-form').dataset.editId || null,filename:file.name || 'video.webm'}});
+  const saved = await videoStorage.saveVideo(file,{kind:'reference',
+    filename:file.name || 'video.webm',metadata:{private_parent_form:$('text-form').dataset.localIdentity}});
   if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
-  assignmentMediaId = saved.media.id;
-  assignmentMediaJobId = null;
+  assignmentMediaId = String(saved.id).slice(6);
+  assignmentMediaJobId = saved.job_id;
   showAssignmentPreview(null,'local:' + assignmentMediaId,file.name);
   $('assignment-video-status').textContent = 'Saved on this device. Checking video…';
   void probeVideo(file).then(metadata => {
@@ -185,6 +209,7 @@ function openText(action, parent, title, assignment = false, current = null) {
   const unit = action === 'unit';
   const hasVideoControls = assignment || unit;
   form.reset();
+  form.dataset.localIdentity = current?.id || crypto.randomUUID();
   quizRedirectPending = false;
   assignmentValidationToken++;
   assignmentVideoValidated = false;
@@ -219,39 +244,6 @@ function openText(action, parent, title, assignment = false, current = null) {
   if (assignment && current?.id) void loadEvaluationAttempts(current.id);
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
-function pendingAssignmentJob(assignmentId) {
-  const jobs = videoStorage.mediaSession?.snapshot().jobs || [];
-  return [...jobs].reverse().find(job => job.details?.kind === 'assignment' &&
-    job.details?.assignment_id === assignmentId && !['synced', 'discarded'].includes(job.status));
-}
-function updateAssignmentUploadStatuses() {
-  for (const element of document.querySelectorAll('[data-assignment-upload-id]')) {
-    const job = pendingAssignmentJob(element.dataset.assignmentUploadId);
-    element.replaceChildren();
-    if (!job) continue;
-    const failed = job.status === 'failed';
-    const label = document.createElement('span');
-    label.textContent = failed ? 'Video upload needs attention (saved locally).' :
-      job.status === 'uploading' ? 'Video uploading in background…' : 'Video queued on this device…';
-    element.append(label);
-    if (failed) {
-      const retry = actionButton('Retry upload', () => {
-        void videoStorage.mediaSession.retry(job.id).catch(error => message(error.message, true));
-      });
-      retry.classList.add('assignment-upload-retry');
-      element.append(' ', retry);
-    }
-  }
-}
-function observeAssignmentUploads() {
-  const session = videoStorage.mediaSession;
-  if (session === observedUploadSession) return;
-  stopObservingUploads();
-  observedUploadSession = session;
-  if (!session) return;
-  stopObservingUploads = session.subscribe(updateAssignmentUploadStatuses);
-  void session.ready.then(updateAssignmentUploadStatuses).catch(error => console.warn('Upload queue status:', error.message));
-}
 function assignmentRows(course, unit, view, rowTag = 'div') {
   const fragment = document.createDocumentFragment();
   for (const assignment of unit.assignments) {
@@ -353,9 +345,8 @@ function renderDashboard() {
 async function refresh() {
   data = await request('/api/lms/dashboard');
   videoStorage.setUser(data.user);
-  observeAssignmentUploads();
+  resumePreparedAttachments();
   renderDashboard();
-  updateAssignmentUploadStatuses();
 }
 window.addEventListener('still-media-synced', () => {
   if (videoStorage.user?.id) void refresh().catch(error => console.warn('Assignment refresh after upload:', error.message));

@@ -101,18 +101,17 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
         const blob = await completed;
         active = false; clearInterval(ticker); clearTimeout(stopTimer); 
         stream.getTracks().forEach(track => track.stop()); 
-        status.textContent = 'Saving and uploading your camera recording…'; dialog.querySelector('.stop-extra').hidden = true;
+        status.textContent = 'Saving your camera recording…'; dialog.querySelector('.stop-extra').hidden = true;
         const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
         const file = new File([blob], `timed-response.${extension}`, {type:blob.type});
         file.evaluationAttemptId = attempt.id;
         file.timedTakeId = attempt.take_id || null;
         file.evaluationManifest = timedRecordingManifest(attempt, teacherOffsetSeconds);
-        await storage.savePendingEvaluation(assignment.id, file);
-        try {await onSubmit(file, attempt.id); await storage.clearPendingEvaluation(assignment.id); cleanup();}
+        try {await onSubmit(file, attempt.id); cleanup();}
         catch (error) {
-          status.textContent = `Upload failed: ${error.message}. Your camera recording is saved in this browser and can be retried.`;
-          const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'primary'; retry.textContent = 'Retry upload';
-          retry.onclick = async () => {retry.disabled = true; try {await onSubmit(file, attempt.id); await storage.clearPendingEvaluation(assignment.id); cleanup();} catch (retryError) {retry.disabled=false; status.textContent='Upload failed: '+retryError.message;}};
+          status.textContent = `Save failed: ${error.message}. The recording is still open and can be saved again.`;
+          const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'primary'; retry.textContent = 'Save again';
+          retry.onclick = async () => {retry.disabled = true; try {await onSubmit(file, attempt.id); cleanup();} catch (retryError) {retry.disabled=false; status.textContent='Save failed: '+retryError.message;}};
           dialog.querySelector('.timed-actions').append(retry); onError(error, true);
         }
       } catch (error) {
