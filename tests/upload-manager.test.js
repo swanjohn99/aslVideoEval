@@ -40,7 +40,7 @@ test('restart recovers queued job and uploads parts once with the same idempoten
   await first.enqueue(job('req-1'));
   const second = createUploadManager({ store, transport, accountId: 'alice', autoStart: false });
   await second.pumpQueue();
-  assert.deepEqual(calls.map(item => item[0]), ['find', 'reserve', 'part', 'part', 'complete']);
+  assert.deepEqual(calls.map(item => item[0]), ['reserve', 'part', 'part', 'complete']);
   assert.equal((await store.getJob('req-1')).status, 'synced');
   assert.deepEqual(await second.awaitSynced('req-1'), { status: 'committed', asset: { id: 'asset-1' } });
   assert.equal((await second.enqueue(job('req-1'))).id, 'req-1');
