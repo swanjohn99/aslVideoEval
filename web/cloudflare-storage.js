@@ -180,6 +180,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     if (!this.mediaSession?.queueAvailable) throw new Error('Local video storage is unavailable.');
     const receipt = await this.mediaSession.enqueue(blob, details);
     const localId = 'local:' + receipt.job.mediaId;
+    this.queueThumbnailsForJob(receipt.job_id, blob);
     this.records.set(localId, {id:localId,job_id:receipt.job_id,kind:details.kind,
       filename:details.filename || blob.name || 'Video',mime:blob.type,size:blob.size});
     void this.mediaSession.awaitSynced(receipt.job_id).then(async result => {

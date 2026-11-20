@@ -11,6 +11,7 @@ const cloudStorage = mode === 'cloudflare' ? new CloudflareStorage() : null;
 const $ = id => document.getElementById(id);
 let status, user, data, selectedAssignmentId = null, selectedStudentVideoKey = null, pendingUploads = [];
 let studentVideoUrl = null, studentVideoLoadToken = 0;
+const observingStudentJobs = new Set();
 let studentDBPromise;
 const studentMediaCacheName = 'still-local-media-v1';
 const studentMediaBlobs = new Map(), studentMediaDownloads = new Map();
@@ -69,6 +70,18 @@ async function pendingForStudent() {
     query.onsuccess = () => resolve(query.result.filter(item => item.user_id === user.id));
     query.onerror = () => reject(query.error || new Error('Could not read saved uploads.'));
   });
+}
+
+function observeStudentJob(pending) {
+  if (!cloudStorage || !pending.job_id || observingStudentJobs.has(pending.job_id)) return;
+  observingStudentJobs.add(pending.job_id);
+  void cloudStorage.mediaSession.awaitSynced(pending.job_id).then(async () => {
+    const current = (await pendingForStudent()).find(item => item.key === pending.key);
+    if (current?.job_id === pending.job_id) await removePending(pending.key);
+    await refresh();
+  }).catch(() => {
+    // The durable media scheduler retries after reconnect or session renewal.
+  }).finally(() => observingStudentJobs.delete(pending.job_id));
 }
 
 async function savePending(item) {
@@ -389,7 +402,8 @@ function studentVideoEntries(assignment) {
   const entries = [];
   const pending = pendingUploads.filter(item => item.assignment_id === assignment.id).sort((a, b) => b.updated_at - a.updated_at)[0];
   if (pending && !assignment.submission?.published) entries.push({key: `${assignment.id}:pending:${pending.key}`, type: 'pending', label: '',
-    status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Upload pending', blob: pending.blob, pending, assignment});
+    status: pending.status === 'uploaded' ? 'Submitted · local copy' : 'Upload pending', asset_id: pending.local_id,
+    blob: pending.blob, pending, assignment});
   const submission = assignment.submission;
   if (submission?.original_asset_id) entries.push({key: `${assignment.id}:original`, type: 'original', label: '',
     status: 'Submitted', asset_id: submission.original_asset_id, assignment});
@@ -642,6 +656,7 @@ async function finalizePendingUpload(pending, uploaded, uploadFile) {
 
 async function renderStudent() {
   pendingUploads = await pendingForStudent();
+  for (const pending of pendingUploads) observeStudentJob(pending);
   for (const pending of pendingUploads.filter(item => item.status === 'uploaded' && item.asset_id && item.blob)) {
     try {
       await cacheStudentMediaBlob(pending.asset_id, pending.blob);
@@ -691,6 +706,20 @@ $('student-video-file').onchange = async event => {
     updated_at: Date.now(),
   };
   try {
+    if (cloudStorage) {
+      const receipt = await request('/api/student/submit', {
+        method:'POST',body:file,headers:{'Content-Type':file.type || 'application/octet-stream',
+          'X-Assignment-Id':assignment.id,'X-Filename':encodeURIComponent(file.name),
+          'X-Recording-Source':'uploaded'},
+      });
+      const queued = {...pending,blob:undefined,status:'queued',job_id:receipt.job_id,
+        local_id:'local:' + receipt.mediaId};
+      await savePending(queued);
+      pendingUploads = await pendingForStudent();
+      observeStudentJob(queued);
+      await chooseStudentAssignment(assignment);
+      return;
+    }
     await savePending(pending);
     pendingUploads = await pendingForStudent();
     await chooseStudentAssignment(assignment);

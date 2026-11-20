@@ -121,10 +121,10 @@ export function createLifecycleClient(storage) {
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:{kind:'correction',filename:file.name||'feedback.webm'},
       target:{accountId,kind:'clip',id:saved.media.id},mutation:{client_request_id:crypto.randomUUID(),filename:file.name||'feedback.webm'}});
     storage.queueThumbnailsForJob(receipt.jobId, file);
-    const measured=await storage.inspectUploadMetadata(file);
     const asset={id:'local:'+saved.media.id,job_id:receipt.jobId,kind:'correction',filename:file.name||'feedback.webm',
-      mime:file.type,size:file.size,...measured};
-    storage.records.set(asset.id,asset);await localUrl(asset.id);
+      mime:file.type,size:file.size};
+    storage.records.set(asset.id,asset);
+    void storage.inspectUploadMetadata(file).then(measured => Object.assign(asset,measured)).catch(() => {});
     return asset;
   }
   function documentFor(item) {
@@ -473,10 +473,13 @@ export function createLifecycleClient(storage) {
     for(const item of state.submissions)if(!item.read_only)captureReview(item);
     const library=[];
     for(const entry of state.library) {
-      if(!String(entry.asset_id).startsWith('local:')){library.push(entry);continue;}
+      if(!String(entry.asset_id).startsWith('local:')){const {job_id,...safe}=entry;library.push(safe);continue;}
       const asset=storage.records.get(entry.asset_id);
-      const committed=await session.awaitSynced(asset.job_id);
-      library.push({...entry,asset_id:committed.asset_id||committed.asset?.id});
+      const jobId=asset?.job_id || entry.job_id;
+      if(!jobId)throw new Error('The library video is not in the durable upload queue.');
+      const committed=await session.awaitSynced(jobId);
+      const {job_id,...safe}=entry;
+      library.push({...safe,asset_id:committed.asset_id||committed.asset?.id});
     }
     return json('/api/teacher/workspace-metadata',{protocol_version:2,client_request_id:crypto.randomUUID(),
       revision,state:{library,session:state.session}});

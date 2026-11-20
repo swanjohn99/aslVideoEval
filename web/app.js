@@ -322,6 +322,7 @@ function touch(item = submission()) {
   if (item && ['Unreviewed', 'Ready', 'Exported'].includes(item.status)) item.status = 'In progress';
 }
 function dirty() {
+  if (cloudStorage && isLmsTeacher) persistPendingLibrary();
   if(storage.lifecycle && isLmsTeacher && submission()) {
     try {storage.lifecycle.captureReview(submission());}catch(error){notify(error.message,true);return;}
   }
@@ -330,6 +331,28 @@ function dirty() {
   if (studentPreviewOn()) syncStudentPreview(true);
   editCount++; $('save-state').textContent = 'Saving…'; $('save-state').classList.remove('failed');
   clearTimeout(saveTimer); saveTimer = setTimeout(() => saveNow().catch(error => notify(error.message, true)), 650);
+}
+function pendingLibraryKey() {return 'still-library-pending-v1:' + (cloudStorage?.user?.id || '');}
+function persistPendingLibrary() {
+  if (!cloudStorage?.user?.id || !state) return;
+  try {localStorage.setItem(pendingLibraryKey(), JSON.stringify(state.library.filter(item =>
+    String(item.asset_id).startsWith('local:'))));} catch (error) {
+    console.warn('Could not retain pending library details:', error.message);
+  }
+}
+function restorePendingLibrary() {
+  if (!cloudStorage?.user?.id || !state) return false;
+  let retained = [];
+  try {retained = JSON.parse(localStorage.getItem(pendingLibraryKey()) || '[]');} catch {}
+  let added = false;
+  for (const entry of retained) {
+    if (!entry?.id || !String(entry.asset_id).startsWith('local:') ||
+        state.library.some(item => item.id === entry.id)) continue;
+    state.library.push(entry);
+    if (entry.job_id) storage.records.set(entry.asset_id, {id:entry.asset_id,job_id:entry.job_id,kind:'reference'});
+    added = true;
+  }
+  return added;
 }
 async function saveNow() {
   clearTimeout(saveTimer);
@@ -360,6 +383,13 @@ async function saveNow() {
   saving = saveMetadata().then(result => {
     revision = result.revision; savedCount = count;
     if (cloudStorage) lastServerWorkspace = clone(snapshot);
+    if (cloudStorage && isLmsTeacher) {
+      // Acknowledged metadata can be restored from the server on the next load.
+      try {
+        if (count === editCount) localStorage.removeItem(pendingLibraryKey());
+        else persistPendingLibrary();
+      } catch {}
+    }
     $('save-state').textContent = savedCount === editCount ? 'Saved locally' : 'Saving…';
     $('save-state').classList.remove('failed');
     if (browserStorage) {storage.pendingDraft = null; $('download-draft').hidden = true; $('reconnect-folder').hidden = true;}
@@ -2245,7 +2275,11 @@ async function browseForVideo() {
   });
 }
 async function upload(file, kind) {
-  const asset = await storage.saveAsset(file, kind, state.session.source_folder || '');
+  const asset = cloudStorage
+    ? kind === 'reference'
+      ? await storage.saveVideo(file, {kind:'reference',filename:file.name || 'library-video.webm'})
+      : await storage.lifecycle.stageFeedback(file)
+    : await storage.saveAsset(file, kind, state.session.source_folder || '');
   assets.set(asset.id, asset); if (asset.warning) notify(asset.warning, true); return asset;
 }
 async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAttemptId || null) {
@@ -2376,8 +2410,8 @@ async function importLibraryFolder(files) {
     candidates.push({entry, file});
   }
   if (!candidates.length) return notify(errors.length ? errors.slice(0, 3).join(' · ') : 'No new clips to import.', !!errors.length);
-  await work('Importing library folder…', async () => {
-    await saveNow();
+  const importFiles = async () => {
+    if (!cloudStorage) await saveNow();
     let imported = 0;
     for (const {entry, file} of candidates) {
       try {
@@ -2385,24 +2419,27 @@ async function importLibraryFolder(files) {
         const asset = await upload(file, 'reference');
         remember();
         state.library.push({
-          id: uid(), asset_id: asset.id, title: String(entry.title || file.name).slice(0, 200),
+          id: uid(), asset_id: asset.id, ...(asset.job_id ? {job_id:asset.job_id} : {}), title: String(entry.title || file.name).slice(0, 200),
           description: String(entry.description || ''), tags: Array.isArray(entry.tags) ? entry.tags.filter(tag => typeof tag === 'string') : [],
           aliases: Array.isArray(entry.aliases) ? entry.aliases.filter(alias => typeof alias === 'string') : [],
           category: entry.category || 'General feedback', favorite: !!entry.favorite,
           archived: !!entry.archived, inbox: !!entry.inbox, version: entry.version || 1, used_at: 0
         });
         dirty();
-        await saveNow();
+        if (!cloudStorage) await saveNow();
         imported++;
       } catch (error) {
         errors.push((entry.title || file.name) + ': ' + error.message);
         // A failed save may leave an unsaved entry. Do not continue with a dirty workspace.
-        if (savedCount < editCount) break;
+        if (!cloudStorage && savedCount < editCount) break;
       }
     }
     renderLibrary();
-    notify(imported + ' clip(s) imported' + (errors.length ? '; ' + errors.length + ' skipped/failed. ' + errors.slice(0, 2).join(' · ') : '.'), !!errors.length);
-  });
+    if (errors.length) notify(imported + ' clip(s) imported; ' + errors.length + ' skipped/failed. ' + errors.slice(0, 2).join(' · '), true);
+    else if (!cloudStorage) notify(imported + ' clip(s) imported.');
+  };
+  if (cloudStorage) await importFiles();
+  else await work('Importing library folder…', importFiles);
 }
 
 function openLibrary(search = true, target = 'section') {
@@ -2568,6 +2605,7 @@ function applyWorkspace(data) {
   const rebased = unsaved ? rebaseMediaWorkspace({base:lastServerWorkspace || data.state,
     local:state, remote:data.state}) : null;
   state = rebased?.state || data.state;
+  const restoredPendingLibrary = restorePendingLibrary();
   if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
   lastServerWorkspace = cloudStorage ? clone(data.state) : null;
   revision = data.revision;
@@ -2597,6 +2635,7 @@ function applyWorkspace(data) {
     lastRequestedStudentReviewAssignment = null;
   }
   render();
+  if (restoredPendingLibrary) dirty();
 }
 function deletedClipUseCount(entry) {
   let count = 0;
@@ -2692,10 +2731,12 @@ async function pickReference() {
 }
 async function importReference(file) {
   let asset;
-  await work(referenceReplace ? 'Saving a new clip version…' : 'Importing your reference clip…', async () => {
+  const save = async () => {
     asset = await upload(file, 'reference');
-    if (referenceReplace) {remember(); const entry = state.library.find(item => item.id === referenceReplace); if (entry) {entry.asset_id = asset.id; entry.version = (entry.version || 1) + 1;} dirty(); await saveNow(); notify('New version saved. Previously attached feedback keeps its original video.');}
-  });
+    if (referenceReplace) {remember(); const entry = state.library.find(item => item.id === referenceReplace); if (entry) {entry.asset_id = asset.id; entry.job_id = asset.job_id; entry.version = (entry.version || 1) + 1;} dirty(); if (!cloudStorage) await saveNow();}
+  };
+  if (cloudStorage) await save();
+  else await work(referenceReplace ? 'Saving a new clip version…' : 'Importing your reference clip…', save);
   if (asset && !referenceReplace) editLibrary(null, asset.id);
   referenceReplace = null; renderLibrary();
 }
@@ -2736,8 +2777,7 @@ async function openRecorder(mode = 'section') {
       onClose: () => {teacherRecorderActive = false; updateHint();},
       onError: error => console.error('Teacher recording:', error),
       onSubmit: async file => {
-        let committed = false;
-        await work('Saving your signed correction…', async () => {
+        const save = async () => {
           if (target !== 'library' && submission()?.id !== sourceSubmission)
             throw new Error('The selected submission changed. The recording was not attached.');
           if (target === 'section' && feedback()?.id !== sourceFeedback)
@@ -2752,7 +2792,7 @@ async function openRecorder(mode = 'section') {
           if (target === 'library') {
             if (!state.library.some(item => item.asset_id === asset.id)) {
               remember();
-              state.library.push({id:uid(),asset_id:asset.id,title,tags,description:'',
+              state.library.push({id:uid(),asset_id:asset.id,job_id:asset.job_id,title,tags,description:'',
                 aliases:[],category:'General feedback',favorite:false,archived:false,
                 inbox:false,version:1,used_at:now()});
               dirty();
@@ -2787,13 +2827,11 @@ async function openRecorder(mode = 'section') {
               dirty(); renderEditor();
             }
           }
-          await saveNow();
-          committed = true;
-          if (target === 'library') notify('Recording saved to your clip shelf.');
-          else if (target === 'submission') notify('Correction saved.');
-          else notify('Signed feedback clip attached.');
-        });
-        if (!committed) throw new Error('The recording could not be saved. Retry without re-recording.');
+          if (target === 'library') editLibrary(state.library.find(item => item.asset_id === asset.id)?.id || null);
+          if (!cloudStorage) await saveNow();
+        };
+        if (cloudStorage) await save();
+        else await work('Saving your signed correction…', save);
       },
     });
   } catch (error) {
@@ -4012,7 +4050,7 @@ $('library-form').addEventListener('submit', event => {
   let entry;
   if (editEntryId) {entry = state.library.find(item => item.id === editEntryId); Object.assign(entry, values);}
   else if (newEntryAsset) {
-    entry = {id: uid(), asset_id: newEntryAsset, ...values, category: 'General feedback', archived: false, version: 1, used_at: 0}; state.library.push(entry);
+    entry = {id: uid(), asset_id: newEntryAsset, ...(assets.get(newEntryAsset)?.job_id ? {job_id:assets.get(newEntryAsset).job_id} : {}), ...values, category: 'General feedback', archived: false, version: 1, used_at: 0}; state.library.push(entry);
     const clip = submission()?.feedback.flatMap(item => item.clips).find(row => row.id === libraryClipId);
     if (clip) {clip.library_id = entry.id; entry.used_at = now();}
   }

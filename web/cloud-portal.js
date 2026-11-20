@@ -4,7 +4,6 @@ import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {parseLmsPackage} from './lms-import.js';
-import {enqueueAssignmentMedia} from './assignment-media-save.js';
 
 const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -14,6 +13,7 @@ const videoStorage = new CloudflareStorage();
 let observedUploadSession = null;
 let stopObservingUploads = () => {};
 let assignmentVideoFile = null;
+let assignmentMediaId = null, assignmentMediaJobId = null;
 let assignmentPreviewUrl = null;
 let timedAssignmentEnabled = false;
 let quizRedirectPending = false;
@@ -62,7 +62,8 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   if (file) { assignmentPreviewUrl = URL.createObjectURL(file); video.src = assignmentPreviewUrl; }
   else if (assetId) {
     void videoStorage.cachedPlaybackUrl(assetId).then(url => {
-      if (video.isConnected && $('text-form').dataset.videoAssetId === assetId) video.src = url;
+      if (video.isConnected && ($('text-form').dataset.videoAssetId === assetId ||
+          'local:' + assignmentMediaId === assetId)) video.src = url;
     }).catch(error => message('Video preview unavailable: ' + error.message, true));
   }
   $('assignment-preview-filename').textContent = file?.name || filename || (assetId ? 'Attached video' : '');
@@ -70,26 +71,33 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
 }
 
 async function queueUnitVideo(file, unitId) {
-  await enqueueAssignmentMedia(videoStorage, file, {
-    kind:'unit_feedback',unit_id:unitId,title:(file.name || 'Unit video').replace(/\.[^.]+$/, '').slice(0,200),
-    filename:file.name || 'unit-video.webm',
-  });
+  return attachPreparedVideo(file, {kind:'unit_feedback',unit_id:unitId,
+    title:(file.name || 'Unit video').replace(/\.[^.]+$/, '').slice(0,200),
+    filename:file.name || 'unit-video.webm'});
 }
 
 async function queueAssignmentVideo(file, assignmentId) {
-  await enqueueAssignmentMedia(videoStorage, file, {
-    kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm',
-  });
+  return attachPreparedVideo(file, {kind:'assignment',assignment_id:assignmentId,
+    filename:file.name || 'assignment-video.webm'});
+}
+
+async function attachPreparedVideo(file, destination) {
+  if (!assignmentMediaId) throw new Error('The video has not been saved on this device.');
+  if (assignmentMediaJobId) return {jobId:assignmentMediaJobId};
+  await videoStorage.waitForMediaQueue();
+  const receipt = await videoStorage.mediaSession.acceptMedia({mediaId:assignmentMediaId,
+    destination,target:{accountId:videoStorage.user.id,kind:destination.kind,
+      id:destination.assignment_id || destination.unit_id},
+    mutation:{client_request_id:crypto.randomUUID(),filename:destination.filename}});
+  assignmentMediaJobId = receipt.jobId;
+  videoStorage.queueThumbnailsForJob(receipt.jobId,file);
+  return receipt;
 }
 
 async function uploadAssignmentVideo(file, assignmentId) {
-  $('assignment-video-status').textContent = 'Uploading assignment video…';
-  await videoStorage.uploadVideo(file, {
-    kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm',
-  }, {onProgress: progress => {
-    $('assignment-video-status').textContent = 'Uploading assignment video… ' + Math.round(progress * 100) + '%';
-  }});
-  $('assignment-video-status').textContent = 'Video uploaded. Saving assignment…';
+  const receipt = await queueAssignmentVideo(file,assignmentId);
+  $('assignment-video-status').textContent = 'Waiting for the saved video to finish synchronizing…';
+  await videoStorage.mediaSession.awaitSynced(receipt.jobId);
 }
 
 
@@ -142,30 +150,34 @@ async function prepareAssignmentVideo(file, source) {
   const token = ++assignmentValidationToken;
   assignmentVideoFile = file;
   assignmentVideoValidated = false;
-  // Validation must complete before an upload is scheduled; timed/quiz rules are unchanged.
-  showAssignmentPreview(file, $('text-form').dataset.videoAssetId);
-  $('assignment-video-status').textContent = 'Checking video…';
-  try {
-    if (!file || !file.size || file.size > 2 * 1024 ** 3) throw new Error('Choose a video no larger than 2 GB.');
-    const metadata = await probeVideo(file);
+  if (!file || !file.size || file.size > 2 * 1024 ** 3)
+    throw new Error('Choose a video no larger than 2 GB.');
+  await videoStorage.waitForMediaQueue();
+  const saved = await videoStorage.mediaSession.saveLocal({blob:file,kind:'assignment-material',
+    context:{form_id:$('text-form').dataset.editId || null,filename:file.name || 'video.webm'}});
+  if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
+  assignmentMediaId = saved.media.id;
+  assignmentMediaJobId = null;
+  showAssignmentPreview(null,'local:' + assignmentMediaId,file.name);
+  $('assignment-video-status').textContent = 'Saved on this device. Checking video…';
+  void probeVideo(file).then(metadata => {
+    if (token !== assignmentValidationToken || !$('text-dialog').open) return;
     if (!(metadata.duration > 0 && metadata.width > 0 && metadata.height > 0))
       throw new Error('The selected video does not contain usable media.');
-    if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
     assignmentVideoValidated = true;
-    $('assignment-video-status').textContent = source === 'record'
-      ? 'Recording ready. Save to queue the video.'
-      : 'Video ready to queue when you save: ' + file.name;
+    $('assignment-video-status').textContent = 'Video ready.';
     updateTimedControls();
-    return true;
-  } catch (error) {
+  }).catch(error => {
     if (token !== assignmentValidationToken) return false;
     assignmentVideoFile = null;
     assignmentVideoValidated = false;
+    assignmentMediaId = null;
     showAssignmentPreview(null, $('text-form').dataset.videoAssetId);
     $('assignment-video-status').textContent = 'Video not ready: ' + error.message;
     updateTimedControls();
-    throw error;
-  }
+  });
+  updateTimedControls();
+  return true;
 }
 
 function openText(action, parent, title, assignment = false, current = null) {
@@ -187,6 +199,7 @@ function openText(action, parent, title, assignment = false, current = null) {
   form.elements.description.required = assignment;
   form.elements.description.value = current?.description || '';
   assignmentVideoFile = null;
+  assignmentMediaId = null; assignmentMediaJobId = null;
   form.dataset.videoAssetId = assignment ? (current?.video_asset_id || '') : '';
   timedAssignmentEnabled = assignment && current?.extra_time_seconds != null;
   form.dataset.hasQuiz = assignment && Number(current?.quiz_question_count || 0) > 0 ? 'true' : '';
@@ -457,7 +470,7 @@ $('text-dialog').addEventListener('close',()=>{
   assignmentValidationToken++;
   assignmentVideoValidated = false;
   quizRedirectPending = false;
-  showAssignmentPreview(); assignmentVideoFile = null;
+  showAssignmentPreview(); assignmentVideoFile = null; assignmentMediaId = null; assignmentMediaJobId = null;
 });
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => button.closest('dialog').close(); });
 void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
