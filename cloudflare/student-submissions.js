@@ -4,6 +4,7 @@
  * final Submit, reset, review projection and media grant through these fences.
  * Uses PR 1's real submission_intents/timed_attempt_takes schema unchanged.
  */
+import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
 import {
   validateLifecycleMutation, validateContentManifest, canonicalLifecycleJson,
   lifecycleRequestFingerprint
@@ -36,6 +37,7 @@ const requireId = (value, name) => {
 // All writes still carry their own atomic lock and workflow-generation fences.
 async function canReplaceRegularIntent(env, assignment, intent) {
   if (!intent) return true;
+  if (await replacementNotAllowed(env,replacementDestination('submission',assignment.id,intent.student_id))) return false;
   if (assignment.extra_time_seconds !== null) return false;
   const blocked=await first(env, [
     "SELECT 1 AS blocked FROM submissions s WHERE s.id=? AND",
@@ -145,6 +147,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
       "timed_attempt_id=NULL,selected_asset_id=NULL,source='manual',status='pending_media',",
       'failure_code=NULL,submitted_at=?,updated_at=?',
       'WHERE id=? AND assignment_id=? AND student_id=? AND client_request_id=?',
+      'AND ' + replacementAllowedSQL("'submission:' || submission_intents.assignment_id || ':' || submission_intents.student_id"),
       'AND NOT EXISTS(SELECT 1 FROM submissions s WHERE s.id=submission_intents.id',
       'AND (s.in_progress_locked=1 OR s.submission_locked=1 OR s.published=1 OR s.evaluated_asset_id IS NOT NULL))',
       "AND NOT EXISTS(SELECT 1 FROM review_publications p WHERE p.review_kind='submission'",
@@ -337,10 +340,11 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
        "AND (s.in_progress_locked=1 OR s.submission_locked=1 OR s.published=1 OR s.evaluated_asset_id IS NOT NULL))",
        "AND NOT EXISTS(SELECT 1 FROM review_publications p JOIN submission_intents i ON i.id=p.review_id",
        "WHERE i.assignment_id=? AND i.student_id=? AND p.review_kind='submission'",
-       "AND p.status IN ('pending','blocked','published'))"].join(' ')
-    : 'NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=? AND i.student_id=?)';
+       "AND p.status IN ('pending','blocked','published'))",
+       'AND ' + replacementAllowedSQL('?')].join(' ')
+    : 'NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=? AND i.student_id=?) AND ' + replacementAllowedSQL('?');
   const noIntentArgs=assignment.extra_time_seconds===null
-    ? [assignmentId,student.id,assignmentId,student.id] : [assignmentId,student.id];
+    ? [assignmentId,student.id,assignmentId,student.id,key] : [assignmentId,student.id,key];
   await batch(env,[
     st(env,[
       'INSERT OR IGNORE INTO media_workflows',
