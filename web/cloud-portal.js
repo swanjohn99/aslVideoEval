@@ -223,9 +223,27 @@ async function prepareAssignmentVideo(file, source) {
   assignmentVideoValidated = false;
   if (!file || !file.size || file.size > 2 * 1024 ** 3)
     throw new Error('Choose a video no larger than 2 GB.');
-  // For an existing assignment, OK/record Save accepts the actual logical
-  // assignment destination now, rather than uploading an unbound reference.
-  // A brand-new assignment has no D1 identity until its form is saved.
+  // Validate bytes locally BEFORE D1 accepts a teacher replacement.
+  // Otherwise an unusable file could invalidate the previous instructional asset.
+  let measured;
+  try {
+    measured = await probeVideo(file);
+    if (!(measured.duration > 0 && measured.width > 0 && measured.height > 0))
+      throw new Error('The selected video does not contain usable media.');
+  } catch (error) {
+    if (token === assignmentValidationToken) {
+      assignmentVideoFile = null;
+      assignmentVideoValidated = false;
+      assignmentMediaId = assignmentMediaJobId = null;
+      showAssignmentPreview(null,$('text-form').dataset.videoAssetId);
+      $('assignment-video-status').textContent = 'Video not ready: ' + error.message;
+      updateTimedControls();
+    }
+    throw error;
+  }
+  if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
+  // Existing assignment: OK/record Save queues the logical destination.
+  // New assignment: stage privately until the parent assignment gets its ID.
   const assignmentId = $('text-form').elements.action.value === 'assignment'
     ? $('text-form').dataset.editId : '';
   const saved = await videoStorage.saveVideo(file,{
@@ -237,24 +255,9 @@ async function prepareAssignmentVideo(file, source) {
   if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
   assignmentMediaId = String(saved.id).slice(6);
   assignmentMediaJobId = saved.job_id;
+  assignmentVideoValidated = true;
   showAssignmentPreview(null,'local:' + assignmentMediaId,file.name);
-  $('assignment-video-status').textContent = 'Saved on this device. Checking video…';
-  void probeVideo(file).then(metadata => {
-    if (token !== assignmentValidationToken || !$('text-dialog').open) return;
-    if (!(metadata.duration > 0 && metadata.width > 0 && metadata.height > 0))
-      throw new Error('The selected video does not contain usable media.');
-    assignmentVideoValidated = true;
-    $('assignment-video-status').textContent = 'Video ready.';
-    updateTimedControls();
-  }).catch(error => {
-    if (token !== assignmentValidationToken) return false;
-    assignmentVideoFile = null;
-    assignmentVideoValidated = false;
-    assignmentMediaId = null;
-    showAssignmentPreview(null, $('text-form').dataset.videoAssetId);
-    $('assignment-video-status').textContent = 'Video not ready: ' + error.message;
-    updateTimedControls();
-  });
+  $('assignment-video-status').textContent = 'Video ready.';
   updateTimedControls();
   return true;
 }
