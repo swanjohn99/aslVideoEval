@@ -165,5 +165,5 @@ test('all players use the same encoded, authenticated lookup endpoint',async()=>
   },{kind:'unit_video',resourceId:'unit/123'});
   assert.equal(result.replacement_not_allowed,false);
   assert.deepEqual(requests,['/api/media/replacement-lock?kind=unit_video&resource_id=unit%2F123']);
-  await assert.rejects(checkPlayerReplacementLock(null,{kind:'asset',resourceId:'x'}),TypeError);
+  assert.throws(() => checkPlayerReplacementLock(null,{kind:'asset',resourceId:'x'}),TypeError);
 });
