@@ -1455,6 +1455,12 @@ export async function handleLms(req, env, user, path, ctx) {
   // A student opening the recorder must never acquire or propagate a review lock.
   if (path === '/api/student/re-record-check' && req.method === 'GET')
     return checkStudentReplace(env, user, new URL(req.url).searchParams.get('assignment_id'));
+  // Minimal D1-only media reference check for student assignment playback.
+  const assignmentMediaFreshness = /^\\/api\\/assignments\\/([^/]+)\\/media-freshness$/.exec(path);
+  if (assignmentMediaFreshness && req.method === 'GET') {
+    const assignment = await assignmentFor(env, user, decodeURIComponent(assignmentMediaFreshness[1]), 'member');
+    return json({assignment_id:assignment.id, asset_id:assignment.video_asset_id || null});
+  }
   if (path === '/api/state') {
     const view = requestedView(req);
     if (req.method === 'GET') return json(await workspace(env, user, view));
