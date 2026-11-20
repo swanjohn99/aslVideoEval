@@ -21,6 +21,7 @@ test('Create quiz from Edit assignment opens quiz editor when video is attached'
     const page=await context.newPage();const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())});
+    page.on('response',response=>{if(response.status()===404)errors.push('HTTP 404 at '+response.url())});
     await page.goto(app.origin+'/classes');
     await page.locator('.assignment-row').filter({hasText:'Video quiz task'}).getByRole('button',{name:'Edit'}).click();
     const button=page.locator('#create-quiz');
