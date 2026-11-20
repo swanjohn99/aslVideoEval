@@ -9,7 +9,7 @@ test('fresh D1 installs lifecycle v2 active, including final 9999 migration',asy
   assert.equal(policy.active_protocol,2);
   assert.ok(policy.activated_at);
   const tables=(await app.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(x=>x.name);
-  for(const name of ['submission_intents','review_media_bindings','review_publications','lifecycle_operations','timed_attempt_takes'])
+  for(const name of ['submission_intents','review_media_bindings','review_publications','lifecycle_operations','timed_attempt_takes','media_lifecycle_events'])
     assert.ok(tables.includes(name),name);
   const users=(await app.db.prepare('PRAGMA table_info(users)').all()).results.map(x=>x.name);
   assert.ok(users.includes('microsoft_sub'));
