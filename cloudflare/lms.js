@@ -417,7 +417,7 @@ export async function workspace(env, user, view) {
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
       ...parse(saved?.session_json), source_folder: ''}}, assets: records.map(assetView),
-    capabilities: {cloudflare: true, r2: !!env.VIDEOS, cleanup: false, delete_library: false,
+    capabilities: {cloudflare: true, r2: !!env.VIDEOS, cleanup: false, delete_library: true,
       open_folder: false, ffmpeg: false, ffprobe: false}, r2_hierarchy: true, source_folder: '', output_folder: 'Chrome local storage',
     categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
     purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'], not_submitted: []};
@@ -516,6 +516,35 @@ async function saveWorkspace(env, user, body) {
   const result = await env.DB.batch(batch);
   if (!changes(result[0])) throw new HttpError('This workspace changed. Reload before saving.', 409);
   return json({revision});
+}
+
+async function deleteLibraryEntry(env, user, id, body) {
+  const current = await teacherState(env, user.id);
+  if (!Number.isSafeInteger(body?.revision) || body.revision !== current.revision)
+    throw new HttpError('This Library changed in another window. Reload before deleting.', 409);
+  const library = parse(current.library_json);
+  if (!Array.isArray(library)) throw new HttpError('Library entries are unavailable.', 409);
+  const index = library.findIndex(entry => entry?.id === id);
+  if (index < 0) throw new HttpError('This Library clip no longer exists.', 404);
+  const asset = await first(env, 'SELECT id,owner_id,kind FROM assets WHERE id=?', library[index].asset_id);
+  if (!asset || asset.owner_id !== user.id || !['reference', 'correction'].includes(asset.kind))
+    throw new HttpError('You cannot delete this Library clip.', 403);
+
+  // Library removal does not mutate review documents. Published feedback and
+  // other media bindings must keep their playback grants. The existing cleanup
+  // queue deletes R2 objects only after every live asset reference is gone.
+  const token = uid(), revision = current.revision + 1;
+  const result = await env.DB.batch([
+    statement(env, `UPDATE workspace_states SET library_json=?,revision=?,write_token=?
+      WHERE user_id=? AND revision=?`, JSON.stringify(library.filter((_, i) => i !== index)),
+      revision, token, user.id, current.revision),
+    statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+      SELECT object_key,? FROM assets WHERE id=? AND owner_id=?
+      AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
+      Date.now(), asset.id, user.id, user.id, token)
+  ]);
+  if (!changes(result[0])) throw new HttpError('This Library changed in another window. Reload before deleting.', 409);
+  return json({ok: true, revision});
 }
 
 /* Opt-in durable media workflow protocol. Legacy /api/uploads requests do not use these tables. */
@@ -1606,6 +1635,9 @@ export async function handleLms(req, env, user, path) {
     if (req.method === 'POST' && view === 'teaching') return saveWorkspace(env, user, await req.json());
     if (req.method === 'POST') throw new HttpError('Participating workspaces are read-only except for video submissions.', 403);
   }
+  const libraryDelete = /^\/api\/library\/([^/]+)$/.exec(path);
+  if (libraryDelete && req.method === 'DELETE')
+    return deleteLibraryEntry(env, user, decodeURIComponent(libraryDelete[1]), await req.json());
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   const inboxRoute = path.match(/^\/api\/assignments\/([^/]+)\/generic-videos$/);
   if (inboxRoute && req.method === 'GET') {
