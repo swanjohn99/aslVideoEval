@@ -594,12 +594,6 @@ async function uploadPending(pending) {
     message('Video is saved on this Chromebook. Retry the upload when you are connected.', true);
     return;
   }
-  if(uploaded?.draft) {
-    pending.status='draft';pending.job_id=uploaded.job_id;
-    await savePending(pending);
-    $('student-upload-status').textContent='Recording saved on this device. Submission is synchronizing.';
-    pendingUploads=await pendingForStudent();renderStudentSubmissions();return;
-  }
   if (uploaded?.pending) {
     pending.status = 'queued';
     pending.job_id = uploaded.job_id;
