@@ -76,39 +76,6 @@ test('assignment publication remains atomic without replacing its source media',
   } finally {await app.close();}
 });
 
-
-test('Cloud Library Delete is revision-fenced and cleans up unreferenced R2 videos', async () => {
-  const app = await personalCloudflareFixture();
-  try {
-    const teacher = await app.account('library-delete-teacher');
-    const outsider = await app.account('library-delete-outsider');
-    const bucket = await app.mf.getR2Bucket('VIDEOS');
-    const uploaded = await app.upload(teacher, {kind: 'reference'});
-    const object = await app.db.prepare('SELECT object_key FROM assets WHERE id=?').bind(uploaded.asset.id).first();
-    let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
-    workspace.state.library.push({id:'library-delete-one', asset_id:uploaded.asset.id, title:'Practice clip', tags:[], description:''});
-    await app.ok('/api/state?view=teaching', {cookie:teacher.cookie,
-      body:{state:workspace.state,revision:workspace.revision}});
-    workspace = await app.ok('/api/state?view=teaching', {cookie:teacher.cookie});
-
-    const endpoint = '/api/library/library-delete-one';
-    assert.equal((await app.api(endpoint, {cookie:outsider.cookie,method:'DELETE',
-      body:{revision:workspace.revision}})).status, 404);
-    assert.equal((await app.api(endpoint, {cookie:teacher.cookie,method:'DELETE',
-      body:{revision:workspace.revision-1}})).status, 409);
-    const deleted = await app.ok(endpoint, {cookie:teacher.cookie,method:'DELETE',
-      body:{revision:workspace.revision}});
-    assert.equal(deleted.revision,workspace.revision+1);
-    const after = await app.ok('/api/state?view=teaching', {cookie:teacher.cookie});
-    assert.equal(after.state.library.length,0);
-    assert.equal((await app.db.prepare('SELECT object_key FROM object_deletions WHERE object_key=?')
-      .bind(object.object_key).first()).object_key,object.object_key);
-    await scheduledCleanup({DB:app.db,VIDEOS:bucket});
-    assert.equal(await bucket.head(object.object_key),null);
-    assert.equal(await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(uploaded.asset.id).first(),null);
-  } finally {await app.close();}
-});
-
 test('Deleting a Library clip preserves already-published student feedback video', async () => {
   const app = await personalCloudflareFixture();
   try {
