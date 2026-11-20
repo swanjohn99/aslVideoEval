@@ -1487,9 +1487,31 @@ export async function handleLms(req, env, user, path, ctx) {
   }
   if (path === '/api/media/replacement-lock' && req.method === 'GET') {
     const query=new URL(req.url).searchParams,kind=query.get('kind'),resourceId=query.get('resource_id');
-    if (!['assignment','submission'].includes(kind)) throw new HttpError('Unsupported video lock destination.',400);
-    const assignment=await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
-    const destinationKey=replacementDestination(kind,assignment.id,kind==='submission'?user.id:null);
+    if (!['assignment','submission','library','asset','inbox','unit_video'].includes(kind) ||
+        typeof resourceId !== 'string' || !resourceId || resourceId.length > 150)
+      throw new HttpError('Unsupported video lock destination.',400);
+    // Authorize every namespace before revealing any D1 lock. Browsers never
+    // submit an unrestricted destination_key. A missing lock is allowed only
+    // for a resource this account can actually access.
+    if (kind === 'assignment' || kind === 'submission') {
+      await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
+    } else if (kind === 'library') {
+      const entry=await first(env, `SELECT 1 AS found FROM workspace_states w,
+        json_each(COALESCE(w.library_json,'[]')) j
+        WHERE w.user_id=? AND json_extract(j.value,'$.id')=? LIMIT 1`,user.id,resourceId);
+      if (!entry) throw new HttpError('The Library clip is unavailable.',404);
+    } else if (kind === 'asset') {
+      const asset=await first(env,'SELECT 1 AS found FROM assets WHERE id=? AND owner_id=?',
+        resourceId,user.id);
+      if (!asset) throw new HttpError('The video is unavailable.',404);
+    } else if (kind === 'inbox') {
+      const inbox=await first(env,'SELECT 1 AS found FROM assignment_inbox_reviews WHERE id=? AND teacher_id=?',
+        resourceId,user.id);
+      if (!inbox) throw new HttpError('The inbox video is unavailable.',404);
+    } else if (kind === 'unit_video') {
+      await feedbackVideoFor(env,user,resourceId,true);
+    }
+    const destinationKey=replacementDestination(kind,resourceId,kind==='submission'?user.id:null);
     return json({replacement_not_allowed:await replacementNotAllowed(env,destinationKey)});
   }
   if (path === '/api/student/replace-check' && req.method === 'POST')
