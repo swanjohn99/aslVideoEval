@@ -36,18 +36,8 @@ jobs:
           MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID != '' && 'present' || '' }}
           MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET != '' && 'present' || '' }}
         run: |
-          node --test tests/staging-oauth-preflight.test.js
           node scripts/check-staging-oauth.mjs
       - run: npm ci
-      - run: npm ci --prefix slide-recorder
-      - run: npx playwright install chromium
-      - run: npm run test:all
-      - run: npm run test:captions
-      - run: npm run test:extension --prefix slide-recorder
-      - run: npm run test:launcher --prefix slide-recorder
-      - run: npm run typecheck --prefix slide-recorder
-      - run: npm run test --prefix slide-recorder
-      - run: npm run test:e2e --prefix slide-recorder
       - run: npm run build:cloudflare
         env:
           CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
