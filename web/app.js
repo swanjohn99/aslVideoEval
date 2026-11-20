@@ -7,7 +7,7 @@ import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
-import {videoActions} from './video-actions.js';
+import {downloadVideo, videoDownloadButton} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
@@ -70,6 +70,10 @@ let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
+// Keep the selected assignment's D1 review check separate from submission intent.
+let checkedStudentReview = null;
+let lastRequestedStudentReviewAssignment = null;
+let studentReviewCheckSequence = 0;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
@@ -519,59 +523,51 @@ function applyVideoAspect() {
 function fitSofa() {
   $('video-shell').style.maxHeight = '';
 }
-async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
-  const selected = state.submissions.find(row => row.id === submissionId);
-  if (!selected) return;
-  const assignmentId = selected.assignment_id;
-  try {
-    const result = await storage.request(
-      reRecord ? `/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}` : '/api/student/replace-check',
-      reRecord ? {method: 'GET'} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({assignment_id: assignmentId})}
-    );
-    if (result.in_progress) {
-      const currentAssignmentId = state.session.assignment_id;
-      const fresh = await readWorkspace();
-      applyWorkspace(fresh);
-      state.session.assignment_id = currentAssignmentId;
-      render();
-      notify(`A teacher has saved this review. ${reRecord ? 'Re-Record' : 'Replace'} is no longer available.`, true);
-      return;
+// Main-player download uses the same cache-first/export behavior previously
+// available in every sidebar overflow menu.
+function videoDownloadOptions(item) {
+  const asset = assets.get(item.asset_id);
+  const renderFeedback = cloudStorage && !item.cleaned_at && hasRenderableContent(item) &&
+    (isLmsTeacher || item.published);
+  const filename = renderFeedback ? exportFilename(item).replace(/\.mp4$/i, '-feedback.mp4') :
+    asset?.filename || asset?.original || asset?.name || `${item.name || 'video'}.mp4`;
+  return {filename, notify, getBlob: async () => {
+    if (renderFeedback) {
+      // Download-only: do not publish, replace server media, or write to D1.
+      const composition = await currentComposition(item);
+      return (await renderExportVideo(composition)).blob;
     }
-    const item = state.submissions.find(row => row.id === submissionId);
-    if (!item || item.published || item.submission_locked || item.in_progress_locked || item.evaluated_asset_id) {
-      const fresh = await readWorkspace();
-      applyWorkspace(fresh);
-      render();
-      notify(`This video can no longer be ${reRecord ? 're-recorded' : 'replaced'}.`, true);
-      return;
-    }
-    selectSubmission(submissionId);
-    if (reRecord) {
-      void recordStudentSubmission({
-        submitLabel:'Save',
-        title: 'Re-Record assignment video',
-        continuousRecordingOnly: !!lmsAssignmentContext(assignmentId)?.assignment?.continuous_recording_only && lmsAssignmentContext(assignmentId)?.assignment?.extra_time_seconds == null && !Number(lmsAssignmentContext(assignmentId)?.assignment?.quiz_question_count || 0),
-        onSubmit: async file => {
-          file.recordingSource = 'recorded';
-          if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
-          // Review status may change while the recording dialog is open.
-          const permission = await storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method: 'GET'});
-          if (permission.in_progress) {
-            const fresh = await readWorkspace();
-            applyWorkspace(fresh);
-            render();
-            throw new Error('A teacher has saved this review. Re-Record is no longer available.');
-          }
-          if (!await uploadStudentVideo(file)) throw new Error('The recording was not submitted.');
-        },
-        onError: error => console.error('Student re-recording:', error),
-      });
-    } else {
-      $('student-video-file').click();
-    }
-  } catch (error) {
-    notify('Could not verify replacement permission: ' + error.message, true);
-  }
+    if (cloudStorage) return storage.videoBlob(item.asset_id);
+    if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
+    if (asset?.evaluated_version) await storage.cacheEvaluatedMedia(asset);
+    else await storage.cacheTeacherMedia([item.asset_id]);
+    const url = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(item.asset_id);
+    if (!url) throw new Error('The video is unavailable.');
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('The video could not be downloaded.');
+    return response.blob();
+  }};
+}
+function recordStudentAssignmentVideo() {
+  if (!cloudStorage || !isLmsStudent || !currentAssignment() || isTimedStudentAssignment()) return;
+  const assignmentId = currentAssignment().id;
+  const context = lmsAssignmentContext(assignmentId);
+  const original = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
+  if (!context || Number(context.assignment.quiz_question_count || 0) > 0 ||
+      studentReviewClosed(assignmentId, original)) return;
+  void recordStudentSubmission({
+    submitLabel: 'Save',
+    title: original ? 'Re-Record assignment video' : 'Record assignment video',
+    continuousRecordingOnly: !!context.assignment.continuous_recording_only &&
+      context.assignment.extra_time_seconds == null && !Number(context.assignment.quiz_question_count || 0),
+    onSubmit: async file => {
+      file.recordingSource = 'recorded';
+      if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
+      // The upload endpoint checks the latest teacher lock when Save is pressed.
+      if (!await uploadStudentVideo(file)) throw new Error('The recording was not submitted.');
+    },
+    onError: error => console.error('Student recording:', error),
+  });
 }
 function videoListCard(item, index) {
   const asset = assets.get(item.asset_id);
@@ -628,33 +624,8 @@ function videoListCard(item, index) {
   if (item.is_archive) details.append(element('span', 'video-archive-expiry', `Available until ${new Date(item.archive_expires_at).toLocaleString()}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   const row = element('div', 'video-card-row');
-  const assignment = isLmsStudent ? lmsAssignmentContext(item.assignment_id)?.assignment : null;
-  // Timed submissions may only be uploaded through their evaluation attempt, never replaced from the sidebar.
-  const isTimedSubmission = assignment?.extra_time_seconds != null;
-  const canReplace = isLmsStudent && !isTimedSubmission && !item.is_archive && !item.published && !item.submission_locked && !item.in_progress_locked && !item.evaluated_asset_id;
-  const renderFeedback = cloudStorage && !item.cleaned_at && hasRenderableContent(item) && (isLmsTeacher || item.published);
-  const downloadName = renderFeedback ? exportFilename(item).replace(/\.mp4$/i, '-feedback.mp4') :
-    asset?.filename || asset?.original || asset?.name || `${item.name}.mp4`;
-  row.append(card, videoActions({filename: downloadName,
-    onReplace: canReplace ? () => {void checkReplaceBeforeUpload(item.id);} : null,
-    onReRecord: canReplace ? () => {void checkReplaceBeforeUpload(item.id, true);} : null,
-    getBlob: async () => {
-      if (renderFeedback) {
-        // Download-only: never save the rendered MP4 to R2 or update D1.
-        // Both roles use the same exported clock and locally cached source clips.
-        const composition = await currentComposition(item);
-        return (await renderExportVideo(composition)).blob;
-      }
-      if (cloudStorage) return storage.videoBlob(item.asset_id);
-      if (browserStorage) return (await storage.resolveExportMedia(new Set([item.asset_id]))).get(item.asset_id).file;
-      if (asset?.evaluated_version) await storage.cacheEvaluatedMedia(asset);
-      else await storage.cacheTeacherMedia([item.asset_id]);
-      const url = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(item.asset_id);
-      if (!url) throw new Error('The video is unavailable.');
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('The video could not be downloaded.');
-      return response.blob();
-    }, notify}));
+  // Sidebar tiles only select a video; all actions live in the main player.
+  row.append(card);
   return row;
 }
 function unitVideoCard(item, index) {
@@ -924,7 +895,7 @@ function renderTeacherClassPath() {
   if (cloudStorage && stageActions) {
     // These controls belong to the stage header. Keep them out of the
     // breadcrumb so a video-selection rerender cannot remove them.
-    stageActions.append($('student-upload'), $('student-preview').closest('.preview-toggle'));
+    stageActions.append($('student-preview').closest('.preview-toggle'));
   }
   box.hidden = false;
   box.replaceChildren();
@@ -951,7 +922,6 @@ function renderTeacherClassPath() {
     });
     box.append(element('span', 'path-separator', '›'));
     select('Unit', course.units.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, course.units.find(item => item.id === id)));
-    $('student-upload').hidden = true;
     updateTeacherUploadVisibility();
     return;
   }
@@ -1041,10 +1011,10 @@ function renderTeacherClassPath() {
   if (cloudStorage) {
     $('classes-link').textContent = 'Classes';
     $('classes-link').classList.add('path-open', 'path-action');
-    $('student-upload').classList.add('path-open', 'path-action');
+    // Student media actions remain in the player toolbar.
     $('classes-link').hidden = false;
     $('library-page-link').hidden = !isLmsTeacher;
-    $('student-upload').hidden = !isLmsStudent;
+    // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
   join();
   const course = active || fallbackCourse;
@@ -1119,33 +1089,69 @@ async function renderPendingStudentUpload() {
     box.append(element('p', '', file.evaluationAttemptId ? 'Your completed timed evaluation is saved on this device and waiting to upload.' : 'Your video is saved on this device and waiting to upload.'));
     const retry = button('Retry upload', () => {void uploadStudentVideo(file, file.evaluationAttemptId).catch(() => {});}, 'small');
     retry.disabled = !file.evaluationAttemptId && $('student-upload').disabled;
-    box.append(retry, videoActions({filename: file.name, getBlob: async () => file, notify}));
+    box.append(retry, videoDownloadButton({filename: file.name, getBlob: async () => file, notify}));
   } catch (error) {console.warn('Pending student video:', error.message);}
 }
 function isTimedStudentAssignment() {
   const assignment = currentAssignment();
   return !!(isLmsStudent && assignment && assignment.extra_time_seconds != null);
 }
+function studentReviewClosed(assignmentId, original) {
+  // Submission intent/finalization is not the teacher's Done lock.
+  if (checkedStudentReview?.assignmentId === assignmentId)
+    return checkedStudentReview.inProgress || checkedStudentReview.published;
+  return !!(original?.in_progress_locked || original?.published);
+}
+function requestStudentReviewLockFromD1(assignmentId) {
+  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline() ||
+      lastRequestedStudentReviewAssignment === assignmentId) return;
+  lastRequestedStudentReviewAssignment = assignmentId;
+  const requestId = ++studentReviewCheckSequence;
+  void storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
+    .then(result => {
+      if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return;
+      checkedStudentReview = {assignmentId, inProgress: !!result.in_progress_locked, published: !!result.published};
+      syncStudentUploadControls();
+    })
+    .catch(error => {
+      if (requestId === studentReviewCheckSequence) lastRequestedStudentReviewAssignment = null;
+      console.warn('Could not refresh teacher review lock from D1:', error.message);
+      // The server also validates the lock when accepting media.
+    });
+}
 function syncStudentUploadControls() {
-  if (!isLmsStudent) return;
+  const uploadButton = $('student-upload'), recordButton = $('student-record');
+  const closedLabel = $('record-upload-closed');
+  if (!isLmsStudent) {
+    uploadButton.hidden = recordButton.hidden = closedLabel.hidden = true;
+    return;
+  }
   const assignment = currentAssignment();
   const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
-  const closed = !!(original?.published || original?.submission_locked || original?.in_progress_locked || original?.evaluated_asset_id);
-  const timed = isTimedStudentAssignment();
+  const closed = studentReviewClosed(assignment?.id, original);
+  const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
   const disabled = !assignment || closed || timed;
-  const reason = timed ? 'Timed assignment: use Start evaluation instead of uploading a video.'
-    : closed ? 'The teacher has saved this review. Uploads are closed.'
-    : !assignment ? 'Choose an assignment before uploading.' : 'Upload or replace your assignment video.';
-  for (const id of ['student-upload', 'empty-import']) {
-    const button = $(id);
+  const reason = timed ? 'Timed evaluations and quizzes use their own submission flow.'
+    : closed ? 'The teacher has started reviewing this submission. Record and upload are closed.'
+    : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
+  for (const button of [uploadButton, recordButton, $('empty-import')]) {
     button.disabled = disabled;
     button.title = reason;
     button.setAttribute('aria-disabled', String(disabled));
   }
-  $('student-upload').hidden = false;
-  $('student-upload').textContent = timed ? 'Upload disabled (timed)' : closed ? 'Upload closed' : 'Upload';
+  // Hide both controls entirely when review is closed. Download stays.
+  uploadButton.hidden = recordButton.hidden = closed || timed;
+  closedLabel.hidden = !closed || timed;
+  closedLabel.title = 'The teacher has started reviewing this submission. Record and upload are closed.';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   $('student-video-file').disabled = disabled;
+  requestStudentReviewLockFromD1(assignment?.id);
+}
+function syncVideoDownloadControl(item) {
+  const button = $('download-current-video');
+  const enabled = !!item?.asset_id && !item.cleaned_at;
+  button.hidden = !enabled;
+  button.disabled = !enabled;
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
@@ -1185,6 +1191,7 @@ function renderPlayer(view = buildSubmissionView()) {
     $('publish-review').textContent=['local_pending','pending','blocked'].includes(item?.publication?.status)?'Publication queued':'Publish';
     $('publish-review').title=lifecycleReview?.publishDisabledReason||'';
   }
+  syncVideoDownloadControl(item);
   renderVideoPath(item);
   $('empty-stage').hidden = !!item;
   $('cleaned-stage').hidden = !item?.cleaned_at;
@@ -1406,6 +1413,8 @@ function renderStudentAssignmentLanding() {
     (studentAssignmentDetailsOpen || !state?.session.submission_id || !!selectedAssignment?.assignment.quiz_question_count) && !!selectedAssignment;
   landing.hidden = !show;
   stage.classList.toggle('student-assignment-active', show);
+  stage.classList.toggle('student-assignment-timed', show && (
+    selectedAssignment?.assignment.extra_time_seconds != null || Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0));
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();
@@ -1489,27 +1498,8 @@ function renderStudentAssignmentLanding() {
     }
     landing.append(actions); return;
   }
-  const original = state.submissions.find(item => item.assignment_id === context.assignment.id && !item.id.endsWith('-evaluated'));
-  const closed = !!(original?.published || original?.submission_locked || original?.in_progress_locked || original?.evaluated_asset_id);
-  const landingUpload = button('Upload video', () => {syncStudentUploadControls(); if (!$('student-video-file').disabled) $('student-video-file').click();}, 'primary small');
-  landingUpload.disabled = closed;
-  actions.append(landingUpload);
-  const record = button('Record video', () => {
-    const assignmentId = state.session.assignment_id;
-    void recordStudentSubmission({
-      submitLabel:'Save',
-      continuousRecordingOnly: !!context.assignment.continuous_recording_only && !timed && !Number(context.assignment.quiz_question_count || 0),
-      onSubmit: async file => {
-        file.recordingSource = 'recorded';
-        if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');
-        if (!await uploadStudentVideo(file)) throw new Error('The recording was not submitted.');
-      },
-      onError: error => console.error('Student recording:', error),
-    });
-  }, 'quiet small');
-  record.disabled = closed;
-  actions.append(record);
-  landing.append(actions);
+  // Regular assignments use the shared Download / Record / Upload toolbar below.
+
 }
 function render() {
   const teacherWithoutClasses = !!(cloudStorage && isLmsTeacher && lmsDashboard && !lmsDashboard.classes_teaching.length);
@@ -1557,6 +1547,7 @@ function render() {
   }
   if (cloudStorage && isLmsTeacher && !teacherFeedbackOpen && !publishedPlayback()) state.session.feedback_id = null;
   const view = buildSubmissionView();
+  syncVideoDownloadControl(view.submission);
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false;
@@ -2013,7 +2004,9 @@ function applySubmissionSelection(id) {
     }
   }
   state.session.marked_in = state.session.marked_out = null;
-  selectedAsset = null; render(); viewChanged(); cacheCurrentTeacherAssignment();
+  selectedAsset = null;
+  if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
+  render(); viewChanged(); cacheCurrentTeacherAssignment();
 }
 function applyAssignmentSelection(id) {
   const assignment = state.assignments.find(item => item.id === id);
@@ -2042,6 +2035,7 @@ function applyAssignmentSelection(id) {
       else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
     }
   }
+  if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
   render();
   cacheCurrentTeacherAssignment();
 }
@@ -2264,7 +2258,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   const source = evaluationAttemptId ? 'recorded' : file.recordingSource === 'recorded' ? 'recorded' : 'uploaded';
   const continuousOnly = !!currentAssignment().continuous_recording_only && !evaluationAttemptId && currentAssignment().extra_time_seconds == null;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-  if (existing?.published || existing?.submission_locked || existing?.in_progress_locked || existing?.evaluated_asset_id) {
+  if (studentReviewClosed(assignmentId, existing) ||
+      (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
     notify('This assignment is closed for uploads.', true);
     return false;
   }
@@ -2597,6 +2592,10 @@ function applyWorkspace(data) {
   updateFolderPaths(data);
   selectedAsset = assetId === submission()?.asset_id ? assetId : null;
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
+  if (isLmsStudent) {
+    checkedStudentReview = null;
+    lastRequestedStudentReviewAssignment = null;
+  }
   render();
 }
 function deletedClipUseCount(entry) {
@@ -3891,7 +3890,26 @@ $('assignment-inbox-files').addEventListener('change', event => {
     if (errors.length) notify(`${errors.length} video${errors.length === 1 ? '' : 's'} could not be saved locally: ${errors.slice(0, 3).join('; ')}`, true);
   })();
 });
-bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
+bindClick('download-current-video', async () => {
+  const button = $('download-current-video');
+  const item = buildSubmissionView().submission;
+  if (!item?.asset_id || button.disabled) return;
+  button.disabled = true;
+  try {await downloadVideo(videoDownloadOptions(item));}
+  finally {button.disabled = false;}
+});
+bindClick('student-record', () => {
+  syncStudentUploadControls();
+  if (!$('student-record').disabled) recordStudentAssignmentVideo();
+});
+bindClick('student-upload', () => {
+  syncStudentUploadControls();
+  if (!isLmsStudent || $('student-upload').disabled) return;
+  const assignmentId = currentAssignment()?.id;
+  const existing = state?.submissions?.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
+  if (existing?.asset_id && !window.confirm('Upload a new video and replace your current recording?')) return;
+  $('student-video-file').click();
+});
 $('student-video-file').addEventListener('change', event => {
   const file = event.target.files[0]; event.target.value = '';
   if (file) void uploadStudentVideo(file).catch(() => {});
@@ -4015,7 +4033,7 @@ $('pad-labels').addEventListener('change', event => {state.session.pad_labels = 
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || busy || !state || event.target.closest('.teacher-overlay,.video-actions')) return;
+  if (event.defaultPrevented || busy || !state || event.target.closest('.teacher-overlay')) return;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
   if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}

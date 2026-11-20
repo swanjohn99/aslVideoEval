@@ -126,7 +126,7 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .teacher-empty-classes{flex-direction:column;gap:24px}
 .teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}
 
-#review-stage.student-assignment-active>:not(#student-assignment-landing){display:none!important}
+#review-stage.student-assignment-active>:not(#student-assignment-landing):not(.transport){display:none!important}
 
 .timed-evaluation-dialog{width:min(1100px,96vw);max-width:none;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);padding:clamp(16px,3vw,28px)}
 .timed-evaluation-dialog::backdrop{background:#000b}
@@ -233,3 +233,16 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
   font-weight:700;
   box-shadow:0 0 0 2px rgba(255,255,255,.18);
 }
+
+/* The selected video's actions live beside Full screen, never on sidebar tiles. */
+.video-transfer-actions{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.record-upload-closed{font-size:.74rem;color:var(--muted);white-space:nowrap;padding:0 6px;cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+#review-stage.student-assignment-active{display:flex;flex-direction:column}
+#review-stage.student-assignment-active #student-assignment-landing{order:0;flex:1 1 auto;min-height:0;overflow:auto}
+#review-stage.student-assignment-active>.transport{order:1;flex:0 0 auto}
+#review-stage.student-assignment-active>.transport .timeline-label,
+#review-stage.student-assignment-active>.transport #seek,
+#review-stage.student-assignment-active>.transport #timeline-markers,
+#review-stage.student-assignment-active>.transport .playback-main>:not(.video-transfer-actions){display:none!important}
+#review-stage.student-assignment-active>.transport .playback-main{justify-content:flex-end;width:100%}
+#review-stage.student-assignment-active.student-assignment-timed>.transport{display:none!important}
