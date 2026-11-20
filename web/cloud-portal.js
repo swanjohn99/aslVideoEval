@@ -3,11 +3,19 @@ import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
 import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
-import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
+import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 
 const $ = id => document.getElementById(id);
-const assignmentPreviewUploaderActions = createUploaderPlayerActions();
+const assignmentPreviewUploaderActions = createUploaderPlayerActions({
+  checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),
+  isOffline: () => typeof navigator !== 'undefined' && navigator.onLine === false
+});
+const assignmentPlayerDestination = () => {
+  const form=$('text-form');
+  return form.elements.action.value === 'assignment' && form.dataset.editId
+    ? {kind:'assignment',resourceId:form.dataset.editId} : null;
+};
 $('assignment-video-preview').after(assignmentPreviewUploaderActions);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
@@ -29,17 +37,20 @@ function setAssignmentVideoLock(locked) {
     $(control).disabled = !!locked;
   updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
     isUploader: !!(data?.user?.id && (assignmentVideoFile || form.dataset.videoAssetId)),
-    hasVideo: !!(assignmentVideoFile || form.dataset.videoAssetId),closed:!!locked
+    hasVideo: !!(assignmentVideoFile || form.dataset.videoAssetId),closed:!!locked,
+    destination:assignmentPlayerDestination()
   });
 }
 async function refreshAssignmentVideoLock() {
   const form = $('text-form'), assignmentId = form.dataset.editId;
   if (form.elements.action.value !== 'assignment' || !assignmentId) return false;
-  const state = await request('/api/media/replacement-lock?kind=assignment&resource_id=' +
-    encodeURIComponent(assignmentId));
+  // Share the player's in-flight D1 lookup with the native authoring controls.
+  const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});
+  if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');
+  if (state.status === 'stale') return false;
   if (form.dataset.editId === assignmentId && form.elements.action.value === 'assignment')
-    setAssignmentVideoLock(!!state.replacement_not_allowed);
-  return !!state.replacement_not_allowed;
+    setAssignmentVideoLock(!!state.locked);
+  return !!state.locked;
 }
 const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');
 function pendingAttachments() {
@@ -121,6 +132,7 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
     isUploader: !!(data?.user?.id && (file || assetId)), hasVideo: !!(file || assetId),
     closed:$('text-form').dataset.replacementNotAllowed === 'true',
+    destination:assignmentPlayerDestination(),
   });
   if (file) { assignmentPreviewUrl = URL.createObjectURL(file); video.src = assignmentPreviewUrl; }
   else if (assetId) {
