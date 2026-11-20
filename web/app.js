@@ -24,6 +24,7 @@ import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {installMediaFreshnessGate} from './media-freshness.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -57,6 +58,37 @@ sidebarToggle.addEventListener('click', () => {
 });
 updateSidebarVisibility();
 const video = $('student-video');
+// The shared playback gate checks D1 on EVERY play/resume, including native controls.
+// It does not replace the tile-selection check or the server's Done/Publish race guard.
+installMediaFreshnessGate(video, {
+  enabled: () => !!(cloudStorage && isLmsTeacher && storage.lifecycle &&
+    !showingCorrection && !studentPreviewOn() && submission()?.asset_id),
+  identity: () => submission()?.id + ':' + submission()?.asset_id,
+  check: async key => {
+    if (studioConnectivity.isOffline()) return {status:'offline'};
+    const item = submission();
+    if (!item || key !== item.id + ':' + item.asset_id) return {status:'pending'};
+    const result = await storage.lifecycle.syncTile(item);
+    if (result?.winner === 'replacement')
+      return {status:result.pending ? 'pending' : 'stale', assetId:result.assetId};
+    return {status:'current'};
+  },
+  onStale: async () => {
+    applyWorkspace(await storage.loadWorkspace());
+    cacheCurrentTeacherAssignment();
+    render();
+  },
+  onPending: async () => {
+    clearMediaPlayer(video);
+    video.removeAttribute('src');
+    video.load();
+    render();
+  },
+  onError: error => {
+    console.warn('D1 playback freshness check failed:', error);
+    notify('Could not verify the current video. Try Play again.', true);
+  },
+});
 const correctionVideo = $('correction-video');
 const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
   onError:error => notify(error.message || 'The preview could not be loaded.', true),
@@ -1515,6 +1547,35 @@ function renderStudentAssignmentLanding() {
     lessonVideo.playsInline = true;
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
     landing.append(lessonVideo);
+    installMediaFreshnessGate(lessonVideo, {
+      enabled: () => cloudStorage && isLmsStudent,
+      identity: () => context.assignment.id + ':' + assetId,
+      check: async () => {
+        if (studioConnectivity.isOffline()) return {status:'offline'};
+        // Read the authoritative assignment-to-asset association from D1.
+        // Do not load or hash the video itself.
+        const current = await storage.request('/api/assignments/' +
+          encodeURIComponent(context.assignment.id) + '/media-freshness');
+        if (!current.asset_id) return {status:'pending'};
+        if (current.asset_id !== assetId)
+          return {status:'stale', assetId:current.asset_id};
+        return {status:'current'};
+      },
+      onStale: async result => {
+        if (!lessonVideo.isConnected) return;
+        context.assignment.video_asset_id = result.assetId;
+        // Rebuild the assignment player using the new immutable asset ID.
+        renderStudentAssignmentLanding();
+      },
+      onPending: async () => {
+        lessonVideo.removeAttribute('src');
+        lessonVideo.load();
+      },
+      onError: error => {
+        console.warn('Assignment video freshness check failed:', error);
+        notify('Could not verify the current assignment video. Try Play again.', true);
+      },
+    });
     // Media elements must only receive local blob URLs; never stream /media directly.
     // The storage layer downloads once into Chrome CacheStorage, then creates a local URL.
     void storage.cacheTeacherMedia([assetId], (id, url) => {
@@ -1845,7 +1906,7 @@ function applyTeacherAction(action) {
   if (action.kind === 'close') return true;
   if (action.kind === 'transport') {
     seek(action.time);
-    if (action.playing) video.play().catch(error => notify('Video could not play: ' + error.message, true));
+    if (action.playing) video.play().catch(error => {if (error.name !== 'AbortError') notify('Video could not play: ' + error.message, true);});
     else video.pause();
     return true;
   }
@@ -2027,7 +2088,7 @@ function playPause() {
   if (video.paused) {
     lastFeedbackPlaybackTime = video.currentTime;
     if (pausedAtFeedbackId && !(submission()?.feedback || []).some(item => item.id === pausedAtFeedbackId && Math.abs(Number(item.start) - video.currentTime) < .15)) pausedAtFeedbackId = null;
-    video.play().catch(error => notify('Video could not play: ' + error.message, true));
+    video.play().catch(error => {if (error.name !== 'AbortError') notify('Video could not play: ' + error.message, true);});
   }
   else video.pause();
 }
