@@ -8,7 +8,7 @@ import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
 import {downloadVideo, videoDownloadButton} from './video-actions.js';
-import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
+import {createUploaderPlayerActions, updateUploaderPlayerActions, checkPlayerReplacementLock, DEFAULT_CLOSED_TOOLTIP} from './uploader-player-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
@@ -34,12 +34,17 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
-// Player-only UI placeholders. The separate lifecycle PR will wire these controls.
-const teacherUploadedMainActions = createUploaderPlayerActions();
+// Every shared player toolbar can query a destination-scoped lock in D1.
+const playerLockOptions = {
+  checkReplacementLock: destination => checkPlayerReplacementLock(
+    path => storage.request(path,{method:'GET'}),destination),
+  isOffline: () => !cloudStorage || studioConnectivity.isOffline()
+};
+const teacherUploadedMainActions = createUploaderPlayerActions(playerLockOptions);
 $('video-transfer-actions').after(teacherUploadedMainActions);
-const feedbackClipUploaderActions = createUploaderPlayerActions();
+const feedbackClipUploaderActions = createUploaderPlayerActions(playerLockOptions);
 $('feedback-clip-preview').append(feedbackClipUploaderActions);
-const libraryClipUploaderActions = createUploaderPlayerActions();
+const libraryClipUploaderActions = createUploaderPlayerActions(playerLockOptions);
 $('clip-video').after(libraryClipUploaderActions);
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
@@ -1247,7 +1252,7 @@ function syncStudentUploadControls() {
   // Hide both controls entirely when review is closed. Download stays.
   uploadButton.hidden = recordButton.hidden = closed || timed;
   closedLabel.hidden = !closed || timed;
-  closedLabel.title = '';
+  closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   $('student-video-file').disabled = disabled;
   requestStudentReviewLockFromD1(assignment?.id);
@@ -1261,8 +1266,11 @@ function syncVideoDownloadControl(item) {
   button.hidden = !enabled || (cloudStorage && !studentUploader);
   button.disabled = !enabled;
   updateUploaderPlayerActions(teacherUploadedMainActions, {
-    isUploader: !!(cloudStorage && isLmsTeacher && enabled && uploadedByCurrentViewer(item.asset_id)),
+    isUploader: !!(cloudStorage && isLmsTeacher && enabled && uploadedByCurrentViewer(item?.asset_id)),
     hasVideo: enabled,
+    destination: enabled && item?.generic && item.id
+      ? {kind:'inbox',resourceId:String(item.id)}
+      : enabled && item?.asset_id ? {kind:'asset',resourceId:String(item.asset_id)} : null,
   });
 }
 function renderPlayer(view = buildSubmissionView()) {
@@ -1392,6 +1400,8 @@ function syncFeedbackClipPreview(clip) {
   updateUploaderPlayerActions(feedbackClipUploaderActions, {
     isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
     hasVideo: !!assetId,
+    destination: assetId && !String(assetId).startsWith('local:')
+      ? {kind:'asset',resourceId:String(assetId)} : null,
   });
   const source = assetId ? storage.mediaUrl(assetId) : '';
   // Keep the playback position when other parts of the editor re-render.
@@ -2667,6 +2677,9 @@ function previewAsset(assetId, title, description = '', tags = []) {
   updateUploaderPlayerActions(libraryClipUploaderActions, {
     isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
     hasVideo: !!assetId,
+    destination: entry?.id ? {kind:'library',resourceId:String(entry.id)}
+      : assetId && !String(assetId).startsWith('local:')
+        ? {kind:'asset',resourceId:String(assetId)} : null,
   });
   previewEntry = entry?.id || null;
   $('clip-title').textContent = title || 'Signed feedback';

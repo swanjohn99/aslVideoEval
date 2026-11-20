@@ -1,14 +1,77 @@
-// Shared, presentation-only uploader toolbar for video players.
-//
-// Record/Upload/Download are intentionally not wired here. The separate
-// lifecycle PR will supply their actions and the closed state. Consumers must
-// decide whether the current viewer is the uploader; do not use this toolbar
-// as an authorization check.
-export function createUploaderPlayerActions() {
+// Shared player toolbar. D1 controls presentation; server-side mutation
+// guards remain authoritative. Each player supplies a logical video destination
+// and a read function rather than duplicating lock-specific code.
+export const DEFAULT_CLOSED_TOOLTIP = 'Re-recording or re-uploading is no longer allowed.';
+const playerLocks = new WeakMap();
+
+// One authenticated D1 lookup contract across all players. The adapter only
+// consumes lock state; mutation permissions are always enforced server-side.
+export function checkPlayerReplacementLock(request, destination) {
+  if (typeof request !== 'function' || !destinationKey(destination))
+    throw new TypeError('A video destination and authenticated request are required');
+  return request('/api/media/replacement-lock?kind=' +
+    encodeURIComponent(destination.kind) + '&resource_id=' +
+    encodeURIComponent(destination.resourceId));
+}
+
+function destinationKey(destination) {
+  if (!destination || typeof destination.kind !== 'string' ||
+      typeof destination.resourceId !== 'string' || !destination.resourceId) return null;
+  return destination.kind + ':' + destination.resourceId;
+}
+
+function renderActions(actions, state) {
+  if (!actions) return;
+  const closed = !!(state.closed || state.remoteLocked);
+  actions.hidden = !state.isUploader;
+  for (const button of actions.querySelectorAll('[data-uploader-action]')) {
+    button.hidden = button.dataset.uploaderAction === 'download' ? !state.hasVideo : closed;
+  }
+  const label = actions.querySelector('[data-uploader-closed]');
+  if (label) label.hidden = !closed;
+}
+
+/**
+ * Refresh the selected logical video's D1 lock, with generation fencing.
+ * No polling, no R2 access. Offline/unavailable leaves the existing UI state
+ * unchanged: locally saved media can still queue and server acceptance enforces
+ * the lock when connectivity returns.
+ */
+export async function refreshUploaderPlayerLock(actions, {force = false} = {}) {
+  const state = playerLocks.get(actions);
+  if (!state || !state.key || state.closed ||
+      typeof state.checkReplacementLock !== 'function')
+    return {status:'not_configured',locked:!!(state?.closed || state?.remoteLocked)};
+  if (state.remoteLocked) return {status:'locked',locked:true};
+  if (state.isOffline?.()) return {status:'offline',locked:false};
+  if (state.pending) return state.pending;
+  if (!force && state.attempted) return {status:'cached',locked:state.remoteLocked};
+
+  const key = state.key, version = state.version;
+  state.attempted = true;
+  const promise = Promise.resolve().then(() => state.checkReplacementLock(state.destination))
+    .then(result => {
+      if (state.key !== key || state.version !== version) return {status:'stale'};
+      if (result === true || result?.replacement_not_allowed === true) state.remoteLocked = true;
+      renderActions(actions,state);
+      return {status:'checked',locked:state.remoteLocked};
+    }).catch(error => {
+      // The caller's authenticated mutation endpoint still enforces D1 locks.
+      // A read failure is never interpreted as an authoritative unlocked state.
+      console.warn('Video replacement lock could not be refreshed:',error);
+      return {status:'unavailable',locked:false};
+    }).finally(() => {if (state.pending === promise) state.pending = null;});
+  state.pending = promise;
+  return promise;
+}
+
+export function createUploaderPlayerActions({
+  closedTooltip,checkReplacementLock,isOffline
+} = {}) {
   const actions = document.createElement('span');
   actions.className = 'video-transfer-actions';
   actions.dataset.uploaderActions = '';
-  for (const [action, label] of [['download', 'Download'], ['record', 'Record'], ['upload', 'Upload']]) {
+  for (const [action,label] of [['download','Download'],['record','Record'],['upload','Upload']]) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet';
@@ -16,22 +79,64 @@ export function createUploaderPlayerActions() {
     button.textContent = label;
     actions.append(button);
   }
-  const closed = document.createElement('span');
-  closed.className = 'record-upload-closed';
-  closed.dataset.uploaderClosed = '';
-  closed.setAttribute('role', 'status');
-  closed.title = 'Recording and uploading are closed for this video.';
-  closed.textContent = 'Record/upload closed';
-  actions.append(closed);
-  updateUploaderPlayerActions(actions, {isUploader: false});
+  const closedLabel = document.createElement('span');
+  closedLabel.className = 'record-upload-closed';
+  closedLabel.dataset.uploaderClosed = '';
+  closedLabel.setAttribute('role','status');
+  closedLabel.title = DEFAULT_CLOSED_TOOLTIP;
+  closedLabel.textContent = 'Record/upload closed';
+  actions.append(closedLabel);
+  playerLocks.set(actions,{
+    closed:false,remoteLocked:false,isUploader:false,hasVideo:true,
+    destination:null,key:null,version:0,attempted:false,pending:null,
+    checkReplacementLock,isOffline
+  });
+
+  // Refresh when Record/Upload is clicked, but do not defer the original
+  // click: Chrome file pickers and camera permissions need user activation.
+  // A just-activated remote lock may arrive after a dialog opens. The server's
+  // D1 acceptance CAS still refuses the subsequent Save/OK atomically.
+  if (typeof actions.addEventListener === 'function') actions.addEventListener('click',event => {
+    const button = event.target?.closest?.('[data-uploader-action]') ||
+      (event.target?.dataset?.uploaderAction ? event.target : null);
+    const action = button?.dataset?.uploaderAction;
+    if (action !== 'record' && action !== 'upload') return;
+    const state = playerLocks.get(actions);
+    if (!state) return;
+    if (actions.hidden || state.closed || state.remoteLocked || button.hidden) {
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
+    if (state.key && state.checkReplacementLock && !state.isOffline?.())
+      void refreshUploaderPlayerLock(actions,{force:true});
+  },true);
+  updateUploaderPlayerActions(actions,{isUploader:false,closedTooltip});
   return actions;
 }
 
-export function updateUploaderPlayerActions(actions, {isUploader = false, closed = false, hasVideo = true} = {}) {
+/**
+ * Pass a stable destination {kind,resourceId} on every player selection.
+ * A missing destination disables the D1 adapter for that interface, without
+ * changing its existing permissions or closed state.
+ */
+export function updateUploaderPlayerActions(actions,{
+  isUploader=false,closed=false,hasVideo=true,closedTooltip,destination=null
+}={}) {
   if (!actions) return;
-  actions.hidden = !isUploader;
-  for (const button of actions.querySelectorAll('[data-uploader-action]')) {
-    button.hidden = button.dataset.uploaderAction === 'download' ? !hasVideo : closed;
+  const state = playerLocks.get(actions);
+  if (!state) return;
+  const key = destinationKey(destination);
+  if (state.key !== key) {
+    state.key = key;state.destination = key ? destination : null;
+    state.version++;state.remoteLocked=false;state.attempted=false;state.pending=null;
   }
-  actions.querySelector('[data-uploader-closed]').hidden = !closed;
+  state.isUploader=!!isUploader;
+  state.closed=!!closed;
+  state.hasVideo=!!hasVideo;
+  const label=actions.querySelector('[data-uploader-closed]');
+  if (label && closedTooltip !== undefined)
+    label.title = typeof closedTooltip === 'string' && closedTooltip.trim()
+      ? closedTooltip : DEFAULT_CLOSED_TOOLTIP;
+  renderActions(actions,state);
+  if (state.key && state.isUploader && !state.closed && !state.attempted)
+    void refreshUploaderPlayerLock(actions);
 }

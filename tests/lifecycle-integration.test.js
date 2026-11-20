@@ -45,6 +45,37 @@ async function finishWorkflow(app,actor,wf) {
   return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
 }
 
+test('shared player lock endpoint authorizes each destination and isolates locks',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,student,assignment}=app;
+    const path=(kind,id)=>'/api/media/replacement-lock?kind='+encodeURIComponent(kind)+
+      '&resource_id='+encodeURIComponent(id);
+    assert.equal((await app.ok(path('assignment',assignment.id),{cookie:teacher.cookie})).replacement_not_allowed,false);
+    assert.equal((await app.api(path('assignment',assignment.id),{cookie:student.cookie})).status,403);
+    assert.equal((await app.ok(path('submission',assignment.id),{cookie:student.cookie})).replacement_not_allowed,false);
+    await app.db.prepare(
+      'INSERT OR IGNORE INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) VALUES(?,?,?,?)'
+    ).bind('assignment:'+assignment.id,Date.now(),'test',teacher.id).run();
+    assert.equal((await app.ok(path('assignment',assignment.id),{cookie:teacher.cookie})).replacement_not_allowed,true);
+
+    const libraryId='owned-library-entry';
+    await app.db.prepare(`INSERT INTO workspace_states(user_id,library_json)
+      VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET library_json=excluded.library_json`)
+      .bind(teacher.id,JSON.stringify([{id:libraryId}])).run();
+    assert.equal((await app.ok(path('library',libraryId),{cookie:teacher.cookie})).replacement_not_allowed,false);
+    assert.equal((await app.api(path('library',libraryId),{cookie:student.cookie})).status,404);
+
+    const wf=await createWorkflow(app,teacher,'reference','owned-reference-clip');
+    const ready=await finishWorkflow(app,teacher,wf);
+    assert.equal((await app.ok(path('asset',ready.asset_id),{cookie:teacher.cookie})).replacement_not_allowed,false);
+    assert.equal((await app.api(path('asset',ready.asset_id),{cookie:student.cookie})).status,404);
+    assert.equal((await app.api(path('inbox','unknown'),{cookie:teacher.cookie})).status,404);
+    assert.equal((await app.api(path('unit_video','unknown'),{cookie:teacher.cookie})).status,404);
+    assert.equal((await app.api(path('unsupported','known'),{cookie:teacher.cookie})).status,400);
+  }finally{await app.close();}
+});
+
 test('first student UPLOAD_STARTED permanently locks teacher assignment video without waiting for R2',async()=>{
   const app=await setupLifecycle();
   try {
