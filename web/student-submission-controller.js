@@ -1,9 +1,9 @@
-// PR7 student draft/final-intent controller. PR9 supplies the PR5 media-journal
-// adapter and PR2 finalization API. This module never attaches uploaded bytes
-// to a teacher submission merely because an upload returned an asset ID.
+// Student submission controller. Ordinary recordings are submitted as soon
+// as Save durably pins their media and final intent. Timed takes may retain
+// a private local candidate until the configured final attempt.
 const clone = value => structuredClone(value);
 const states = Object.freeze({
-  DRAFT:'draft', QUEUED:'submit-queued-local', SYNCING:'submitted-synchronizing',
+  NOT_SUBMITTED:'not-submitted', QUEUED:'submit-queued-local', SYNCING:'submitted-synchronizing',
   SUBMITTED:'submitted', IN_PROGRESS:'in-progress', PUBLISHED:'published'
 });
 const key = ({accountId, assignmentId}) => [String(accountId),String(assignmentId)].join(':');
@@ -20,13 +20,13 @@ export function studentSubmissionState({intent, server, error} = {}) {
     return ready ? states.SUBMITTED : states.SYNCING;
   }
   if (intent) return states.QUEUED;
-  return states.DRAFT;
+  return states.NOT_SUBMITTED;
 }
-export function studentSubmissionView({intent, server, error, draft, timed=false, attemptsUsed=0, maxAttempts=1} = {}) {
+export function studentSubmissionView({intent, server, error, timed=false, attemptsUsed=0, maxAttempts=1} = {}) {
   const state = studentSubmissionState({intent,server,error});
-  const final = state !== states.DRAFT;
+  const final = state !== states.NOT_SUBMITTED;
   const labels = {
-    [states.DRAFT]:'Draft',
+    [states.NOT_SUBMITTED]:'Not submitted',
     [states.QUEUED]:'Submit queued on this device',
     [states.SYNCING]:'Submitted · video synchronizing',
     [states.SUBMITTED]:'Submitted',
@@ -71,7 +71,7 @@ export function createStudentSubmissionController({
   function snapshot() {
     return {identity:context && {...context}, draft:draft && clone(draft),
       intent:intent && clone(intent), server:server && clone(server),
-      timed, activeAttemptId, ...studentSubmissionView({intent,server,error,draft,timed,attemptsUsed,maxAttempts})};
+      timed, activeAttemptId, ...studentSubmissionView({intent,server,error,timed,attemptsUsed,maxAttempts})};
   }
   const locked = () => !snapshot().canReplace;
   function assertDraftAllowed() {
@@ -86,17 +86,18 @@ export function createStudentSubmissionController({
     attemptsUsed = Math.max(0,Number(used)||0);
     server = serverSubmission ? clone(serverSubmission) : null;
     intent = await journal.readFinalIntent(identity());
-    draft = await journal.readDraft?.(identity()) || null;
+    draft = timed ? await journal.readDraft?.(identity()) || null : null;
     activeAttemptId = draft?.attemptId || null;
     flight = null; error = null; opened++;
     announce(); return snapshot();
   }
   async function setDraft(take) {
     assertDraftAllowed();
+    if (!timed) throw new Error('Ordinary Save submits its recording immediately.');
     if (!take?.takeId || !take?.jobId || !take?.mediaId)
-      throw new Error('Draft needs exact take, durable media and upload job IDs.');
-    // A replacement remains a private draft until final Submit. Its media
-    // workflow/generation are selected only by the durable final intent.
+      throw new Error('Timed take needs exact take, durable media and upload job IDs.');
+    // Timed take candidates stay local until the configured final attempt.
+    // The final intent alone selects the durable workflow and generation.
     const next = {takeId:String(take.takeId),jobId:String(take.jobId),
       mediaId:String(take.mediaId),attemptId:take.attemptId || null,
       workflowId:take.workflowId || null, generation:take.generation ?? null};
@@ -104,24 +105,33 @@ export function createStudentSubmissionController({
     draft = next; activeAttemptId = next.attemptId; error = null;
     announce(); return snapshot();
   }
-  async function submit({expectedTakeId,automatic=false,queueOnly=false} = {}) {
+  async function submit({expectedTakeId,automatic=false,queueOnly=false,take=null} = {}) {
     if (!context) throw new Error('No assignment is open.');
-    if (intent && (!draft || intent.takeId === draft.takeId)) return resumeSubmit();
+    const chosen = take || draft;
+    if (intent && (!chosen || intent.takeId === chosen.takeId)) return resumeSubmit();
     assertDraftAllowed();
-    if (!draft || (expectedTakeId && String(expectedTakeId) !== draft.takeId))
+    if (!chosen || (expectedTakeId && String(expectedTakeId) !== String(chosen.takeId)))
       throw new Error('The selected recording changed; refusing to submit another take.');
+    if (!chosen.takeId || !chosen.mediaId || !chosen.jobId)
+      throw new Error('Submitting a take requires durable media and upload job IDs.');
     const requestId = makeRequestId();
-    const selected = {...draft, requestId, automatic, acknowledged:false, mediaReady:false,
+    const selected = {...chosen, requestId, automatic, acknowledged:false, mediaReady:false,
       accountId:context.accountId, assignmentId:context.assignmentId};
     // journal must pin the blob, attempt, generation and local intent atomically
     // before any UI reports local Submit success, and before any HTTP request.
     const result = await journal.stageFinalIntent(clone(selected));
     if (!result || result.takeId !== selected.takeId || result.jobId !== selected.jobId)
       throw new Error('Could not durably pin the selected recording and final intent.');
-    intent = clone(result); error = null; announce();
+    intent = clone(result); draft = null; error = null; announce();
     // The recorder's Save only waits for durable local pinning, never HTTP or R2.
     if (queueOnly) { void resumeSubmit(); return true; }
     return resumeSubmit();
+  }
+  // Ordinary Save pins the selected take directly, without creating a separate
+  // draft record or exposing a transient Draft state in the student interface.
+  async function saveAndSubmit(take,{queueOnly=true}={}) {
+    if (timed) throw new Error('Timed attempts use their own controlled recording flow.');
+    return submit({take,expectedTakeId:take?.takeId,queueOnly});
   }
   async function resumeSubmit() {
     if (!intent) return false;
@@ -179,7 +189,7 @@ export function createStudentSubmissionController({
     const saved = await journal.readFinalIntent(identity());
     if (saved) intent = clone(saved);
     if (!intent) {
-      draft = await journal.readDraft?.(identity()) || draft;
+      if(timed)draft = await journal.readDraft?.(identity()) || draft;
       announce(); return false;
     }
     announce();
@@ -244,9 +254,10 @@ export function createStudentSubmissionController({
   }
   async function discardDraft() {
     assertDraftAllowed();
+    if(!timed)throw new Error('Ordinary recordings are submitted on Save.');
     await journal.discardDraft?.(identity(),draft);
     draft = null; activeAttemptId = null; announce();
   }
-  return {open,setDraft,submit,resumeSubmit,recover,applyServerUpdate,mediaCommitted,
+  return {open,setDraft,saveAndSubmit,submit,resumeSubmit,recover,applyServerUpdate,mediaCommitted,
     beginTimedAttempt,invalidateAttempt,discardDraft,snapshot};
 }
