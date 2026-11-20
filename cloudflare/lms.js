@@ -1456,7 +1456,7 @@ export async function handleLms(req, env, user, path, ctx) {
   if (path === '/api/student/re-record-check' && req.method === 'GET')
     return checkStudentReplace(env, user, new URL(req.url).searchParams.get('assignment_id'));
   // Minimal D1-only media reference check for student assignment playback.
-  const assignmentMediaFreshness = /^\\/api\\/assignments\\/([^/]+)\\/media-freshness$/.exec(path);
+  const assignmentMediaFreshness = new RegExp('^/api/assignments/([^/]+)/media-freshness$').exec(path);
   if (assignmentMediaFreshness && req.method === 'GET') {
     const assignment = await assignmentFor(env, user, decodeURIComponent(assignmentMediaFreshness[1]), 'member');
     return json({assignment_id:assignment.id, asset_id:assignment.video_asset_id || null});
