@@ -131,6 +131,21 @@ test('universal video replacement locks are durable, idempotent and irreversible
   const noOp=await setReplacementNotAllowed({DB:app.db},{destinationKey:libraryKey,triggerKind:'manual'});
   assert.equal(noOp.newly_locked,false);
   assert.equal((await lifecycle.listEvents(libraryKey)).length,1);
+  // One reusable backend statement also works for any future destination,
+  // while a failed business-rule predicate leaves neither a lock nor event.
+  const futureKey=replacementDestination('unit_video','unit-clip');
+  await app.db.batch([lifecycle.lockStatement({
+    destinationKey:futureKey,triggerKind:'future_rule',triggeredBy:'teacher',
+    acceptedSql:'1=0'
+  })]);
+  assert.equal(await lifecycle.isReplacementLocked(futureKey),false);
+  assert.equal((await lifecycle.listEvents(futureKey)).length,0);
+  await app.db.batch([lifecycle.lockStatement({
+    destinationKey:futureKey,triggerKind:'future_rule',triggeredBy:'teacher',
+    acceptedSql:'1=1'
+  })]);
+  assert.equal(await lifecycle.isReplacementLocked(futureKey),true);
+  assert.equal((await lifecycle.listEvents(futureKey)).length,1);
   await assert.rejects(app.db.prepare('DELETE FROM media_replacement_locks WHERE destination_key=?').bind(key).run());
   await assert.rejects(app.db.prepare('UPDATE media_replacement_locks SET trigger_kind=? WHERE destination_key=?').bind('unlocked',key).run());
   await app.db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
