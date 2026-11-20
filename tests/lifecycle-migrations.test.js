@@ -28,6 +28,12 @@ test('legacy submissions, feedback, locks, publications and timed takes survive 
   assert.equal(review.submission_locked,1);
   assert.equal(review.review_edit_revision,0,'old autosave does not imply Done');
   assert.match(review.review_json,/old/);
+  // Historical student activity must lock teacher instructional video
+  // even when the lock table is installed after the first upload.
+  const assignmentLock=await db.prepare(
+    "SELECT * FROM media_replacement_locks WHERE destination_key='assignment:assignment'"
+  ).first();
+  assert.equal(assignmentLock.trigger_kind,'existing_student_upload');
   const inbox=await db.prepare("SELECT * FROM assignment_inbox_reviews WHERE id='inbox'").first();
   assert.equal(inbox.published,1);
   assert.equal(inbox.review_edit_revision,0);
