@@ -3,12 +3,12 @@ import {inspectVideoBlob} from './media-inspection.js';
 import {createRecordingCountdown} from './recorder-countdown.js';
 
 // Shared recorder for student submissions, teacher lessons, feedback, and library clips.
-// Each caller owns destination-specific saving/uploading through onSubmit.
+// Every destination uses the same preview and Save interaction. Destination
+// metadata and attachment remain the caller's responsibility.
 export async function recordCameraVideo({
   onSubmit, onError = () => {}, onClose = () => {}, title = 'Record video',
   continuousRecordingOnly = false, countdownSeconds = 3,
-  defaultNoAudio = false, showClipDetails = false, showFeedbackNote = false,
-  submitLabel = showClipDetails ? 'Use this clip' : 'Submit video',
+  defaultNoAudio = false,
 } = {}) {
   if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
   const dialog = document.createElement('dialog');
@@ -43,27 +43,6 @@ export async function recordCameraVideo({
     help.textContent = 'Continuous recording required: Pause is disabled.';
     settings.append(help);
   }
-  const details = document.createElement('div');
-  details.style.cssText = 'display:grid;gap:10px;margin:12px 0';
-  const titleLabel = document.createElement('label');
-  titleLabel.textContent = 'Clip title (optional)';
-  const clipTitle = document.createElement('input');
-  clipTitle.maxLength = 200; clipTitle.placeholder = 'e.g. Question facial markers';
-  clipTitle.style.cssText = 'display:block;width:100%';
-  titleLabel.append(clipTitle);
-  const tagsLabel = document.createElement('label');
-  tagsLabel.textContent = 'Tags (optional, comma separated)';
-  const tagsInput = document.createElement('input');
-  tagsInput.placeholder = 'question, face, practice';
-  tagsInput.style.cssText = 'display:block;width:100%';
-  tagsLabel.append(tagsInput);
-  details.append(titleLabel,tagsLabel);
-  const noteLabel = document.createElement('label');
-  noteLabel.textContent = 'Feedback note (optional)';
-  const noteInput = document.createElement('textarea');
-  noteInput.rows = 3; noteInput.style.cssText = 'display:block;width:100%';
-  noteLabel.append(noteInput);
-  if (showFeedbackNote) details.append(noteLabel);
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
   const button = (label,handler) => {
@@ -97,7 +76,6 @@ export async function recordCameraVideo({
     submit.disabled = saving; retake.disabled = saving; cancelButton.disabled = saving;
     noAudio.disabled = phase !== 'camera';
     settings.style.display = phase === 'camera' ? 'flex' : 'none';
-    details.style.display = showClipDetails && (ready || saving) ? 'grid' : 'none';
     counter.style.display = phase === 'countdown' ? 'flex' : 'none';
     if (recording) {
       const seconds = Math.floor(capture.elapsed);
@@ -195,25 +173,18 @@ export async function recordCameraVideo({
     countdown.cancel(); phase='camera'; counter.textContent='';
     status.textContent='Ready to record.'; render();
   });
-  const retake=button('Retake',async()=>{
+  const retake=button('Record again',async()=>{
     if (phase !== 'preview' && phase !== 'error') return;
     capture.dispose(); file=null;
     if (url) {URL.revokeObjectURL(url);url=null;}
     preview.pause(); preview.removeAttribute('src'); preview.load();
     phase='camera'; render(); await openCamera();
   });
-  const submit=button(submitLabel,async()=>{
+  const submit=button('Save',async()=>{
     if (!file || phase !== 'preview') return;
-    const tags=[...new Map(tagsInput.value.split(',').map(s=>s.trim()).filter(Boolean)
-      .map(s=>[s.toLowerCase(),s])).values()];
-    if (tags.length>100 || tags.some(tag=>tag.length>200)) {
-      status.textContent='Use up to 100 tags, each 200 characters or fewer.';return;
-    }
-    const metadata={title:clipTitle.value.trim()||'Signed correction',tags,
-      note:showFeedbackNote?noteInput.value.trim():''};
     phase='saving';render();status.textContent='Saving your recording…';
     try {
-      const result=await onSubmit(file,metadata);
+      const result=await onSubmit(file);
       if (result===false) throw new Error('The recording could not be accepted.');
       dialog.close();
     } catch(error) {
@@ -226,7 +197,7 @@ export async function recordCameraVideo({
   noAudio.addEventListener('change',()=>{
     if (phase==='camera' && !closed) void openCamera();
   });
-  dialog.append(heading,status,stage,settings,details,controls);
+  dialog.append(heading,status,stage,settings,controls);
   document.body.append(dialog);dialog.showModal();
   async function openCamera() {
     const token=++cameraGeneration;

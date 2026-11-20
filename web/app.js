@@ -2718,15 +2718,11 @@ async function openRecorder(mode = 'section') {
         title: target === 'library' ? 'Record a library clip' : 'Record a correction',
         defaultNoAudio: true,
         countdownSeconds: Number(state?.session?.countdown ?? 3),
-        showClipDetails: true,
-        showFeedbackNote: target === 'submission',
       }),
-      submitLabel: target === 'library' ? 'Save to library' :
-        target === 'section' && feedback()?.clips?.length ? 'Replace recording' :
-        target === 'submission' && submission()?.correction?.asset_id ? 'Replace correction' : 'Use this clip',
+      submitLabel: 'Save',
       onClose: () => {teacherRecorderActive = false; updateHint();},
       onError: error => console.error('Teacher recording:', error),
-      onSubmit: async (file, metadata) => {
+      onSubmit: async file => {
         let committed = false;
         await work('Saving your signed correction…', async () => {
           if (target !== 'library' && submission()?.id !== sourceSubmission)
@@ -2738,8 +2734,8 @@ async function openRecorder(mode = 'section') {
             uploadedAsset = await upload(file, target === 'library' ? 'reference' : 'correction');
             uploadedFile = file;
           }
-          const asset = uploadedAsset, title = metadata.title || 'Signed correction';
-          const tags = metadata.tags || [];
+          const asset = uploadedAsset, title = file.name || 'Signed correction';
+          const tags = [];
           if (target === 'library') {
             if (!state.library.some(item => item.asset_id === asset.id)) {
               remember();
@@ -2752,7 +2748,6 @@ async function openRecorder(mode = 'section') {
           } else if (target === 'submission') {
             remember();
             submission().correction = {asset_id:asset.id,title};
-            if (metadata.note) submission().correction.note = metadata.note;
             if (tags.length) {
               let entry = state.library.find(item => item.asset_id === asset.id);
               if (!entry) {

@@ -9,7 +9,7 @@ import {createLifecycleClient} from './lifecycle-client.js';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
-import {mountMediaSyncUi, mountInlineUploadProgress, installPendingUploadWarning} from './media-sync-ui.js';
+import {installPendingUploadWarning} from './media-sync-ui.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -70,8 +70,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
         enableOptionalModules:mediaModulesReady||activeLifecycleProtocol===2,protocolVersion:activeLifecycleProtocol});
       if(activeLifecycleProtocol===2) this.lifecycle=createLifecycleClient(this);
-      this.unmountSync = mountMediaSyncUi({session:this.mediaSession});
-      this.removePendingWarning = installPendingUploadWarning({session:this.mediaSession});
+      // Queued uploads are recovered in the background; they do not interrupt
+      // student or teacher workflows with global status banners or unload prompts.
+      this.removePendingWarning = () => {};
     }
   }
   async request(path, options = {}) {
@@ -239,6 +240,22 @@ export class CloudflareStorage extends CloudCacheStorage {
       await this.request(`/api/uploads/${upload.id}`, {method: 'DELETE'}).catch(() => {});
       throw error;
     }
+  }
+  async saveVideo(blob, details = {}) {
+    await this.waitForMediaQueue();
+    if (!this.mediaSession?.queueAvailable) throw new Error('Local video storage is unavailable.');
+    const receipt = await this.mediaSession.enqueue(blob, details);
+    const localId = 'local:' + receipt.job.mediaId;
+    this.records.set(localId, {id:localId,job_id:receipt.job_id,kind:details.kind,
+      filename:details.filename || blob.name || 'Video',mime:blob.type,size:blob.size});
+    void this.mediaSession.awaitSynced(receipt.job_id).then(async result => {
+      const assetId=result?.asset_id || result?.asset?.id;
+      if (!assetId) return;
+      const record=this.records.get(localId);
+      if(record) this.records.set(assetId,{...record,...result.asset,id:assetId});
+      window.dispatchEvent(new CustomEvent('still-video-saved', {detail:{localId,assetId,jobId:receipt.job_id,details}}));
+    }).catch(() => {});
+    return {id:localId,job_id:receipt.job_id,local:true};
   }
   async loadWorkspace() {
     await this.legacyCacheCleanup;
