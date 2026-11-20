@@ -974,6 +974,10 @@ export async function commitMediaWorkflow(env, user, workflowId) {
     if (!['evaluated','unit_comment'].includes(workflow.kind))
       statements.push(statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND state='complete' AND ${committed}`,
         upload.id,workflow.id,commitToken));
+    if (workflow.kind === 'assignment' && workflow.expected_asset_id)
+      statements.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+        SELECT object_key,? FROM assets WHERE id=? AND ${committed}`,
+        now,workflow.expected_asset_id,workflow.id,commitToken));
     if (['assignment','assignment_inbox'].includes(workflow.kind))
       statements.push(statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${committed}`,
         user.id,workflow.id,commitToken));
