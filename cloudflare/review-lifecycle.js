@@ -305,8 +305,9 @@ export async function markReviewStarted(env,user,body) {
   if(kind==='inbox')return {started:true,review_id:reviewId};
   const frozen=await one(env,"SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",kind,reviewId);
   if(frozen)reject('PUBLICATION_PENDING','Publication freezes edits',409);
-  await stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
+  const result=await stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
     reviewId,assetId,teacherId).run();
+  if(!count(result))reject('SOURCE_CHANGED','The student replaced this video. Reload the review.',409);
   return {started:true,review_id:reviewId};
 }
 
