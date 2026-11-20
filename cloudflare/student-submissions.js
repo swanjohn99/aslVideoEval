@@ -638,6 +638,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
     status:row.status==='ready'?(row.published?'Published':row.in_progress_locked?'In progress':'Unreviewed')
       :row.status==='media_failed'?'Submitted · video unavailable':'Submitted · video synchronizing',
     published:Boolean(row.published),locked:Boolean(row.submission_locked||row.in_progress_locked),
+    submission_locked:Boolean(row.submission_locked),
     in_progress_locked:Boolean(row.in_progress_locked),submitted_at:row.submitted_at
   }));
 }

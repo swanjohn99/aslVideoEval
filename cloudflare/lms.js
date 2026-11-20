@@ -344,7 +344,8 @@ async function classTree(env, user, view) {
         const source = byAssignment.get(assignment.id);
         const final=finalTiles.find(x=>x.assignment_id===assignment.id);
         if(final) return {...assignment,evaluation_attempt:attemptByAssignment.get(assignment.id)||null,
-          submission:{...final,final_intent:{id:final.id,workflow_id:final.workflow_id},locked:true}};
+          submission:{...final,final_intent:{id:final.id,workflow_id:final.workflow_id},
+             locked:assignment.extra_time_seconds != null || !!(final.in_progress_locked || final.published)}};
         return {...assignment, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
           evaluated_asset_id: source.published ? source.published_asset_id : null,
@@ -399,8 +400,8 @@ export async function workspace(env, user, view) {
     for(const tile of finals) {
       const intent=await first(env,'SELECT * FROM submission_intents WHERE id=?',tile.id);
       const existing=submissions.find(x=>x.id===tile.id);
-      if(existing) Object.assign(existing,{final_intent:intent,media_ready:tile.media_ready,submission_locked:true});
-      else submissions.push({...tile,feedback:[],position:0,final_intent:intent,submission_locked:true,
+      if(existing) Object.assign(existing,{final_intent:intent,media_ready:tile.media_ready});
+      else submissions.push({...tile,feedback:[],position:0,final_intent:intent,
         read_only:true,activity_at:tile.submitted_at});
     }
   }
@@ -451,7 +452,12 @@ async function markReviewInProgress(env, user, body) {
 async function checkStudentReplace(env, user, assignmentId) {
   const assignment = await assignmentFor(env, user, assignmentId, 'member');
   const source = await first(env, 'SELECT in_progress_locked,submission_locked,published FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-  return json({in_progress: !!(source?.in_progress_locked || source?.submission_locked || source?.published)});
+  // Only the teacher's D1 review lock closes ordinary Record/Upload.
+  // A final submission intent is not a teacher review lock.
+  const inProgress = !!source?.in_progress_locked;
+  const published = !!source?.published;
+  return json({in_progress: inProgress, in_progress_locked: inProgress, published,
+    closed: inProgress || published});
 }
 async function saveWorkspace(env, user, body) {
   const current = await teacherState(env, user.id), state = body.state;
