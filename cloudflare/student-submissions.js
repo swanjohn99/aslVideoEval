@@ -387,8 +387,11 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
   const workflow = await first(env,
     'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?',
     student.id,body.client_request_id);
-  if (!workflow || workflow.generation===0)
+  if (!workflow || workflow.generation===0) {
+    if (await replacementNotAllowed(env,key))
+      fail('REPLACEMENT_NOT_ALLOWED','The destination is locked.');
     fail('SUBMISSION_FINALIZED','The assignment or take is finalized.');
+  }
   if (workflow.request_fingerprint!==fingerprint)
     fail('IDEMPOTENCY_KEY_REUSED','This request ID belongs to different media.');
   return {workflow,created:workflow.id===wfId};
