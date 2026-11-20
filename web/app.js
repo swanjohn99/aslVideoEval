@@ -2284,19 +2284,18 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       body: file,
     });
     if(uploadReceipt?.draft) {
-      applyWorkspace(await storage.loadWorkspace());selectedAsset=null;render();viewChanged();
-      notify('Recording saved and submitted on this device; synchronization continues in the background.');
+      void refreshCloudWorkspace();
       return true;
     }
     if (uploadReceipt?.pending) {
-      // PR2 owns persistence/retry. Do not falsely advertise a server commit.
-      notify('Submission saved on this device; cloud synchronization continues in the background.');
+      // The IndexedDB receipt is enough to close Save. The upload and final
+      // selection resume from the journal after a reload or reconnect.
       void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async () => {
         const synced = await storage.loadWorkspace();
         if (currentAssignment()?.id !== assignmentId) return;
         applyWorkspace(synced); selectedAsset = null;
         render(); viewChanged(); cacheCurrentTeacherAssignment();
-      }).catch(error => notify('Upload needs attention: ' + error.message, true));
+      }).catch(error => console.warn('Background student upload:', error.message));
       void renderPendingStudentUpload();
       return true;
     }
@@ -3881,22 +3880,16 @@ $('assignment-inbox-files').addEventListener('change', event => {
     notify('The selected assignment changed. Select files again for the current assignment.', true);
     return;
   }
-  void work('Uploading assignment videos…', async () => {
-    let completed = 0;
+  void (async () => {
     const errors = [];
     for (const file of files) {
       if (!file.type.startsWith('video/')) {errors.push(`${file.name}: not a video`); continue;}
       try {
-        await storage.uploadVideo(file, {kind: 'assignment_inbox', assignment_id: assignmentId, filename: file.name});
-        completed++;
+        await storage.saveVideo(file, {kind: 'assignment_inbox', assignment_id: assignmentId, filename: file.name});
       } catch (error) {errors.push(`${file.name}: ${error.message}`);}
     }
-    if (completed) {
-      const fresh = await storage.loadWorkspace();
-      applyWorkspace(fresh);
-    }
-    notify(`${completed} video${completed === 1 ? '' : 's'} added to the assignment.${errors.length ? ` ${errors.length} failed: ${errors.slice(0, 3).join('; ')}` : ''}`, !!errors.length);
-  });
+    if (errors.length) notify(`${errors.length} video${errors.length === 1 ? '' : 's'} could not be saved locally: ${errors.slice(0, 3).join('; ')}`, true);
+  })();
 });
 bindClick('student-upload', () => {syncStudentUploadControls(); if (isLmsStudent && !$('student-upload').disabled) $('student-video-file').click();});
 $('student-video-file').addEventListener('change', event => {

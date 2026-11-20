@@ -29,6 +29,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     return commentDrafts.get(selected.id);
   };
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
+  const onVideoSaved = event => {
+    if (event.detail?.details?.kind === 'unit_feedback' &&
+        event.detail.details.unit_id === selectedUnit?.id && root.isConnected)
+      void Promise.resolve(onChanged(selected)).catch(error => say(error.message, true));
+  };
+  window.addEventListener('still-video-saved', onVideoSaved);
   const seek = timestamp => {if (!selected || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
   const updatePlayback = () => {const button = $("[data-play]"); button.textContent = player.paused ? "▶" : "❚❚"; button.setAttribute("aria-label", player.paused ? "Play video" : "Pause video");};
   function updateTimeline() {
@@ -92,7 +98,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       const upload = document.createElement('button'); upload.type = 'button'; upload.className = 'primary small'; upload.textContent = 'Post videos'; upload.onclick = () => {$('[data-files]').files.length ? void postFiles($('[data-files]').files) : $('[data-files]').click();};
       const files = document.createElement('input'); files.type = 'file'; files.accept = 'video/*'; files.multiple = true; files.hidden = true; files.dataset.files = '';
       files.onchange = () => void postFiles(files.files);
-      const record = document.createElement('button'); record.type = 'button'; record.className = 'quiet small'; record.textContent = 'Record video'; record.onclick = () => {const target = selectedUnit; void recordStudentSubmission({title: 'Record unit video', onSubmit: async file => {say('Posting your recording…'); await storage.uploadVideo(file, {kind: 'unit_feedback', unit_id: target.id, title: 'Unit recording', filename: file.name || 'unit-recording.webm'}); say('Unit video posted.'); await onChanged(selected);}}).catch(error => say(error.message, true));};
+      const record = document.createElement('button'); record.type = 'button'; record.className = 'quiet small'; record.textContent = 'Record video'; record.onclick = () => {const target = selectedUnit; void recordStudentSubmission({title: 'Record unit video', onSubmit: async file => {await storage.saveVideo(file, {kind: 'unit_feedback', unit_id: target.id, title: 'Unit recording', filename: file.name || 'unit-recording.webm'});}}).catch(error => say(error.message, true));};
       actions.append(titleField, files, upload, record);
       if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
@@ -111,13 +117,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     try {
       for (const [index, file] of files.entries()) {
         const title = (files.length === 1 && $('[data-upload-title]').value.trim()) || file.name.replace(/\.[^.]+$/, '') || 'Unit video';
-        say(`Posting ${index + 1} of ${files.length}…`);
-        await storage.uploadVideo(file, {kind: 'unit_feedback', unit_id: selectedUnit.id, title: title.slice(0, 200), filename: file.name || 'unit-video.webm'}, {onProgress: value => say(`Posting ${index + 1} of ${files.length}: ${Math.round(value * 100)}%`)});
+        await storage.saveVideo(file, {kind: 'unit_feedback', unit_id: selectedUnit.id, title: title.slice(0, 200), filename: file.name || 'unit-video.webm'});
         const remaining = new DataTransfer(); for (const pending of files.slice(index + 1)) remaining.items.add(pending);
         $('[data-files]').files = remaining.files;
       }
       $('[data-upload-title]').value = '';
-      say('Unit videos posted.'); await onChanged(selected);
+      say('Videos saved locally.');
     } catch (error) {say(`${error.message} Any videos already posted are saved.`, true);}
     finally {uploading = false; const upload = $('[data-actions] button'); if (upload) upload.textContent = $('[data-files]').files.length ? 'Retry remaining video' : 'Post videos';}
   }
@@ -135,16 +140,23 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   $('[data-filter]').value = commentFilter; $('[data-filter]').onchange = event => {commentFilter = event.target.value; renderComments();};
   $('[data-capture]').onclick = () => {const entryDraft = draft(); if (!entryDraft) return; if (!entryDraft.captured) entryDraft.resume = !player.paused; entryDraft.timestamp = Math.min(player.currentTime || 0, Number(selected.duration) || player.currentTime || 0); entryDraft.captured = true; player.pause(); updateTimeline();};
   function captureForVideo() {if (selected && !draft()?.captured) $('[data-capture]').click();}
+  async function saveCommentFile(file, id) {
+    const entryDraft = commentDrafts.get(id);
+    if (!entryDraft) throw new Error('The comment draft is no longer available.');
+    const saved = await storage.saveVideo(file, {kind: 'unit_comment', feedback_video_id: id,
+      filename: file.name || 'video-feedback.webm'});
+    entryDraft.file = file;
+    entryDraft.localId = saved.id;
+    entryDraft.jobId = saved.job_id;
+    entryDraft.assetId = null;
+    if (selected?.id === id) updateTimeline();
+  }
   $('[data-record-feedback]').onclick = () => {
     if (!selected || posting) return;
     captureForVideo();
     const id = selected.id;
-    void recordStudentSubmission({title: 'Record video feedback', onSubmit: async file => {
-      const entryDraft = commentDrafts.get(id);
-      if (!entryDraft) throw new Error('The comment draft is no longer available.');
-      entryDraft.file = file; entryDraft.assetId = null;
-      if (selected?.id === id) updateTimeline();
-    }}).catch(error => say(error.message, true));
+    void recordStudentSubmission({title: 'Record video feedback', onSubmit: file => saveCommentFile(file, id)})
+      .catch(error => say(error.message, true));
   };
   $('[data-upload-feedback]').onclick = () => {if (selected && !posting) {captureForVideo(); $('[data-comment-file]').click();}};
   $('[data-comment-file]').onchange = event => {
@@ -152,14 +164,9 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     event.target.value = '';
     if (!id || !file || posting) return;
     if (!file.type.startsWith('video/')) {say('Choose a video file.', true); return;}
-    openVideoPopup({file, title: 'Preview video feedback', onUse: () => {
-      const entryDraft = commentDrafts.get(id);
-      if (!entryDraft) throw new Error('The comment draft is no longer available.');
-      entryDraft.file = file; entryDraft.assetId = null;
-      if (selected?.id === id) updateTimeline();
-    }});
+    openVideoPopup({file, title: 'Preview video feedback', onUse: () => saveCommentFile(file, id)});
   };
-  $('[data-preview-feedback]').onclick = () => {const file = draft()?.file; if (file) openVideoPopup({file, title: 'Preview video feedback'});};
+  $('[data-preview-feedback]').onclick = () => {const localId = draft()?.localId; if (localId) openVideoPopup({assetId:localId, storage, title: 'Preview video feedback'});};
   $('[data-remove-feedback]').onclick = () => {const entryDraft = draft(); if (entryDraft && !posting) {entryDraft.file = null; entryDraft.assetId = null; updateTimeline();}};
   $('#unit-comment-body').onfocus = () => {const entryDraft = draft(); if (entryDraft && !entryDraft.captured) $('[data-capture]').click();};
   $('#unit-comment-body').oninput = event => {const entryDraft = draft(); if (entryDraft) {entryDraft.body = event.target.value; updateTimeline();}};
@@ -170,12 +177,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     if (!entryDraft.captured) $('[data-capture]').click();
     posting = true; updateTimeline();
     try {
-      if (entryDraft.file && !entryDraft.assetId) {
-        say('Uploading video feedback…');
-        const uploaded = await storage.uploadVideo(entryDraft.file, {
-          kind: 'unit_comment', feedback_video_id: target.id, filename: entryDraft.file.name || 'video-feedback.webm',
-        }, {onProgress: fraction => say(`Uploading video feedback: ${Math.round(fraction * 100)}%`)});
-        entryDraft.assetId = uploaded.asset.id;
+      if (entryDraft.jobId && !entryDraft.assetId) {
+        const synced = await storage.mediaSession.awaitSynced(entryDraft.jobId);
+        entryDraft.assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
+        if (!entryDraft.assetId) throw new Error('The saved video has no server asset.');
       }
       await request(`/api/feedback/videos/${target.id}/comments`, {
         method: 'POST', body: JSON.stringify({timestamp: entryDraft.timestamp, body: entryDraft.body, asset_id: entryDraft.assetId || null}),
@@ -192,5 +197,5 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     finally {posting = false; updateTimeline();}
   };
   void choose(entry);
-  return {player, destroy() {++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
+  return {player, destroy() {window.removeEventListener('still-video-saved', onVideoSaved); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }

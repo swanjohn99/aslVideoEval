@@ -14,14 +14,14 @@ async function passwordHash(password, salt) {
   return [...new Uint8Array(bits)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export async function personalCloudflareFixture({bindings = {}, outboundService, mediaV2 = false} = {}) {
+export async function personalCloudflareFixture({bindings = {}, outboundService} = {}) {
   const bundle = await build({entryPoints: [resolve(root, 'cloudflare/personal-worker.js')], bundle: true, format: 'esm', write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-05',
     cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1', bindings,
     ...(outboundService ? {outboundService} : {}),
     serviceBindings: {ASSETS: async request => {
       const path = new URL(request.url).pathname;
-      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = " + Boolean(mediaV2) + ";\n", {headers: {'Content-Type': 'text/javascript'}});
+      if (path === '/runtime-config.js') return new Response("export const mode = 'cloudflare';\nexport const mediaModulesReady = true;\n", {headers: {'Content-Type': 'text/javascript'}});
       const file = resolve(root, 'web', '.' + path);
       if (!file.startsWith(resolve(root, 'web') + sep)) return new Response(null, {status: 404});
       try {return new Response(await readFile(file), {headers: {'Content-Type': types[extname(file)] || 'application/octet-stream'}});}
@@ -51,12 +51,5 @@ export async function personalCloudflareFixture({bindings = {}, outboundService,
     await db.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(session, id, Date.now() + 86400000).run();
     return {id, email, cookie: `still_session=${session}`};
   }
-  async function upload(actor, details, content = new Uint8Array([0,0,0,24,102,116,121,112,109,112,52,50])) {
-    const created = await ok('/api/uploads', {cookie: actor.cookie, body: {...details, filename: details.filename || 'video.mp4', mime: 'video/mp4', size: content.length,
-      metadata: {duration: 3, width: 160, height: 120}}}, 201);
-    await ok(`/api/uploads/${created.id}/parts/1`, {cookie: actor.cookie, method: 'PUT', body: content, headers: {'Content-Length': String(content.length)}});
-    const completed = await ok(`/api/uploads/${created.id}/complete`, {cookie: actor.cookie, method: 'POST'}, 201);
-    return {...completed, upload_id: created.id};
-  }
-  return {mf, db, origin, api, ok, account, upload, close: () => mf.dispose()};
+  return {mf, db, origin, api, ok, account, close: () => mf.dispose()};
 }

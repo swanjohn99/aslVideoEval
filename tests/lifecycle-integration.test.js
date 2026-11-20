@@ -22,7 +22,7 @@ test('cutover adopts submissions written after the foundation migration and pres
 });
 
 export async function setupLifecycle() {
-  const app=await personalCloudflareFixture({mediaV2:true});
+  const app=await personalCloudflareFixture();
   const teacher=await app.account('lifecycle-teacher'),student=await app.account('lifecycle-student');
   const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Lifecycle'}},201);
   const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);

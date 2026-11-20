@@ -12,18 +12,13 @@ const activeMethods=new Set(['POST','PUT','PATCH','DELETE']);
 const first=(env,sql,...bindings)=>env.DB.prepare(sql).bind(...bindings).first();
 const cleanId=value=>typeof value==='string'&&value.length>0&&value.length<=100;
 export async function policyFor(env) {
-  try {
-    return await first(env,'SELECT active_protocol,writes_available FROM lifecycle_policy WHERE singleton=1') ||
-      {active_protocol:1,writes_available:1};
-  } catch(cause) {
-    // An older test/staging schema has no v2 policy; preserve protocol 1.
-    if (/no such table:\s*lifecycle_policy/i.test(String(cause))) return {active_protocol:1,writes_available:1};
-    throw cause;
-  }
+  const policy=await first(env,'SELECT active_protocol,writes_available FROM lifecycle_policy WHERE singleton=1');
+  if(!policy || Number(policy.active_protocol)!==2)
+    throw new Error('Lifecycle v2 database migration is required.');
+  return policy;
 }
 export function lifecycleCapabilities(policy) {
-  const active=Number(policy?.active_protocol)===2;
-  return {protocol_version:active?2:1,writes_available:active&&Number(policy?.writes_available)===1,
+  return {protocol_version:2,writes_available:Number(policy?.writes_available)===1,
     required_capabilities:{manifest_sha256:true,persistent_uploads:true,single_active_tab:true}};
 }
 const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publication)(?:\/([^/]+)\/cancel)?)?$/;
@@ -71,17 +66,17 @@ export async function handleLifecycleRoute(req,env,user,path) {
   // Every obsolete mutation path is fenced after activation, whether or not
   // its caller sends a purported v2 protocol_version header.
   if(!v2Route && mutating){
-    if(caps.protocol_version===2 && !caps.writes_available)
+    if(!caps.writes_available)
       return error('CLIENT_UPDATE_REQUIRED','Lifecycle writes are temporarily unavailable.',503);
-    if(caps.protocol_version===2 && (
+    if(
       path==='/api/state'||path==='/api/student/submit'||path==='/api/teacher/publish'||
-      path==='/api/teacher/review-in-progress'||/\/evaluation-attempts/.test(path))) return error('CLIENT_UPDATE_REQUIRED',
+      path==='/api/teacher/review-in-progress'||/\/evaluation-attempts/.test(path)) return error('CLIENT_UPDATE_REQUIRED',
       'This client uses a mutation path that predates lifecycle protocol 2.',426);
     return null;
   }
-  if(caps.protocol_version!==2 || !caps.writes_available)
+  if(!caps.writes_available)
     return error('CLIENT_UPDATE_REQUIRED',
-      'Lifecycle-v2 writes are unavailable until the server is activated.',426);
+      'Lifecycle writes are temporarily unavailable.',426);
   try{
     const url=new URL(req.url);
     const reset=path.match(resetPath);

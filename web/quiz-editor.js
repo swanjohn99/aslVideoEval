@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const assetStorage = new CloudflareStorage();
 const assignmentId = new URLSearchParams(location.search).get('assignment');
 const video = $('quiz-video');
-let assignment = null, questions = [], editing = null, duration = 0;
+let assignment = null, questions = [], editing = null, duration = 0, pendingVideoId = null;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options,
@@ -186,16 +186,27 @@ $('delete-question').onclick = async () => {
 $('quiz-upload').onchange = async event => {
   const file = event.target.files?.[0];
   if (!file || !assignment) return;
-  video.pause();status('Uploading assignment video…');
+  video.pause();status('Saving video locally…');
   try {
-    await assetStorage.uploadVideo(file,{kind:'assignment',assignment_id:assignment.id,filename:file.name || 'quiz-video.webm'});
-    const dash = await api('/api/lms/dashboard');
-    assignment = dash.classes_teaching.flatMap(c=>c.units.flatMap(u=>u.assignments)).find(a=>a.id===assignmentId);
-    video.src=await assetStorage.cachedPlaybackUrl(assignment.video_asset_id);
-    video.load();$('quiz-empty').hidden=true;$('add-quiz').disabled=false;
-    status('Video uploaded. Add questions at any timestamp.');
+    const saved = await assetStorage.saveVideo(file,{kind:'assignment',assignment_id:assignment.id,filename:file.name || 'quiz-video.webm'});
+    pendingVideoId = saved.id;
+    video.src = await assetStorage.cachedPlaybackUrl(saved.id);
+    video.load();$('quiz-empty').hidden=true;$('add-quiz').disabled=true;
+    status('Video saved. You can preview it while it uploads.');
   } catch(error) {status(error.message,true);}
   event.target.value='';
 };
+window.addEventListener('still-video-saved', async event => {
+  if (event.detail?.localId !== pendingVideoId || event.detail.details?.assignment_id !== assignmentId) return;
+  try {
+    const dash = await api('/api/lms/dashboard');
+    const current = dash.classes_teaching.flatMap(c=>c.units.flatMap(u=>u.assignments)).find(a=>a.id===assignmentId);
+    if (pendingVideoId !== event.detail.localId || current?.video_asset_id !== event.detail.assetId) return;
+    assignment = current;
+    pendingVideoId = null;
+    $('add-quiz').disabled = false;
+    status('Video ready. Add questions at any timestamp.');
+  } catch (error) {status(error.message,true);}
+});
 void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
   .catch(error=>status(error.message,true));

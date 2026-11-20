@@ -2,7 +2,6 @@
 // CloudflareStorage.setUser() or any upload scheduler / media recovery starts.
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,mountActiveAppNotice} from './active-app-session.js';
-export let activeLifecycleProtocol = 1;
 
 function showBlockedNotice({session,accountId,onReady,document,window}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
@@ -48,16 +47,8 @@ export async function runGuardedLifecycleApp({
   }
   if(!fetchImpl)throw new Error('Cannot verify lifecycle capabilities.');
   const response=await fetchImpl('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
-  if(response.status===404){
-    // Compatible older protocol-1 deploys predate the capabilities route.
-    await initialize();return 'started';
-  }
   if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
   const caps=await response.json();
-  activeLifecycleProtocol=caps.protocol_version;
-  if(caps.protocol_version===1){
-    await initialize();return 'started';
-  }
   if(caps.protocol_version!==2||!caps.required_capabilities?.manifest_sha256||
       !caps.required_capabilities?.persistent_uploads||!caps.required_capabilities?.single_active_tab)
     throw new Error('This client does not support the server lifecycle contract.');

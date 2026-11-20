@@ -17,13 +17,16 @@ function locks(){
   }};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-test('protocol one and nonapplication paths retain their original boot behavior',async()=>{
-  const calls=[];let boots=0;
-  const fetchImpl=async path=>{calls.push(path);return answer(v1);};
-  assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/studio',fetchImpl}),'started');
-  assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/login',fetchImpl}),'started');
-  assert.equal(boots,2);
-  assert.deepEqual(calls,['/api/lifecycle/capabilities']);
+test('application paths reject protocol one and missing capability endpoints',async()=>{
+  let boots=0;
+  for(const response of [answer(v1),answer({},404)]) {
+    await assert.rejects(runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/studio',
+      fetchImpl:async()=>response}));
+  }
+  assert.equal(boots,0);
+  assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/login',
+    fetchImpl:async()=>{throw new Error('unexpected fetch');}}),'started');
+  assert.equal(boots,1);
 });
 
 test('v2 blocks duplicate account tab before initializing the second app and Retry transfers ownership',async()=>{

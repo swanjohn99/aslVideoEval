@@ -8,6 +8,7 @@ test('uploads wait for module initialization rather than selecting legacy transp
   let finish, enqueued = false;
   storage.mediaSession = {ready:new Promise(resolve => {finish = resolve;}), queueAvailable:false,
     enqueue:async () => {enqueued = true; return {pending:true,job_id:'local-job'};}};
+  storage.lifecycle = {stageStudent:async () => {enqueued = true; return {pending:true,job_id:'local-job'};}};
   const request = storage.request('/api/student/submit', {body:new Blob(['video']),
     headers:{'X-Assignment-Id':'assignment'}});
   await Promise.resolve();

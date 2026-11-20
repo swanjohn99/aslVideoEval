@@ -13,7 +13,7 @@ test('injected authorization, asset lookup, revision fingerprint and D1 are test
   assert.deepEqual(await services.authorizeReview({},'submission','submission','write'),{kind:'submission',id:'submission'});
   assert.deepEqual(calls,[['submission','submission','write']]);
   assert.equal(await services.reviewFingerprint({text:'ok'}),'{"text":"ok"}');
-  assert.equal((await services.first('SELECT * FROM lifecycle_policy WHERE singleton=?',1)).active_protocol,1);
+  assert.equal((await services.first('SELECT * FROM lifecycle_policy WHERE singleton=?',1)).active_protocol,2);
   assert.equal((await services.all('SELECT id FROM submission_intents')).length,1);
 });
 test('missing injected dependencies are rejected',()=>{

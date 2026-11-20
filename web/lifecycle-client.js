@@ -54,7 +54,7 @@ export function createLifecycleClient(storage) {
     storage.mediaUrls.set(id,urls.get(id));
     return urls.get(id);
   }
-  async function student(assignmentId) {
+  async function student(assignmentId, {localOnly = false} = {}) {
     await session.ready;
     if(students.has(assignmentId)) return students.get(assignmentId);
     const assignment=lastData?.state.assignments.find(a=>a.id===assignmentId)||{id:assignmentId};
@@ -72,6 +72,11 @@ export function createLifecycleClient(storage) {
       }});
     students.set(assignmentId,controller);
     try {
+      if (localOnly) {
+        await controller.open({accountId,assignmentId,timed:false,
+          maxAttempts:assignment.max_attempts||1});
+        return controller;
+      }
       let remote,confirmed=true;
       try {remote=await json(`/api/student/assignments/${assignmentId}/final`);}
       catch(error){if(error.status)throw error;remote={final_intent:null};confirmed=false;}
@@ -86,7 +91,7 @@ export function createLifecycleClient(storage) {
   }
   async function stageStudent(file,details) {
     details={...details,kind:'submission'};
-    const controller=await student(details.assignment_id);
+    const controller=await student(details.assignment_id,{localOnly:!details.evaluation_attempt_id});
     if(!controller.snapshot().canReplace)throw new Error('The teacher has locked this review or the timed attempt is final.');
     const takeId=file.timedTakeId||crypto.randomUUID();
     const saved=await session.saveLocal({blob:file,kind:'submission',context:{...details,takeId}});

@@ -1,4 +1,4 @@
-import {runGuardedLifecycleApp,activeLifecycleProtocol} from './lifecycle-app-gate.js';
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
 import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
@@ -10,7 +10,7 @@ const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;
-const videoStorage = new CloudflareStorage({requireDurableMediaQueue:true});
+const videoStorage = new CloudflareStorage();
 let observedUploadSession = null;
 let stopObservingUploads = () => {};
 let assignmentVideoFile = null;
@@ -95,7 +95,7 @@ async function uploadAssignmentVideo(file, assignmentId) {
 
 async function request(path, options = {}) {
   const reset=path.match(/^\/api\/assignments\/([^/]+)\/evaluation-attempts\/([^/]+)$/);
-  if(activeLifecycleProtocol===2 && reset && options.method==='DELETE') {
+  if(reset && options.method==='DELETE') {
     path=`/api/teacher/assignments/${reset[1]}/attempts/${reset[2]}/reset`;
     options={...options,method:'POST',body:JSON.stringify({protocol_version:2,client_request_id:crypto.randomUUID()})};
   }

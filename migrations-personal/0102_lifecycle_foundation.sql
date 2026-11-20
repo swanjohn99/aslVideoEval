@@ -170,19 +170,18 @@ BEGIN
   SELECT RAISE(ABORT,'Verified part digest cannot change');
 END;
 
--- Only PR9 may turn this on. Future server versions must refuse obsolete writes
--- rather than interpreting a rollback as permission to reopen legacy endpoints.
+-- New databases use lifecycle v2 from their first request.
 CREATE TABLE IF NOT EXISTS lifecycle_policy (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-  active_protocol INTEGER NOT NULL DEFAULT 1 CHECK(active_protocol IN (1,2)),
+  active_protocol INTEGER NOT NULL DEFAULT 2 CHECK(active_protocol=2),
   writes_available INTEGER NOT NULL DEFAULT 1 CHECK(writes_available IN (0,1)),
-  activated_at INTEGER,
+  activated_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  CHECK(active_protocol<>2 OR activated_at IS NOT NULL)
+  CHECK(activated_at IS NOT NULL)
 );
-INSERT OR IGNORE INTO lifecycle_policy(singleton,active_protocol,writes_available,created_at,updated_at)
-VALUES(1,1,1,CAST(strftime('%s','now') AS INTEGER)*1000,CAST(strftime('%s','now') AS INTEGER)*1000);
+INSERT OR IGNORE INTO lifecycle_policy(singleton,active_protocol,writes_available,activated_at,created_at,updated_at)
+VALUES(1,2,1,CAST(strftime('%s','now') AS INTEGER)*1000,CAST(strftime('%s','now') AS INTEGER)*1000,CAST(strftime('%s','now') AS INTEGER)*1000);
 CREATE TRIGGER IF NOT EXISTS lifecycle_no_protocol_rollback
 BEFORE UPDATE OF active_protocol ON lifecycle_policy
 WHEN OLD.active_protocol=2 AND NEW.active_protocol<>2

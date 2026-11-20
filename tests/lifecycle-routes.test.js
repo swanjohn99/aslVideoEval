@@ -7,22 +7,18 @@ const req=(path,method='GET',body)=>new Request('https://lms.example.test'+path,
   {method,headers:body===undefined?{}:{'Content-Type':'application/json'},
     ...(body===undefined?{}:{body:JSON.stringify(body)})});
 
-test('capabilities remain v1 until the D1 policy is explicitly activated',async t=>{
+test('capabilities use v2 on a fresh database and obsolete writes are rejected',async t=>{
   const {db,close}=await lifecycleMiniflareFixture();t.after(close);
   const env={DB:db},user={id:'teacher'};
   const r=await handleLifecycleRoute(req('/api/lifecycle/capabilities'),env,user,'/api/lifecycle/capabilities');
   assert.equal(r.status,200);
   const caps=await r.json();
-  assert.equal(caps.protocol_version,1);
-  assert.equal(caps.writes_available,false);
+  assert.equal(caps.protocol_version,2);
+  assert.equal(caps.writes_available,true);
   assert.deepEqual(caps.required_capabilities,
     {manifest_sha256:true,persistent_uploads:true,single_active_tab:true});
-  const blocked=await handleLifecycleRoute(req('/api/teacher/reviews/id/done','POST',
-    {protocol_version:2,client_request_id:'req'}),env,user,'/api/teacher/reviews/id/done');
-  assert.equal(blocked.status,426);
-  assert.equal((await blocked.json()).error.code,'CLIENT_UPDATE_REQUIRED');
   const legacy=await handleLifecycleRoute(req('/api/state','POST',{state:{}}),env,user,'/api/state');
-  assert.equal(legacy,null);
+  assert.equal(legacy.status,426);
 });
 
 test('future v2 activation fences every obsolete mutation path, not only known review endpoints',async t=>{

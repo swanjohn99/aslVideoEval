@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
 
-test('fresh D1 installs foundation inactive, including final 9999 migration',async t=>{
+test('fresh D1 installs lifecycle v2 active, including final 9999 migration',async t=>{
   const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
   const policy=await app.db.prepare('SELECT * FROM lifecycle_policy').first();
-  assert.equal(policy.active_protocol,1);
-  assert.equal(policy.activated_at,null);
+  assert.equal(policy.active_protocol,2);
+  assert.ok(policy.activated_at);
   const tables=(await app.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(x=>x.name);
   for(const name of ['submission_intents','review_media_bindings','review_publications','lifecycle_operations','timed_attempt_takes'])
     assert.ok(tables.includes(name),name);
@@ -64,6 +64,5 @@ test('v2 bytes, part receipts and protocol activation cannot silently change',as
   await db.prepare('INSERT INTO upload_parts(upload_id,part_number,etag,size,verified_sha256,verified_at) VALUES(?,?,?,?,?,?)')
     .bind('upload',1,'etag',1,'a'.repeat(64),n).run();
   await assert.rejects(db.prepare('UPDATE upload_parts SET verified_sha256=? WHERE upload_id=?').bind('b'.repeat(64),'upload').run());
-  await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=? WHERE singleton=1').bind(n).run();
   await assert.rejects(db.prepare('UPDATE lifecycle_policy SET active_protocol=1 WHERE singleton=1').run());
 });

@@ -422,102 +422,11 @@ export async function workspace(env, user, view) {
     categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
     purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'], not_submitted: []};
 }
-function validFeedback(review, assets, originalId) {
-  if (!Array.isArray(review.feedback) || review.feedback.length > 1000) throw new HttpError('Invalid feedback.');
-  if (!['Unreviewed', 'In progress', 'Ready', 'Exported'].includes(review.status)) throw new HttpError('Invalid review status.');
-  const duration = assetView(assets.get(originalId)).duration;
-  const available = id => {
-    const asset = assets.get(id);
-    if (!asset || !['correction', 'reference'].includes(asset.kind)) throw new HttpError('A feedback video is unavailable.', 403);
-  };
-  for (const row of review.feedback) {
-    text(row.id); text(row.note || '', 20000, false); text(row.private_note || '', 20000, false);
-    if (![row.start, row.end].every(value => Number.isFinite(value) && value >= 0 && value <= duration + .2) || row.end < row.start) throw new HttpError('Invalid feedback timestamps.');
-    if (!Array.isArray(row.clips) || row.clips.length > 1) throw new HttpError('A feedback section can contain one video.');
-    for (const clip of row.clips) available(clip.asset_id);
-  }
-  if (review.correction) available(review.correction.asset_id);
-}
-// A review lock is a one-way database transition. Editing/deleting feedback cannot undo it.
-async function markReviewInProgress(env, user, body) {
-  const source = await teacherSubmission(env, user, text(body.submission_id, 100));
-  if (source.generic) return json({in_progress: true});
-  if (source.published) throw new HttpError('This review has already been published.', 409);
-  const result = await run(env, 'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0', source.id, text(body.asset_id, 100));
-  if (!changes(result)) throw new HttpError('The submission changed. Reload the assignment before saving.', 409);
-  return json({in_progress: true});
-}
-
 async function checkStudentReplace(env, user, assignmentId) {
   const assignment = await assignmentFor(env, user, assignmentId, 'member');
   const source = await first(env, 'SELECT in_progress_locked,submission_locked,published FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
   return json({in_progress: !!(source?.in_progress_locked || source?.submission_locked || source?.published)});
 }
-async function saveWorkspace(env, user, body) {
-  const current = await teacherState(env, user.id), state = body.state;
-  if (body.revision !== current.revision) throw new HttpError('This workspace changed. Reload before saving or publishing.', 409);
-  if (!state || !Array.isArray(state.submissions) || !Array.isArray(state.library) || state.library.length > 5000) throw new HttpError('Invalid review workspace.');
-  // Assignment instructions are read-only here and do not enter a D1 review row.
-  const savedPayload = JSON.stringify({library: state.library, session: state.session, submissions: state.submissions});
-  if (new TextEncoder().encode(savedPayload).length > 800_000) throw new HttpError('This review workspace is too large.');
-  const allowedAssignments = (await classTree(env, user, 'teaching')).flatMap(course => course.units.flatMap(unit => unit.assignments.map(row => row.id)));
-  if (!Array.isArray(state.assignments) || state.assignments.some(row => !allowedAssignments.includes(row.id))) throw new HttpError('You cannot edit another class owner’s assignment.', 403);
-  const records = await visibleAssets(env, user, 'teaching'), assets = new Map(records.map(asset => [asset.id, asset]));
-  const media = new Map(records.map(asset => [asset.id, assetView(asset)]));
-  for (const entry of state.library) {
-    text(entry.id); text(entry.title); text(entry.description || '', 20000, false);
-    const asset = assets.get(entry.asset_id);
-    if (!asset || asset.owner_id !== user.id || !['reference','correction'].includes(asset.kind) ||
-      await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", entry.asset_id))
-      throw new HttpError('A library video is unavailable.', 403);
-  }
-  const existing = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
-    JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
-  const generic = await rows(statement(env, `SELECT g.* FROM assignment_inbox_reviews g
-    JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
-  const byId = new Map([...existing, ...generic.map(row => ({...row,participant_id: row.teacher_id,generic: true}))].map(row => [row.id, row]));
-  if (state.submissions.length !== byId.size || new Set(state.submissions.map(row => row.id)).size !== byId.size) throw new HttpError('Submissions changed. Reload the assignment.', 409);
-  const token = uid(), revision = current.revision + 1;
-  const updates = [];
-  const batch = [statement(env, `UPDATE workspace_states SET revision=?,library_json=?,session_json=?,write_token=? WHERE user_id=? AND revision=?`,
-    revision, JSON.stringify(state.library), JSON.stringify(state.session || {}), token, user.id, current.revision)];
-  for (const review of state.submissions) {
-    const source = byId.get(review.id);
-    if (source && review.student_id !== source.participant_id) throw new HttpError('Submission ownership cannot be changed.', 403);
-    if (!source || review.assignment_id !== source.assignment_id || review.asset_id !== (source.published_asset_id || source.asset_id)) throw new HttpError('The submission changed. Reload the assignment.', 409);
-    if (source.published) continue;
-    validFeedback(review, assets, source.asset_id);
-    const renderKey = await reviewFingerprint(review, media, state.library);
-    // Normalize only regular student submissions: teacher-owned inbox videos
-    // retain their independent review status and do not have a Save lock.
-    const safe = {status: source.generic ? review.status : source.in_progress_locked ? 'In progress' : unlockedReviewStatus(review.status),
-      feedback: review.feedback, correction: review.correction,
-      position: Number.isFinite(review.position) ? review.position : 0, private_note: review.private_note || ''};
-    const reviewJson = JSON.stringify(safe);
-    if (reviewJson !== source.review_json || renderKey !== source.render_key) {
-      updates.push({id: source.id, generic: !!source.generic, review_json: reviewJson, render_key: renderKey,
-        version_increment: renderKey !== source.render_key ? 1 : 0});
-    }
-  }
-  batch.push(statement(env, `UPDATE submissions SET
-    review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
-    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id),
-    version=version+(SELECT json_extract(value,'$.version_increment') FROM json_each(?) WHERE json_extract(value,'$.id')=submissions.id)
-    WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
-    AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-    JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), JSON.stringify(updates.filter(row => !row.generic)), user.id, token));
-  batch.push(statement(env, `UPDATE assignment_inbox_reviews SET
-    review_json=(SELECT json_extract(value,'$.review_json') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
-    render_key=(SELECT json_extract(value,'$.render_key') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id),
-    version=version+(SELECT json_extract(value,'$.version_increment') FROM json_each(?) WHERE json_extract(value,'$.id')=assignment_inbox_reviews.id) WHERE published=0 AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?))
-    AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-    JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)), JSON.stringify(updates.filter(row => row.generic)),
-    JSON.stringify(updates.filter(row => row.generic)), user.id, token));
-  const result = await env.DB.batch(batch);
-  if (!changes(result[0])) throw new HttpError('This workspace changed. Reload before saving.', 409);
-  return json({revision});
-}
-
 async function deleteLibraryEntry(env, user, id, body) {
   const current = await teacherState(env, user.id);
   if (!Number.isSafeInteger(body?.revision) || body.revision !== current.revision)
@@ -911,47 +820,6 @@ function insertAsset(env, upload) {
   return statement(env, `INSERT OR IGNORE INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
     upload.asset_id, upload.owner_id, upload.kind, upload.object_key, upload.filename, upload.mime, upload.size, upload.metadata_json, Date.now());
 }
-async function attachStudent(env, user, upload) {
-  if (upload.state === 'attached') return json(await dashboard(env, user), 201);
-  const assignment = await assignmentFor(env, user, upload.assignment_id, 'member');
-  if (upload.submission_id && await first(env, 'SELECT 1 FROM submissions WHERE id=? AND in_progress_locked=1', upload.submission_id))
-    throw new HttpError('This video is in progress with a teacher. Replacement is disabled.', 409);
-  if (upload.evaluation_attempt_id) {
-    const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
-      upload.evaluation_attempt_id || '', assignment.id, user.id);
-    if (!attempt || attempt.status !== 'started') throw new HttpError('This timed evaluation attempt is no longer active.', 409);
-  } else if (assignment.extra_time_seconds !== null) throw new HttpError('This timed evaluation requires an evaluation attempt.', 409);
-  await teacherState(env, assignment.owner_id);
-  const key = await reviewFingerprint({id: upload.id, asset_id: upload.asset_id, feedback: []},
-    new Map([[upload.asset_id, {...parse(upload.metadata_json), id: upload.asset_id}]]), []);
-  const guard = 'EXISTS(SELECT 1 FROM submissions WHERE id=? AND asset_id=?)';
-  // Draft review autosaves change the version, but do not close a regular submission.
-  const expected = upload.evaluation_attempt_id ? 'version=?' : 'asset_id=?';
-  const expectedValue = upload.evaluation_attempt_id ? upload.expected_version : upload.source_asset_id;
-  const batch = [insertAsset(env, upload), statement(env, `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at,recording_source,timed_playback_json)
-    SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM uploads WHERE id=? AND state IN ('complete','attached'))
-    AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND participant_id=? AND status='started')) AND ${upload.submission_id
-    ? `EXISTS(SELECT 1 FROM submissions WHERE id=? AND published=0 AND submission_locked=0 AND in_progress_locked=0 AND ${expected})`
-    : 'NOT EXISTS(SELECT 1 FROM submissions WHERE assignment_id=? AND participant_id=?)'}
-    ON CONFLICT(assignment_id,participant_id) DO UPDATE SET id=excluded.id,asset_id=excluded.asset_id,render_key=excluded.render_key,
-      recording_source=excluded.recording_source,timed_playback_json=excluded.timed_playback_json,continuity_analysis_status='not_checked',continuity_analysis_details=NULL,
-      review_json='{}',version=submissions.version+1,published=0,published_asset_id=NULL,evaluated_asset_id=NULL,submission_locked=0,publish_id=NULL,created_at=excluded.created_at
-      WHERE submissions.published=0 AND submissions.submission_locked=0 AND submissions.in_progress_locked=0 AND submissions.id=? AND submissions.${expected}`,
-  upload.id, upload.assignment_id, user.id, upload.asset_id, key, Date.now(), upload.recording_source, upload.evaluation_manifest_json || null, upload.id,
-  upload.evaluation_attempt_id, upload.evaluation_attempt_id, user.id,
-  ...(upload.submission_id ? [upload.submission_id, expectedValue] : [upload.assignment_id, user.id]),
-  upload.submission_id || '', expectedValue ?? ''),
-  statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1`, assignment.owner_id),
-  statement(env, `UPDATE uploads SET state='attached' WHERE id=? AND ${guard}`, upload.id, upload.id, upload.asset_id)];
-  if (upload.evaluation_attempt_id) batch.push(statement(env, `UPDATE evaluation_attempts SET status='submitted',submitted_at=?
-    WHERE id=? AND participant_id=? AND status='started' AND ${guard}`, Date.now(), upload.evaluation_attempt_id, user.id, upload.id, upload.asset_id));
-  if (upload.source_asset_id) batch.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
-    SELECT object_key,? FROM assets WHERE id=? AND ${guard}`, Date.now(), upload.source_asset_id, upload.id, upload.asset_id));
-  await env.DB.batch(batch);
-  if (!await first(env, 'SELECT 1 FROM submissions WHERE id=? AND asset_id=?', upload.id, upload.asset_id)) throw new HttpError('This submission changed during upload. Reload and retry.', 409);
-  return json(await dashboard(env, user), 201);
-}
-
 export async function completeUploadBytes(env, upload) {
   if (upload.state !== 'pending') return upload;
   const parts = await rows(statement(env, 'SELECT part_number AS partNumber,etag,size FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
@@ -1185,7 +1053,7 @@ async function uploadRoute(req, env, user, path) {
         return json({...session.body, workflow: workflowView(await getMediaWorkflow(env, user, workflow.id))}, session.created ? 201 : 200);
       } catch (error) {return workflowException(error);}
     }
-    return startUpload(env, user, body);
+    return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'A manifested v2 workflow is required.'}},426);
   }
   const match = path.match(/^\/api\/uploads\/([^/]+)(?:\/(complete|parts\/([0-9]+)))?$/);
   if (!match) return null;
@@ -1279,61 +1147,7 @@ async function uploadRoute(req, env, user, path) {
         return json({workflow_id: workflow.id,upload_id: upload.id,bytes_complete: true,asset_id: completed.asset_id},201);
       } catch (error) {return workflowException(error);}
     }
-    if (upload.state === 'attached' && upload.kind === 'assignment') {
-      const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
-      return json({upload_id: upload.id, asset: asset ? assetView(asset) : null}, 201);
-    }
-    if (upload.kind === 'evaluated' && upload.state !== 'attached') {
-      const source = await teacherSubmission(env, user, upload.submission_id);
-      if (source.published || source.asset_id !== upload.source_asset_id || source.render_key !== upload.render_key || source.version !== upload.expected_version) {
-        throw new HttpError('The review changed during upload. Publish it again.', 409);
-      }
-    }
-    if (upload.state === 'pending') {
-      const parts = await rows(statement(env, 'SELECT part_number AS partNumber,etag,size FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
-      if (parts.length !== Math.ceil(upload.size / PART_SIZE) || parts.reduce((sum, part) => sum + part.size, 0) !== upload.size) throw new HttpError('Some video parts are missing. Retry the upload.');
-      // A lost completion response may leave an already-completed R2 upload.
-      let object = await env.VIDEOS.head(upload.object_key);
-      if (!object) object = await multipart.complete(parts.map(({partNumber, etag}) => ({partNumber, etag})));
-      if (object.size !== upload.size) throw new HttpError('R2 could not verify the complete video.');
-      await env.DB.batch([insertAsset(env, upload), statement(env, "UPDATE uploads SET state='complete' WHERE id=? AND state='pending'", upload.id)]);
-    }
-    const current = await ownedUpload(env, user, upload.id);
-    if (!['complete','attached'].includes(current.state)) throw new HttpError('The upload was cancelled.', 409);
-    if (upload.kind === 'submission') return attachStudent(env, user, current);
-    if (upload.kind === 'unit_feedback') {
-      // Attach and mark complete in one transaction; retries never duplicate or resurrect a removed video.
-      await unitFor(env, user, upload.unit_id, true);
-      await env.DB.batch([statement(env, `INSERT OR IGNORE INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
-        SELECT id,unit_id,asset_id,video_title,created_at FROM uploads WHERE id=? AND state='complete'`, upload.id),
-      statement(env, "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'", upload.id)]);
-      if (!await first(env, 'SELECT 1 FROM unit_feedback_videos WHERE id=?', upload.id)) throw new HttpError('This feedback video was removed.', 409);
-    }
-    if (upload.kind === 'assignment_inbox') {
-      const assignment = await assignmentFor(env, user, upload.assignment_id, 'owner');
-      if (assignment.extra_time_seconds !== null || await first(env,
-        'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', assignment.id)) {
-        throw new HttpError('The teacher inbox is only available for regular assignments.', 409);
-      }
-      await env.DB.batch([statement(env, `INSERT OR IGNORE INTO assignment_inbox_reviews
-        (id,assignment_id,teacher_id,filename,asset_id,render_key,created_at)
-        SELECT id,assignment_id,owner_id,filename,asset_id,'initial',created_at
-        FROM uploads WHERE id=? AND kind='assignment_inbox' AND state IN ('complete','attached')`, upload.id),
-        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
-    }
-    if (upload.kind === 'assignment') {
-      await assignmentFor(env, user, upload.assignment_id, 'owner');
-      const attached = await env.DB.batch([
-        statement(env, `UPDATE assignments SET video_asset_id=? WHERE id=? AND EXISTS(SELECT 1 FROM uploads WHERE id=? AND state='complete')`, upload.asset_id, upload.assignment_id, upload.id),
-        statement(env, "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'", upload.id),
-        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1', user.id),
-      ]);
-      if (!changes(attached[1])) throw new HttpError('This assignment upload was already attached.', 409);
-    }
-    // Comment media remains claimable until the parent comment is posted.
-    if (!['evaluated', 'unit_comment'].includes(upload.kind)) await run(env, "UPDATE uploads SET state='attached' WHERE id=?", upload.id);
-    const asset = await first(env, 'SELECT * FROM assets WHERE id=?', upload.asset_id);
-    return json({upload_id: upload.id, asset: assetView(asset)}, 201);
+    throw new HttpError('A manifested workflow is required.', 426);
   }
   if (!match[2] && req.method === 'DELETE') {
     // Never delete a committed submission or published evaluation on cancellation.
@@ -1344,57 +1158,6 @@ async function uploadRoute(req, env, user, path) {
     return json({ok: true});
   }
   throw new HttpError('Unsupported upload action.', 405);
-}
-// Freeze only the selected clips and their captions. A student receives this
-// published review, never the teacher's private library catalogue.
-function publishedReviewSnapshot(saved, library) {
-  const descriptions = new Map((library || []).map(entry => [entry.id, entry.description || '']));
-  const freezeClip = clip => {
-    if (!clip) return clip;
-    const subtitle = clip.subtitle ?? descriptions.get(clip.library_id) ?? clip.note ?? '';
-    return {...clip, subtitle};
-  };
-  return {...saved,
-    feedback: (saved.feedback || []).map(row => ({...row, clips: (row.clips || []).map(freezeClip)})),
-    correction: saved.correction ? freezeClip(saved.correction) : undefined};
-}
-async function publish(env, user, body) {
-  const source = await teacherSubmission(env, user, body.submission_id);
-  if (source.published) return json({published: true, asset_id: source.published_asset_id || source.asset_id,
-    playback_mode: source.published_asset_id ? 'rendered' : 'timeline'});
-  const ownerState = await teacherState(env, user.id);
-  const saved = parse(source.review_json);
-  if ((!source.generic && !source.in_progress_locked) || !isReviewComplete(saved) || !hasRenderableContent(saved))
-    throw new HttpError('Save the review progress lock and complete feedback before publishing.', 409);
-  const available = await visibleAssets(env, user, 'teaching');
-  const assets = new Map(available.map(asset => [asset.id, asset]));
-  if (!assets.has(source.asset_id)) throw new HttpError('The student video is unavailable.', 409);
-  validFeedback(saved, assets, source.asset_id);
-  const finalReview = publishedReviewSnapshot(saved, parse(ownerState.library_json));
-  const token = uid(), publishedAt = Date.now();
-  const table = source.generic ? 'assignment_inbox_reviews' : 'submissions';
-  const publicationGuard = `EXISTS(SELECT 1 FROM ${table} WHERE id=? AND publish_id=?)`;
-  try {
-    const result = await env.DB.batch([
-      statement(env, `UPDATE ${table} SET published=1,submission_locked=1,
-        review_json=?,publish_id=?,published_at=?,version=version+1 WHERE id=? AND published=0
-        AND asset_id=? AND render_key=? AND version=?`,
-      JSON.stringify(finalReview), token, publishedAt, source.id, source.asset_id, source.render_key, source.version),
-      statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${publicationGuard}`, user.id, source.id, token),
-    ]);
-    if (!changes(result[0])) {
-      const current = await teacherSubmission(env, user, source.id);
-      if (current.published) return json({published: true, asset_id: current.published_asset_id || current.asset_id,
-        playback_mode: current.published_asset_id ? 'rendered' : 'timeline'});
-      throw new HttpError('The review changed during publication. Reload and retry.', 409);
-    }
-  } catch (error) {
-    const committed = await first(env, `SELECT 1 FROM ${table} WHERE id=? AND publish_id=?`, source.id, token);
-    if (!committed) throw error;
-  }
-  // The student recording and the selected R2 library clips remain separate.
-  // No rendering, upload, replacement, or original-video deletion occurs.
-  return json({published: true, asset_id: source.asset_id, playback_mode: 'timeline'});
 }
 export async function serveMedia(req, env, user) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
@@ -1609,8 +1372,6 @@ export async function handleLms(req, env, user, path) {
 
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
-  if (path === '/api/teacher/review-in-progress' && req.method === 'POST')
-    return markReviewInProgress(env, user, await req.json());
   const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
   if (continuityRoute && req.method === 'POST') {
     const body = await req.json();
@@ -1640,8 +1401,6 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/state') {
     const view = requestedView(req);
     if (req.method === 'GET') return json(await workspace(env, user, view));
-    if (req.method === 'POST' && view === 'teaching') return saveWorkspace(env, user, await req.json());
-    if (req.method === 'POST') throw new HttpError('Participating workspaces are read-only except for video submissions.', 403);
   }
   const libraryDelete = /^\/api\/library\/([^/]+)$/.exec(path);
   if (libraryDelete && req.method === 'DELETE')
@@ -1661,88 +1420,14 @@ export async function handleLms(req, env, user, path) {
   }
   const upload = await uploadRoute(req, env, user, path);
   if (upload) return upload;
-  if (path === '/api/teacher/publish' && req.method === 'POST') return publish(env, user, await req.json());
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
-  const attemptsRoute = path.match(/^\/api\/assignments\/([^/]+)\/evaluation-attempts(?:\/([^/]+))?$/);
-  if (attemptsRoute) {
-    const assignmentId = attemptsRoute[1], attemptId = attemptsRoute[2];
-    if (req.method === 'POST' && !attemptId) {
-      const assignment = await assignmentFor(env, user, assignmentId, 'member');
-      if (assignment.extra_time_seconds === null || !assignment.video_asset_id) throw new HttpError('This assignment is not a timed evaluation.', 409);
-      const existingSubmission = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-      if (existingSubmission?.published || existingSubmission?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
-      const body = await req.json(), requestId = text(body.request_id, 100);
-      const media = await first(env, 'SELECT metadata_json FROM assets WHERE id=?', assignment.video_asset_id);
-      const duration = Number(parse(media?.metadata_json).duration);
-      if (!(duration > 0)) throw new HttpError('The assignment video duration is unavailable.', 409);
-      const limit = Number(assignment.max_attempts) || 1;
-      const previous = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-      let removedMedia = [];
-      if (!previous) {
-        await run(env, `INSERT OR IGNORE INTO evaluation_attempts(id,request_id,assignment_id,participant_id,teacher_asset_id,teacher_duration,extra_time_seconds,started_at,attempt_count)
-          VALUES(?,?,?,?,?,?,?,?,1)`, uid(), requestId, assignment.id, user.id, assignment.video_asset_id, duration, assignment.extra_time_seconds, Date.now());
-      } else if (previous.request_id !== requestId) {
-        if (previous.attempt_count >= limit) throw new HttpError('You have used all allowed attempts for this assignment.', 409);
-        const mediaIds = new Set([existingSubmission?.asset_id, existingSubmission?.evaluated_asset_id, existingSubmission?.published_asset_id,
-          ...(existingSubmission ? [...(parse(existingSubmission.review_json).feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)),
-            parse(existingSubmission.review_json).correction?.asset_id] : [])].filter(Boolean));
-        const candidateMedia = [...mediaIds];
-        const nextId = uid(), now = Date.now();
-        const claim = `EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND request_id=? AND assignment_id=? AND participant_id=?)`;
-        await env.DB.batch([
-          statement(env, `UPDATE evaluation_attempts SET id=?,request_id=?,teacher_asset_id=?,teacher_duration=?,extra_time_seconds=?,
-          status='started',started_at=?,submitted_at=NULL,attempt_count=attempt_count+1
-          WHERE assignment_id=? AND participant_id=? AND id=? AND request_id=? AND attempt_count<?`,
-          nextId, requestId, assignment.video_asset_id, duration, assignment.extra_time_seconds, now,
-          assignment.id, user.id, previous.id, previous.request_id, limit),
-          statement(env, `UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete') AND ${claim}`,
-            previous.id, nextId, requestId, assignment.id, user.id),
-          ...candidateMedia.map(id => statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
-            SELECT object_key,? FROM assets WHERE id=? AND ${claim}`, now, id, nextId, requestId, assignment.id, user.id)),
-          statement(env, `DELETE FROM submissions WHERE assignment_id=? AND participant_id=? AND ${claim}`,
-            assignment.id, user.id, nextId, requestId, assignment.id, user.id),
-          statement(env, `UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND ${claim}`,
-            user.id, nextId, requestId, assignment.id, user.id),
-        ]);
-        removedMedia = candidateMedia;
-      }
-      const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-      if (attempt?.request_id !== requestId) throw new HttpError('The evaluation attempt has changed. Refresh and try again.', 409);
-      if (removedMedia.length && env.VIDEOS) await scheduledCleanup(env).catch(error => console.error('Attempt media cleanup will retry', error));
-      return json({attempt: {id: attempt.id, status: attempt.status, teacher_asset_id: attempt.teacher_asset_id,
-        teacher_duration: attempt.teacher_duration, extra_time_seconds: attempt.extra_time_seconds, started_at: attempt.started_at,
-        attempt_count: attempt.attempt_count, max_attempts: limit}, removed_asset_ids: removedMedia}, 201);
-    }
-    const assignment = await assignmentFor(env, user, assignmentId, 'owner');
-    if (req.method === 'GET' && !attemptId) {
-      const attempts = await rows(statement(env, `SELECT e.id,e.status,e.started_at,e.submitted_at,e.attempt_count,u.display_name,u.email
-        FROM evaluation_attempts e JOIN users u ON u.id=e.participant_id WHERE e.assignment_id=? ORDER BY e.started_at DESC`, assignment.id));
-      return json({attempts});
-    }
-    if (req.method === 'DELETE' && attemptId) {
-      const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?', attemptId, assignment.id);
-      if (!attempt) throw new HttpError('This evaluation attempt is no longer available.', 404);
-      // Reset removes the student's entire submission, not only the attempt flag.
-      // Queue unique media objects for the existing reference-aware R2 cleanup.
-      const previous = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id);
-      const mediaIds = new Set([previous?.asset_id, previous?.evaluated_asset_id, previous?.published_asset_id,
-        ...(previous ? [ ...(parse(previous.review_json).feedback || []).flatMap(row => (row.clips || []).map(clip => clip.asset_id)),
-          parse(previous.review_json).correction?.asset_id ] : [])].filter(Boolean));
-      const removedMedia = [...mediaIds].filter(Boolean);
-      const now = Date.now();
-      const batch = [
-        statement(env, "UPDATE uploads SET state='aborted' WHERE evaluation_attempt_id=? AND state IN ('pending','complete')", attempt.id),
-        ...removedMedia.map(id => statement(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) SELECT object_key,? FROM assets WHERE id=?', now, id)),
-        statement(env, 'DELETE FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, attempt.participant_id),
-        statement(env, 'DELETE FROM evaluation_attempts WHERE id=?', attempt.id),
-        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
-      ];
-      await env.DB.batch(batch);
-      // Media cleanup also checks other live references before deleting an object.
-      if (env.VIDEOS) await scheduledCleanup(env).catch(error => console.error('Reset media cleanup will retry', error));
-      return json({ok: true, removed_submission: !!previous});
-    }
-    throw new HttpError('Unsupported evaluation attempt action.', 405);
+  // The portal still reads the instructor's attempt list; mutations use v2 routes.
+  const attemptsRoute = path.match(/^\/api\/assignments\/([^/]+)\/evaluation-attempts$/);
+  if (attemptsRoute && req.method === 'GET') {
+    const assignment = await assignmentFor(env, user, attemptsRoute[1], 'owner');
+    const attempts = await rows(statement(env, `SELECT e.id,e.status,e.started_at,e.submitted_at,e.attempt_count,u.display_name,u.email
+      FROM evaluation_attempts e JOIN users u ON u.id=e.participant_id WHERE e.assignment_id=? ORDER BY e.started_at DESC`, assignment.id));
+    return json({attempts});
   }
   const membership = path.match(/^\/api\/classes\/([^/]+)\/members\/([^/]+)$/);
   if (membership && req.method === 'DELETE') {

@@ -68,7 +68,7 @@ npm ci
 npm run check:media:syntax
 npm run test:media:integration
 npm run test:all
-npm run test:cloudflare:browser
+npm run test:lifecycle:integration
 npm run build:cloudflare
 node --test tests/slide-recorder-route.test.js
 ```
@@ -85,4 +85,4 @@ Verify `dist/slide-recorder/index.html` is served via the production worker's `/
 
 ## Regression scope
 
-Preserve existing tests for `timed-playback`, `feedback-handoff`, `video-composition`, `quiz-launch-browser`, `slide-recorder-route`, and all browser integration tests. The test-app-gateway workflow includes PR4 session and syntax tests. A green build is necessary but not sufficient to mark the 46-entry list complete.
+Preserve existing tests for `timed-playback`, `feedback-handoff`, `video-composition`, `slide-recorder-route`, and lifecycle integration tests. The test-app-gateway workflow includes PR4 session and syntax tests. A green build is necessary but not sufficient to mark the 46-entry list complete.

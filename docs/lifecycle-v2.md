@@ -96,12 +96,10 @@ valid. The existing `0101` media-workflow/destination-head tables still
 represent private ordinary drafts: no separate draft table is created.
 
 Existing `9999_microsoft_auth.sql` remains last in migration order.
-`lifecycle_policy.active_protocol` defaults to **1**; this foundation is
-dormant. The schema prevents a database downgrade from v2 to v1. PR 9 must
-enforce the activation marker in every obsolete mutation path, returning
-`CLIENT_UPDATE_REQUIRED` rather than reopening legacy writes. An old
-binary that ignores this marker is not a safe rollback; deploy a compatible
-read-only/maintenance build if needed. Browser-folder/local editions must
+`lifecycle_policy.active_protocol` is **2** on new installs, and migration
+`0104_lifecycle_v2_default.sql` activates existing databases. Obsolete mutation
+paths return `CLIENT_UPDATE_REQUIRED`; the schema rejects a protocol rollback.
+Browser-folder/local editions must
 continue their existing behavior.
 
 ## Acceptance and testing
