@@ -157,6 +157,16 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
     ].join(' '),body.client_request_id,wf.id,wf.generation,stamp,stamp,
       prior.id,assignmentId,student.id,prior.client_request_id,
       wf.id,student.id,assignmentId,wf.generation),
+    // Queue the superseded object in the same transaction as D1 invalidation.
+    // The old submission still exists at this point, so its object key is
+    // captured before DELETE; canceling a recorder never reaches this path.
+    // The deletion worker must recheck *all* references before touching R2.
+    st(env, [
+      'INSERT OR IGNORE INTO object_deletions(object_key,created_at)',
+      'SELECT a.object_key,? FROM submissions s JOIN assets a ON a.id=s.asset_id',
+      'WHERE s.id=? AND EXISTS(SELECT 1 FROM submission_intents i',
+      'WHERE i.id=s.id AND i.client_request_id=?)'
+    ].join(' '),stamp,prior.id,body.client_request_id),
     st(env,'DELETE FROM submissions WHERE id=? AND EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=? AND i.client_request_id=?)',
       prior.id,prior.id,body.client_request_id),
     st(env,"DELETE FROM review_media_bindings WHERE review_kind='submission' AND review_id=? AND EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=? AND i.client_request_id=?)",

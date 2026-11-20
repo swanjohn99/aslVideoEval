@@ -52,7 +52,7 @@ const reviewInfo=async (env,user,id,kind)=>{
 };
 
 /** Returns null only when the legacy router should continue. */
-export async function handleLifecycleRoute(req,env,user,path) {
+export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = () => {}) {
   const v2Route=path==='/api/lifecycle/capabilities'||
     path==='/api/teacher/workspace-metadata'||reviewPath.test(path)||submitPath.test(path)||resetPath.test(path);
   const mutating=activeMethods.has(req.method);
@@ -105,6 +105,8 @@ export async function handleLifecycleRoute(req,env,user,path) {
       const request={...body,assignment_id:assignmentId};
       if(action==='submit'){
         const receipt=await finalizeStudentSubmission(env,user,request);
+        // D1 is authoritative; the background R2 delete is never awaited.
+        onStudentSubmit();
         return respond(receipt,receipt.ready?200:202);
       }
       if(action==='attempts')return respond(await startStudentTimedAttempt(env,user,request),201);
