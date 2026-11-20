@@ -1,11 +1,16 @@
 // Universal, monotonic destination lock. Trigger wiring is intentionally external.
 export function replacementDestination(kind, resourceId, actorId = null) {
-  if (!resourceId || !['submission', 'assignment'].includes(kind)) throw new TypeError('Unsupported video lock destination');
-  if (kind === 'submission') {
-    if (!actorId) throw new TypeError('Submission lock requires an owner');
-    return 'submission:' + resourceId + ':' + actorId;
-  }
-  return 'assignment:' + resourceId;
+  // Keep the destination ID independent of UI, role, and current R2 asset.
+  // Future integrations may introduce e.g. library:<id> or unit_video:<id>.
+  if (typeof kind !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(kind) ||
+      typeof resourceId !== 'string' || !resourceId.trim() ||
+      resourceId.includes(':') || resourceId.length > 150 ||
+      (actorId !== null && (typeof actorId !== 'string' || !actorId.trim() ||
+        actorId.includes(':') || actorId.length > 150)))
+    throw new TypeError('Invalid logical video destination');
+  if (kind === 'submission' && !actorId)
+    throw new TypeError('Submission lock requires an owner');
+  return kind + ':' + resourceId + (actorId === null ? '' : ':' + actorId);
 }
 
 export const replacementAllowedSQL = expression =>
