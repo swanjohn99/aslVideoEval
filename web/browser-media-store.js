@@ -213,6 +213,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         }
         // Regular submissions may be replaced before the teacher's first Done.
         // The server is authoritative about review locks when registering this take.
+        if (prior.finalIntent && prior.finalIntent.takeId === selected.takeId)
+          return fail(new Error('SUBMISSION_FINALIZED: this take was already submitted.'));
         if (prior.finalIntent && selected.attemptId)
           return fail(new Error('Timed submission is already final.'));
         if (prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||

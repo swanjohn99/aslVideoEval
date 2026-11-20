@@ -38,7 +38,7 @@ function harness(overrides={}) {
   return {controller,journal,uploads,api,calls,online(value){online=value;},ack(value){ack=value;},
     intent:()=>currentIntent, draft:()=>currentDraft};
 }
-test('ordinary draft stays replaceable/private; Submit registers before bytes and pins before HTTP', async () => {
+test('Save selects the ordinary take and later re-record replaces it until teacher Done', async () => {
   const h=harness(),c=h.controller;
   await c.open(id);
   await c.setDraft(take());
@@ -48,10 +48,13 @@ test('ordinary draft stays replaceable/private; Submit registers before bytes an
   assert.equal(await c.submit({expectedTakeId:'take-1'}),true);
   assert.deepEqual(h.calls,['draft:take-1','pinned:take-1','registered:job-1','d1:take-1','ack-local']);
   assert.equal(c.snapshot().state,'submitted-synchronizing');
-  assert.equal(c.snapshot().canReplace,false);
+  assert.equal(c.snapshot().canReplace,true);
+  assert.equal(c.snapshot().canSubmit,false);
   assert.equal(teacherSubmissionTile({intent:{acknowledged:false},server:null}),null);
-  await assert.rejects(c.setDraft(take('2')),/cannot be replaced/);
-  await assert.rejects(c.discardDraft(),/cannot be replaced/);
+  await c.setDraft(take('2'));
+  assert.equal(await c.submit({expectedTakeId:'take-2'}),true);
+  assert.equal(h.intent().takeId,'take-2');
+  assert.equal(h.calls.filter(x=>x==='d1:take-2').length,1);
 });
 test('offline Submit persists locally without claiming cross-device acceptance', async () => {
   const h=harness(),c=h.controller;
@@ -59,7 +62,7 @@ test('offline Submit persists locally without claiming cross-device acceptance',
   await c.open(id);await c.setDraft(take());
   assert.equal(await c.submit(),false);
   assert.equal(c.snapshot().label,'Submit queued on this device');
-  assert.equal(c.snapshot().canReplace,false);
+  assert.equal(c.snapshot().canReplace,true);
   assert.equal(h.calls.some(s=>s.startsWith('d1:')),false);
   h.online(true);
   assert.equal(await c.recover(),true);
@@ -114,7 +117,7 @@ test('Studio and class submission surfaces consume identical projections', async
   const studio=projectStudentSubmissionSurface(snapshot),classPage=projectStudentSubmissionSurface(snapshot);
   assert.deepEqual(studio,classPage);
   assert.equal(studio.attemptsText,'Attempts: 1 of 3');
-  assert.equal(studio.canSubmit,true);
+  assert.equal(studio.canSubmit,false);
   const fake=()=>({hidden:true,disabled:false,textContent:''});
   const elements={status:fake(),submit:fake(),replace:fake(),player:fake(),attempts:fake(),retry:fake()};
   const {applyStudentSubmissionSurface}=await import('../web/student-submission-view.js');
@@ -181,7 +184,7 @@ test('submitted and published restrictions remain after refresh and remote updat
   c.applyServerUpdate({final_intent:{id:'final-1',workflow_id:'workflow-job-1',generation:2},
     media_ready:true,published:true});
   assert.equal(c.snapshot().state,'published');
-  await assert.rejects(c.setDraft(take('new')),/cannot be replaced/);
+  await assert.rejects(c.setDraft(take('new')),/teacher has locked/i);
 });
 
 test('PR2 attempt_count receipt works without a browser-specific nested attempt shape', async () => {
