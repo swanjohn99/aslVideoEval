@@ -70,6 +70,10 @@ let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
+// Keep the selected assignment's D1 review check separate from submission intent.
+let checkedStudentReview = null;
+let lastRequestedStudentReviewAssignment = null;
+let studentReviewCheckSequence = 0;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
@@ -549,7 +553,8 @@ function recordStudentAssignmentVideo() {
   const assignmentId = currentAssignment().id;
   const context = lmsAssignmentContext(assignmentId);
   const original = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-  if (!context || original?.published || original?.submission_locked || original?.in_progress_locked || original?.evaluated_asset_id) return;
+  if (!context || Number(context.assignment.quiz_question_count || 0) > 0 ||
+      studentReviewClosed(assignmentId, original)) return;
   void recordStudentSubmission({
     submitLabel: 'Save',
     title: original ? 'Re-Record assignment video' : 'Record assignment video',
@@ -1091,6 +1096,29 @@ function isTimedStudentAssignment() {
   const assignment = currentAssignment();
   return !!(isLmsStudent && assignment && assignment.extra_time_seconds != null);
 }
+function studentReviewClosed(assignmentId, original) {
+  // Submission intent/finalization is not the teacher's Done lock.
+  if (checkedStudentReview?.assignmentId === assignmentId)
+    return checkedStudentReview.inProgress || checkedStudentReview.published;
+  return !!(original?.in_progress_locked || original?.published);
+}
+function requestStudentReviewLockFromD1(assignmentId) {
+  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline() ||
+      lastRequestedStudentReviewAssignment === assignmentId) return;
+  lastRequestedStudentReviewAssignment = assignmentId;
+  const requestId = ++studentReviewCheckSequence;
+  void storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
+    .then(result => {
+      if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return;
+      checkedStudentReview = {assignmentId, inProgress: !!result.in_progress_locked, published: !!result.published};
+      syncStudentUploadControls();
+    })
+    .catch(error => {
+      if (requestId === studentReviewCheckSequence) lastRequestedStudentReviewAssignment = null;
+      console.warn('Could not refresh teacher review lock from D1:', error.message);
+      // The server also validates the lock when accepting media.
+    });
+}
 function syncStudentUploadControls() {
   const uploadButton = $('student-upload'), recordButton = $('student-record');
   const closedLabel = $('record-upload-closed');
@@ -1100,21 +1128,24 @@ function syncStudentUploadControls() {
   }
   const assignment = currentAssignment();
   const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
-  const closed = !!(original?.published || original?.submission_locked || original?.in_progress_locked || original?.evaluated_asset_id);
+  const closed = studentReviewClosed(assignment?.id, original);
   const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
   const disabled = !assignment || closed || timed;
   const reason = timed ? 'Timed evaluations and quizzes use their own submission flow.'
-    : closed ? 'The teacher has started reviewing this submission. Record/upload closed.'
+    : closed ? 'The teacher has started reviewing this submission. Record and upload are closed.'
     : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
   for (const button of [uploadButton, recordButton, $('empty-import')]) {
     button.disabled = disabled;
     button.title = reason;
     button.setAttribute('aria-disabled', String(disabled));
   }
-  uploadButton.hidden = recordButton.hidden = timed;
+  // Hide both controls entirely when review is closed. Download stays.
+  uploadButton.hidden = recordButton.hidden = closed || timed;
   closedLabel.hidden = !closed || timed;
+  closedLabel.title = 'The teacher has started reviewing this submission. Record and upload are closed.';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   $('student-video-file').disabled = disabled;
+  requestStudentReviewLockFromD1(assignment?.id);
 }
 function syncVideoDownloadControl(item) {
   const button = $('download-current-video');
@@ -1973,7 +2004,9 @@ function applySubmissionSelection(id) {
     }
   }
   state.session.marked_in = state.session.marked_out = null;
-  selectedAsset = null; render(); viewChanged(); cacheCurrentTeacherAssignment();
+  selectedAsset = null;
+  if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
+  render(); viewChanged(); cacheCurrentTeacherAssignment();
 }
 function applyAssignmentSelection(id) {
   const assignment = state.assignments.find(item => item.id === id);
@@ -2002,6 +2035,7 @@ function applyAssignmentSelection(id) {
       else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
     }
   }
+  if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
   render();
   cacheCurrentTeacherAssignment();
 }
@@ -2224,7 +2258,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   const source = evaluationAttemptId ? 'recorded' : file.recordingSource === 'recorded' ? 'recorded' : 'uploaded';
   const continuousOnly = !!currentAssignment().continuous_recording_only && !evaluationAttemptId && currentAssignment().extra_time_seconds == null;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-  if (existing?.published || existing?.submission_locked || existing?.in_progress_locked || existing?.evaluated_asset_id) {
+  if (studentReviewClosed(assignmentId, existing) ||
+      (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
     notify('This assignment is closed for uploads.', true);
     return false;
   }
@@ -2558,6 +2593,10 @@ function applyWorkspace(data) {
   updateFolderPaths(data);
   selectedAsset = assetId === submission()?.asset_id ? assetId : null;
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
+  if (isLmsStudent) {
+    checkedStudentReview = null;
+    lastRequestedStudentReviewAssignment = null;
+  }
   render();
 }
 function deletedClipUseCount(entry) {
