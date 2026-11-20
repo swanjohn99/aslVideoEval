@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from '../web/student-feedback-panel.js';
+import {applyPublishedReview} from '../web/lifecycle-client.js';
+
+test('teacher tile sync keeps published status when the stored review says In progress', () => {
+  const item = {id: 'review-1', status: 'Published', published: true,
+    in_progress_locked: true, submission_locked: true, feedback: []};
+  const remote = {published: true, publication: {status: 'published'},
+    review: {status: 'In progress', feedback: [{id: 'note', note: 'Nice work'}]}};
+  assert.strictEqual(applyPublishedReview(item, remote), item);
+  assert.equal(item.status, 'Published');
+  assert.equal(item.published, true);
+  assert.equal(item.in_progress_locked, true);
+  assert.equal(item.submission_locked, true);
+  assert.deepEqual(item.feedback, remote.review.feedback);
+  assert.equal(isPublishedReviewViewer({cloud: true, teacher: true, submission: item}), true);
+});
 
 test('student feedback panel requires a published submission with feedback', () => {
   assert.equal(hasPublishedStudentFeedback(null), false);
