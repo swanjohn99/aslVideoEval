@@ -581,10 +581,12 @@ export async function beginMediaWorkflow(env, user, body) {
     statement(env, `INSERT OR IGNORE INTO media_workflows
       (id,owner_id,client_request_id,kind,assignment_id,destination_key,request_json,request_fingerprint,
        status,generation,expected_asset_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)
-      SELECT ?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,? WHERE ${body.kind==='assignment' ? replacementAllowedSQL('?') : '1=1'}`,
+      SELECT ?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,? WHERE ${body.kind==='assignment'
+        ? replacementAllowedSQL('?') + ' AND EXISTS(SELECT 1 FROM assignments a WHERE a.id=? AND a.video_asset_id IS ?)'
+        : '1=1'}`,
       id, user.id, requestId, body.kind, intent.assignmentId, intent.destinationKey,
       requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now,manifest?2:1,manifest?JSON.stringify(manifest):null,
-      ...(body.kind==='assignment' ? [intent.destinationKey] : [])),
+      ...(body.kind==='assignment' ? [intent.destinationKey,intent.assignmentId,intent.expectedAssetId] : [])),
     statement(env, `INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at)
       SELECT destination_key,1,id,? FROM media_workflows WHERE id=? AND generation=0
       ON CONFLICT(destination_key) DO UPDATE SET generation=generation+1,
@@ -601,6 +603,20 @@ export async function beginMediaWorkflow(env, user, body) {
   ];
   if (intent.teacherId) statements.push(statement(env, `INSERT OR IGNORE INTO media_workflow_grants(workflow_id,grantee_id,relationship,created_at)
     SELECT id,?,'teacher',? FROM media_workflows WHERE id=?`, intent.teacherId, now, id));
+  // Teacher replacement starts at file-picker OK/recorder Save. Retire the old
+  // instructional media in the SAME D1 batch that accepts the new workflow;
+  // students must never keep playing the superseded instructional video while
+  // R2 bytes are uploading slowly. Accepted workflows may finish after a lock.
+  if (body.kind === 'assignment' && intent.expectedAssetId) {
+    statements.push(statement(env, `UPDATE assignments SET video_asset_id=NULL
+      WHERE id=? AND video_asset_id IS ?
+      AND EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.generation>0)`,
+      intent.assignmentId,intent.expectedAssetId,id));
+    statements.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
+      SELECT object_key,? FROM assets WHERE id=?
+      AND EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.generation>0)`,
+      now,intent.expectedAssetId,id));
+  }
   await env.DB.batch(statements);
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, requestId);
   if (!row) workflowFail(body.kind==='assignment'?'REPLACEMENT_NOT_ALLOWED':'STALE_DESTINATION','This video destination no longer accepts new media.');
@@ -707,7 +723,9 @@ export async function assertAssignmentMediaReady(env, user, workflow) {
     } else if (assignment.extra_time_seconds !== null)
       workflowFail('DESTINATION_LOCKED', 'Use Start evaluation for this timed assignment.');
   } else if (workflow.kind === 'assignment') {
-    if ((assignment.video_asset_id || null) !== workflow.expected_asset_id)
+    // The accepted replacement cleared the old D1 asset reference at start.
+    // The destination-head generation fence below determines ownership.
+    if (assignment.video_asset_id !== null)
       workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
   } else if (workflow.kind === 'evaluated') {
     const source = await teacherSubmission(env, user, JSON.parse(workflow.request_json).submission_id);
@@ -945,8 +963,8 @@ export async function commitMediaWorkflow(env, user, workflowId) {
     const statements = [];
     let destinationGuard = '1=1', destinationArgs = [];
     if (workflow.kind === 'assignment') {
-      statements.push(statement(env, `UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS ?
-        AND ${fence}`, upload.asset_id,workflow.assignment_id,workflow.expected_asset_id,...fargs));
+      statements.push(statement(env, `UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS NULL
+        AND ${fence}`, upload.asset_id,workflow.assignment_id,...fargs));
       destinationGuard = 'EXISTS(SELECT 1 FROM assignments WHERE id=? AND video_asset_id=?)';
       destinationArgs = [workflow.assignment_id,upload.asset_id];
     } else if (workflow.kind === 'unit_feedback') {
