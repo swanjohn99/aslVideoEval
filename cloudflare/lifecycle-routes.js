@@ -41,6 +41,18 @@ const reviewInfo=async (env,user,id,kind)=>{
     JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id
     WHERE r.id=? AND c.owner_id=?`,id,user.id);
+  // A replacement Submit removes the old review source before its R2 bytes
+  // arrive. Preserve the stable intent/tile ID so cached teacher tiles can
+  // distinguish an accepted replacement from a failed D1 request.
+  if(!source && kind==='submission') {
+    const replacement=await first(env,`SELECT i.id,i.status,i.selected_asset_id,i.workflow_id,
+      i.workflow_generation FROM submission_intents i
+      JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id
+      JOIN classes c ON c.id=u.class_id WHERE i.id=? AND c.owner_id=?`,id,user.id);
+    if(replacement)return {id,review_id:id,kind,replacement_pending:replacement.status!=='ready',
+      replacement_asset_id:replacement.status==='ready'?replacement.selected_asset_id:null,
+      source_asset_id:replacement.status==='ready'?replacement.selected_asset_id:null};
+  }
   if(!source) return null;
   const publication=await first(env,
     'SELECT id,status,review_edit_revision,source_asset_id FROM review_publications '+
