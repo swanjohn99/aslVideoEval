@@ -1243,11 +1243,13 @@ export async function serveThumbnail(req, env, user, path) {
   if (object.httpEtag) headers.set('ETag', object.httpEtag);
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
-export async function handleLms(req, env, user, path) {
+export async function handleLms(req, env, user, path, ctx) {
   // The additive v2 endpoints are inaccessible until the database policy
   // explicitly activates them. After activation, legacy writes fail closed
   // before they can bypass final-intent and review guards.
-  const lifecycle = await handleLifecycleRoute(req, env, user, path);
+  const lifecycle = await handleLifecycleRoute(req, env, user, path, () => {
+    if (ctx?.waitUntil) ctx.waitUntil(processQueuedObjectDeletions(env).catch(error => console.error('Replacement cleanup will retry', error)));
+  });
   if (lifecycle) return lifecycle;
   if (path.startsWith('/api/thumbnails/')) return serveThumbnail(req, env, user, path);
   const policy=await policyFor(env);
@@ -1576,6 +1578,24 @@ export async function handleLms(req, env, user, path) {
   }
   throw new HttpError('This action is unavailable in the Cloudflare studio.', 404);
 }
+// Best-effort, reference-safe R2 deletion. Called after replacement via
+// waitUntil and by scheduled cleanup for durable retries. Never block D1 Submit.
+async function processQueuedObjectDeletions(env, limit = 20) {
+  if (!env.VIDEOS) return;
+  const deletions = await rows(statement(env, `SELECT d.object_key FROM object_deletions d
+    WHERE NOT EXISTS(SELECT 1 FROM assets v WHERE v.object_key=d.object_key AND (${liveAssetReferences('v')}))
+    ORDER BY d.created_at LIMIT ?`,limit));
+  for (const entry of deletions) {
+    try {
+      await env.VIDEOS.delete(entry.object_key);
+      const deletedAssets = await rows(statement(env, 'SELECT id FROM assets WHERE object_key=?', entry.object_key));
+      for (const deleted of deletedAssets) await removeThumbnails(env, deleted.id);
+      await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
+      await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
+    } catch (error) {console.error('Object deletion will retry', error);}
+  }
+}
+
 export async function scheduledCleanup(env) {
   if (!env.DB) return;
   const now = Date.now();
@@ -1627,18 +1647,7 @@ export async function scheduledCleanup(env) {
     try {await env.VIDEOS.delete(asset.object_key); await removeThumbnails(env, asset.id); await run(env, 'UPDATE assets SET archive_deleted_at=? WHERE id=?', now, asset.id);}
     catch (error) {console.error('Archive deletion will retry', error);}
   }
-  const deletions = await rows(statement(env, `SELECT d.object_key FROM object_deletions d
-    WHERE NOT EXISTS(SELECT 1 FROM assets v WHERE v.object_key=d.object_key AND (${liveAssetReferences('v')}))
-    ORDER BY d.created_at LIMIT 100`));
-  for (const entry of deletions) {
-    try {
-      await env.VIDEOS.delete(entry.object_key);
-      const deletedAssets = await rows(statement(env, 'SELECT id FROM assets WHERE object_key=?', entry.object_key));
-      for (const deleted of deletedAssets) await removeThumbnails(env, deleted.id);
-      await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
-      await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
-    } catch (error) {console.error('Object deletion will retry', error);}
-  }
+  await processQueuedObjectDeletions(env, 100);
   const stale = await rows(statement(env, `SELECT * FROM uploads u WHERE u.state IN ('pending','complete','aborted')
     AND u.created_at<? AND NOT EXISTS(SELECT 1 FROM media_workflow_sessions s
       JOIN media_workflows w ON w.id=s.workflow_id WHERE s.upload_id=u.id
