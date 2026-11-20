@@ -4,12 +4,15 @@ import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {parseLmsPackage} from './lms-import.js';
+import {enqueueAssignmentMedia} from './assignment-media-save.js';
 
 const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;
-const videoStorage = new CloudflareStorage();
+const videoStorage = new CloudflareStorage({requireDurableMediaQueue:true});
+let observedUploadSession = null;
+let stopObservingUploads = () => {};
 let assignmentVideoFile = null;
 let assignmentPreviewUrl = null;
 let timedAssignmentEnabled = false;
@@ -20,7 +23,7 @@ function updateTimedControls() {
   const savedAssetId = $('text-form').dataset.videoAssetId;
   const hasVideo = assignmentVideoFile ? assignmentVideoValidated : Boolean(savedAssetId);
   const toggle = $('assignment-timed-toggle');
-  toggle.disabled = !hasVideo;
+  toggle.disabled = !hasVideo && !timedAssignmentEnabled;
   toggle.textContent = timedAssignmentEnabled ? 'Use as Regular Assignment' : 'Turn into a Timed Assignment';
   toggle.setAttribute('aria-pressed', String(timedAssignmentEnabled));
   toggle.setAttribute('aria-expanded', String(timedAssignmentEnabled));
@@ -66,10 +69,17 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   if (!$('assignment-evaluation-controls').hidden) updateTimedControls();
 }
 
-async function uploadUnitVideo(file, unitId) {
-  message('Uploading teaching video…');
-  await videoStorage.uploadVideo(file, {kind:'unit_feedback',unit_id:unitId,title:(file.name || 'Unit video').replace(/\.[^.]+$/, '').slice(0,200),filename:file.name || 'unit-video.webm'});
-  message('Unit teaching video posted.');
+async function queueUnitVideo(file, unitId) {
+  await enqueueAssignmentMedia(videoStorage, file, {
+    kind:'unit_feedback',unit_id:unitId,title:(file.name || 'Unit video').replace(/\.[^.]+$/, '').slice(0,200),
+    filename:file.name || 'unit-video.webm',
+  });
+}
+
+async function queueAssignmentVideo(file, assignmentId) {
+  await enqueueAssignmentMedia(videoStorage, file, {
+    kind:'assignment',assignment_id:assignmentId,filename:file.name || 'assignment-video.webm',
+  });
 }
 
 async function uploadAssignmentVideo(file, assignmentId) {
@@ -143,8 +153,8 @@ async function prepareAssignmentVideo(file, source) {
     if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
     assignmentVideoValidated = true;
     $('assignment-video-status').textContent = source === 'record'
-      ? 'Recording ready. Save to upload the video.'
-      : 'Video ready to upload when you save: ' + file.name;
+      ? 'Recording ready. Save to queue the video.'
+      : 'Video ready to queue when you save: ' + file.name;
     updateTimedControls();
     return true;
   } catch (error) {
@@ -196,16 +206,58 @@ function openText(action, parent, title, assignment = false, current = null) {
   if (assignment && current?.id) void loadEvaluationAttempts(current.id);
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
+function pendingAssignmentJob(assignmentId) {
+  const jobs = videoStorage.mediaSession?.snapshot().jobs || [];
+  return [...jobs].reverse().find(job => job.details?.kind === 'assignment' &&
+    job.details?.assignment_id === assignmentId && !['synced', 'discarded'].includes(job.status));
+}
+function updateAssignmentUploadStatuses() {
+  for (const element of document.querySelectorAll('[data-assignment-upload-id]')) {
+    const job = pendingAssignmentJob(element.dataset.assignmentUploadId);
+    element.replaceChildren();
+    if (!job) continue;
+    const failed = job.status === 'failed';
+    const label = document.createElement('span');
+    label.textContent = failed ? 'Video upload needs attention (saved locally).' :
+      job.status === 'uploading' ? 'Video uploading in background…' : 'Video queued on this device…';
+    element.append(label);
+    if (failed) {
+      const retry = actionButton('Retry upload', () => {
+        void videoStorage.mediaSession.retry(job.id).catch(error => message(error.message, true));
+      });
+      retry.classList.add('assignment-upload-retry');
+      element.append(' ', retry);
+    }
+  }
+}
+function observeAssignmentUploads() {
+  const session = videoStorage.mediaSession;
+  if (session === observedUploadSession) return;
+  stopObservingUploads();
+  observedUploadSession = session;
+  if (!session) return;
+  stopObservingUploads = session.subscribe(updateAssignmentUploadStatuses);
+  void session.ready.then(updateAssignmentUploadStatuses).catch(error => console.warn('Upload queue status:', error.message));
+}
 function assignmentRows(course, unit, view, rowTag = 'div') {
   const fragment = document.createDocumentFragment();
   for (const assignment of unit.assignments) {
     const row = document.createElement(rowTag); row.className = 'assignment-row';
     const detail = document.createElement('div'); detail.innerHTML = `<strong>${escapeHTML(assignment.title)}</strong><p>${escapeHTML(assignment.instructions || '')}</p>`;
+    if (view === 'teaching') {
+      const sync = document.createElement('p'); sync.className = 'form-note assignment-upload-status';
+      sync.dataset.assignmentUploadId = assignment.id;
+      detail.append(sync);
+    } else if (assignment.extra_time_seconds !== null && !assignment.video_asset_id) {
+      const note = document.createElement('p'); note.className = 'form-note';
+      note.textContent = 'Teacher video is still synchronizing. Timed evaluation is not available yet.';
+      detail.append(note);
+    }
     const link = document.createElement('a'); link.className = 'button'; link.textContent = view === 'teaching' ? 'Review' : assignment.submission ? 'Open submission' : 'Open assignment';
     link.href = `/studio?view=${view}&assignment=${encodeURIComponent(assignment.id)}`;
     row.append(detail); if (view === 'participating' && assignment.video_asset_id && assignment.extra_time_seconds === null && !assignment.quiz_question_count) {const video=document.createElement('video');video.controls=true;video.preload='metadata';video.style.cssText='width:100%;max-width:520px;display:block;margin:8px 0';void videoStorage.cachedPlaybackUrl(assignment.video_asset_id).then(url => {
       if (video.isConnected) video.src = url;
-    }).catch(error => console.warn('Could not load cached assignment preview:', error.message));row.append(video);} if (view === 'participating' && assignment.quiz_question_count) link.textContent = 'Take quiz'; if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; if (view === 'teaching') { const actions = document.createElement('div'); actions.className = 'assignment-actions'; actions.append(link, actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds,max_attempts:assignment.max_attempts,continuous_recording_only:assignment.continuous_recording_only,quiz_question_count:assignment.quiz_question_count,video_filename:assignment.video_filename})), deleteButton('assignments', assignment.id, !!assignment.has_submissions)); row.append(actions); } else row.append(link); fragment.append(row);
+    }).catch(error => console.warn('Could not load cached assignment preview:', error.message));row.append(video);} if (view === 'participating' && assignment.quiz_question_count) link.textContent = 'Take quiz'; if (view === 'participating' && assignment.extra_time_seconds !== null) link.textContent = !assignment.video_asset_id ? 'Video pending' : assignment.evaluation_attempt ? (assignment.evaluation_attempt.status === 'submitted' ? 'Evaluation submitted' : 'Evaluation started') : 'Start evaluation'; if (view === 'teaching') { const actions = document.createElement('div'); actions.className = 'assignment-actions'; actions.append(link, actionButton('Edit', () => openText('assignment', unit.id, 'Edit assignment', true, {id:assignment.id,name:assignment.title,description:assignment.instructions,video_asset_id:assignment.video_asset_id,extra_time_seconds:assignment.extra_time_seconds,max_attempts:assignment.max_attempts,continuous_recording_only:assignment.continuous_recording_only,quiz_question_count:assignment.quiz_question_count,video_filename:assignment.video_filename})), deleteButton('assignments', assignment.id, !!assignment.has_submissions)); row.append(actions); } else row.append(link); fragment.append(row);
   }
   return fragment;
 }
@@ -285,7 +337,16 @@ function renderDashboard() {
   const taking = $('participating-classes'); taking.replaceChildren(...orderClassesNewestFirst(data.classes_participating).map(renderParticipatingClass));
   if (!data.classes_participating.length) taking.append(empty('Classes added to your email address will appear here.'));
 }
-async function refresh() { data = await request('/api/lms/dashboard'); videoStorage.setUser(data.user); renderDashboard(); }
+async function refresh() {
+  data = await request('/api/lms/dashboard');
+  videoStorage.setUser(data.user);
+  observeAssignmentUploads();
+  renderDashboard();
+  updateAssignmentUploadStatuses();
+}
+window.addEventListener('still-media-synced', () => {
+  if (videoStorage.user?.id) void refresh().catch(error => console.warn('Assignment refresh after upload:', error.message));
+});
 async function boot() {
   status = await request('/api/auth/status');
   const path = location.pathname;
@@ -312,6 +373,9 @@ $('text-form').onsubmit = async event => {
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
+  if (assignmentVideoFile && !assignmentVideoValidated) {
+    message('Finish checking the video before saving.', true); return;
+  }
   const saveButton = form.querySelector('.actions button:last-child');
   form.dataset.saving = 'true';
   saveButton.disabled = true;
@@ -326,13 +390,20 @@ $('text-form').onsubmit = async event => {
       const initial = values.action === 'assignment' ? {...payload, extra_time_seconds:null} : payload;
       result = await request(path, {method:'POST',body:JSON.stringify(initial)});
       assignmentId = result.id;
+      // The D1 row now exists. Retry Save must PATCH it, never create a duplicate.
+      form.dataset.editId = assignmentId;
     }
-    if (values.action === 'assignment' && assignmentVideoFile) await uploadAssignmentVideo(assignmentVideoFile, assignmentId);
-    if (values.action === 'unit' && assignmentVideoFile) await uploadUnitVideo(assignmentVideoFile, assignmentId);
     if (id || values.action === 'assignment') {
       const editPath = id ? path + '/' + encodeURIComponent(id) : '/api/assignments/' + encodeURIComponent(assignmentId);
       await request(editPath, {method:'PATCH',body:JSON.stringify(payload)});
     }
+    // Only Create quiz needs an R2 asset before continuing. Ordinary Save waits
+    // for IndexedDB acceptance, not byte transfer, commit, or thumbnail upload.
+    if (values.action === 'assignment' && assignmentVideoFile) {
+      if (openQuiz) await uploadAssignmentVideo(assignmentVideoFile, assignmentId);
+      else await queueAssignmentVideo(assignmentVideoFile, assignmentId);
+    }
+    if (values.action === 'unit' && assignmentVideoFile) await queueUnitVideo(assignmentVideoFile, assignmentId);
     quizRedirectPending = false;
     if (openQuiz) {
       // Do not refresh the Classes dashboard: a failure here used to prevent navigation.
@@ -341,12 +412,12 @@ $('text-form').onsubmit = async event => {
       return;
     }
     $('text-dialog').close();
-    await refresh();
-    message('Saved.');
+    message(assignmentVideoFile && !openQuiz ? 'Saved. Video queued locally for background upload.' : 'Saved.');
+    void refresh().catch(error => message('Saved, but could not refresh classes: ' + error.message, true));
   } catch(error) {
     quizRedirectPending = false;
     if (openQuiz) $('assignment-video-status').textContent = 'Could not open quiz: ' + error.message;
-    message(error.message, true);
+    message((form.dataset.editId ? 'Save interrupted; retry Save without creating a duplicate. ' : '') + error.message, true);
   } finally {
     delete form.dataset.saving;
     saveButton.disabled = false;
