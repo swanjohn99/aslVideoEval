@@ -17,18 +17,39 @@ export async function replacementNotAllowed(env, destinationKey) {
   ).bind(destinationKey).first();
 }
 
-// Can be called by any authorized future timer, teacher action or service.
-// Permission checks belong to the caller, NOT to the generic lock primitive.
-export async function setReplacementNotAllowed(env, {destinationKey, triggerKind, triggeredBy = null}) {
-  if (!destinationKey || !triggerKind) throw new TypeError('Lock destination and trigger are required');
-  await env.DB.prepare(
-    'INSERT OR IGNORE INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) VALUES(?,?,?,?)'
-  ).bind(destinationKey, Date.now(), triggerKind, triggeredBy).run();
-  return {destination_key:destinationKey,replacement_not_allowed:true};
+/**
+ * Generic lock transition for any logical video destination. This may be
+ * appended to the SAME D1 batch as the operation that justifies the lock.
+ * "acceptedSql" is a trusted server-authored SQL predicate, not user input.
+ *
+ * The D1 AFTER INSERT trigger journals REPLACEMENT_NOT_ALLOWED atomically.
+ * Duplicate lock attempts write neither a new lock nor another event.
+ */
+export function replacementLockStatement(env, {
+  destinationKey, triggerKind, triggeredBy = null, lockedAt = Date.now(),
+  acceptedSql = '1=1', acceptedArgs = []
+} = {}) {
+  if (typeof destinationKey !== 'string' || !destinationKey.trim() ||
+      typeof triggerKind !== 'string' || !triggerKind.trim() ||
+      typeof acceptedSql !== 'string' || !acceptedSql.trim() || !Array.isArray(acceptedArgs))
+    throw new TypeError('A destination, trigger, and trusted lock predicate are required');
+  return env.DB.prepare(
+    'INSERT OR IGNORE INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) ' +
+    'SELECT ?,?,?,? WHERE (' + acceptedSql + ')'
+  ).bind(destinationKey,lockedAt,triggerKind,triggeredBy,...acceptedArgs);
 }
 
-// Insert alongside the successful D1 review mutation in the same batch.
-// The source asset fences against grading a superseded video.
+// An authorized human/timer/Worker may request this single atomic D1
+// transition. Never expose it as an unguarded public HTTP endpoint.
+export async function setReplacementNotAllowed(env, options) {
+  const result = await replacementLockStatement(env,options).run();
+  return {destination_key:options.destinationKey,replacement_not_allowed:true,
+    newly_locked:Boolean(result?.meta?.changes)};
+}
+
+// Specialized review adapter, still using the shared permanent lock and
+// its automatic D1 lifecycle-event trigger. The source-asset fence ensures
+// no lock is recorded for a review that lost to a replacement.
 export function lockReviewedSubmissionStatement(env, {reviewId,assetId,triggeredBy,triggerKind,stamp = Date.now(),writeToken = null,revision = null}) {
   const writeFence = writeToken === null ? '' : ' AND s.review_write_token=? AND s.review_edit_revision=?';
   return env.DB.prepare(
