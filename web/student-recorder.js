@@ -1,4 +1,5 @@
 import {clearMediaPlayer} from './media-session.js';
+import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
 
 // Recording and feedback playback share one popup style.
 function createVideoDialog(title) {
@@ -11,7 +12,7 @@ function createVideoDialog(title) {
 }
 
 // Preview an uploaded file locally, or play an authorized comment attachment.
-export function openVideoPopup({file, src, assetId, storage, title = 'Video feedback', onUse}) {
+export function openVideoPopup({file, src, assetId, storage, title = 'Video feedback', onUse, isUploader = false}) {
   const dialog = createVideoDialog(title);
   const video = document.createElement('video');
   video.controls = true; video.playsInline = true; video.preload = 'metadata';
@@ -45,7 +46,9 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
     if (localUrl) URL.revokeObjectURL(localUrl);
     dialog.remove();
   }, {once: true});
-  dialog.append(video, controls);
+  const uploaderActions = createUploaderPlayerActions();
+  updateUploaderPlayerActions(uploaderActions, {isUploader, hasVideo: !!(file || src || assetId)});
+  dialog.append(video, uploaderActions, controls);
   document.body.append(dialog);
   dialog.showModal();
   return dialog;

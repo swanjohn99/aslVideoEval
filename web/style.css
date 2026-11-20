@@ -234,9 +234,7 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
   box-shadow:0 0 0 2px rgba(255,255,255,.18);
 }
 
-/* The selected video's actions live beside Full screen, never on sidebar tiles. */
-.video-transfer-actions{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
-.record-upload-closed{font-size:.74rem;color:var(--muted);white-space:nowrap;padding:0 6px;cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+/* The uploader toolbar is shared by all players in video-interface.css. */
 #review-stage.student-assignment-active{display:flex;flex-direction:column}
 #review-stage.student-assignment-active #student-assignment-landing{order:0;flex:1 1 auto;min-height:0;overflow:auto}
 #review-stage.student-assignment-active>.transport{order:1;flex:0 0 auto}

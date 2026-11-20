@@ -8,6 +8,7 @@ import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
 import {downloadVideo, videoDownloadButton} from './video-actions.js';
+import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
@@ -32,6 +33,13 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
+// Player-only UI placeholders. The separate lifecycle PR will wire these controls.
+const teacherUploadedMainActions = createUploaderPlayerActions();
+$('video-transfer-actions').after(teacherUploadedMainActions);
+const feedbackClipUploaderActions = createUploaderPlayerActions();
+$('feedback-clip-preview').append(feedbackClipUploaderActions);
+const libraryClipUploaderActions = createUploaderPlayerActions();
+$('clip-video').after(libraryClipUploaderActions);
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -68,6 +76,13 @@ const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
+// Do not infer ownership from visibility: teachers also watch students' media.
+function uploadedByCurrentViewer(assetId) {
+  if (!assetId) return false;
+  if (browserStorage) return true; // Local-only clips belong to this workspace.
+  const asset = assets.get(assetId);
+  return !!(lmsUser?.id && asset?.owner_id && String(asset.owner_id) === String(lmsUser.id));
+}
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
 // Keep the selected assignment's D1 review check separate from submission intent.
@@ -1202,8 +1217,15 @@ function syncStudentUploadControls() {
 function syncVideoDownloadControl(item) {
   const button = $('download-current-video');
   const enabled = !!item?.asset_id && !item.cleaned_at;
-  button.hidden = !enabled;
+  // The existing wired student download remains unchanged for its uploader.
+  // A teacher reviewing someone else's submission is not the uploader.
+  const studentUploader = isLmsStudent && uploadedByCurrentViewer(item?.asset_id);
+  button.hidden = !enabled || (cloudStorage && !studentUploader);
   button.disabled = !enabled;
+  updateUploaderPlayerActions(teacherUploadedMainActions, {
+    isUploader: !!(cloudStorage && isLmsTeacher && enabled && uploadedByCurrentViewer(item.asset_id)),
+    hasVideo: enabled,
+  });
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
@@ -1329,6 +1351,10 @@ function syncFeedbackClipPreview(clip) {
   const player = $('feedback-clip-video');
   const empty = $('feedback-clip-empty');
   const assetId = clip?.asset_id;
+  updateUploaderPlayerActions(feedbackClipUploaderActions, {
+    isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
+    hasVideo: !!assetId,
+  });
   const source = assetId ? storage.mediaUrl(assetId) : '';
   // Keep the playback position when other parts of the editor re-render.
   // Clear the old clip immediately when the selected feedback changes.
@@ -2570,6 +2596,10 @@ function librarySubtitle(libraryId) {
 }
 function previewAsset(assetId, title, description = '', tags = []) {
   const entry = state.library.find(item => item.asset_id === assetId);
+  updateUploaderPlayerActions(libraryClipUploaderActions, {
+    isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
+    hasVideo: !!assetId,
+  });
   previewEntry = entry?.id || null;
   $('clip-title').textContent = title || 'Signed feedback';
   if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {

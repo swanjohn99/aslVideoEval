@@ -2,6 +2,7 @@ import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {parseLmsPackage} from './lms-import.js';
 import {cachedThumbnailUrl, localThumbnailUrl} from './local-thumbnails.js';
 import {configureVideoInterface} from './video-interface.js';
+import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
 import {videoActions} from './video-actions.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {mode} from './runtime-config.js';
@@ -9,6 +10,8 @@ import {mode} from './runtime-config.js';
 const cloudStorage = mode === 'cloudflare' ? new CloudflareStorage() : null;
 
 const $ = id => document.getElementById(id);
+const legacyStudentUploaderActions = createUploaderPlayerActions();
+document.querySelector('.student-video-fit').after(legacyStudentUploaderActions);
 let status, user, data, selectedAssignmentId = null, selectedStudentVideoKey = null, pendingUploads = [];
 let studentVideoUrl = null, studentVideoLoadToken = 0;
 const observingStudentJobs = new Set();
@@ -436,6 +439,11 @@ const studentVideoInterface = configureVideoInterface({
 
 async function showStudentVideoEntry(entry) {
   const token = ++studentVideoLoadToken;
+  // An evaluated copy is the teacher's upload, not the student's original.
+  updateUploaderPlayerActions(legacyStudentUploaderActions, {
+    isUploader: user?.role === 'student' && !!entry && ['pending', 'original'].includes(entry.type),
+    hasVideo: !!entry?.asset_id,
+  });
   if (!entry) { updateStudentVideo(null); return; }
   if (entry.blob) { updateStudentVideo(URL.createObjectURL(entry.blob), entry.pending?.status !== 'uploaded'); return; }
   updateStudentVideo(null);
