@@ -13,7 +13,10 @@ export function studentSubmissionState({intent, server, error} = {}) {
   if (server?.published || server?.status === 'Published') return states.PUBLISHED;
   if (server?.in_progress_locked || server?.status === 'In progress') return states.IN_PROGRESS;
   if (server?.final_intent || intent?.acknowledged) {
-    const ready = !!(server?.media_ready || intent?.mediaReady);
+    // A previous server video cannot make a newer, locally submitted take
+    // appear ready before its own workflow and generation are acknowledged.
+    const matches = !intent?.requestId || server?.final_intent?.client_request_id === intent.requestId;
+    const ready = !!((matches && server?.media_ready) || intent?.mediaReady);
     return ready ? states.SUBMITTED : states.SYNCING;
   }
   if (intent) return states.QUEUED;
