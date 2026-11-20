@@ -2608,10 +2608,11 @@ async function deleteLibraryClip(id) {
       : 'Delete this clip? The video moves to deleted files.';
   if (!confirm(message)) return;
   await work(cloudStorage ? 'Removing Library clip…' : 'Moving the clip to deleted files…', async () => {
-    await saveNow();
     let data;
-    try {data = await storage.deleteLibraryClip(id, revision);}
-    catch (error) {
+    try {
+      await saveNow();
+      data = await storage.deleteLibraryClip(id, revision);
+    } catch (error) {
       const status = $('library-delete-error');
       status.textContent = error.message || 'Could not delete this clip. Please try again.';
       status.hidden = false;
