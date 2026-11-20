@@ -544,17 +544,16 @@ export function createLifecycleClient(storage) {
         finally{b.disabled=false;}};panel.append(b);
     };
     for(const [id,c] of students) {
-      const snap=c.snapshot();if(!snap.draft&&!snap.final)continue;
+      const snap=c.snapshot();
+      // Private saved takes are shown in their assignment tiles, not as extra
+      // "Draft" rows with a duplicate playback control in the status strip.
+      if(!snap.final)continue;
       const label=document.createElement('span');label.setAttribute('role','status');
       label.textContent=(lastData?.state.assignments.find(a=>a.id===id)?.title||'Assignment')+': '+snap.label;
       panel.append(label);
       if(snap.error){const error=document.createElement('span');error.setAttribute('role','alert');error.textContent=snap.error;panel.append(error);}
-      // Save has already selected the take. No separate final Submit button.
+      // Finalized submissions retain their background-sync retry action.
       if(snap.error)addButton('Retry submission sync',()=>c.resumeSubmit());
-      if(snap.draft)addButton('Play saved take',async()=>{
-        const {openVideoPopup}=await import('./student-recorder.js');
-        openVideoPopup({src:await localUrl('local:'+snap.draft.mediaId),title:'Your saved take'});
-      });
     }
     for(const {item,controller} of reviews.values()) {
       const entry=reviews.get(item.id),snap=controller.snapshot();
