@@ -1577,6 +1577,26 @@ function render() {
   }
   if (cloudStorage && isLmsTeacher && !teacherFeedbackOpen && !publishedPlayback()) state.session.feedback_id = null;
   const view = buildSubmissionView();
+  const pendingOverlay=$('replacement-pending-overlay');
+  if(pendingOverlay)pendingOverlay.remove();
+  if(cloudStorage && isLmsTeacher && view.submission?.replacement_pending) {
+    const stage=$('review-stage');
+    $('submission-view').hidden=true;
+    $('video-list-panel').hidden=false;
+    $('unit-discussion').hidden=true;
+    $('feedback-panel').hidden=true;
+    document.querySelector('.workspace').classList.remove('with-feedback');
+    stage.hidden=false;
+    stage.style.position='relative';
+    const overlay=element('div','','Replacement pending');
+    overlay.id='replacement-pending-overlay';
+    overlay.setAttribute('role','status');
+    overlay.style.cssText='position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:var(--surface,#171b22);font-size:1.25rem;font-weight:600';
+    stage.append(overlay);
+    video.pause();
+    renderProgress(view);renderTeacherClassPath();updateHint();
+    return;
+  }
   syncVideoDownloadControl(view.submission);
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
@@ -1999,7 +2019,26 @@ async function selectTeacherReviewTile(id) {
       }
       applySubmissionSelection(id);
       const selected=submission();
-      if(selected)await storage.lifecycle.syncTile(selected);
+      if(selected) {
+        const checked=await storage.lifecycle.syncTile(selected);
+        if(checked?.winner==='replacement' && !checked.pending) {
+          // The replacement is committed. Reload its canonical source instead
+          // of binding the superseded cached asset to the old review object.
+          const fresh=await storage.loadWorkspace();
+          applyWorkspace(fresh);
+          cacheCurrentTeacherAssignment();
+          return;
+        }
+        if(checked?.winner==='replacement' && checked.pending) {
+          feedbackHandoff.cancel();
+          closeTeacherFeedbackPanel();
+          clearMediaPlayer(video);
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          selectedAsset=null;
+        }
+      }
       render();
     } catch(error) {
       // Local work stays durable; retry cloud operations on reconnection.
