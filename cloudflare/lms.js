@@ -1141,8 +1141,16 @@ async function mediaWorkflowRoute(req, env, user, path) {
     return json({workflow: workflowView(result.row)}, result.created ? 201 : 200);
   }
   const byRequest = path.match(/^\/api\/uploads\/by-request\/([^/]+)$/);
-  if (byRequest && req.method === 'GET')
-    return json(await findUploadByClientRequest(env,user,decodeURIComponent(byRequest[1])));
+  if (byRequest && req.method === 'GET') {
+    try {
+      return json(await findUploadByClientRequest(env,user,decodeURIComponent(byRequest[1])));
+    } catch (error) {
+      // The durable client probes for an acknowledgement before its first
+      // upload. A missing idempotency key is normal, not a browser resource error.
+      if (error?.code === 'WORKFLOW_NOT_FOUND') return json(null);
+      throw error;
+    }
+  }
   const match = path.match(/^\/api\/media\/workflows\/([^/]+)(?:\/(uploads|commit))?$/);
   if (!match) return null;
   const id = decodeURIComponent(match[1]);
