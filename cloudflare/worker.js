@@ -23,7 +23,7 @@ async function session(db,user){
   await db.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(token,user.id,Date.now()+7*86400000).run();
   return token;
 }
-async function handleApi(req,env,path){
+async function handleApi(req,env,path,ctx){
   if(!env.DB)return json({error:'D1 binding DB is not configured. Apply migrations and bind a D1 database.'},503);
   const db=env.DB, method=req.method;
   try{
@@ -118,7 +118,7 @@ async function handleApi(req,env,path){
       }
       return json({created,errors});
     }
-    return await handleLms(req,env,user,path);
+    return await handleLms(req,env,user,path,ctx);
   }catch(e){
     if(e instanceof HttpError)return json({error:e.message},e.status);
     if(e instanceof SyntaxError)return json({error:'The request contains invalid JSON.'},400);
@@ -136,9 +136,9 @@ async function handleApi(req,env,path){
   }
 }
 export default {
-  async fetch(request,env){
+  async fetch(request,env,ctx){
     const url=new URL(request.url);
-    if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/media/'))return handleApi(request,env,url.pathname);
+    if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/media/'))return handleApi(request,env,url.pathname,ctx);
     const path=routes[url.pathname.replace(/\/$/,'')||'/']||url.pathname;
     const assetUrl=new URL(request.url);assetUrl.pathname=path;
     return env.ASSETS.fetch(new Request(assetUrl,request));
