@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
 import {replacementDestination,replacementNotAllowed,setReplacementNotAllowed,replacementAllowedSQL} from '../cloudflare/media-replacement-locks.js';
+import {createVideoLifecycleService,VIDEO_LIFECYCLE_EVENTS} from '../cloudflare/media-lifecycle-events.js';
 
 test('fresh D1 installs lifecycle v2 active, including final 9999 migration',async t=>{
   const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
@@ -34,6 +35,15 @@ test('legacy submissions, feedback, locks, publications and timed takes survive 
     "SELECT * FROM media_replacement_locks WHERE destination_key='assignment:assignment'"
   ).first();
   assert.equal(assignmentLock.trigger_kind,'existing_student_upload');
+  const assignmentEvent=await db.prepare(
+    "SELECT * FROM media_lifecycle_events WHERE destination_key='assignment:assignment' AND event_type='REPLACEMENT_NOT_ALLOWED'"
+  ).first();
+  assert.equal(assignmentEvent.trigger_kind,assignmentLock.trigger_kind);
+  assert.equal(assignmentEvent.occurred_at,assignmentLock.locked_at);
+  const studentLockEvent=await db.prepare(
+    "SELECT * FROM media_lifecycle_events WHERE destination_key='submission:assignment:student' AND event_type='REPLACEMENT_NOT_ALLOWED'"
+  ).first();
+  assert.equal(studentLockEvent.trigger_kind,'legacy_review_lock');
   const inbox=await db.prepare("SELECT * FROM assignment_inbox_reviews WHERE id='inbox'").first();
   assert.equal(inbox.published,1);
   assert.equal(inbox.review_edit_revision,0);
@@ -80,12 +90,47 @@ test('universal video replacement locks are durable, idempotent and irreversible
   const key=replacementDestination('assignment','lesson-1');
   const submissionKey=replacementDestination('submission','lesson-1','student-1');
   assert.notEqual(key,submissionKey);
+  const lifecycle=createVideoLifecycleService({DB:app.db});
+  assert.equal(lifecycle.events.REPLACEMENT_NOT_ALLOWED,'REPLACEMENT_NOT_ALLOWED');
+  assert.equal(await lifecycle.isReplacementLocked(key),false);
   assert.equal(await replacementNotAllowed({DB:app.db},key),false);
-  await setReplacementNotAllowed({DB:app.db},{destinationKey:key,triggerKind:'manual',triggeredBy:'teacher'});
-  await setReplacementNotAllowed({DB:app.db},{destinationKey:key,triggerKind:'timer',triggeredBy:'cron'});
+  const firstLock=await lifecycle.lockReplacement({destinationKey:key,triggerKind:'manual',triggeredBy:'teacher'});
+  const repeatedLock=await lifecycle.lockReplacement({destinationKey:key,triggerKind:'timer',triggeredBy:'cron'});
+  assert.equal(firstLock.newly_locked,true);
+  assert.equal(repeatedLock.newly_locked,false);
+  const firstEvents=await lifecycle.listEvents(key);
+  assert.equal(firstEvents.length,1);
+  assert.equal(firstEvents[0].event_type,VIDEO_LIFECYCLE_EVENTS.REPLACEMENT_NOT_ALLOWED);
+  assert.equal(firstEvents[0].trigger_kind,'manual');
+  assert.equal(firstEvents[0].actor_id,'teacher');
+  assert.equal(firstEvents[0].workflow_id,null);
+  assert.equal(firstEvents[0].generation,null);
+  await assert.rejects(app.db.prepare('UPDATE media_lifecycle_events SET trigger_kind=? WHERE id=?')
+    .bind('timer',firstEvents[0].id).run());
+  await assert.rejects(app.db.prepare('DELETE FROM media_lifecycle_events WHERE id=?')
+    .bind(firstEvents[0].id).run());
+  await assert.rejects(app.db.prepare(
+    'INSERT INTO media_lifecycle_events(event_type,destination_key,occurred_at) VALUES(?,?,?)'
+  ).bind(VIDEO_LIFECYCLE_EVENTS.REPLACEMENT_NOT_ALLOWED,'unlocked:ghost',1).run());
   assert.equal(await replacementNotAllowed({DB:app.db},key),true);
   const stored=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?').bind(key).first();
   assert.equal(stored.trigger_kind,'manual');
+  assert.equal(firstEvents[0].occurred_at,stored.locked_at);
+  const libraryKey=replacementDestination('library','video-123');
+  assert.equal(libraryKey,'library:video-123');
+  // Future interfaces and direct authorized D1 writers get the same event,
+  // even if they bypass the convenience helper.
+  await app.db.prepare(
+    'INSERT OR IGNORE INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) VALUES(?,?,?,?)'
+  ).bind(libraryKey,1234,'timer',null).run();
+  const libraryEvent=(await lifecycle.listEvents(libraryKey))[0];
+  assert.equal(libraryEvent.event_type,VIDEO_LIFECYCLE_EVENTS.REPLACEMENT_NOT_ALLOWED);
+  assert.equal(libraryEvent.trigger_kind,'timer');
+  assert.equal(libraryEvent.actor_id,null);
+  assert.equal(libraryEvent.occurred_at,1234);
+  const noOp=await setReplacementNotAllowed({DB:app.db},{destinationKey:libraryKey,triggerKind:'manual'});
+  assert.equal(noOp.newly_locked,false);
+  assert.equal((await lifecycle.listEvents(libraryKey)).length,1);
   await assert.rejects(app.db.prepare('DELETE FROM media_replacement_locks WHERE destination_key=?').bind(key).run());
   await assert.rejects(app.db.prepare('UPDATE media_replacement_locks SET trigger_kind=? WHERE destination_key=?').bind('unlocked',key).run());
   await app.db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
