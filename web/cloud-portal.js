@@ -3,9 +3,12 @@ import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
 import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
+import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 
 const $ = id => document.getElementById(id);
+const assignmentPreviewUploaderActions = createUploaderPlayerActions();
+$('assignment-video-preview').after(assignmentPreviewUploaderActions);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;
@@ -84,6 +87,11 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   assignmentPreviewUrl = null;
   video.pause(); video.removeAttribute('src'); video.load();
   $('assignment-preview-panel').hidden = !file && !assetId;
+  // The authoring dialog is available only to the class owner. This row is
+  // presentation-only; the existing record/upload controls still handle uploads.
+  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
+    isUploader: !!(data?.user?.id && (file || assetId)), hasVideo: !!(file || assetId),
+  });
   if (file) { assignmentPreviewUrl = URL.createObjectURL(file); video.src = assignmentPreviewUrl; }
   else if (assetId) {
     void videoStorage.cachedPlaybackUrl(assetId).then(url => {
