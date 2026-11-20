@@ -87,13 +87,17 @@ export function createLifecycleClient(storage) {
   async function stageStudent(file,details) {
     details={...details,kind:'submission'};
     const controller=await student(details.assignment_id);
-    if(controller.snapshot().final)throw new Error('Final Submit is already queued or acknowledged.');
+    if(!controller.snapshot().canReplace)throw new Error('The teacher has locked this review or the timed attempt is final.');
     const takeId=file.timedTakeId||crypto.randomUUID();
     const saved=await session.saveLocal({blob:file,kind:'submission',context:{...details,takeId}});
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:details,
       target:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
         filename:details.filename,recordingSource:details.recording_source}});
     await controller.setDraft({takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id});
+    // Save is Submit for ordinary assignments: pin a final intent locally and
+    // dispatch the D1 write without blocking on the R2 video transfer.
+    if(!details.evaluation_attempt_id)
+      await controller.submit({expectedTakeId:takeId,queueOnly:true});
     // These uploads finish asynchronously. Use the original browser Blob,
     // never fetch the committed R2 video just to create thumbnail images.
     storage.queueThumbnailsForJob(receipt.jobId, file);
@@ -105,7 +109,7 @@ export function createLifecycleClient(storage) {
         await controller.submit({expectedTakeId:takeId,automatic:true});
     }
     notify();
-    return {...receipt,draft:true,pending:true,job_id:receipt.jobId};
+    return {...receipt,pending:true,submitted:!details.evaluation_attempt_id,job_id:receipt.jobId};
   }
   async function stageFeedback(file) {
     const saved=await session.saveLocal({blob:file,kind:'correction'});
@@ -430,7 +434,7 @@ export function createLifecycleClient(storage) {
       if(!existing || !existing.media_ready) {
         if(existing && !existing.media_ready) existing.local_preview_id='local:'+draft.mediaId;
         else data.state.submissions.push({id:'draft:'+assignmentId,assignment_id:assignmentId,asset_id:'local:'+draft.mediaId,
-          name:'Your draft',feedback:[],position:0,status:snapshot.label,local_draft:true,
+          name:snapshot.final?'Your submission':'Your recording',feedback:[],position:0,status:snapshot.label,local_draft:true,
           submission_locked:snapshot.final,read_only:true});
       }
     }
@@ -531,8 +535,8 @@ export function createLifecycleClient(storage) {
       label.textContent=(lastData?.state.assignments.find(a=>a.id===id)?.title||'Assignment')+': '+snap.label;
       panel.append(label);
       if(snap.error){const error=document.createElement('span');error.setAttribute('role','alert');error.textContent=snap.error;panel.append(error);}
-      if(snap.canSubmit)addButton('Submit final video',()=>c.submit().then(ok=>{if(!ok)throw new Error(c.snapshot().error);}));
-      if(snap.error)addButton('Retry final Submit',()=>c.resumeSubmit());
+      // Save has already selected the take. No separate final Submit button.
+      if(snap.error)addButton('Retry submission sync',()=>c.resumeSubmit());
       if(snap.draft)addButton('Play saved take',async()=>{
         const {openVideoPopup}=await import('./student-recorder.js');
         openVideoPopup({src:await localUrl('local:'+snap.draft.mediaId),title:'Your saved take'});

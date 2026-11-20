@@ -597,7 +597,7 @@ async function uploadPending(pending) {
   if(uploaded?.draft) {
     pending.status='draft';pending.job_id=uploaded.job_id;
     await savePending(pending);
-    $('student-upload-status').textContent='Draft saved on this device. Use Submit final video when ready.';
+    $('student-upload-status').textContent='Recording saved on this device. Submission is synchronizing.';
     pendingUploads=await pendingForStudent();renderStudentSubmissions();return;
   }
   if (uploaded?.pending) {
