@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
+import {replacementDestination,replacementNotAllowed,setReplacementNotAllowed,replacementAllowedSQL} from '../cloudflare/media-replacement-locks.js';
 
 test('fresh D1 installs lifecycle v2 active, including final 9999 migration',async t=>{
   const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
@@ -65,4 +66,30 @@ test('v2 bytes, part receipts and protocol activation cannot silently change',as
     .bind('upload',1,'etag',1,'a'.repeat(64),n).run();
   await assert.rejects(db.prepare('UPDATE upload_parts SET verified_sha256=? WHERE upload_id=?').bind('b'.repeat(64),'upload').run());
   await assert.rejects(db.prepare('UPDATE lifecycle_policy SET active_protocol=1 WHERE singleton=1').run());
+});
+
+
+test('universal video replacement locks are durable, idempotent and irreversible',async t=>{
+  const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
+  const key=replacementDestination('assignment','lesson-1');
+  const submissionKey=replacementDestination('submission','lesson-1','student-1');
+  assert.notEqual(key,submissionKey);
+  assert.equal(await replacementNotAllowed({DB:app.db},key),false);
+  await setReplacementNotAllowed({DB:app.db},{destinationKey:key,triggerKind:'manual',triggeredBy:'teacher'});
+  await setReplacementNotAllowed({DB:app.db},{destinationKey:key,triggerKind:'timer',triggeredBy:'cron'});
+  assert.equal(await replacementNotAllowed({DB:app.db},key),true);
+  const stored=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?').bind(key).first();
+  assert.equal(stored.trigger_kind,'manual');
+  await assert.rejects(app.db.prepare('DELETE FROM media_replacement_locks WHERE destination_key=?').bind(key).run());
+  await assert.rejects(app.db.prepare('UPDATE media_replacement_locks SET trigger_kind=? WHERE destination_key=?').bind('unlocked',key).run());
+  await app.db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind('teacher','teacher@example.test','Teacher','s','h',1,1).run();
+  await app.db.prepare('INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)').bind('course','Course','teacher',1).run();
+  await app.db.prepare('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)').bind('unit','course','Unit',0).run();
+  await app.db.prepare('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)').bind('lesson-1','unit','Lesson',0).run();
+  const update=await app.db.prepare('UPDATE assignments SET video_asset_id=? WHERE id=? AND '+replacementAllowedSQL('?'))
+    .bind('asset-new','lesson-1',key).run();
+  assert.equal(update.meta.changes,0);
+  const same=await app.db.prepare('SELECT video_asset_id FROM assignments WHERE id=?').bind('lesson-1').first();
+  assert.equal(same.video_asset_id,null);
 });
