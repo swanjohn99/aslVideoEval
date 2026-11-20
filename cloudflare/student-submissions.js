@@ -382,7 +382,20 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
     st(env,[
       'INSERT OR IGNORE INTO media_workflow_grants(workflow_id,grantee_id,relationship,created_at)',
       "SELECT id,owner_id,'owner',? FROM media_workflows WHERE id=? AND generation>0"
-    ].join(' '),stamp,wfId)
+    ].join(' '),stamp,wfId),
+    // A successful UPLOAD_STARTED also permanently freezes the teacher's
+    // instructional video for this assignment. The workflow generation is
+    // assigned above in this same D1 batch: a rejected or stale reservation
+    // cannot set the lock. No R2 transfer or final Submit is required.
+    st(env,[
+      'INSERT OR IGNORE INTO media_replacement_locks',
+      '(destination_key,locked_at,trigger_kind,triggered_by)',
+      "SELECT ?,?,'student_upload_started',w.owner_id FROM media_workflows w",
+      "WHERE w.id=? AND w.kind='submission' AND w.assignment_id=? AND w.owner_id=?",
+      'AND w.generation>0 AND EXISTS(SELECT 1 FROM media_destination_heads h',
+      'WHERE h.destination_key=w.destination_key AND h.latest_workflow_id=w.id',
+      'AND h.generation=w.generation)'
+    ].join(' '),replacementDestination('assignment',assignmentId),stamp,wfId,assignmentId,student.id)
   ]);
   const workflow = await first(env,
     'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?',
