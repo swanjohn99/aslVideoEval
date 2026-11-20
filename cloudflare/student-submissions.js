@@ -5,7 +5,7 @@
  * Uses PR 1's real submission_intents/timed_attempt_takes schema unchanged.
  */
 import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
-import {VIDEO_LIFECYCLE_EVENTS,mediaStartedStatement,mediaCompletedStatement} from './media-lifecycle-events.js';
+import {VIDEO_LIFECYCLE_EVENTS,createVideoLifecycleService} from './media-lifecycle-events.js';
 import {
   validateLifecycleMutation, validateContentManifest, canonicalLifecycleJson,
   lifecycleRequestFingerprint
@@ -136,7 +136,7 @@ function attachmentStatements(env, intentId, stamp, workflowId) {
     ].join(' '), stamp, intentId),
     // Both uploads and replacements have the same completion gate. Infer the
     // specific event from the previously accepted start event in D1, not UI.
-    mediaCompletedStatement(env,{
+    createVideoLifecycleService(env).completeStatement({
       workflowId,occurredAt:stamp,
       readySql:[
         'EXISTS(SELECT 1 FROM submission_intents i WHERE i.id=?',
@@ -172,7 +172,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
       prior.id,assignmentId,student.id,prior.client_request_id,
       wf.id,student.id,assignmentId,wf.generation),
     // Only a successful, fenced intent mutation may emit REPLACEMENT_STARTED.
-    mediaStartedStatement(env,{
+    createVideoLifecycleService(env).startStatement({
       eventType:VIDEO_LIFECYCLE_EVENTS.REPLACEMENT_STARTED,
       workflowId:wf.id,occurredAt:stamp,supersededAssetId:prior.selected_asset_id||null,
       acceptedSql:[
@@ -286,7 +286,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
     ].join(' '), intentId,body.client_request_id,attemptId,source,stamp,stamp,stamp,
     wf.id,student.id,attemptId,attemptId,takeId),
     // UPLOAD_STARTED describes the accepted pending submission intent.
-    mediaStartedStatement(env,{
+    createVideoLifecycleService(env).startStatement({
       eventType:VIDEO_LIFECYCLE_EVENTS.UPLOAD_STARTED,
       workflowId:wf.id,occurredAt:stamp,
       acceptedSql:[
@@ -418,15 +418,17 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
     // instructional video for this assignment. The workflow generation is
     // assigned above in this same D1 batch: a rejected or stale reservation
     // cannot set the lock. No R2 transfer or final Submit is required.
-    st(env,[
-      'INSERT OR IGNORE INTO media_replacement_locks',
-      '(destination_key,locked_at,trigger_kind,triggered_by)',
-      "SELECT ?,?,'student_upload_started',w.owner_id FROM media_workflows w",
-      "WHERE w.id=? AND w.kind='submission' AND w.assignment_id=? AND w.owner_id=?",
-      'AND w.generation>0 AND EXISTS(SELECT 1 FROM media_destination_heads h',
-      'WHERE h.destination_key=w.destination_key AND h.latest_workflow_id=w.id',
-      'AND h.generation=w.generation)'
-    ].join(' '),replacementDestination('assignment',assignmentId),stamp,wfId,assignmentId,student.id)
+    createVideoLifecycleService(env).lockStatement({
+      destinationKey:replacementDestination('assignment',assignmentId),
+      lockedAt:stamp,triggerKind:'student_upload_started',triggeredBy:student.id,
+      acceptedSql:[
+        'EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=?',
+        "AND w.kind='submission' AND w.assignment_id=? AND w.owner_id=?",
+        'AND w.generation>0 AND EXISTS(SELECT 1 FROM media_destination_heads h',
+        'WHERE h.destination_key=w.destination_key AND h.latest_workflow_id=w.id',
+        'AND h.generation=w.generation))'
+      ].join(' '),acceptedArgs:[wfId,assignmentId,student.id]
+    })
   ]);
   const workflow = await first(env,
     'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?',
