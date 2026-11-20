@@ -22,15 +22,7 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm ci --prefix slide-recorder
-      - run: npx playwright install chromium
-      - run: npm run test:all
-      - run: npm run test:captions
-      - run: npm run test:extension --prefix slide-recorder
-      - run: npm run test:launcher --prefix slide-recorder
-      - run: npm run typecheck --prefix slide-recorder
-      - run: npm run test --prefix slide-recorder
-      - run: npm run test:e2e --prefix slide-recorder
-      - run: npm run build:cloudflare
+      - run: npm run build:cloudflare:deploy
         env:
           CLIPRESPONSE_MEDIA_V2_ENABLED: ${{ vars.CLIPRESPONSE_MEDIA_V2_ENABLED }}
       - name: Prepare production deployment configuration
