@@ -10,6 +10,10 @@ on:
         type: choice
         default: activate
         options: [activate, maintenance, status]
+      configure_infrastructure:
+        description: Reconfigure private R2 and rotate staging Worker secrets (manual only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,15 +32,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify staging OAuth secret availability
-        # Presence markers also keep values out of the runner's automatic env listing.
-        env:
-          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID != '' && 'present' || '' }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET != '' && 'present' || '' }}
-          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID != '' && 'present' || '' }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET != '' && 'present' || '' }}
-        run: |
-          node scripts/check-staging-oauth.mjs
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            slide-recorder/package-lock.json
       - run: npm ci
       - run: npm run build:cloudflare
         env:
@@ -50,11 +49,19 @@ jobs:
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
           RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
         run: node scripts/prepare-cloudflare-config.mjs
+      # Ordinary pushes only check R2 privacy and retention; no configuration writes.
       - name: Verify private staging R2 bucket
+        if: ${{ !inputs.configure_infrastructure }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+        run: node scripts/configure-r2.mjs --verify-only
+      # Reapply Cloudflare infrastructure settings only on explicit manual dispatch.
+      - name: Configure private staging R2 bucket
+        if: ${{ inputs.configure_infrastructure }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -66,21 +73,15 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }} --remote --config .wrangler.deploy.jsonc
-      - name: Upload staging Worker secrets
+      - name: Upload staging Google OAuth secret (manual only)
+        if: ${{ inputs.configure_infrastructure }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: printf '%s' "$GOOGLE_CLIENT_SECRET" | npx wrangler secret put GOOGLE_CLIENT_SECRET --config .wrangler.deploy.jsonc
-      - name: Upload Microsoft OAuth secret
-        if: ${{ vars.MICROSOFT_CLIENT_ID != '' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
-        run: printf '%s' "$MICROSOFT_CLIENT_SECRET" | npx wrangler secret put MICROSOFT_CLIENT_SECRET --config .wrangler.deploy.jsonc
-      - name: Configure shared application signing key
-        if: ${{ vars.RECORDER_WORKER_NAME != '' }}
+      - name: Configure shared application signing key (manual only)
+        if: ${{ inputs.configure_infrastructure && vars.RECORDER_WORKER_NAME != '' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
