@@ -15,7 +15,7 @@ function harness(overrides={}) {
     async saveDraft(identity,draft){calls.push('draft:'+draft.takeId);currentDraft=copy(draft);},
     async stageFinalIntent(intent) {
       calls.push('pinned:'+intent.takeId);
-      assert.equal(currentDraft.takeId,intent.takeId);
+      if(intent.attemptId) assert.equal(currentDraft?.takeId,intent.takeId);
       currentIntent=copy(intent);return copy(currentIntent);
     },
     async markFinalAcknowledged(identity,intent){calls.push('ack-local');currentIntent=copy(intent);},
@@ -41,26 +41,33 @@ function harness(overrides={}) {
 test('Save selects the ordinary take and later re-record replaces it until teacher Done', async () => {
   const h=harness(),c=h.controller;
   await c.open(id);
-  await c.setDraft(take());
-  assert.equal(c.snapshot().state,'draft');
+  assert.equal(c.snapshot().state,'not-submitted');
   assert.equal(c.snapshot().canReplace,true);
   assert.equal(teacherSubmissionTile({intent:null,server:null}),null);
-  assert.equal(await c.submit({expectedTakeId:'take-1'}),true);
-  assert.deepEqual(h.calls,['draft:take-1','pinned:take-1','registered:job-1','d1:take-1','ack-local']);
+  assert.equal(await c.saveAndSubmit(take(),{queueOnly:false}),true);
+  assert.deepEqual(h.calls,['pinned:take-1','registered:job-1','d1:take-1','ack-local']);
+  assert.equal(h.draft(),null);
   assert.equal(c.snapshot().state,'submitted-synchronizing');
   assert.equal(c.snapshot().canReplace,true);
   assert.equal(c.snapshot().canSubmit,false);
   assert.equal(teacherSubmissionTile({intent:{acknowledged:false},server:null}),null);
-  await c.setDraft(take('2'));
-  assert.equal(await c.submit({expectedTakeId:'take-2'}),true);
+  assert.equal(await c.saveAndSubmit(take('2'),{queueOnly:false}),true);
   assert.equal(h.intent().takeId,'take-2');
   assert.equal(h.calls.filter(x=>x==='d1:take-2').length,1);
 });
-test('offline Submit persists locally without claiming cross-device acceptance', async () => {
+test('ordinary Save pins a final intent immediately without a draft record',async()=>{
+  const h=harness(),c=h.controller;
+  await c.open(id);
+  assert.equal(await c.saveAndSubmit(take(),{queueOnly:false}),true);
+  assert.equal(h.draft(),null);
+  assert.equal(h.intent().takeId,'take-1');
+  await assert.rejects(c.setDraft(take('unused')),/Ordinary Save submits/i);
+});
+test('offline Save persists final intent locally without claiming cross-device acceptance', async () => {
   const h=harness(),c=h.controller;
   h.online(false);
-  await c.open(id);await c.setDraft(take());
-  assert.equal(await c.submit(),false);
+  await c.open(id);
+  assert.equal(await c.saveAndSubmit(take(),{queueOnly:false}),false);
   assert.equal(c.snapshot().label,'Submit queued on this device');
   assert.equal(c.snapshot().canReplace,true);
   assert.equal(h.calls.some(s=>s.startsWith('d1:')),false);
@@ -71,8 +78,8 @@ test('offline Submit persists locally without claiming cross-device acceptance',
 });
 test('lost D1 acknowledgement retries exact selected workflow and one request', async () => {
   const h=harness(),c=h.controller;h.ack(false);
-  await c.open(id);await c.setDraft(take());
-  assert.equal(await c.submit(),false);
+  await c.open(id);
+  assert.equal(await c.saveAndSubmit(take(),{queueOnly:false}),false);
   assert.equal(c.snapshot().state,'submit-queued-local');
   const initial=h.intent().requestId;
   h.ack(true);
@@ -86,7 +93,7 @@ test('lost D1 acknowledgement retries exact selected workflow and one request', 
   assert.equal(h.calls.filter(x=>x==='d1:take-1').length,2);
 });
 test('specific workflow/generation alone becomes media-ready after server confirmation', async () => {
-  const h=harness(),c=h.controller;await c.open(id);await c.setDraft(take());await c.submit();
+  const h=harness(),c=h.controller;await c.open(id);await c.saveAndSubmit(take(),{queueOnly:false});
   assert.equal((await c.mediaCommitted({workflowId:'incorrect',generation:2})),false);
   assert.equal((await c.mediaCommitted({workflowId:'workflow-job-1',generation:1})),false);
   assert.equal(c.snapshot().canPlay,false);
@@ -95,9 +102,9 @@ test('specific workflow/generation alone becomes media-ready after server confir
   assert.equal(c.snapshot().state,'submitted');
 });
 test('server asset ID alone does not grant final state or media playback', async () => {
-  const h=harness(),c=h.controller;await c.open(id);await c.setDraft(take());
+  const h=harness(),c=h.controller;await c.open(id);
   c.applyServerUpdate({asset_id:'not-a-final-intent',media_ready:true});
-  assert.equal(c.snapshot().state,'draft');
+  assert.equal(c.snapshot().state,'not-submitted');
   assert.equal(c.snapshot().canPlay,false);
 });
 test('teacher tile shows status and error, without a player or Done while media pending', () => {
@@ -122,7 +129,7 @@ test('Studio and class submission surfaces consume identical projections', async
   const elements={status:fake(),submit:fake(),replace:fake(),player:fake(),attempts:fake(),retry:fake()};
   const {applyStudentSubmissionSurface}=await import('../web/student-submission-view.js');
   applyStudentSubmissionSurface(elements,snapshot);
-  assert.equal(elements.status.textContent,'Draft');
+  assert.equal(elements.status.textContent,'Not submitted');
   assert.equal(elements.attempts.textContent,'Attempts: 1 of 3');
 });
 test('timed retakes share recorder pipeline, preserve warning and auto-finalize only last take', async () => {
@@ -140,7 +147,7 @@ test('timed retakes share recorder pipeline, preserve warning and auto-finalize 
   await controller.open({...id,timed:true,maxAttempts:2});
   const assignment={id:'assignment',video_asset_id:'teacher-video',extra_time_seconds:5};
   await controller.beginTimedAttempt({assignment});
-  assert.equal(controller.snapshot().state,'draft');
+  assert.equal(controller.snapshot().state,'not-submitted');
   assert.equal(controller.snapshot().attemptsRemaining,1);
   assert.equal(h.calls.some(s=>s.startsWith('pinned:')),false);
   await controller.beginTimedAttempt({assignment,confirmReplace:async previous=>{warnings.push(previous.takeId);return true;}});
@@ -177,7 +184,7 @@ test('stale/reset timed attempt cannot auto-submit a different recording', async
   assert.equal(h.calls.some(x=>x.startsWith('pinned:')),false);
 });
 test('submitted and published restrictions remain after refresh and remote updates', async () => {
-  const h=harness(),c=h.controller;await c.open(id);await c.setDraft(take());await c.submit();
+  const h=harness(),c=h.controller;await c.open(id);await c.saveAndSubmit(take(),{queueOnly:false});
   c.applyServerUpdate({final_intent:{id:'final-1',workflow_id:'workflow-job-1',generation:2},
     media_ready:true,status:'In progress'});
   assert.equal(c.snapshot().state,'in-progress');
@@ -196,5 +203,5 @@ test('PR2 attempt_count receipt works without a browser-specific nested attempt 
   await c.open({...id,timed:true,maxAttempts:2});
   await c.beginTimedAttempt({assignment:{id:'assignment'}});
   assert.equal(c.snapshot().attemptsUsed,1);
-  assert.equal(c.snapshot().state,'draft');
+  assert.equal(c.snapshot().state,'not-submitted');
 });

@@ -93,11 +93,11 @@ export function createLifecycleClient(storage) {
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:details,
       target:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
         filename:details.filename,recordingSource:details.recording_source}});
-    await controller.setDraft({takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id});
-    // Save is Submit for ordinary assignments: pin a final intent locally and
-    // dispatch the D1 write without blocking on the R2 video transfer.
-    if(!details.evaluation_attempt_id)
-      await controller.submit({expectedTakeId:takeId,queueOnly:true});
+    const take={takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id};
+    // Ordinary Save pins the submission immediately. Timed attempts retain
+    // only the internal candidate needed for their configured attempt limit.
+    if(details.evaluation_attempt_id)await controller.setDraft(take);
+    else await controller.saveAndSubmit(take);
     // These uploads finish asynchronously. Use the original browser Blob,
     // never fetch the committed R2 video just to create thumbnail images.
     storage.queueThumbnailsForJob(receipt.jobId, file);
@@ -413,12 +413,9 @@ export function createLifecycleClient(storage) {
       if(!record.target.startsWith('assignment:'))continue;
       const assignmentId=record.target.slice(11);
       if(!data.state.assignments.some(a=>a.id===assignmentId))continue;
-      if(!record.studentDraft && !record.finalIntent && record.attachments?.media) {
-        const attachment=record.attachments.media,job=jobs.find(j=>j.id===attachment.jobId);
-        const media=localMedia.find(m=>m.id===attachment.mediaId);
-        if(job&&media)await session.store.saveDraft({accountId,assignmentId},{takeId:media.metadata?.takeId||job.id,
-          jobId:job.id,mediaId:media.id,attemptId:job.destination?.evaluation_attempt_id||null});
-      }
+      // Unsubmitted legacy attachments and timed-attempt candidates must
+      // never become visible submissions just because media was cached.
+      if(!record.finalIntent && !record.studentDraft)continue;
       let controller=await student(assignmentId);
       try {
         const remote=await json(`/api/student/assignments/${assignmentId}/final`),intent=controller.snapshot().intent;
@@ -428,27 +425,26 @@ export function createLifecycleClient(storage) {
         }
         controller.applyServerUpdate(remote);
       }catch{}
-      const snapshot=controller.snapshot(),draft=snapshot.draft;
-      if(!draft)continue;
+      const snapshot=controller.snapshot(),selected=snapshot.intent;
+      if(!selected?.mediaId)continue;
       const existing=data.state.submissions.find(s=>s.assignment_id===assignmentId);
-      // A saved replacement is the student's selected take immediately, even if
-      // the previous R2 video is still available while D1 acknowledges the swap.
-      // Never mask a teacher-locked or published review with a stale local draft.
+      // The submitted local take is visible immediately, even before R2 finishes.
+      // Never mask a teacher-locked or published review with stale local media.
       if(existing && (existing.published || existing.in_progress_locked || existing.submission_locked))continue;
       const newLocalSelection=!!snapshot.intent?.requestId &&
         snapshot.server?.final_intent?.client_request_id!==snapshot.intent.requestId;
       if(!existing || !existing.media_ready || newLocalSelection) {
         if(existing) {
-          existing.asset_id='local:'+draft.mediaId;
+          existing.asset_id='local:'+selected.mediaId;
           existing.local_preview_id=existing.asset_id;
           existing.name='Your submission';
           existing.feedback=[];
           existing.status=snapshot.label;
-          existing.local_draft=true;
+          existing.local_pending=true;
           existing.read_only=true;
           existing.submission_locked=!snapshot.canReplace;
-        } else data.state.submissions.push({id:'draft:'+assignmentId,assignment_id:assignmentId,asset_id:'local:'+draft.mediaId,
-          name:snapshot.final?'Your submission':'Your recording',feedback:[],position:0,status:snapshot.label,local_draft:true,
+        } else data.state.submissions.push({id:'local-submission:'+assignmentId,assignment_id:assignmentId,asset_id:'local:'+selected.mediaId,
+          name:'Your submission',feedback:[],position:0,status:snapshot.label,local_pending:true,
           submission_locked:!snapshot.canReplace,read_only:true});
       }
     }
@@ -543,18 +539,11 @@ export function createLifecycleClient(storage) {
         catch(error){const e=document.createElement('span');e.setAttribute('role','alert');e.textContent=error.message;panel.append(e);}
         finally{b.disabled=false;}};panel.append(b);
     };
-    for(const [id,c] of students) {
-      const snap=c.snapshot();if(!snap.draft&&!snap.final)continue;
-      const label=document.createElement('span');label.setAttribute('role','status');
-      label.textContent=(lastData?.state.assignments.find(a=>a.id===id)?.title||'Assignment')+': '+snap.label;
-      panel.append(label);
-      if(snap.error){const error=document.createElement('span');error.setAttribute('role','alert');error.textContent=snap.error;panel.append(error);}
-      // Save has already selected the take. No separate final Submit button.
-      if(snap.error)addButton('Retry submission sync',()=>c.resumeSubmit());
-      if(snap.draft)addButton('Play saved take',async()=>{
-        const {openVideoPopup}=await import('./student-recorder.js');
-        openVideoPopup({src:await localUrl('local:'+snap.draft.mediaId),title:'Your saved take'});
-      });
+    // Students use assignment tiles for submitted recordings and sync status.
+    // Do not render separate draft rows or saved-take playback buttons here.
+    for(const [,controller] of students) {
+      const snap=controller.snapshot();
+      if(snap.final && snap.error)addButton('Retry submission sync',()=>controller.resumeSubmit());
     }
     for(const {item,controller} of reviews.values()) {
       const entry=reviews.get(item.id),snap=controller.snapshot();
