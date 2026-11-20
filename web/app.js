@@ -548,7 +548,7 @@ async function checkReplaceBeforeUpload(submissionId, reRecord = false) {
     selectSubmission(submissionId);
     if (reRecord) {
       void recordStudentSubmission({
-        submitLabel:storage.lifecycle?'Save draft':'Submit video',
+        submitLabel:'Save',
         title: 'Re-Record assignment video',
         continuousRecordingOnly: !!lmsAssignmentContext(assignmentId)?.assignment?.continuous_recording_only && lmsAssignmentContext(assignmentId)?.assignment?.extra_time_seconds == null && !Number(lmsAssignmentContext(assignmentId)?.assignment?.quiz_question_count || 0),
         onSubmit: async file => {
@@ -1492,7 +1492,7 @@ function renderStudentAssignmentLanding() {
   const record = button('Record video', () => {
     const assignmentId = state.session.assignment_id;
     void recordStudentSubmission({
-      submitLabel:storage.lifecycle?'Save draft':'Submit video',
+      submitLabel:'Save',
       continuousRecordingOnly: !!context.assignment.continuous_recording_only && !timed && !Number(context.assignment.quiz_question_count || 0),
       onSubmit: async file => {
         file.recordingSource = 'recorded';
@@ -2263,7 +2263,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     notify('This assignment is closed for uploads.', true);
     return false;
   }
-  if (existing && !evaluationAttemptId && !confirm('Replace your existing video submission? A successful upload clears its previous teacher feedback.')) return false;
+  // A regular student may freely replace their own saved recording until the
+  // teacher's first Done; the server rechecks that lock atomically.
   const result = await work('Uploading your video…', async () => {
     const uploadReceipt = await storage.request('/api/student/submit', {
       method: 'POST',
@@ -2279,12 +2280,12 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     });
     if(uploadReceipt?.draft) {
       applyWorkspace(await storage.loadWorkspace());selectedAsset=null;render();viewChanged();
-      notify('Draft saved on this device. Play it or choose Submit final video when ready.');
+      notify('Recording saved and submitted on this device; synchronization continues in the background.');
       return true;
     }
     if (uploadReceipt?.pending) {
       // PR2 owns persistence/retry. Do not falsely advertise a server commit.
-      notify('Video saved locally. Synchronization is queued; keep this tab open until complete.');
+      notify('Submission saved on this device; cloud synchronization continues in the background.');
       void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async () => {
         const synced = await storage.loadWorkspace();
         if (currentAssignment()?.id !== assignmentId) return;

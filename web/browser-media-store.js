@@ -152,8 +152,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           const lookup = drafts.get(targetKey);
           lookup.onsuccess = () => {
             const previous = lookup.result;
-            if (previous?.frozenPublish || previous?.finalIntent)
-              return fail(new Error('The target is finalized or frozen for publication.'));
+            if (previous?.frozenPublish || (previous?.finalIntent &&
+                (destination.kind !== 'submission' || !!destination.evaluation_attempt_id)))
+              return fail(new Error('The target is locked for publication or timed final submission.'));
             const localRevision = (previous?.localRevision || 0) + 1;
             const attachment = mutation.attachment_token || destination.attachment_token || 'media';
             const pin = 'attachment:' + targetKey + ':' + attachment;
@@ -184,7 +185,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       const store = tx.objectStore('drafts'), request = store.get(key);
       request.onsuccess = () => {
         const prior = request.result;
-        if (prior?.finalIntent || prior?.frozenPublish) return fail(new Error('Draft is finalized or frozen.'));
+        if (prior?.frozenPublish || (prior?.finalIntent && value?.attemptId))
+          return fail(new Error('Timed submission is finalized or review is frozen.'));
         const record = prior || {key,owner,target:targetName(identity),createdAt:now()};
         record.studentDraft = structuredClone(value); record.localRevision = (record.localRevision || 0)+1;
         record.updatedAt = now(); store.put(record); set(value);
@@ -206,10 +208,15 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       const read = drafts.get(key);
       read.onsuccess = () => {
         const prior = read.result || {key,owner,target:targetName(target),createdAt:now()};
-        if (prior.finalIntent) {
-          if (prior.finalFingerprint !== fingerprint) return fail(new Error('SUBMISSION_FINALIZED'));
+        if (prior.finalIntent && prior.finalFingerprint === fingerprint) {
           set(prior.finalIntent); return;
         }
+        // Regular submissions may be replaced before the teacher's first Done.
+        // The server is authoritative about review locks when registering this take.
+        if (prior.finalIntent && prior.finalIntent.takeId === selected.takeId)
+          return fail(new Error('SUBMISSION_FINALIZED: this take was already submitted.'));
+        if (prior.finalIntent && selected.attemptId)
+          return fail(new Error('Timed submission is already final.'));
         if (prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||
             prior.studentDraft.mediaId !== selected.mediaId || prior.studentDraft.jobId !== selected.jobId))
           return fail(new Error('Selected recording does not match the durable draft.'));

@@ -238,6 +238,14 @@ test('student final intent pins media and job in a single durable and idempotent
   await assert.rejects(store.discardJob('job-1'));
   await store.markFinalAcknowledged(identity,{...selected,acknowledgementId:'server-1'});
   assert.equal((await store.readFinalIntent(identity)).acknowledged,true);
+  // A newly recorded take can supersede the previously pinned take without
+  // breaking the server's teacher-locked source-of-truth rule.
+  await store.saveLocal({id:'m2',blob:sample('retake'),job:{...job,id:'job-2',clientRequestId:'job-2'}});
+  await store.saveDraft(identity,{takeId:'take-2',mediaId:'m2',jobId:'job-2'});
+  const next=await store.stageFinalIntent({...identity,takeId:'take-2',mediaId:'m2',jobId:'job-2',requestId:'submit-2'});
+  assert.equal(next.takeId,'take-2');
+  assert.equal((await store.readFinalIntent(identity)).requestId,'submit-2');
+  assert.equal((await store.readFinalIntent(identity)).acknowledged,false);
   assert.equal((await make(idb,'other').readFinalIntent({accountId:'other',assignmentId:'a1'})),null);
 });
 

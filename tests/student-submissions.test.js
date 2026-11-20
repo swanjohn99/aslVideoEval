@@ -29,7 +29,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     "CREATE TABLE lifecycle_operations(actor_id TEXT,client_request_id TEXT,operation TEXT,target_kind TEXT,target_id TEXT,canonical_request_sha256 TEXT,acknowledgement_json TEXT,created_at INTEGER,PRIMARY KEY(actor_id,client_request_id));",
     "CREATE TABLE review_publications(id TEXT PRIMARY KEY,review_kind TEXT,review_id TEXT,status TEXT,updated_at INTEGER,cancelled_at INTEGER);",
     "CREATE TABLE review_media_bindings(id TEXT PRIMARY KEY,review_kind TEXT,review_id TEXT);",
-    "CREATE TABLE submissions(id TEXT PRIMARY KEY,assignment_id TEXT,participant_id TEXT,asset_id TEXT,render_key TEXT,created_at INTEGER,recording_source TEXT,timed_playback_json TEXT,published INTEGER DEFAULT 0,in_progress_locked INTEGER DEFAULT 0,submission_locked INTEGER DEFAULT 0,UNIQUE(assignment_id,participant_id));",
+    "CREATE TABLE submissions(id TEXT PRIMARY KEY,assignment_id TEXT,participant_id TEXT,asset_id TEXT,render_key TEXT,created_at INTEGER,recording_source TEXT,timed_playback_json TEXT,published INTEGER DEFAULT 0,in_progress_locked INTEGER DEFAULT 0,submission_locked INTEGER DEFAULT 0,evaluated_asset_id TEXT,UNIQUE(assignment_id,participant_id));",
     'CREATE TABLE workspace_states(user_id TEXT PRIMARY KEY,revision INTEGER DEFAULT 0);'
   ].join('\n'));
   const sql = (statement, ...args) => sqlite.prepare(statement).run(...args);
@@ -159,7 +159,7 @@ test('duplicate and simultaneous Submit requests result in one active intent and
   } finally {f.sqlite.close();}
 });
 
-test('final intent blocks supersession, discard, new workflows and losing commit', async () => {
+test('selected workflow cannot be discarded, and a non-current workflow cannot attach', async () => {
   const f = fixture();
   try {
     const winner = f.workflow();
@@ -167,15 +167,47 @@ test('final intent blocks supersession, discard, new workflows and losing commit
     assert.equal(intent.ready,false);
     await assert.rejects(() => discardStudentDraftWorkflow(f.env,f.student,winner.id),{code:'SUBMISSION_FINALIZED'});
     const loser = f.workflow({makeHead:false});
-    await assert.rejects(() => registerStudentDraftWorkflow(f.env,f.student,{workflow_id:loser.id}),{code:'SUBMISSION_FINALIZED'});
+    await assert.rejects(() => registerStudentDraftWorkflow(f.env,f.student,{workflow_id:loser.id}),{code:'STALE_DESTINATION'});
     loser.bytesReady();
-    await assert.rejects(() => f.finish(loser),{code:'SUBMISSION_FINALIZED'});
+    await assert.rejects(() => f.finish(loser),{code:'STALE_DESTINATION'});
     assert.equal(f.get('SELECT state FROM uploads WHERE id=?',winner.uploadId).state,'pending');
     assert.equal(f.get('SELECT state FROM uploads WHERE id=?',loser.uploadId).state,'complete');
   } finally {f.sqlite.close();}
 });
 
-test('guarded begin allocates one private generation and rejects new recordings after final Submit', async () => {
+
+test('re-record replaces one visible submission until Done, then fails atomically', async () => {
+  const f=fixture();
+  try {
+    const first=f.workflow();
+    first.bytesReady();
+    await f.finish(first);
+    const initial=await f.submit(first,'save-1');
+    assert.equal(initial.ready,true);
+    assert.equal((await f.tiles('teaching')).length,1);
+    const second=f.workflow();
+    second.bytesReady();
+    await f.finish(second); // Uploading an unselected take never exposes it to the teacher.
+    assert.equal((await f.tiles('teaching'))[0].asset_id,first.assetId);
+    const replaced=await f.submit(second,'save-2');
+    assert.equal(replaced.intent_id,initial.intent_id);
+    assert.equal(replaced.ready,true);
+    assert.equal(f.rows('submissions').length,1);
+    assert.equal(f.rows('submissions')[0].asset_id,second.assetId);
+    assert.equal(f.rows('submission_intents').length,1);
+    assert.equal((await f.tiles('teaching'))[0].asset_id,second.assetId);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,first.assetId),false);
+    assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,second.assetId),true);
+    await assert.rejects(f.submit(first,'save-1'),{code:'STALE_DESTINATION'});
+    f.sql('UPDATE submissions SET in_progress_locked=1 WHERE id=?',replaced.intent_id);
+    const third=f.workflow();
+    await assert.rejects(f.submit(third,'save-3'),{code:'SUBMISSION_LOCKED'});
+    assert.equal(f.rows('submissions')[0].asset_id,second.assetId);
+    assert.equal(f.rows('submission_intents')[0].client_request_id,'save-2');
+  } finally {f.sqlite.close();}
+});
+
+test('guarded begin allows another take after Submit until teacher locks the review', async () => {
   const f = fixture();
   try {
     const manifest = {version:1,part_size:10485760,total_size:10,sha256_parts:['0'.repeat(64)]};
@@ -189,9 +221,10 @@ test('guarded begin allocates one private generation and rejects new recordings 
     assert.equal(f.get('SELECT count(*) AS n FROM media_workflow_grants').n,1);
     assert.equal(f.get("SELECT relationship FROM media_workflow_grants").relationship,'owner');
     assert.equal((await f.submit({id:a.workflow.id,generation:a.workflow.generation})).ready,false);
-    await assert.rejects(() => reserveStudentDraftWorkflow(f.env,f.student,
-      {protocol_version:2,assignment_id:'assignment',client_request_id:'begin-2',content_manifest:manifest,request:{filename:'two.mp4',mime:'video/mp4',size:10}}),{code:'SUBMISSION_FINALIZED'});
-    assert.equal(f.get('SELECT count(*) AS n FROM media_workflows').n,1);
+    const another=await reserveStudentDraftWorkflow(f.env,f.student,
+      {protocol_version:2,assignment_id:'assignment',client_request_id:'begin-2',content_manifest:manifest,request:{filename:'two.mp4',mime:'video/mp4',size:10}});
+    assert.equal(another.created,true);
+    assert.equal(f.get('SELECT count(*) AS n FROM media_workflows').n,2);
   } finally {f.sqlite.close();}
 });
 

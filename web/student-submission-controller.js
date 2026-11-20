@@ -13,13 +13,16 @@ export function studentSubmissionState({intent, server, error} = {}) {
   if (server?.published || server?.status === 'Published') return states.PUBLISHED;
   if (server?.in_progress_locked || server?.status === 'In progress') return states.IN_PROGRESS;
   if (server?.final_intent || intent?.acknowledged) {
-    const ready = !!(server?.media_ready || intent?.mediaReady);
+    // A previous server video cannot make a newer, locally submitted take
+    // appear ready before its own workflow and generation are acknowledged.
+    const matches = !intent?.requestId || server?.final_intent?.client_request_id === intent.requestId;
+    const ready = !!((matches && server?.media_ready) || intent?.mediaReady);
     return ready ? states.SUBMITTED : states.SYNCING;
   }
   if (intent) return states.QUEUED;
   return states.DRAFT;
 }
-export function studentSubmissionView({intent, server, error, draft, attemptsUsed=0, maxAttempts=1} = {}) {
+export function studentSubmissionView({intent, server, error, draft, timed=false, attemptsUsed=0, maxAttempts=1} = {}) {
   const state = studentSubmissionState({intent,server,error});
   const final = state !== states.DRAFT;
   const labels = {
@@ -30,8 +33,10 @@ export function studentSubmissionView({intent, server, error, draft, attemptsUse
     [states.IN_PROGRESS]:'In progress',
     [states.PUBLISHED]:'Published'
   };
-  return {state, label:labels[state], final, canReplace:!final,
-    canSubmit:!final && !!draft, canPlay:state === states.SUBMITTED ||
+  const teacherLocked = !!(server?.published || server?.locked || server?.submission_locked ||
+    server?.in_progress_locked || server?.status === 'In progress' || server?.status === 'Published');
+  return {state, label:labels[state], final, canReplace:!teacherLocked && !(timed && final),
+    canSubmit:false, canPlay:state === states.SUBMITTED ||
       state === states.IN_PROGRESS || state === states.PUBLISHED,
     attemptsUsed, maxAttempts, attemptsRemaining:Math.max(0,maxAttempts-attemptsUsed),
     error:error || null, selectedTakeId:intent?.takeId || null,
@@ -66,13 +71,12 @@ export function createStudentSubmissionController({
   function snapshot() {
     return {identity:context && {...context}, draft:draft && clone(draft),
       intent:intent && clone(intent), server:server && clone(server),
-      timed, activeAttemptId, ...studentSubmissionView({intent,server,error,draft,attemptsUsed,maxAttempts})};
+      timed, activeAttemptId, ...studentSubmissionView({intent,server,error,draft,timed,attemptsUsed,maxAttempts})};
   }
-  const locked = () => !!intent || !!server?.final_intent || !!server?.in_progress_locked ||
-    !!server?.published;
+  const locked = () => !snapshot().canReplace;
   function assertDraftAllowed() {
     if (!context) throw new Error('Select an assignment before recording.');
-    if (locked()) throw new Error('Final Submit has been accepted or queued; this assignment cannot be replaced.');
+    if (locked()) throw new Error('The teacher has locked this review or the timed attempt is final.');
   }
   async function open({accountId,assignmentId,timed:timedAssignment=false,maxAttempts:allowed=1,
     attemptsUsed:used=0, serverSubmission=null} = {}) {
@@ -100,9 +104,9 @@ export function createStudentSubmissionController({
     draft = next; activeAttemptId = next.attemptId; error = null;
     announce(); return snapshot();
   }
-  async function submit({expectedTakeId,automatic=false} = {}) {
+  async function submit({expectedTakeId,automatic=false,queueOnly=false} = {}) {
     if (!context) throw new Error('No assignment is open.');
-    if (intent) return resumeSubmit();
+    if (intent && (!draft || intent.takeId === draft.takeId)) return resumeSubmit();
     assertDraftAllowed();
     if (!draft || (expectedTakeId && String(expectedTakeId) !== draft.takeId))
       throw new Error('The selected recording changed; refusing to submit another take.');
@@ -115,6 +119,8 @@ export function createStudentSubmissionController({
     if (!result || result.takeId !== selected.takeId || result.jobId !== selected.jobId)
       throw new Error('Could not durably pin the selected recording and final intent.');
     intent = clone(result); error = null; announce();
+    // The recorder's Save only waits for durable local pinning, never HTTP or R2.
+    if (queueOnly) { void resumeSubmit(); return true; }
     return resumeSubmit();
   }
   async function resumeSubmit() {
