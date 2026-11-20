@@ -223,8 +223,17 @@ async function prepareAssignmentVideo(file, source) {
   assignmentVideoValidated = false;
   if (!file || !file.size || file.size > 2 * 1024 ** 3)
     throw new Error('Choose a video no larger than 2 GB.');
-  const saved = await videoStorage.saveVideo(file,{kind:'reference',
-    filename:file.name || 'video.webm',metadata:{private_parent_form:$('text-form').dataset.localIdentity}});
+  // For an existing assignment, OK/record Save accepts the actual logical
+  // assignment destination now, rather than uploading an unbound reference.
+  // A brand-new assignment has no D1 identity until its form is saved.
+  const assignmentId = $('text-form').elements.action.value === 'assignment'
+    ? $('text-form').dataset.editId : '';
+  const saved = await videoStorage.saveVideo(file,{
+    kind:assignmentId ? 'assignment' : 'reference',
+    ...(assignmentId ? {assignment_id:assignmentId} : {}),
+    filename:file.name || 'video.webm',
+    metadata:{private_parent_form:$('text-form').dataset.localIdentity}
+  });
   if (token !== assignmentValidationToken || !$('text-dialog').open) return false;
   assignmentMediaId = String(saved.id).slice(6);
   assignmentMediaJobId = saved.job_id;
