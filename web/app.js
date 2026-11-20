@@ -1219,8 +1219,7 @@ function syncVideoDownloadControl(item) {
   const enabled = !!item?.asset_id && !item.cleaned_at;
   // The existing wired student download remains unchanged for its uploader.
   // A teacher reviewing someone else's submission is not the uploader.
-  const studentUploader = isLmsStudent && (!item?.participant_id ||
-    String(item.participant_id) === String(lmsUser?.id));
+  const studentUploader = isLmsStudent && uploadedByCurrentViewer(item?.asset_id);
   button.hidden = !enabled || (cloudStorage && !studentUploader);
   button.disabled = !enabled;
   updateUploaderPlayerActions(teacherUploadedMainActions, {
