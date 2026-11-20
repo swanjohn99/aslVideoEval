@@ -411,8 +411,9 @@ $('text-form').onsubmit = async event => {
       location.assign('/quiz?assignment=' + encodeURIComponent(assignmentId));
       return;
     }
+    const videoWasQueued = Boolean(assignmentVideoFile && !openQuiz);
     $('text-dialog').close();
-    message(assignmentVideoFile && !openQuiz ? 'Saved. Video queued locally for background upload.' : 'Saved.');
+    message(videoWasQueued ? 'Saved. Video queued locally for background upload.' : 'Saved.');
     void refresh().catch(error => message('Saved, but could not refresh classes: ' + error.message, true));
   } catch(error) {
     quizRedirectPending = false;
