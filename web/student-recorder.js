@@ -1,5 +1,6 @@
 import {clearMediaPlayer} from './media-session.js';
-import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
+import {createUploaderPlayerActions,updateUploaderPlayerActions,checkPlayerReplacementLock} from './uploader-player-actions.js';
+import {studioConnectivity} from './studio-connectivity.js';
 
 // Recording and feedback playback share one popup style.
 function createVideoDialog(title) {
@@ -46,8 +47,16 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
     if (localUrl) URL.revokeObjectURL(localUrl);
     dialog.remove();
   }, {once: true});
-  const uploaderActions = createUploaderPlayerActions();
-  updateUploaderPlayerActions(uploaderActions, {isUploader, hasVideo: !!(file || src || assetId)});
+  const uploaderActions = createUploaderPlayerActions({
+    checkReplacementLock: destination => checkPlayerReplacementLock(
+      path => storage.request(path,{method:'GET'}),destination),
+    isOffline: () => studioConnectivity.isOffline()
+  });
+  updateUploaderPlayerActions(uploaderActions, {
+    isUploader,hasVideo:!!(file || src || assetId),
+    destination:storage?.mode === 'cloudflare' && assetId && !String(assetId).startsWith('local:')
+      ? {kind:'asset',resourceId:String(assetId)} : null,
+  });
   dialog.append(video, uploaderActions, controls);
   document.body.append(dialog);
   dialog.showModal();
