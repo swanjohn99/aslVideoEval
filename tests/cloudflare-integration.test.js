@@ -75,3 +75,74 @@ test('assignment publication remains atomic without replacing its source media',
     assert.equal((await app.api('/api/uploads',{cookie:student.cookie,body:{kind:'submission',assignment_id:assignment.id,filename:'late.mp4',mime:'video/mp4',size:12,metadata:{duration:3,width:160,height:120}}})).status,409);
   } finally {await app.close();}
 });
+
+
+test('Cloud Library Delete is revision-fenced and cleans up unreferenced R2 videos', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher = await app.account('library-delete-teacher');
+    const outsider = await app.account('library-delete-outsider');
+    const bucket = await app.mf.getR2Bucket('VIDEOS');
+    const uploaded = await app.upload(teacher, {kind: 'reference'});
+    const object = await app.db.prepare('SELECT object_key FROM assets WHERE id=?').bind(uploaded.asset.id).first();
+    let workspace = await app.ok('/api/state?view=teaching', {cookie: teacher.cookie});
+    workspace.state.library.push({id:'library-delete-one', asset_id:uploaded.asset.id, title:'Practice clip', tags:[], description:''});
+    await app.ok('/api/state?view=teaching', {cookie:teacher.cookie,
+      body:{state:workspace.state,revision:workspace.revision}});
+    workspace = await app.ok('/api/state?view=teaching', {cookie:teacher.cookie});
+
+    const endpoint = '/api/library/library-delete-one';
+    assert.equal((await app.api(endpoint, {cookie:outsider.cookie,method:'DELETE',
+      body:{revision:workspace.revision}})).status, 404);
+    assert.equal((await app.api(endpoint, {cookie:teacher.cookie,method:'DELETE',
+      body:{revision:workspace.revision-1}})).status, 409);
+    const deleted = await app.ok(endpoint, {cookie:teacher.cookie,method:'DELETE',
+      body:{revision:workspace.revision}});
+    assert.equal(deleted.revision,workspace.revision+1);
+    const after = await app.ok('/api/state?view=teaching', {cookie:teacher.cookie});
+    assert.equal(after.state.library.length,0);
+    assert.equal((await app.db.prepare('SELECT object_key FROM object_deletions WHERE object_key=?')
+      .bind(object.object_key).first()).object_key,object.object_key);
+    await scheduledCleanup({DB:app.db,VIDEOS:bucket});
+    assert.equal(await bucket.head(object.object_key),null);
+    assert.equal(await app.db.prepare('SELECT id FROM assets WHERE id=?').bind(uploaded.asset.id).first(),null);
+  } finally {await app.close();}
+});
+
+test('Deleting a Library clip preserves already-published student feedback video', async () => {
+  const app = await personalCloudflareFixture();
+  try {
+    const teacher=await app.account('library-linked-teacher');
+    const student=await app.account('library-linked-student');
+    const bucket=await app.mf.getR2Bucket('VIDEOS');
+    const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Library feedback'}},201);
+    const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
+    const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,
+      body:{unit_id:unit.id,name:'Prompt',description:'Describe the sign'}},201);
+    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+    await app.upload(student,{kind:'submission',assignment_id:assignment.id});
+    const uploaded=await app.upload(teacher,{kind:'reference'});
+    const object=await app.db.prepare('SELECT object_key FROM assets WHERE id=?').bind(uploaded.asset.id).first();
+    let state=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    state.state.library.push({id:'library-linked',asset_id:uploaded.asset.id,
+      title:'Reusable correction',description:'Practice again',tags:[]});
+    const review=state.state.submissions[0];
+    review.feedback=[{id:'feedback-one',start:0,end:1,note:'Practice again',
+      clips:[{id:'correction-one',asset_id:uploaded.asset.id,title:'Reusable correction',library_id:'library-linked'}]}];
+    review.status='Ready';
+    await app.ok('/api/state?view=teaching',{cookie:teacher.cookie,
+      body:{state:state.state,revision:state.revision}});
+    state=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    await app.ok('/api/teacher/review-in-progress',{cookie:teacher.cookie,
+      body:{submission_id:review.id,asset_id:review.asset_id}});
+    await app.ok('/api/teacher/publish',{cookie:teacher.cookie,body:{submission_id:review.id}});
+    state=await app.ok('/api/state?view=teaching',{cookie:teacher.cookie});
+    await app.ok('/api/library/library-linked',{cookie:teacher.cookie,method:'DELETE',
+      body:{revision:state.revision}});
+    await scheduledCleanup({DB:app.db,VIDEOS:bucket});
+    assert.ok(await bucket.head(object.object_key));
+    const published=(await app.ok('/api/state?view=participating',{cookie:student.cookie})).state.submissions[0];
+    assert.equal(published.feedback[0].clips[0].asset_id,uploaded.asset.id);
+    assert.equal((await app.api(`/media/${uploaded.asset.id}`,{cookie:student.cookie})).status,200);
+  } finally {await app.close();}
+});
