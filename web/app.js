@@ -489,6 +489,12 @@ async function work(label, operation) {
   try {return await operation();}
   catch (error) {
     if (error.name === 'AbortError') return;
+    if (['REPLACEMENT_NOT_ALLOWED','SUBMISSION_LOCKED'].includes(error.code)) {
+      // Expected server-side lock race. Keep locally saved media; refresh controls silently.
+      lastRequestedStudentReviewAssignment = null;
+      if (isLmsStudent) requestStudentReviewLockFromD1(currentAssignment()?.id);
+      return 'locked';
+    }
     notify(error.message, true);
     if (browserStorage && /permission|disconnected|not found/i.test(error.message || '')) $('reconnect-folder').hidden = false;
   }
@@ -1198,7 +1204,7 @@ function isTimedStudentAssignment() {
 function studentReviewClosed(assignmentId, original) {
   // Submission intent/finalization is not the teacher's Done lock.
   if (checkedStudentReview?.assignmentId === assignmentId)
-    return checkedStudentReview.inProgress || checkedStudentReview.published;
+    return checkedStudentReview.replacementNotAllowed;
   return !!(original?.in_progress_locked || original?.published);
 }
 function requestStudentReviewLockFromD1(assignmentId) {
@@ -1209,7 +1215,7 @@ function requestStudentReviewLockFromD1(assignmentId) {
   void storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
     .then(result => {
       if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return;
-      checkedStudentReview = {assignmentId, inProgress: !!result.in_progress_locked, published: !!result.published};
+      checkedStudentReview = {assignmentId, replacementNotAllowed: !!result.replacement_not_allowed};
       syncStudentUploadControls();
     })
     .catch(error => {
@@ -1231,7 +1237,7 @@ function syncStudentUploadControls() {
   const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
   const disabled = !assignment || closed || timed;
   const reason = timed ? 'Timed evaluations and quizzes use their own submission flow.'
-    : closed ? 'The teacher has started reviewing this submission. Record and upload are closed.'
+    : closed ? ''
     : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
   for (const button of [uploadButton, recordButton, $('empty-import')]) {
     button.disabled = disabled;
@@ -1241,7 +1247,7 @@ function syncStudentUploadControls() {
   // Hide both controls entirely when review is closed. Download stays.
   uploadButton.hidden = recordButton.hidden = closed || timed;
   closedLabel.hidden = !closed || timed;
-  closedLabel.title = 'The teacher has started reviewing this submission. Record and upload are closed.';
+  closedLabel.title = '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   $('student-video-file').disabled = disabled;
   requestStudentReviewLockFromD1(assignment?.id);
@@ -2442,8 +2448,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (studentReviewClosed(assignmentId, existing) ||
       (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
-    notify('This assignment is closed for uploads.', true);
-    return false;
+    // A lock can change while the file picker or recorder is open; handle it silently.
+    return true;
   }
   // A regular student may freely replace their own saved recording until the
   // teacher's first Done; the server rechecks that lock atomically.
@@ -2511,6 +2517,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     return true;
   });
   void renderPendingStudentUpload();
+  if (result === 'locked') return true;
   if (result !== true) throw new Error('The video was not submitted. Your recording is available to retry.');
   return true;
 }
