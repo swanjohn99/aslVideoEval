@@ -2445,9 +2445,6 @@ function renderLibrary() {
     if (submission() && !reviewLocked() && !entry.inbox && !entry.archived) actions.append(button(libraryTarget === 'correction' ? libraryUseLabel() : (willReplaceSectionClip() ? "Replace this section's clip" : 'Add to this section'), () => {
       if (attachLibraryEntry(entry.asset_id, entry.title, entry.id)) closeDialog($('library-dialog'));
     }, 'small primary'));
-    const remove = button('Delete', () => deleteLibraryClip(entry.id), 'small danger');
-    if (browserStorage) {remove.disabled = true; remove.title = 'Physical deletion is unavailable. Archive this clip to hide it.';}
-    actions.append(remove);
     content.append(actions); card.append(content); list.append(card);
   }
   if (!entries.length) {
@@ -2540,7 +2537,14 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   $('library-title').value = entry?.title || ''; $('library-tags').value = '';
   $('library-description').value = entry?.description || ''; $('library-aliases').value = entry?.aliases?.join(', ') || '';
   $('library-favorite').checked = !!entry?.favorite; renderTagChoices(entry);
-  $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry; $('delete-library').hidden = !entry || browserStorage || cloudStorage; $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
+  $('replace-library-video').hidden = !entry; $('archive-library').hidden = !entry;
+  const deleteButton = $('delete-library');
+  deleteButton.hidden = !entry;
+  deleteButton.disabled = !!browserStorage;
+  deleteButton.title = (browserStorage || cloudStorage)
+    ? 'Physical deletion is unavailable. Archive this clip to hide it.'
+    : '';
+  $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
 }
@@ -3570,13 +3574,13 @@ async function boot() {
     }
     if (cloudStorage) {
       $('server').textContent = 'Cloud storage';
-      for (const id of ['library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      $('library-cleanup').hidden = true; $('library-cleanup').disabled = true;
       $('library-help').textContent = 'Recordings are stored privately in R2. Export saves an MP4 in Chrome; Publish sends it to the student.';
     }
     if (browserStorage) {
       $('server').textContent = 'Storage';
       $('library-setup').hidden = false;
-      for (const id of ['library-cleanup', 'delete-library']) {$(id).hidden = true; $(id).disabled = true;}
+      $('library-cleanup').hidden = true; $('library-cleanup').disabled = true;
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
