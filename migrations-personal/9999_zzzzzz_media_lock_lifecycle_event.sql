@@ -67,6 +67,17 @@ SELECT 'REPLACEMENT_NOT_ALLOWED',destination_key,NULL,NULL,triggered_by,
        NULL,NULL,locked_at,trigger_kind
 FROM media_replacement_locks;
 
+-- Prevent the event journal from claiming a lock that does not exist.
+CREATE TRIGGER media_lifecycle_lock_event_requires_lock
+BEFORE INSERT ON media_lifecycle_events
+WHEN NEW.event_type='REPLACEMENT_NOT_ALLOWED'
+  AND NOT EXISTS (
+    SELECT 1 FROM media_replacement_locks WHERE destination_key=NEW.destination_key
+  )
+BEGIN
+  SELECT RAISE(ABORT,'LOCK_EVENT_REQUIRES_LOCK');
+END;
+
 -- Lock history is append-only, just like the permanent lock itself.
 CREATE TRIGGER media_lifecycle_events_no_update
 BEFORE UPDATE ON media_lifecycle_events
