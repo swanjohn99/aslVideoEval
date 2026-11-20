@@ -31,6 +31,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=${alias}.id OR s.evaluated_asset_id=${alias}.id OR s.published_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM submission_intents i WHERE i.selected_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
@@ -1587,6 +1588,11 @@ async function processQueuedObjectDeletions(env, limit = 20) {
     ORDER BY d.created_at LIMIT ?`,limit));
   for (const entry of deletions) {
     try {
+      // Recheck immediately before R2 I/O: the queue is not proof that
+      // every other consumer has released this shared object.
+      const stillUsed = await first(env, `SELECT 1 FROM assets v WHERE v.object_key=?
+        AND (${liveAssetReferences('v')}) LIMIT 1`, entry.object_key);
+      if (stillUsed) continue;
       await env.VIDEOS.delete(entry.object_key);
       const deletedAssets = await rows(statement(env, 'SELECT id FROM assets WHERE object_key=?', entry.object_key));
       for (const deleted of deletedAssets) await removeThumbnails(env, deleted.id);
