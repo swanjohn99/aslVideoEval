@@ -263,6 +263,15 @@ export class CloudflareStorage extends CloudCacheStorage {
     return this.request('/api/state?view=' + encodeURIComponent(this.view), {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({state, revision, local_view: true})});
   }
+  async deleteLibraryClip(id, revision) {
+    await this.request(`/api/library/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({revision})
+    });
+    // Rehydrate with the authoritative D1 revision and Library state.
+    // Keep attached review media cached: they may still be needed for playback.
+    return this.loadWorkspace();
+  }
   async evictMedia(id, broadcast = false) {
     this.revokedMedia.add(id);
     this.mediaLeases.get(id)?.release?.();

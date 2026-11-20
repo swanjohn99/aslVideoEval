@@ -6,7 +6,7 @@ import {videoComposition} from './video-composition.js';
 import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
-import {CloudflareStorage} from './cloudflare-storage.js';
+import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
@@ -2541,9 +2541,9 @@ function editLibrary(id = null, assetId = null, clipId = null) {
   const deleteButton = $('delete-library');
   deleteButton.hidden = !entry;
   deleteButton.disabled = !!browserStorage;
-  deleteButton.title = (browserStorage || cloudStorage)
-    ? 'Physical deletion is unavailable. Archive this clip to hide it.'
-    : '';
+  deleteButton.title = browserStorage ? 'Physical deletion is unavailable. Archive this clip to hide it.' : '';
+  $('library-delete-error').hidden = true;
+  $('library-delete-error').textContent = '';
   $('archive-library').textContent = entry?.archived ? 'Restore clip' : 'Archive clip';
   $('library-save-add').hidden = !!entry || !assetId || !submission() || !!clipId;
   openDialog('library-edit-dialog', 'library-title');
@@ -2595,22 +2595,34 @@ function deletedClipUseCount(entry) {
   return count;
 }
 async function deleteLibraryClip(id) {
-  if (browserStorage || cloudStorage) return notify('Physical library deletion is unavailable. Archive the clip to hide it.', true);
+  if (browserStorage) return notify('Physical library deletion is unavailable. Archive the clip to hide it.', true);
   const entry = state.library.find(item => item.id === id);
   if (!entry) return;
   const count = deletedClipUseCount(entry);
-  const message = count
-    ? `Delete this clip? It is used in ${count} student response${count === 1 ? '' : 's'}. The video moves to deleted files and those responses are removed.`
-    : 'Delete this clip? The video moves to deleted files.';
+  const message = cloudStorage
+    ? count
+      ? `Remove this clip from the Library? It is attached to ${count} review section${count === 1 ? '' : 's'}. Those reviews will keep their video; unreferenced cloud media will be cleaned up.`
+      : 'Delete this clip from the Library? Unreferenced cloud media will be queued for cleanup.'
+    : count
+      ? `Delete this clip? It is used in ${count} student response${count === 1 ? '' : 's'}. The video moves to deleted files and those responses are removed.`
+      : 'Delete this clip? The video moves to deleted files.';
   if (!confirm(message)) return;
-  await work('Moving the clip to deleted files…', async () => {
-    await saveNow();
-    const data = await storage.deleteLibraryClip(id, revision);
+  await work(cloudStorage ? 'Removing Library clip…' : 'Moving the clip to deleted files…', async () => {
+    let data;
+    try {
+      await saveNow();
+      data = await storage.deleteLibraryClip(id, revision);
+    } catch (error) {
+      const status = $('library-delete-error');
+      status.textContent = error.message || 'Could not delete this clip. Please try again.';
+      status.hidden = false;
+      throw error;
+    }
     if ($('library-edit-dialog').open) closeDialog($('library-edit-dialog'));
     if ($('clip-dialog').open) closeDialog($('clip-dialog'));
     applyWorkspace(data);
     if ($('library-dialog').open) renderLibrary();
-    notify('Clip deleted. The video is in deleted files.');
+    notify(cloudStorage ? 'Clip removed from Library. Existing review attachments are preserved.' : 'Clip deleted. The video is in deleted files.');
   });
 }
 async function openCleanup() {
