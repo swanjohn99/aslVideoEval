@@ -125,7 +125,7 @@ test('Studio mixes unit videos with submissions and supports timestamped unit di
     await teacherPage.getByRole('button', {name: 'Pause', exact: true}).click();
     await teacherPage.getByRole('button', {name: 'Resume', exact: true}).click();
     await teacherPage.getByRole('button', {name: 'Stop', exact: true}).click();
-    await teacherPage.getByRole('button', {name: 'Submit video', exact: true}).click();
+    await teacherPage.getByRole('button', {name: 'Save', exact: true}).click();
     await teacherPage.waitForFunction(() => document.querySelectorAll('.unit-video-card').length === 4);
     await teacherPage.getByRole('heading', {name: 'Record unit video'}).waitFor({state: 'hidden'});
     await teacherPage.locator('#video-path select[aria-label="Unit"]').selectOption(emptyUnit.id);

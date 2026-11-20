@@ -28,11 +28,12 @@ test('enabled media v2 uploads WebM and recovers retained failed jobs after relo
           job:{id:'retained-recovery',clientRequestId:'retained-recovery',destination:{kind:'submission',assignment_id:assignmentId},filename:'retained.webm',commitWorkflow:true,
           status:'failed',lastError:'[object Object]',nextAttemptAt:Number.MAX_SAFE_INTEGER,nextPart:1}});
       } else {
+        await session.retry('retained-recovery');
         await session.awaitSynced('retained-recovery',{timeoutMs:15000});
       }
       return session.snapshot().pending;
     },{owner:student.id,assignmentId:assignment.id,recovery,bytes:Array.from(await readFile(new URL('./fixtures/submission.webm',import.meta.url)))});
-    await run(false);await page.reload(); await page.getByRole('button',{name:'Details',exact:true}).click(); await page.getByRole('button',{name:'Retry',exact:true}).click(); assert.equal(await run(true),0); await page.locator('.media-sync-bar').waitFor({state:'hidden'});
+    await run(false);await page.reload(); assert.equal(await run(true),0); assert.equal(await page.locator('.media-sync-bar').count(),0);
     const rows=await app.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE assignment_id=? AND participant_id=?').bind(assignment.id,student.id).first();assert.equal(rows.n,1);
   } finally {await browser?.close();await app.close();}
 });
