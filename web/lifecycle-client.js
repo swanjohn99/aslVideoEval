@@ -431,11 +431,25 @@ export function createLifecycleClient(storage) {
       const snapshot=controller.snapshot(),draft=snapshot.draft;
       if(!draft)continue;
       const existing=data.state.submissions.find(s=>s.assignment_id===assignmentId);
-      if(!existing || !existing.media_ready) {
-        if(existing && !existing.media_ready) existing.local_preview_id='local:'+draft.mediaId;
-        else data.state.submissions.push({id:'draft:'+assignmentId,assignment_id:assignmentId,asset_id:'local:'+draft.mediaId,
+      // A saved replacement is the student's selected take immediately, even if
+      // the previous R2 video is still available while D1 acknowledges the swap.
+      // Never mask a teacher-locked or published review with a stale local draft.
+      if(existing && (existing.published || existing.in_progress_locked || existing.submission_locked))continue;
+      const newLocalSelection=!!snapshot.intent?.requestId &&
+        snapshot.server?.final_intent?.client_request_id!==snapshot.intent.requestId;
+      if(!existing || !existing.media_ready || newLocalSelection) {
+        if(existing) {
+          existing.asset_id='local:'+draft.mediaId;
+          existing.local_preview_id=existing.asset_id;
+          existing.name='Your submission';
+          existing.feedback=[];
+          existing.status=snapshot.label;
+          existing.local_draft=true;
+          existing.read_only=true;
+          existing.submission_locked=!snapshot.canReplace;
+        } else data.state.submissions.push({id:'draft:'+assignmentId,assignment_id:assignmentId,asset_id:'local:'+draft.mediaId,
           name:snapshot.final?'Your submission':'Your recording',feedback:[],position:0,status:snapshot.label,local_draft:true,
-          submission_locked:snapshot.final,read_only:true});
+          submission_locked:!snapshot.canReplace,read_only:true});
       }
     }
     if(storage.view==='teaching')for(const item of data.state.submissions) {
