@@ -1,4 +1,5 @@
 import {reviewFingerprint} from '../web/review-version.js';
+import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
 import {hasRenderableContent, isReviewComplete} from '../web/core.js';
 import {handleLifecycleRoute,policyFor} from './lifecycle-routes.js';
 import {validateContentManifest,lifecycleSha256} from '../web/lifecycle-contracts.js';
@@ -308,7 +309,7 @@ async function classTree(env, user, view) {
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
@@ -431,8 +432,10 @@ async function checkStudentReplace(env, user, assignmentId) {
   // A final submission intent is not a teacher review lock.
   const inProgress = !!source?.in_progress_locked;
   const published = !!source?.published;
+  const replacement_not_allowed = inProgress || published ||
+    await replacementNotAllowed(env,replacementDestination('submission',assignment.id,user.id));
   return json({in_progress: inProgress, in_progress_locked: inProgress, published,
-    closed: inProgress || published});
+    replacement_not_allowed, closed: replacement_not_allowed});
 }
 async function deleteLibraryEntry(env, user, id, body) {
   const current = await teacherState(env, user.id);
@@ -520,6 +523,8 @@ async function validateWorkflowIntent(env, user, body, requestId) {
     destinationKey = 'submission:' + assignment.id + ':' + user.id;
   } else if (body.kind === 'assignment' || body.kind === 'assignment_inbox') {
     const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    if (body.kind === 'assignment' && await replacementNotAllowed(env,replacementDestination('assignment',assignment.id)))
+      workflowFail('REPLACEMENT_NOT_ALLOWED','The destination is locked.');
     assignmentId = assignment.id;
     if (body.kind === 'assignment_inbox' && (assignment.extra_time_seconds !== null ||
       await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', assignment.id)))
@@ -576,9 +581,10 @@ export async function beginMediaWorkflow(env, user, body) {
     statement(env, `INSERT OR IGNORE INTO media_workflows
       (id,owner_id,client_request_id,kind,assignment_id,destination_key,request_json,request_fingerprint,
        status,generation,expected_asset_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)
-      VALUES(?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,?)`,
+      SELECT ?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,? WHERE ${body.kind==='assignment' ? replacementAllowedSQL('?') : '1=1'}`,
       id, user.id, requestId, body.kind, intent.assignmentId, intent.destinationKey,
-      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now,manifest?2:1,manifest?JSON.stringify(manifest):null),
+      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now,manifest?2:1,manifest?JSON.stringify(manifest):null,
+      ...(body.kind==='assignment' ? [intent.destinationKey] : [])),
     statement(env, `INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at)
       SELECT destination_key,1,id,? FROM media_workflows WHERE id=? AND generation=0
       ON CONFLICT(destination_key) DO UPDATE SET generation=generation+1,
@@ -597,6 +603,7 @@ export async function beginMediaWorkflow(env, user, body) {
     SELECT id,?,'teacher',? FROM media_workflows WHERE id=?`, intent.teacherId, now, id));
   await env.DB.batch(statements);
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, requestId);
+  if (!row) workflowFail(body.kind==='assignment'?'REPLACEMENT_NOT_ALLOWED':'STALE_DESTINATION','This video destination no longer accepts new media.');
   if (row.request_fingerprint !== requestJson)
     workflowFail('IDEMPOTENCY_CONFLICT', 'This client request ID belongs to a different media intent.');
   return {row, created: row.id === id};
@@ -1058,19 +1065,25 @@ async function attachPrivateMedia(env, user, body) {
   if (body.kind === 'assignment') {
     if (!['reference','assignment'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
     const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    const destinationKey=replacementDestination('assignment',assignment.id);
     const expected = body.expected_asset_id || null;
     if (assignment.video_asset_id === assetId) return {asset_id:assetId,kind:'assignment',attached:true};
     if ((assignment.video_asset_id || null) !== expected)
       throw new HttpError('This assignment video changed in another window.', 409);
+    if (await replacementNotAllowed(env,destinationKey))
+      workflowFail('REPLACEMENT_NOT_ALLOWED','The destination is locked.');
     const batch = [
-      statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS ?', assetId,assignment.id,expected),
+      statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS ? AND '+replacementAllowedSQL('?'), assetId,assignment.id,expected,destinationKey),
       statement(env, "UPDATE assets SET kind='assignment' WHERE id=? AND owner_id=? AND kind='reference'", assetId,user.id),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
     ];
     if (expected) batch.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
       SELECT object_key,? FROM assets WHERE id=?`,now,expected));
     const result = await env.DB.batch(batch);
-    if (!changes(result[0])) throw new HttpError('This assignment video changed in another window.', 409);
+    if (!changes(result[0])) {
+      if (await replacementNotAllowed(env,destinationKey)) workflowFail('REPLACEMENT_NOT_ALLOWED','The destination is locked.');
+      throw new HttpError('This assignment video changed in another window.', 409);
+    }
     return {asset_id:assetId,kind:'assignment',attached:true};
   }
   if (body.kind === 'unit_feedback') {
@@ -1449,6 +1462,13 @@ export async function handleLms(req, env, user, path, ctx) {
       WHERE id=? AND participant_id=? AND asset_id=? AND recording_source='uploaded'`,
       status, detail, submission.id, user.id, submission.asset_id);
     return json({ok:true});
+  }
+  if (path === '/api/media/replacement-lock' && req.method === 'GET') {
+    const query=new URL(req.url).searchParams,kind=query.get('kind'),resourceId=query.get('resource_id');
+    if (!['assignment','submission'].includes(kind)) throw new HttpError('Unsupported video lock destination.',400);
+    const assignment=await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
+    const destinationKey=replacementDestination(kind,assignment.id,kind==='submission'?user.id:null);
+    return json({replacement_not_allowed:await replacementNotAllowed(env,destinationKey)});
   }
   if (path === '/api/student/replace-check' && req.method === 'POST')
     return checkStudentReplace(env, user, (await req.json()).assignment_id);
