@@ -1554,11 +1554,11 @@ function renderStudentAssignmentLanding() {
         if (studioConnectivity.isOffline()) return {status:'offline'};
         // Read the authoritative assignment-to-asset association from D1.
         // Do not load or hash the video itself.
-        const fresh = await storage.request('/api/state?view=' + encodeURIComponent(storage.view));
-        const current = fresh.assignments?.find(row => row.id === context.assignment.id);
-        if (!current || !current.video_asset_id) return {status:'pending'};
-        if (current.video_asset_id !== assetId)
-          return {status:'stale', assetId:current.video_asset_id};
+        const current = await storage.request('/api/assignments/' +
+          encodeURIComponent(context.assignment.id) + '/media-freshness');
+        if (!current.asset_id) return {status:'pending'};
+        if (current.asset_id !== assetId)
+          return {status:'stale', assetId:current.asset_id};
         return {status:'current'};
       },
       onStale: async result => {
