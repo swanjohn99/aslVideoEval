@@ -251,7 +251,17 @@ export function createLifecycleClient(storage) {
       try {remote=await storage.request(reviewPath(item)+kindQuery(item),{signal:controller.signal});}
       finally {clearTimeout(timeout);}
       const newest=await localReviews.read(item);
-      if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
+      // A confirmed replacement is not an offline/cache conflict. The old
+      // asset must never be offered to the feedback editor after D1 accepts it.
+      if(remote.replacement_pending || remote.source_asset_id!==item.asset_id) {
+        item.replacement_pending=!!remote.replacement_pending;
+        item.replacement_asset_id=remote.replacement_asset_id||remote.source_asset_id||null;
+        await localReviews.acknowledgeCheck(item);
+        return {winner:'replacement',pending:item.replacement_pending,
+          assetId:item.replacement_asset_id};
+      }
+      item.replacement_pending=false;
+      item.replacement_asset_id=null;
       remote.review=projectCloudBindings(remote.review,remote.media_bindings||[]);
       if(remote.published){
         applyPublishedReview(item,remote);
