@@ -6,7 +6,7 @@ import {videoComposition} from './video-composition.js';
 import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
-import {CloudflareStorage} from './cloudflare-storage.js';
+import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
 import {videoActions} from './video-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
