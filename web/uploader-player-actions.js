@@ -39,7 +39,7 @@ function renderActions(actions, state) {
  */
 export async function refreshUploaderPlayerLock(actions, {force = false} = {}) {
   const state = playerLocks.get(actions);
-  if (!state || !state.key || !state.isUploader || state.closed ||
+  if (!state || !state.key || state.closed ||
       typeof state.checkReplacementLock !== 'function')
     return {status:'not_configured',locked:!!(state?.closed || state?.remoteLocked)};
   if (state.remoteLocked) return {status:'locked',locked:true};
@@ -89,36 +89,25 @@ export function createUploaderPlayerActions({
   playerLocks.set(actions,{
     closed:false,remoteLocked:false,isUploader:false,hasVideo:true,
     destination:null,key:null,version:0,attempted:false,pending:null,
-    replaying:null,checkReplacementLock,isOffline
+    checkReplacementLock,isOffline
   });
 
-  // Before invoking future wired Record/Upload callbacks, re-check D1.
-  // Re-dispatch exactly one original click if still accepted. Offline or a
-  // failed read preserves the existing local workflow (which is server fenced).
+  // Refresh when Record/Upload is clicked, but do not defer the original
+  // click: Chrome file pickers and camera permissions need user activation.
+  // A just-activated remote lock may arrive after a dialog opens. The server's
+  // D1 acceptance CAS still refuses the subsequent Save/OK atomically.
   if (typeof actions.addEventListener === 'function') actions.addEventListener('click',event => {
     const button = event.target?.closest?.('[data-uploader-action]') ||
       (event.target?.dataset?.uploaderAction ? event.target : null);
     const action = button?.dataset?.uploaderAction;
     if (action !== 'record' && action !== 'upload') return;
     const state = playerLocks.get(actions);
-    if (!state || state.replaying === button) {
-      if (state) state.replaying = null;
-      return;
-    }
+    if (!state) return;
     if (actions.hidden || state.closed || state.remoteLocked || button.hidden) {
       event.preventDefault();event.stopImmediatePropagation();return;
     }
-    if (!state.key || !state.checkReplacementLock || state.isOffline?.()) return;
-    event.preventDefault();event.stopImmediatePropagation();
-    const key = state.key, version = state.version;
-    void refreshUploaderPlayerLock(actions,{force:true}).then(outcome => {
-      if (outcome.status === 'stale' || state.key !== key || state.version !== version ||
-          state.closed || state.remoteLocked || button.hidden || actions.hidden ||
-          typeof button.click !== 'function') return;
-      state.replaying = button;
-      try {button.click();}
-      finally {if (state.replaying === button) state.replaying = null;}
-    });
+    if (state.key && state.checkReplacementLock && !state.isOffline?.())
+      void refreshUploaderPlayerLock(actions,{force:true});
   },true);
   updateUploaderPlayerActions(actions,{isUploader:false,closedTooltip});
   return actions;
