@@ -1,7 +1,8 @@
 import {clearMediaPlayer} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
-import {createUploaderPlayerActions, updateUploaderPlayerActions} from './uploader-player-actions.js';
+import {createUploaderPlayerActions,updateUploaderPlayerActions,checkPlayerReplacementLock} from './uploader-player-actions.js';
+import {studioConnectivity} from './studio-connectivity.js';
 
 const storage = new CloudflareStorage();
 const drafts = new Map();
@@ -24,7 +25,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">UNIT VIDEO · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Unit video"></video><div class="unit-empty" hidden>Choose a unit video from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><label class="speed-label">Speed<select data-speed aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.5">2.5×</option><option value="3">3×</option></select></label><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="teacher">Teacher comments</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
   const $ = selector => root.querySelector(selector);
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
-  const uploaderActions = createUploaderPlayerActions();
+  const uploaderActions = createUploaderPlayerActions({
+    checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),
+    isOffline: () => studioConnectivity.isOffline()
+  });
   $('[data-fullscreen]').after(uploaderActions);
   const draft = () => {
     if (!selected) return null;
@@ -94,7 +98,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     selected = next; comments = []; $('[data-title]').textContent = next?.title || 'Choose a unit video';
     player.hidden = !next; $('.unit-empty').hidden = !!next;
     // Unit videos belong to the class teacher; participants only watch them.
-    updateUploaderPlayerActions(uploaderActions, {isUploader: !!next && isTeacher, hasVideo: !!next?.asset_id});
+    updateUploaderPlayerActions(uploaderActions, {
+      isUploader: !!next && isTeacher,hasVideo: !!next?.asset_id,
+      destination:next?.id ? {kind:'unit_video',resourceId:String(next.id)} : null
+    });
     const form = $('[data-form]'); form.hidden = !next;
     const entryDraft = draft(); $('#unit-comment-body').value = entryDraft?.body || '';
     const actions = $('[data-actions]'); actions.replaceChildren();
