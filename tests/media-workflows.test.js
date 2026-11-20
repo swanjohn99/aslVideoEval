@@ -48,6 +48,8 @@ test('protocol golden cases reserve, discover, complete, commit and repeat one c
   try {
     const {student,teacher,peer,outsider,assignment} = await classroom(app);
     assert.equal(fixtures.version,1);
+    assert.equal(await app.ok('/api/uploads/by-request/unknown-request',{cookie:student.cookie}),null,
+      'an unsent local job should have a quiet empty server acknowledgement');
     const body = media(assignment);
     const initial = await start(app,student,body);
     const workflow = initial.workflow;

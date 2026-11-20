@@ -2,7 +2,7 @@
 // PR4 checkout must not import modules that have not yet merged.
 const sessions = new Map();
 const identity = user => String(user?.id || user?.user_id || user || '');
-export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, protocolVersion = 1} = {}) {
+export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, uploadQueueOnly = false, protocolVersion = 1} = {}) {
   const accountId = identity(userId || user);
   if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
   if (sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
@@ -68,7 +68,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         }
         emit();
       }
-      if (!player && dependencies.playback?.createPlaybackManager && localStore) {
+      if (!uploadQueueOnly && !player && dependencies.playback?.createPlaybackManager && localStore) {
         // PR3 uses versioned asset descriptors while PR2 persists account-
         // scoped media by string key. Adapt their stores without importing
         // either unfinished implementation on PR4's base branch.

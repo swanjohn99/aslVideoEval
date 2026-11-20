@@ -21,8 +21,9 @@ export async function probeVideo(blob) {
 }
 
 export class CloudflareStorage extends CloudCacheStorage {
-  constructor() {
+  constructor({requireDurableMediaQueue = false} = {}) {
     super();
+    this.requireDurableMediaQueue = requireDurableMediaQueue;
     this.mode = 'cloudflare';
     this.view = new URLSearchParams(globalThis.location?.search || '').get('view');
     this.records = new Map();
@@ -68,7 +69,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.legacyCacheCleanup = this.removeLegacyEvaluatedCaches();
     if (user?.id) {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
-        enableOptionalModules:mediaModulesReady||activeLifecycleProtocol===2,protocolVersion:activeLifecycleProtocol});
+        enableOptionalModules:mediaModulesReady||activeLifecycleProtocol===2||this.requireDurableMediaQueue,
+        uploadQueueOnly:this.requireDurableMediaQueue&&!mediaModulesReady&&activeLifecycleProtocol!==2,
+        protocolVersion:activeLifecycleProtocol});
       if(activeLifecycleProtocol===2) this.lifecycle=createLifecycleClient(this);
       // Queued uploads are recovered in the background; they do not interrupt
       // student or teacher workflows with global status banners or unload prompts.

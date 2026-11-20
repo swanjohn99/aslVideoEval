@@ -1141,8 +1141,16 @@ async function mediaWorkflowRoute(req, env, user, path) {
     return json({workflow: workflowView(result.row)}, result.created ? 201 : 200);
   }
   const byRequest = path.match(/^\/api\/uploads\/by-request\/([^/]+)$/);
-  if (byRequest && req.method === 'GET')
-    return json(await findUploadByClientRequest(env,user,decodeURIComponent(byRequest[1])));
+  if (byRequest && req.method === 'GET') {
+    try {
+      return json(await findUploadByClientRequest(env,user,decodeURIComponent(byRequest[1])));
+    } catch (error) {
+      // The durable client probes for an acknowledgement before its first
+      // upload. A missing idempotency key is normal, not a browser resource error.
+      if (error?.code === 'WORKFLOW_NOT_FOUND') return json(null);
+      throw error;
+    }
+  }
   const match = path.match(/^\/api\/media\/workflows\/([^/]+)(?:\/(uploads|commit))?$/);
   if (!match) return null;
   const id = decodeURIComponent(match[1]);
@@ -1782,7 +1790,8 @@ export async function handleLms(req, env, user, path) {
       if (extraTime !== null && (!Number.isInteger(extraTime) || extraTime < 0 || extraTime > 3600)) throw new HttpError('Extra time must be a whole number from 0 to 3600 seconds.');
       if (extraTime !== null && body.youtube_video_id) throw new HttpError('Remove the YouTube resource before enabling a timed evaluation.');
       if (extraTime !== null && await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id)) throw new HttpError('A video quiz cannot also be a timed evaluation.', 409);
-      if (extraTime !== null && !await first(env, 'SELECT 1 FROM assignments WHERE id=? AND video_asset_id IS NOT NULL', id)) throw new HttpError('Upload an assignment video before enabling a timed evaluation.', 409);
+      // Timed settings may be saved before the teacher video finishes its durable
+      // background upload. Student attempt creation still requires video_asset_id.
       const hasQuiz = !!await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id);
       continuousRecordingOnly = extraTime === null && !hasQuiz && body.continuous_recording_only === true ? 1 : 0;
     }

@@ -1436,6 +1436,11 @@ function renderStudentAssignmentLanding() {
   }
   const actions = element('div', 'stage-actions');
   if (timed) {
+    if (!context.assignment.video_asset_id) {
+      landing.append(element('p', 'timed-attempt-status',
+        'The teacher video is still synchronizing. You can start this timed evaluation once the video is ready.'));
+      return;
+    }
     const attempt = context.assignment.evaluation_attempt;
     if (!attempt) {
       // A teacher reset invalidates any pending recording from the previous attempt.
