@@ -995,6 +995,15 @@ function renderTeacherClassPath() {
       return;
     }
     applyAssignmentSelection(id);
+    if (cloudStorage && isLmsStudent) {
+      // Keep breadcrumb navigation and the sidebar in sync, including empty assignments.
+      const entryId = state.session.submission_id || 'assignment:' + id;
+      const tile = $('video-list').querySelector('[data-entry-id="' + CSS.escape(entryId) + '"]');
+      if (tile) {
+        tile.focus({preventScroll: true});
+        tile.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      }
+    }
   };
   if (!classes.length) {
     box.append(element('span', 'muted', 'No classes yet'));
