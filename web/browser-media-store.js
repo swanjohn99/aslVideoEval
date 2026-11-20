@@ -217,9 +217,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           return fail(new Error('SUBMISSION_FINALIZED: this take was already submitted.'));
         if (prior.finalIntent && selected.attemptId)
           return fail(new Error('Timed submission is already final.'));
-        if (prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||
+        if (selected.attemptId && prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||
             prior.studentDraft.mediaId !== selected.mediaId || prior.studentDraft.jobId !== selected.jobId))
-          return fail(new Error('Selected recording does not match the durable draft.'));
+          return fail(new Error('Timed take does not match the durable candidate.'));
         const jobRead=jobs.get(jobKey);
         jobRead.onsuccess=()=>{
           const job=jobRead.result;
@@ -231,6 +231,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             if(!saved) return fail(new Error('The selected submission has no durable Blob.'));
             const pinned={...selected,accepted:false,acknowledged:false};
             prior.finalIntent=pinned;prior.finalFingerprint=fingerprint;
+            delete prior.studentDraft; // Finalized take replaces private timed/legacy candidate.
             prior.localRevision=(prior.localRevision||0)+1;prior.updatedAt=now();
             saved.pins=[...new Set([...(saved.pins||[]),'final-submission:'+key])];
             saved.updatedAt=now();
