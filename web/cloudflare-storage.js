@@ -107,7 +107,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
     if (!response.ok) {
       const error = new Error(result.error?.message || result.error || `The Cloudflare request failed (${response.status}).`);
-      error.code=result.error?.code;
+      error.code=result.error?.code || result.code;
       error.status = response.status; throw error;
     }
     return result;

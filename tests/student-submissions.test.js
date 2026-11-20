@@ -18,7 +18,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     'CREATE TABLE class_memberships(class_id TEXT,user_id TEXT);',
     'CREATE TABLE units(id TEXT PRIMARY KEY,class_id TEXT);',
     'CREATE TABLE assignments(id TEXT PRIMARY KEY,unit_id TEXT,title TEXT,extra_time_seconds INTEGER,video_asset_id TEXT,max_attempts INTEGER,has_submissions INTEGER DEFAULT 0);',
-    'CREATE TABLE assets(id TEXT PRIMARY KEY,metadata_json TEXT);',
+    'CREATE TABLE assets(id TEXT PRIMARY KEY,metadata_json TEXT,object_key TEXT);',
     'CREATE TABLE media_destination_heads(destination_key TEXT PRIMARY KEY,generation INTEGER,latest_workflow_id TEXT,committed_workflow_id TEXT,committed_asset_id TEXT,updated_at INTEGER);',
     'CREATE TABLE media_workflows(id TEXT PRIMARY KEY,owner_id TEXT,client_request_id TEXT,assignment_id TEXT,kind TEXT,destination_key TEXT,generation INTEGER,status TEXT,request_json TEXT,request_fingerprint TEXT,expected_asset_id TEXT,expires_at INTEGER,created_at INTEGER,current_upload_id TEXT,asset_id TEXT,updated_at INTEGER,protocol_version INTEGER DEFAULT 2,content_manifest_json TEXT,UNIQUE(owner_id,client_request_id));',
     'CREATE TABLE media_workflow_grants(workflow_id TEXT,grantee_id TEXT,relationship TEXT,created_at INTEGER DEFAULT 0);',
@@ -29,7 +29,16 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     "CREATE TABLE lifecycle_operations(actor_id TEXT,client_request_id TEXT,operation TEXT,target_kind TEXT,target_id TEXT,canonical_request_sha256 TEXT,acknowledgement_json TEXT,created_at INTEGER,PRIMARY KEY(actor_id,client_request_id));",
     "CREATE TABLE review_publications(id TEXT PRIMARY KEY,review_kind TEXT,review_id TEXT,status TEXT,updated_at INTEGER,cancelled_at INTEGER);",
     "CREATE TABLE review_media_bindings(id TEXT PRIMARY KEY,review_kind TEXT,review_id TEXT);",
+    // The isolated D1-compatible service harness also requires the generic
+    // event journal and monotonic lock schema used by production migrations.
+    'CREATE TABLE media_replacement_locks(destination_key TEXT PRIMARY KEY,locked_at INTEGER NOT NULL,trigger_kind TEXT NOT NULL,triggered_by TEXT);',
+    "CREATE TABLE media_lifecycle_events(id INTEGER PRIMARY KEY,event_type TEXT NOT NULL CHECK(event_type IN ('UPLOAD_STARTED','UPLOAD_COMPLETED','REPLACEMENT_STARTED','REPLACEMENT_COMPLETED','REPLACEMENT_NOT_ALLOWED')),destination_key TEXT NOT NULL,workflow_id TEXT,generation INTEGER,actor_id TEXT,asset_id TEXT,superseded_asset_id TEXT,occurred_at INTEGER NOT NULL,trigger_kind TEXT,UNIQUE(workflow_id,event_type));",
+    "CREATE UNIQUE INDEX media_lifecycle_one_start ON media_lifecycle_events(workflow_id) WHERE event_type IN ('UPLOAD_STARTED','REPLACEMENT_STARTED');",
+    "CREATE UNIQUE INDEX media_lifecycle_one_completion ON media_lifecycle_events(workflow_id) WHERE event_type IN ('UPLOAD_COMPLETED','REPLACEMENT_COMPLETED');",
+    "CREATE UNIQUE INDEX media_lifecycle_one_lock ON media_lifecycle_events(destination_key) WHERE event_type='REPLACEMENT_NOT_ALLOWED';",
+    "CREATE TRIGGER media_replacement_locks_log_first_event AFTER INSERT ON media_replacement_locks BEGIN INSERT OR IGNORE INTO media_lifecycle_events(event_type,destination_key,actor_id,occurred_at,trigger_kind) VALUES ('REPLACEMENT_NOT_ALLOWED',NEW.destination_key,NEW.triggered_by,NEW.locked_at,NEW.trigger_kind); END;",
     "CREATE TABLE submissions(id TEXT PRIMARY KEY,assignment_id TEXT,participant_id TEXT,asset_id TEXT,render_key TEXT,created_at INTEGER,recording_source TEXT,timed_playback_json TEXT,published INTEGER DEFAULT 0,in_progress_locked INTEGER DEFAULT 0,submission_locked INTEGER DEFAULT 0,evaluated_asset_id TEXT,UNIQUE(assignment_id,participant_id));",
+    'CREATE TABLE object_deletions(object_key TEXT PRIMARY KEY,created_at INTEGER NOT NULL);',
     'CREATE TABLE workspace_states(user_id TEXT PRIMARY KEY,revision INTEGER DEFAULT 0);'
   ].join('\n'));
   const sql = (statement, ...args) => sqlite.prepare(statement).run(...args);
@@ -77,7 +86,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     'assignment','unit','ASL submission',timed ? 10 : null,timed ? 'prompt' : null,maxAttempts);
   sql("INSERT INTO workspace_states VALUES('teacher',0)");
   sql("INSERT INTO workspace_states VALUES('student',0)");
-  if (timed) sql("INSERT INTO assets VALUES('prompt',?)",JSON.stringify({duration:60}));
+  if (timed) sql("INSERT INTO assets(id,metadata_json) VALUES('prompt',?)",JSON.stringify({duration:60}));
   let serial = 0;
   function workflow({attemptId = null, takeId = null, id, makeHead = true, status = 'uploading'} = {}) {
     const number = ++serial;
@@ -98,7 +107,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     }
     sql("INSERT INTO media_workflow_grants(workflow_id,grantee_id,relationship) VALUES(?,?,'teacher')",workflowId,'teacher');
     function bytesReady() {
-      sql("INSERT OR IGNORE INTO assets VALUES(?,?)",assetId,JSON.stringify({duration:3}));
+      sql("INSERT OR IGNORE INTO assets(id,metadata_json,object_key) VALUES(?,?,?)",assetId,JSON.stringify({duration:3}),'objects/'+assetId);
       sql("UPDATE uploads SET state='complete' WHERE id=?",uploadId);
       sql("UPDATE media_workflows SET status='ready',asset_id=? WHERE id=?",assetId,workflowId);
     }

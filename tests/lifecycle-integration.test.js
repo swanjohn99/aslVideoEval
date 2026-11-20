@@ -45,6 +45,113 @@ async function finishWorkflow(app,actor,wf) {
   return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
 }
 
+test('first student UPLOAD_STARTED permanently locks teacher assignment video without waiting for R2',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,student,assignment}=app;
+    const lockKey='assignment:'+assignment.id;
+    const before=await app.db.prepare('SELECT 1 FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.equal(before,null);
+
+    // An upload that was accepted before the new lock must still be allowed
+    // to commit afterward, even when a student has started uploading.
+    const acceptedTeacher=await createWorkflow(app,teacher,'assignment','teacher-before-student',
+      {assignment_id:assignment.id});
+    const studentWorkflow=await createWorkflow(app,student,'submission','first-student-accepted',
+      {assignment_id:assignment.id});
+    assert.equal(studentWorkflow.status,'reserved');
+    const lock=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.equal(lock.trigger_kind,'student_upload_started');
+    assert.equal(lock.triggered_by,student.id);
+    assert.ok(lock.locked_at);
+    const lockEvents=async()=> (await app.db.prepare(
+      "SELECT * FROM media_lifecycle_events WHERE destination_key=? AND event_type='REPLACEMENT_NOT_ALLOWED'"
+    ).bind(lockKey).all()).results;
+    assert.equal((await lockEvents()).length,1);
+    assert.equal((await lockEvents())[0].trigger_kind,'student_upload_started');
+    assert.equal((await lockEvents())[0].actor_id,student.id);
+    assert.equal((await lockEvents())[0].occurred_at,lock.locked_at);
+
+    // No teacher instructional-video replacement may be accepted afterward.
+    await assert.rejects(createWorkflow(app,teacher,'assignment','teacher-after-student',
+      {assignment_id:assignment.id}));
+    const rejected=await app.db.prepare(
+      'SELECT id FROM media_workflows WHERE owner_id=? AND client_request_id=?'
+    ).bind(teacher.id,'teacher-after-student').first();
+    assert.equal(rejected,null);
+    const finished=await finishWorkflow(app,teacher,acceptedTeacher);
+    assert.ok(finished.asset_id);
+    const latest=await app.db.prepare('SELECT video_asset_id FROM assignments WHERE id=?')
+      .bind(assignment.id).first();
+    assert.equal(latest.video_asset_id,finished.asset_id);
+
+    // A student's second accepted upload must not modify the first lock, and
+    // an assignment lock must not block that student's own response uploads.
+    const second=await createWorkflow(app,student,'submission','second-student-accepted',
+      {assignment_id:assignment.id});
+    assert.ok(second.id);
+    const retained=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.deepEqual(retained,lock);
+    assert.equal((await lockEvents()).length,1,'second student video must not emit a second lock event');
+  }finally{await app.close();}
+});
+
+test('student upload and replacement produce four durable, idempotent D1 media events',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {student,assignment}=app;
+    const destination='submission:'+assignment.id+':'+student.id;
+    const events=async()=> (await app.db.prepare(
+      'SELECT event_type,workflow_id,generation,asset_id,superseded_asset_id FROM media_lifecycle_events WHERE destination_key=? ORDER BY id'
+    ).bind(destination).all()).results;
+    const submit=async(wf,key,expected=202)=>app.ok(
+      `/api/student/assignments/${assignment.id}/submit`,{cookie:student.cookie,body:{
+        protocol_version:2,client_request_id:key,workflow_id:wf.id,workflow_generation:wf.generation
+      }},expected);
+
+    const first=await createWorkflow(app,student,'submission','event-upload-start',
+      {assignment_id:assignment.id});
+    assert.deepEqual(await events(),[], 'a transport reservation is not yet an accepted final media reference');
+    await submit(first,'event-upload-save');
+    let journal=await events();
+    assert.deepEqual(journal.map(row=>row.event_type),['UPLOAD_STARTED']);
+    assert.equal(journal[0].asset_id,null);
+    const firstReady=await finishWorkflow(app,student,first);
+    journal=await events();
+    assert.deepEqual(journal.map(row=>row.event_type),['UPLOAD_STARTED','UPLOAD_COMPLETED']);
+    assert.equal(journal[1].asset_id,firstReady.asset_id);
+
+    const newer=await createWorkflow(app,student,'submission','event-replacement-start',
+      {assignment_id:assignment.id});
+    await submit(newer,'event-replacement-save');
+    journal=await events();
+    assert.deepEqual(journal.map(row=>row.event_type),
+      ['UPLOAD_STARTED','UPLOAD_COMPLETED','REPLACEMENT_STARTED']);
+    assert.equal(journal[2].superseded_asset_id,firstReady.asset_id);
+    assert.equal(journal[2].asset_id,null);
+    const pending=await app.db.prepare('SELECT status,selected_asset_id FROM submission_intents WHERE assignment_id=? AND student_id=?')
+      .bind(assignment.id,student.id).first();
+    assert.equal(pending.status,'pending_media');
+    assert.equal(pending.selected_asset_id,null);
+    const replacementReady=await finishWorkflow(app,student,newer);
+    journal=await events();
+    assert.deepEqual(journal.map(row=>row.event_type),
+      ['UPLOAD_STARTED','UPLOAD_COMPLETED','REPLACEMENT_STARTED','REPLACEMENT_COMPLETED']);
+    assert.equal(journal[3].asset_id,replacementReady.asset_id);
+    const committed=await app.db.prepare('SELECT status,selected_asset_id FROM submission_intents WHERE assignment_id=? AND student_id=?')
+      .bind(assignment.id,student.id).first();
+    assert.equal(committed.status,'ready');
+    assert.equal(committed.selected_asset_id,replacementReady.asset_id);
+
+    // Network retries must not duplicate transitions.
+    await app.ok(`/api/media/workflows/${newer.id}/commit`,{cookie:student.cookie,body:{}});
+    assert.equal((await events()).length,4);
+  }finally{await app.close();}
+});
+
 test('private owner video uploads attach later without uploading a second copy',async()=>{
   const app=await setupLifecycle();
   try {
@@ -130,6 +237,12 @@ test('activated lifecycle keeps drafts private, verifies bytes and finalizes Sub
     const row=workspace.state.submissions[0];assert.equal(row.media_ready,true);
     await app.ok(`/api/teacher/reviews/${row.id}/done`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'done',
       source_asset_id:row.asset_id,expected_review_edit_revision:0,review:{feedback:[{id:'feedback',start:0,end:0,note:'Good signing',clips:[]}]}}});
+    const reviewLockEvents=(await app.db.prepare(
+      "SELECT * FROM media_lifecycle_events WHERE destination_key=? AND event_type='REPLACEMENT_NOT_ALLOWED'"
+    ).bind('submission:'+assignment.id+':'+student.id).all()).results;
+    assert.equal(reviewLockEvents.length,1,'first teacher Done must emit the fifth lifecycle event');
+    assert.equal(reviewLockEvents[0].actor_id,teacher.id);
+    assert.equal(reviewLockEvents[0].trigger_kind,'review_done');
     await app.ok(`/api/teacher/reviews/${row.id}/publication`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'publish',
       source_asset_id:row.asset_id,review_edit_revision:1}});
     const final=await app.ok(`/api/student/assignments/${assignment.id}/final`,{cookie:student.cookie});
