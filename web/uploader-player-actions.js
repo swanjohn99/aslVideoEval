@@ -4,6 +4,16 @@
 export const DEFAULT_CLOSED_TOOLTIP = 'Re-recording or re-uploading is no longer allowed.';
 const playerLocks = new WeakMap();
 
+// One authenticated D1 lookup contract across all players. The adapter only
+// consumes lock state; mutation permissions are always enforced server-side.
+export function checkPlayerReplacementLock(request, destination) {
+  if (typeof request !== 'function' || !destinationKey(destination))
+    throw new TypeError('A video destination and authenticated request are required');
+  return request('/api/media/replacement-lock?kind=' +
+    encodeURIComponent(destination.kind) + '&resource_id=' +
+    encodeURIComponent(destination.resourceId));
+}
+
 function destinationKey(destination) {
   if (!destination || typeof destination.kind !== 'string' ||
       typeof destination.resourceId !== 'string' || !destination.resourceId) return null;
