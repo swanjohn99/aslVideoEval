@@ -1906,7 +1906,7 @@ function applyTeacherAction(action) {
   if (action.kind === 'close') return true;
   if (action.kind === 'transport') {
     seek(action.time);
-    if (action.playing) video.play().catch(error => notify('Video could not play: ' + error.message, true));
+    if (action.playing) video.play().catch(error => {if (error.name !== 'AbortError') notify('Video could not play: ' + error.message, true);});
     else video.pause();
     return true;
   }
@@ -2088,7 +2088,7 @@ function playPause() {
   if (video.paused) {
     lastFeedbackPlaybackTime = video.currentTime;
     if (pausedAtFeedbackId && !(submission()?.feedback || []).some(item => item.id === pausedAtFeedbackId && Math.abs(Number(item.start) - video.currentTime) < .15)) pausedAtFeedbackId = null;
-    video.play().catch(error => notify('Video could not play: ' + error.message, true));
+    video.play().catch(error => {if (error.name !== 'AbortError') notify('Video could not play: ' + error.message, true);});
   }
   else video.pause();
 }
