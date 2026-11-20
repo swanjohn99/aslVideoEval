@@ -345,6 +345,9 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     let job = await store.getJob(id, owner);
     if (!job || finished(job)) return job;
     await ensureLease(lease, owner, token, signal);
+    // A pristine local job has never contacted the server: probing its request ID
+    // would always return 404. Reconcile every retried/interrupted job instead.
+    if (job.stage === 'local_persisted' && !job.workflowId && !job.uploadId && !job.attempts) return job;
     const result = await transport.findUploadByClientRequest({
       clientRequestId: job.clientRequestId, workflowId: job.workflowId,
       destination: job.destination, signal });
