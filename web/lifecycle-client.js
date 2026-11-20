@@ -6,6 +6,17 @@ import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,re
 
 // The page facade owns one coordinator per authenticated account. Controllers
 // keep local acceptance, server acknowledgement, and media completion distinct.
+// Publication is authoritative even when the saved review document still
+// contains its pre-publication workflow status (for example, In progress).
+export function applyPublishedReview(item, remote) {
+  Object.assign(item, remote.review || {}, {
+    publication: remote.publication,
+    published: true,
+    status: 'Published'
+  });
+  return item;
+}
+
 export function createLifecycleClient(storage) {
   const accountId=storage.user.id, students=new Map(), reviews=new Map(), urls=new Map();
   const draftStore=createReviewDraftStore();
@@ -193,7 +204,7 @@ export function createLifecycleClient(storage) {
     return document;
   };
   function applyWinner(item,row) {
-    if(!row)return;
+    if(!row || item.published)return;
     const entry=review(item);
     const document=structuredClone(row.document);
     entry?.controller.adoptWinner({document,editRevision:row.serverRevision,
@@ -234,7 +245,7 @@ export function createLifecycleClient(storage) {
       if(remote.source_asset_id!==item.asset_id)throw new Error('The video source changed. Reload Studio.');
       remote.review=projectCloudBindings(remote.review,remote.media_bindings||[]);
       if(remote.published){
-        Object.assign(item,remote.review,{publication:remote.publication,published:true});
+        applyPublishedReview(item,remote);
         await localReviews.acknowledgeCheck(item);
         return {winner:'published'};
       }

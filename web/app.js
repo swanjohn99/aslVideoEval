@@ -613,7 +613,7 @@ function videoListCard(item, index) {
   preview.append(thumbnail,
     element('span', 'video-list-meta', clock(asset?.duration)));
   const exported = exportCount(item) > 0 || evaluatedFolderSelected();
-  const statusLabel = item.evaluated_uploaded ? 'Uploaded' : exported ? 'Exported' : item.status;
+  const statusLabel = item.published ? 'Published' : item.evaluated_uploaded ? 'Uploaded' : exported ? 'Exported' : item.status;
   const status = element('span', `video-list-status${exported ? ' exported' : ''}`, item.cleaned_at && !item.evaluated_uploaded ? 'Cleaned up' : statusLabel);
   preview.append(status);
   const details = element('span', 'video-list-details');
@@ -1149,7 +1149,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('submission-origin-indicators').hidden = !showUploadedVideo;
   $('submission-uploaded-video').hidden = !showUploadedVideo;
   $('submission-continuity-warning').hidden = !showContinuityWarning;
-  $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.status || 'Ready when you are';
+  $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.published ? 'Published' : item?.status || 'Ready when you are';
   // Match the student viewer's published-video heading and status while
   // retaining the teacher's class browser and navigation outside the player.
   if (cloudStorage && isLmsTeacher) $('student-status').hidden = !publishedViewer;
