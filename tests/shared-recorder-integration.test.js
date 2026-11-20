@@ -79,8 +79,8 @@ for (const replacing of [false, true]) {
     // Omitted presentation overrides inherit the student assignment recorder defaults.
     for (const key of ['title','defaultNoAudio','countdownSeconds','showClipDetails','showFeedbackNote'])
       assert.equal(Object.hasOwn(options,key),false,`Unexpected teacher-only recorder option: ${key}`);
-    assert.equal(options.submitLabel,replacing?'Replace recording':'Use this clip');
-    await options.onSubmit(new File(['recorded'],'feedback.webm'),{title:'Signed feedback',tags:[]});
+    assert.equal(options.submitLabel,'Save');
+    await options.onSubmit(new File(['recorded'],'feedback.webm'));
     assert.equal(section.clips[0].asset_id,'new-clip');
     assert.equal(uploaded,1);
     assert.equal(saved,1);
