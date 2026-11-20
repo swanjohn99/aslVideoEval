@@ -20,6 +20,27 @@ let timedAssignmentEnabled = false;
 let quizRedirectPending = false;
 let assignmentVideoValidated = false;
 let assignmentValidationToken = 0;
+// UI adapter for the same D1 destination lock used by student submissions.
+// This interface has no automatic lock setter in the present PR.
+function setAssignmentVideoLock(locked) {
+  const form = $('text-form');
+  form.dataset.replacementNotAllowed = String(!!locked);
+  for (const control of ['assignment-video-upload','assignment-video-record','assignment-video-file'])
+    $(control).disabled = !!locked;
+  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
+    isUploader: !!(data?.user?.id && (assignmentVideoFile || form.dataset.videoAssetId)),
+    hasVideo: !!(assignmentVideoFile || form.dataset.videoAssetId),closed:!!locked
+  });
+}
+async function refreshAssignmentVideoLock() {
+  const form = $('text-form'), assignmentId = form.dataset.editId;
+  if (form.elements.action.value !== 'assignment' || !assignmentId) return false;
+  const state = await request('/api/media/replacement-lock?kind=assignment&resource_id=' +
+    encodeURIComponent(assignmentId));
+  if (form.dataset.editId === assignmentId && form.elements.action.value === 'assignment')
+    setAssignmentVideoLock(!!state.replacement_not_allowed);
+  return !!state.replacement_not_allowed;
+}
 const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');
 function pendingAttachments() {
   try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}
@@ -37,9 +58,17 @@ async function resumePreparedAttachment(bindingId) {
   if (!pendingAttachments().some(item => item.id === binding.id)) return null;
   const assetId = synced?.asset_id || synced?.asset?.id || synced?.receipt?.asset_id;
   if (!assetId) throw new Error('The saved video has no server asset.');
-  const result = await request('/api/media/attachments',{method:'POST',body:JSON.stringify({
-    client_request_id:binding.id,asset_id:assetId,...binding.destination,
-  })});
+  let result;
+  try {
+    result=await request('/api/media/attachments',{method:'POST',body:JSON.stringify({
+      client_request_id:binding.id,asset_id:assetId,...binding.destination,
+    })});
+  } catch(error) {
+    if(error.code !== 'REPLACEMENT_NOT_ALLOWED') throw error;
+    // A rejected attachment is not an accepted assignment workflow. Never retry it.
+    retainAttachments(pendingAttachments().filter(item => item.id !== binding.id));
+    return null;
+  }
   retainAttachments(pendingAttachments().filter(item => item.id !== binding.id));
   return result;
 }
@@ -91,6 +120,7 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
   // presentation-only; the existing record/upload controls still handle uploads.
   updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
     isUploader: !!(data?.user?.id && (file || assetId)), hasVideo: !!(file || assetId),
+    closed:$('text-form').dataset.replacementNotAllowed === 'true',
   });
   if (file) { assignmentPreviewUrl = URL.createObjectURL(file); video.src = assignmentPreviewUrl; }
   else if (assetId) {
@@ -143,7 +173,11 @@ async function request(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...(options.headers || {})}});
   let result = {};
   try { result = await response.json(); } catch {}
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+  if (!response.ok) {
+    const error=new Error(result.error?.message || result.error || `Request failed (${response.status}).`);
+    error.code=result.error?.code || result.code;
+    throw error;
+  }
   return result;
 }
 function message(text, error = false) {
@@ -181,6 +215,10 @@ async function loadEvaluationAttempts(assignmentId) {
 }
 async function prepareAssignmentVideo(file, source) {
   const token = ++assignmentValidationToken;
+  if ($('text-form').elements.action.value === 'assignment') {
+    try {if(await refreshAssignmentVideoLock()) return false;}
+    catch(error) {console.warn('Could not refresh video lock:',error.message);}
+  }
   assignmentVideoFile = file;
   assignmentVideoValidated = false;
   if (!file || !file.size || file.size > 2 * 1024 ** 3)
@@ -224,6 +262,7 @@ function openText(action, parent, title, assignment = false, current = null) {
   form.elements.action.value = action;
   form.elements.parent.value = parent || '';
   form.dataset.editId = current?.id || '';
+  setAssignmentVideoLock(!!(assignment && current?.replacement_not_allowed));
   form.elements.name.value = current?.name ?? current?.value ?? '';
   $('text-title').textContent = title;
   $('name-label').hidden = false;
@@ -249,7 +288,10 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('evaluation-attempts').hidden = true;
   $('evaluation-attempt-list').replaceChildren();
   $('text-dialog').showModal();
-  if (assignment && current?.id) void loadEvaluationAttempts(current.id);
+  if (assignment && current?.id) {
+    void refreshAssignmentVideoLock().catch(error => console.warn('Could not refresh video lock:',error.message));
+    void loadEvaluationAttempts(current.id);
+  }
 }
 function empty(text) { const node = document.createElement('p'); node.className = 'empty-card'; node.textContent = text; return node; }
 function assignmentRows(course, unit, view, rowTag = 'div') {
@@ -388,6 +430,10 @@ $('text-form').onsubmit = async event => {
   if (assignmentVideoFile && !assignmentVideoValidated) {
     message('Finish checking the video before saving.', true); return;
   }
+  if (values.action === 'assignment' && assignmentVideoFile) {
+    try {if (await refreshAssignmentVideoLock()) return;}
+    catch(error) {console.warn('Could not refresh video lock:',error.message);}
+  }
   const saveButton = form.querySelector('.actions button:last-child');
   form.dataset.saving = 'true';
   saveButton.disabled = true;
@@ -445,13 +491,18 @@ $('import-form').onsubmit = async event => {
 };
 $('assignment-video-upload').onclick=()=> $('assignment-video-file').click();
 $('assignment-video-file').onchange = event => {
-  const file = event.target.files?.[0];
-  if (file) void prepareAssignmentVideo(file, 'upload').catch(error => message(error.message, true));
+  const file = event.target.files?.[0]; event.target.value = '';
+  if (file && !$('assignment-video-file').disabled) void prepareAssignmentVideo(file, 'upload').catch(error => message(error.message, true));
 };
-$('assignment-video-record').onclick=()=>void recordStudentSubmission({
-  onSubmit:async file=>{await prepareAssignmentVideo(file, 'record');},
-  onError:error=>message(error.message,true),
-});
+$('assignment-video-record').onclick=()=>void (async()=>{
+  if ($('assignment-video-record').disabled) return;
+  try {if(await refreshAssignmentVideoLock()) return;}
+  catch(error) {console.warn('Could not refresh video lock:',error.message);}
+  await recordStudentSubmission({
+    onSubmit:async file=>{await prepareAssignmentVideo(file, 'record');},
+    onError:error=>message(error.message,true),
+  });
+})();
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=!timedAssignmentEnabled;updateTimedControls();};
 $('assignment-continuous-recording').onchange=updateTimedControls;
 $('create-quiz').onclick = () => {
