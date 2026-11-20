@@ -45,6 +45,52 @@ async function finishWorkflow(app,actor,wf) {
   return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
 }
 
+test('first student UPLOAD_STARTED permanently locks teacher assignment video without waiting for R2',async()=>{
+  const app=await setupLifecycle();
+  try {
+    const {teacher,student,assignment}=app;
+    const lockKey='assignment:'+assignment.id;
+    const before=await app.db.prepare('SELECT 1 FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.equal(before,null);
+
+    // An upload that was accepted before the new lock must still be allowed
+    // to commit afterward, even when a student has started uploading.
+    const acceptedTeacher=await createWorkflow(app,teacher,'assignment','teacher-before-student',
+      {assignment_id:assignment.id});
+    const studentWorkflow=await createWorkflow(app,student,'submission','first-student-accepted',
+      {assignment_id:assignment.id});
+    assert.equal(studentWorkflow.status,'reserved');
+    const lock=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.equal(lock.trigger_kind,'student_upload_started');
+    assert.equal(lock.triggered_by,student.id);
+    assert.ok(lock.locked_at);
+
+    // No teacher instructional-video replacement may be accepted afterward.
+    await assert.rejects(createWorkflow(app,teacher,'assignment','teacher-after-student',
+      {assignment_id:assignment.id}));
+    const rejected=await app.db.prepare(
+      'SELECT id FROM media_workflows WHERE owner_id=? AND client_request_id=?'
+    ).bind(teacher.id,'teacher-after-student').first();
+    assert.equal(rejected,null);
+    const finished=await finishWorkflow(app,teacher,acceptedTeacher);
+    assert.ok(finished.asset_id);
+    const latest=await app.db.prepare('SELECT video_asset_id FROM assignments WHERE id=?')
+      .bind(assignment.id).first();
+    assert.equal(latest.video_asset_id,finished.asset_id);
+
+    // A student's second accepted upload must not modify the first lock, and
+    // an assignment lock must not block that student's own response uploads.
+    const second=await createWorkflow(app,student,'submission','second-student-accepted',
+      {assignment_id:assignment.id});
+    assert.ok(second.id);
+    const retained=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?')
+      .bind(lockKey).first();
+    assert.deepEqual(retained,lock);
+  }finally{await app.close();}
+});
+
 test('private owner video uploads attach later without uploading a second copy',async()=>{
   const app=await setupLifecycle();
   try {
