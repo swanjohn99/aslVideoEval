@@ -66,6 +66,13 @@ test('first student UPLOAD_STARTED permanently locks teacher assignment video wi
     assert.equal(lock.trigger_kind,'student_upload_started');
     assert.equal(lock.triggered_by,student.id);
     assert.ok(lock.locked_at);
+    const lockEvents=async()=> (await app.db.prepare(
+      "SELECT * FROM media_lifecycle_events WHERE destination_key=? AND event_type='REPLACEMENT_NOT_ALLOWED'"
+    ).bind(lockKey).all()).results;
+    assert.equal((await lockEvents()).length,1);
+    assert.equal((await lockEvents())[0].trigger_kind,'student_upload_started');
+    assert.equal((await lockEvents())[0].actor_id,student.id);
+    assert.equal((await lockEvents())[0].occurred_at,lock.locked_at);
 
     // No teacher instructional-video replacement may be accepted afterward.
     await assert.rejects(createWorkflow(app,teacher,'assignment','teacher-after-student',
@@ -88,6 +95,7 @@ test('first student UPLOAD_STARTED permanently locks teacher assignment video wi
     const retained=await app.db.prepare('SELECT * FROM media_replacement_locks WHERE destination_key=?')
       .bind(lockKey).first();
     assert.deepEqual(retained,lock);
+    assert.equal((await lockEvents()).length,1,'second student video must not emit a second lock event');
   }finally{await app.close();}
 });
 
@@ -229,6 +237,12 @@ test('activated lifecycle keeps drafts private, verifies bytes and finalizes Sub
     const row=workspace.state.submissions[0];assert.equal(row.media_ready,true);
     await app.ok(`/api/teacher/reviews/${row.id}/done`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'done',
       source_asset_id:row.asset_id,expected_review_edit_revision:0,review:{feedback:[{id:'feedback',start:0,end:0,note:'Good signing',clips:[]}]}}});
+    const reviewLockEvents=(await app.db.prepare(
+      "SELECT * FROM media_lifecycle_events WHERE destination_key=? AND event_type='REPLACEMENT_NOT_ALLOWED'"
+    ).bind('submission:'+assignment.id+':'+student.id).all()).results;
+    assert.equal(reviewLockEvents.length,1,'first teacher Done must emit the fifth lifecycle event');
+    assert.equal(reviewLockEvents[0].actor_id,teacher.id);
+    assert.equal(reviewLockEvents[0].trigger_kind,'review_done');
     await app.ok(`/api/teacher/reviews/${row.id}/publication`,{cookie:teacher.cookie,body:{protocol_version:2,client_request_id:'publish',
       source_asset_id:row.asset_id,review_edit_revision:1}});
     const final=await app.ok(`/api/student/assignments/${assignment.id}/final`,{cookie:student.cookie});
