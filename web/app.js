@@ -1474,7 +1474,7 @@ function renderEditor(view = buildSubmissionView()) {
   // teacher draft. render() is not called when beginTeacherFeedback opens a draft.
   // Only persisted or active draft feedback can be edited, and publication locks it.
   const canEditFeedback = !!item && !reviewLocked(view.submission) && !isLmsStudent;
-  for (const id of ['editor-record', 'editor-library', 'remove-feedback']) {
+  for (const id of ['editor-upload', 'editor-record', 'editor-library', 'remove-feedback']) {
     $(id).disabled = !canEditFeedback;
   }
   // Published reviews use the student read-only panel in both roles.
@@ -1495,6 +1495,7 @@ function renderEditor(view = buildSubmissionView()) {
     : 'No video clip attached. Record, upload, or choose a library clip below.';
   $('done-feedback').hidden = !(cloudStorage && isLmsTeacher && item && !publishedViewer);
   $('remove-feedback').hidden = !!(cloudStorage && reviewLocked(view.submission));
+  $('feedback-save-library').hidden = !canEditFeedback || !item?.clips?.[0]?.asset_id;
   if (!item) {
     syncFeedbackClipPreview(null);
     return;
@@ -1512,8 +1513,7 @@ function renderEditor(view = buildSubmissionView()) {
     const actions = element('div', 'row');
     actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)));
     if (!reviewLocked(view.submission)) {
-      actions.append(button(saved ? 'Edit title and tags' : 'Save to library', () => editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id)),
-        button('Remove', () => {
+      actions.append(button('Remove clip', () => {
           if (feedbackDraft?.item === item) {item.clips = []; persistLifecycleTeacherDraft(); render(); return;}
           remember(); item.clips = []; touch(); dirty(); render();
         }));
@@ -1523,10 +1523,9 @@ function renderEditor(view = buildSubmissionView()) {
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
   if (publishedViewer || isLmsStudent) $('feedback-note').readOnly = true;
-  const replace = !!item.clips?.length;
-  $('editor-record').textContent = replace ? 'Replace recording' : 'Record';
-  $('editor-library').textContent = replace ? 'Replace clip' : 'Find clip';
-  $('editor-record').hidden = $('editor-library').hidden = !!(cloudStorage && reviewLocked(view.submission));
+  $('editor-record').textContent = 'Record';
+  $('editor-library').textContent = 'Add from Library';
+  $('editor-upload').hidden = $('editor-record').hidden = $('editor-library').hidden = !!(cloudStorage && reviewLocked(view.submission));
 }
 function alignSubmissionToFolder() {
   if (!state) return;
@@ -4219,6 +4218,24 @@ bindClick('remove-feedback', () => {
   }
   state.session.feedback_id = submission().feedback[0]?.id || null;
   render();
+});
+bindClick('editor-upload', () => { if (!reviewLocked() && feedback() && !isLmsStudent) $('feedback-clip-import').click(); });
+$('feedback-clip-import').addEventListener('change', async event => {
+  const file = event.target.files?.[0]; event.target.value = '';
+  if (!file || reviewLocked() || isLmsStudent || !feedback()) return;
+  const submissionId = submission()?.id, feedbackId = feedback()?.id;
+  try {
+    const asset = await upload(file, 'correction');
+    if (submission()?.id !== submissionId || feedback()?.id !== feedbackId || reviewLocked()) {
+      notify('Feedback selection changed; the uploaded clip was not attached.', true); return;
+    }
+    if (!attachAsset(asset.id, file.name || 'Feedback clip')) notify('Could not attach the uploaded clip.', true);
+  } catch (error) { notify(error.message, true); }
+});
+bindClick('feedback-save-library', () => {
+  const clip = feedback()?.clips?.[0]; if (!clip || reviewLocked()) return;
+  const saved = clip.library_id && state.library.some(entry => entry.id === clip.library_id);
+  editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id);
 });
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
