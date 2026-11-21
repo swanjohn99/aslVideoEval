@@ -126,6 +126,7 @@ let resetTeacherSidebarScroll = false;
 let checkedStudentReview = null;
 let lastRequestedStudentReviewAssignment = null;
 let studentReviewCheckSequence = 0;
+let studentReviewCheckInFlight = null;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
@@ -880,6 +881,8 @@ function emptySubmissionCard(assignmentId, index = 0) {
       else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: assignmentId}); historyReplace(`/studio?${query}`);}
     }
     render(); viewChanged();
+    if (cloudStorage && isLmsStudent)
+      void requestStudentReviewLockFromD1(assignmentId, {force: true});
   };
   card.setAttribute('role', 'button');
   card.tabIndex = 0;
@@ -1212,22 +1215,45 @@ function studentReviewClosed(assignmentId, original) {
     return checkedStudentReview.replacementNotAllowed;
   return !!(original?.in_progress_locked || original?.published);
 }
-function requestStudentReviewLockFromD1(assignmentId) {
-  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline() ||
-      lastRequestedStudentReviewAssignment === assignmentId) return;
+function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
+  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline()) return Promise.resolve(null);
+  // Coalesce the initial-render check with a simultaneous tile or Play check,
+  // but always recheck D1 on a later explicit action even for the same tile.
+  if (studentReviewCheckInFlight?.assignmentId === assignmentId) return studentReviewCheckInFlight.promise;
+  if (!force && lastRequestedStudentReviewAssignment === assignmentId) return Promise.resolve(checkedStudentReview);
   lastRequestedStudentReviewAssignment = assignmentId;
   const requestId = ++studentReviewCheckSequence;
-  void storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
-    .then(result => {
-      if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return;
-      checkedStudentReview = {assignmentId, replacementNotAllowed: !!result.replacement_not_allowed};
+  const promise = storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
+    .then(async result => {
+      if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return null;
+      const published = !!result.published;
+      const inProgress = !!(result.in_progress_locked || result.in_progress);
+      checkedStudentReview = {assignmentId, published, inProgress,
+        replacementNotAllowed: !!result.replacement_not_allowed};
       syncStudentUploadControls();
+      const original = state?.submissions?.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
+      // The lightweight D1 check controls Record/Upload immediately. Only a
+      // review-status transition needs the full canonical workspace, including
+      // published feedback and the published video's asset binding.
+      if ((original && (published !== !!original.published ||
+          (!published && inProgress !== !!original.in_progress_locked))) ||
+          (!original && (published || inProgress))) {
+        await refreshCloudWorkspace();
+      }
+      return checkedStudentReview;
     })
     .catch(error => {
       if (requestId === studentReviewCheckSequence) lastRequestedStudentReviewAssignment = null;
-      console.warn('Could not refresh teacher review lock from D1:', error.message);
-      // The server also validates the lock when accepting media.
+      console.warn('Could not refresh student review status from D1:', error.message);
+      // Keep the current local playback/UI on network failure; the server
+      // still validates replacement operations independently.
+      return null;
+    })
+    .finally(() => {
+      if (studentReviewCheckInFlight?.promise === promise) studentReviewCheckInFlight = null;
     });
+  studentReviewCheckInFlight = {assignmentId, promise};
+  return promise;
 }
 function syncStudentUploadControls() {
   const uploadButton = $('student-upload'), recordButton = $('student-record');
@@ -2083,6 +2109,10 @@ function updateTransport() {
 }
 function playPause() {
   if (!submission() || submission().cleaned_at) return;
+  // Play from the browser cache immediately; reconcile D1 review status in
+  // parallel so a paused student player sees In progress / Published updates.
+  if (cloudStorage && isLmsStudent && video.paused && !showingCorrection)
+    void requestStudentReviewLockFromD1(currentAssignment()?.id, {force: true});
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen && !showingCorrection) {
     const pending = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction : null;
     void requestTeacherAction({kind: 'transport', time: pending?.time ?? studentPosition(),
@@ -2118,6 +2148,8 @@ function selectSubmission(id) {
     return;
   }
   applySubmissionSelection(id);
+  if (cloudStorage && isLmsStudent)
+    void requestStudentReviewLockFromD1(submission()?.assignment_id, {force: true});
 }
 let teacherTileSelection = null;
 async function selectTeacherReviewTile(id) {
@@ -2232,6 +2264,8 @@ function applyAssignmentSelection(id) {
   if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
   render();
   cacheCurrentTeacherAssignment();
+  if (cloudStorage && isLmsStudent)
+    void requestStudentReviewLockFromD1(id, {force: true});
 }
 function nextStudent(direction) {const list = submissions(); if (!list.length) return; const index = list.findIndex(item => item.id === submission()?.id); selectSubmission(list[(index + direction + list.length) % list.length].id);}
 configureVideoInterface({mode: isLmsStudent ? 'student' : 'teacher', previousButton: $('previous-student'), nextButton: $('next-student'), onNavigate: nextStudent, canUseShortcut: event => !busy && !!state && !currentDialog() && !event.target.closest('.teacher-overlay')});
