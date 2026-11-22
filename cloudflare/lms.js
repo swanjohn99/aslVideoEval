@@ -1357,6 +1357,31 @@ export async function handleLms(req, env, user, path, ctx) {
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
+  const cachePermission = /^\\/api\\/media\\/cache-permission\\/([^/]+)$/.exec(path);
+  if (cachePermission && req.method === 'GET') {
+    const id=decodeURIComponent(cachePermission[1]);
+    // Access to locally retained bytes is independent of whether R2 still
+    // has them. Never restore access to a former class member or to private
+    // unpublished feedback.
+    let asset=await visibleAsset(env,user,id);
+    if (!asset) asset=await first(env,`SELECT v.* FROM assets v WHERE v.id=? AND (
+      v.owner_id=? OR
+      EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id
+        JOIN class_memberships m ON m.class_id=u.class_id
+        WHERE a.video_asset_id=v.id AND m.user_id=?) OR
+      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id
+        JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id
+        WHERE s.participant_id=? AND m.user_id=? AND
+          (s.asset_id=v.id OR (s.published=1 AND (s.published_asset_id=v.id
+            OR EXISTS(SELECT 1 FROM json_tree(s.review_json) j
+              WHERE j.key='asset_id' AND j.value=v.id))))) OR
+      EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id
+        JOIN class_memberships m ON m.class_id=u.class_id
+        WHERE f.asset_id=v.id AND m.user_id=?)
+    )`,id,user.id,user.id,user.id,user.id,user.id);
+    if (!asset) throw new HttpError('This video is no longer available to your account.',403);
+    return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null});
+  }
   if (path === '/api/media/attachments' && req.method === 'POST')
     return json(await attachPrivateMedia(env,user,await req.json()));
 
