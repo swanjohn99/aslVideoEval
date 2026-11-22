@@ -3522,8 +3522,10 @@ function setPreviewMediaSource(player, assetId) {
   const local = storage.mediaUrl(assetId);
   if (local) {player.src = local; return;}
   if (!cloudStorage) return;
-  // Asynchronous CacheStorage retrieval: video elements only play local blobs.
-  void storage.cachedPlaybackUrl(assetId).then(url => {
+  // Do not prefetch teacher overlays when the user disabled automatic
+  // downloads. The main Play action can request an active feedback clip.
+  if (storage.getNoAutoDownload()) return;
+  void storage.cachedPlaybackUrl(assetId,{automatic:true}).then(url => {
     if (player.isConnected && !player.getAttribute('src')) {player.src = url; player.load();}
   }).catch(error => console.warn('Feedback media unavailable:', error.message));
 }
@@ -3627,6 +3629,16 @@ function syncPlayback(force = false) {
     if (!entry.video.seeking && (force || Math.abs(entry.video.currentTime - target) > .08)) entry.video.currentTime = target;
     try {entry.video.playbackRate = video.playbackRate;} catch {}
     const shouldPlay = (previewPlayback?.playing ?? !video.paused) && !previewWaiting && elapsed < clipDuration(entry);
+    if (shouldPlay && cloudStorage && storage.getNoAutoDownload() &&
+        !entry.video.getAttribute('src') && !entry.pendingDownload) {
+      entry.pendingDownload = true;
+      void storage.cachedPlaybackUrl(entry.clip.asset_id).then(url => {
+        if (!entry.video.isConnected || !url) return;
+        entry.video.src=url;
+        entry.video.load();
+      }).catch(error=>console.warn('Feedback will be available when downloaded:',error.message))
+        .finally(()=>{entry.pendingDownload=false;});
+    }
     if (!shouldPlay) entry.video.pause();
     else if (entry.video.paused && !entry.pending) {
       entry.pending = true;
