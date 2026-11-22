@@ -262,15 +262,70 @@ const playerBindings = new WeakMap();
 export function clearMediaPlayer(element) {
   playerBindings.get(element)?.clear();
 }
-export async function bindMediaPlayer(element, assetId, {session, fallback, onError} = {}) {
+// Returns a promise only for a player waiting for an explicit Play gesture.
+// Custom transport controls can use this rather than calling video.play()
+// before a remote source has been fetched.
+export function requestMediaPlayerPlay(element) {
+  const binding = playerBindings.get(element);
+  return binding?.manualPlay?.() || null;
+}
+export async function bindMediaPlayer(element, assetId, {session, fallback, onError, onLoaded, deferDownload = false} = {}) {
   clearMediaPlayer(element);
   let disposed = false, lease = null, generation = Symbol('player');
   const state = {assetId, generation, clear() {
     disposed = true; if (lease) lease.release?.();
-    if (playerBindings.get(element) === state) playerBindings.delete(element);
+    if (playerBindings.get(element) === state) {
+      playerBindings.delete(element);
+      if (element?.dataset) delete element.dataset.mediaAssetId;
+    }
   }};
   playerBindings.set(element, state);
+  if (element?.dataset && assetId) element.dataset.mediaAssetId=String(assetId);
   if (!assetId || !element) return state;
+  if (deferDownload && typeof document !== 'undefined') {
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'media-manual-play';
+    action.textContent = '▶ Play video (download if needed)';
+    action.setAttribute('aria-label', 'Play this video; download it if necessary');
+    element.insertAdjacentElement('afterend', action);
+    let starting = null;
+    state.manualPlay = () => {
+      if (disposed) return null;
+      if (starting) return starting;
+      action.disabled = true;
+      action.textContent = 'Loading video…';
+      starting = (async () => {
+        const current = await bindMediaPlayer(element, assetId, {session, fallback, onError});
+        if (!element.getAttribute('src')) throw new Error('This video could not be downloaded.');
+        if (!element.isConnected) return current;
+        await element.play();
+        onLoaded?.();
+        return current;
+      })().catch(error => {
+        onError?.(error);
+        throw error;
+      }).finally(() => {
+        starting = null;
+        if (action.isConnected) {
+          action.disabled = false;
+          action.textContent = '▶ Play video (download if needed)';
+        }
+      });
+      return starting;
+    };
+    action.addEventListener('click', () => {void state.manualPlay()?.catch(() => {});});
+    state.clear = () => {
+      if (disposed) return;
+      disposed = true;
+      action.remove();
+      if (playerBindings.get(element) === state) {
+        playerBindings.delete(element);
+        if (element?.dataset) delete element.dataset.mediaAssetId;
+      }
+    };
+    return state;
+  }
   await session?.ready;
   if (disposed || playerBindings.get(element) !== state) return state;
   if (session?.cachedPlayerFactory && session.playbackManager) {
@@ -287,7 +342,10 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
     state.clear = () => {
       if (disposed) return;
       disposed = true; player.destroy();
-      if (playerBindings.get(element) === state) playerBindings.delete(element);
+      if (playerBindings.get(element) === state) {
+        playerBindings.delete(element);
+        if (element?.dataset) delete element.dataset.mediaAssetId;
+      }
     };
     state.retry = () => player.retry();
     try {await player.load(session.describeAsset(assetId));} catch { /* PR3 already displays retry UI. */ }

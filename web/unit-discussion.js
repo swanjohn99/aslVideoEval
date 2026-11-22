@@ -1,4 +1,4 @@
-import {clearMediaPlayer} from './media-session.js';
+import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,checkPlayerReplacementLock} from './uploader-player-actions.js';
@@ -42,6 +42,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       void Promise.resolve(onChanged(selected)).catch(error => say(error.message, true));
   };
   window.addEventListener('still-video-saved', onVideoSaved);
+  const onLocalCacheCleared = () => {
+    if (!selected || !root.isConnected) return;
+    initialized=false;
+    void choose(selected);
+  };
+  window.addEventListener('still-local-cache-cleared',onLocalCacheCleared);
   const seek = timestamp => {if (!selected || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
   const updatePlayback = () => {const button = $("[data-play]"); button.textContent = player.paused ? "▶" : "❚❚"; button.setAttribute("aria-label", player.paused ? "Play video" : "Pause video");};
   function updateTimeline() {
@@ -115,6 +121,13 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
     if (next) {
+      // Unit discussion owns a separate storage facade; provide the same
+      // authenticated asset date as Studio so the retention scheduler does
+      // not misclassify new lesson videos as age-unknown.
+      if (next.asset_id) storage.records.set(next.asset_id,{
+        id:next.asset_id,created_at:next.created_at,
+        archive_expires_at:next.archive_expires_at || null
+      });
       const requestedId = next.id;
       const olderButton = document.createElement('button');
       olderButton.type='button';
@@ -125,14 +138,14 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       olderButton.addEventListener('click', async () => {
         olderButton.disabled=true;
         try {
-          await storage.bindPlayer(player, next.asset_id, {onError:error => say(error.message,true)});
+          await storage.bindPlayer(player, next.asset_id, {userInitiated:true,onError:error => say(error.message,true)});
           if (selected?.id === requestedId) olderButton.hidden=true;
         } catch(error) {say(error.message,true);}
         finally {olderButton.disabled=false;}
       });
       void storage.bindPlayer(player, next.asset_id, {
         automatic:true,
-        onDeferred:()=>{if(selected?.id===requestedId)olderButton.hidden=false;},
+        onDeferred:()=>{if(selected?.id===requestedId && !storage.getNoAutoDownload())olderButton.hidden=false;},
         onError:error => say(error.message,true)
       }).then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
       void loadComments();
@@ -157,7 +170,14 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   }
   player.addEventListener('timeupdate', updateTimeline); player.addEventListener('loadedmetadata', updateTimeline); player.addEventListener('durationchange', updateTimeline);
   player.addEventListener("play", updatePlayback); player.addEventListener("pause", updatePlayback);
-  $("[data-play]").onclick = () => {if (!selected) return; if (player.paused) void player.play().catch(error => say(error.message, true)); else player.pause();};
+  $("[data-play]").onclick = () => {
+    if (!selected) return;
+    if (player.paused) {
+      const pending=requestMediaPlayerPlay(player);
+      if (pending) {void pending.catch(error=>say(error.message,true));return;}
+      void player.play().catch(error=>say(error.message,true));
+    } else player.pause();
+  };
   $("[data-back]").onclick = () => seek((player.currentTime || 0) - 0.1);
   $("[data-forward]").onclick = () => seek((player.currentTime || 0) + 0.1);
   $("[data-fullscreen]").onclick = () => {const target = $(".unit-player"); if (document.fullscreenElement) void document.exitFullscreen(); else void target.requestFullscreen().catch(error => say(error.message, true));};
@@ -226,5 +246,5 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     finally {posting = false; updateTimeline();}
   };
   void choose(entry);
-  return {player, destroy() {window.removeEventListener('still-video-saved', onVideoSaved); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
+  return {player, destroy() {window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }

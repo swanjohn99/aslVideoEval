@@ -51,6 +51,8 @@ export function createLibraryPreviewPlayer({video, storage, onError = () => {}, 
     void Promise.resolve().then(() => {
       if (request !== generation) return;
       return storage.bindPlayer(video, id, {
+        automatic:true,
+        onLoaded: () => playIfCurrent(request,id),
         onError: error => {if (request === generation) onError(error);}
       });
     }).then(() => playIfCurrent(request, id)).catch(error => {

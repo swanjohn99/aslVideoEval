@@ -244,3 +244,9 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 #review-stage.student-assignment-active>.transport .playback-main>:not(.video-transfer-actions){display:none!important}
 #review-stage.student-assignment-active>.transport .playback-main{justify-content:flex-end;width:100%}
 #review-stage.student-assignment-active.student-assignment-timed>.transport{display:none!important}
+
+/* Shared manual-only media mode: every uncached player exposes a Play control. */
+.media-manual-play{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;padding:.7rem 1rem;margin:.55rem;border:1px solid var(--line,#849188);border-radius:.65rem;background:var(--panel,#203127);color:var(--text,#fff);font:600 .86rem system-ui,sans-serif;cursor:pointer;max-width:95%}
+.media-manual-play:disabled{opacity:.75;cursor:progress}
+.video-shell>.media-manual-play,.unit-player>.media-manual-play,.clip-preview>.media-manual-play,.feedback-clip-preview>.media-manual-play{position:absolute;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;box-shadow:0 2px 20px #0009}
+.unit-player,.feedback-clip-preview{position:relative}

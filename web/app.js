@@ -19,7 +19,7 @@ import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
-import {clearMediaPlayer} from './media-session.js';
+import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
@@ -1386,7 +1386,8 @@ function renderPlayer(view = buildSubmissionView()) {
         void storage.bindPlayer(video,selectedAsset,{
           automatic:true,
           onDeferred: () => {
-            if (selectedAsset === item.asset_id) $('download-older-video').hidden = false;
+            if (selectedAsset === item.asset_id && !storage.getNoAutoDownload())
+              $('download-older-video').hidden = false;
           },
           onError:error=>notify(error.message,true)
         }).then(() => {if (selectedAsset === item.asset_id) updateTransport();});
@@ -1402,7 +1403,8 @@ function renderPlayer(view = buildSubmissionView()) {
   if (cloudStorage && item && !item.cleaned_at && separateTimedManifest(item.timed_playback)) {
     const prompt = item.timed_playback;
     timedPlayback.load(item.id + ':' + item.asset_id + ':' + prompt.teacher_asset_id, prompt,
-      () => storage.cachedPlaybackUrl(prompt.teacher_asset_id));
+      () => storage.cachedPlaybackUrl(prompt.teacher_asset_id),
+      {deferUntilPlay:storage.getNoAutoDownload()});
   } else if (timedPlayback.activeKey) timedPlayback.clear();
   updateTransport();
   syncStudentPreview(true);
@@ -1459,12 +1461,12 @@ function syncFeedbackClipPreview(clip) {
       player.load();
     }
   }
-  player.hidden = !source && !player.getAttribute('src');
-  empty.hidden = !!source || !!player.getAttribute('src');
+  player.hidden = !assetId;
+  empty.hidden = !!assetId;
   if (!source && assetId && cloudStorage && player.dataset.asset !== assetId) {
     player.dataset.asset = assetId;
     void storage.bindPlayer(player,assetId,{onError:error=>notify(error.message,true)}).then(() => {
-      if (player.dataset.asset !== assetId || !player.getAttribute('src')) return;
+      if (player.dataset.asset !== assetId) return;
       player.hidden = false; empty.hidden = true;
     });
   }
@@ -1633,27 +1635,9 @@ function renderStudentAssignmentLanding() {
     // Auto-download obeys the student's device retention preference. An
     // older lesson can still be requested explicitly without re-enabling
     // automatic downloads for other old videos.
-    const olderDownload = element('button', 'quiet small', 'Download older lesson video');
-    olderDownload.type = 'button';
-    olderDownload.hidden = true;
-    landing.append(olderDownload);
-    void storage.cacheTeacherMedia([assetId], (id, url) => {
-      if (id === assetId && lessonVideo.isConnected && url) {
-        lessonVideo.src = url;
-        olderDownload.hidden = true;
-      }
-    }).then(() => {
-      if (lessonVideo.isConnected && !lessonVideo.getAttribute('src') &&
-          !storage.isAutomaticMediaAllowed(assetId)) olderDownload.hidden = false;
-    });
-    olderDownload.addEventListener('click', async () => {
-      olderDownload.disabled = true;
-      olderDownload.textContent = 'Downloading…';
-      try {
-        const url = await storage.cachedPlaybackUrl(assetId);
-        if (lessonVideo.isConnected) { lessonVideo.src = url; olderDownload.hidden = true; }
-      } catch(error) {notify(error.message,true);}
-      finally {olderDownload.disabled = false; olderDownload.textContent = 'Download older lesson video';}
+    void storage.bindPlayer(lessonVideo,assetId,{
+      automatic:true,
+      onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
   }
   const actions = element('div', 'stage-actions');
@@ -2146,6 +2130,10 @@ function playPause() {
   // parallel so a paused student player sees In progress / Published updates.
   if (cloudStorage && isLmsStudent && video.paused && !showingCorrection)
     void requestStudentReviewLockFromD1(currentAssignment()?.id, {force: true});
+  if (cloudStorage && !showingCorrection && video.paused) {
+    const pending = requestMediaPlayerPlay(video);
+    if (pending) {void pending.catch(error=>notify(error.message,true));return;}
+  }
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen && !showingCorrection) {
     const pending = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction : null;
     void requestTeacherAction({kind: 'transport', time: pending?.time ?? studentPosition(),
@@ -2153,6 +2141,8 @@ function playPause() {
     return;
   }
   if (showingCorrection) {
+    const pending = correctionVideo.paused && requestMediaPlayerPlay(correctionVideo);
+    if (pending) {void pending.catch(error=>notify(error.message,true));return;}
     if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
     else correctionVideo.pause();
     return;
@@ -2808,7 +2798,7 @@ function attachLibraryEntry(assetId, title, libraryId = null) {
   const attached = libraryTarget === 'correction'
     ? attachSavedCorrection(assetId, title, libraryId)
     : attachAsset(assetId, title, libraryId);
-  if (attached && cloudStorage && assetId) {
+  if (attached && cloudStorage && assetId && !storage.getNoAutoDownload()) {
     // Attach and Preview both explicitly trigger the same cache-first
     // download. The feedback panel may already be binding this asset;
     // the playback manager coalesces those requests into one transfer.
@@ -3126,7 +3116,13 @@ function playCorrection() {
   video.pause();
   if (correctionVideo.dataset.asset !== correction.asset_id) {
     correctionVideo.dataset.asset = correction.asset_id;
-    correctionVideo.src = storage.mediaUrl(correction.asset_id);
+    const cached = storage.mediaUrl(correction.asset_id);
+    if (cached) correctionVideo.src = cached;
+    else if (cloudStorage) {
+      void storage.bindPlayer(correctionVideo,correction.asset_id,{
+        userInitiated:true,onError:error=>notify('Correction could not load: '+error.message,true)
+      }).then(()=>{if (showingCorrection && correctionVideo.getAttribute('src')) void correctionVideo.play().catch(()=>{});});
+    }
   }
   destroyPreview();
   showingCorrection = true;
@@ -3136,7 +3132,8 @@ function playCorrection() {
   syncCorrectionSubtitle();
   syncCorrectionControl();
   updateTransport();
-  correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
+  if (correctionVideo.getAttribute('src'))
+    correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
 }
 function rememberExport(id, data) {
   const local = state.submissions.find(row => row.id === id);
@@ -3527,8 +3524,10 @@ function setPreviewMediaSource(player, assetId) {
   const local = storage.mediaUrl(assetId);
   if (local) {player.src = local; return;}
   if (!cloudStorage) return;
-  // Asynchronous CacheStorage retrieval: video elements only play local blobs.
-  void storage.cachedPlaybackUrl(assetId).then(url => {
+  // Do not prefetch teacher overlays when the user disabled automatic
+  // downloads. The main Play action can request an active feedback clip.
+  if (storage.getNoAutoDownload()) return;
+  void storage.cachedPlaybackUrl(assetId,{automatic:true}).then(url => {
     if (player.isConnected && !player.getAttribute('src')) {player.src = url; player.load();}
   }).catch(error => console.warn('Feedback media unavailable:', error.message));
 }
@@ -3632,6 +3631,16 @@ function syncPlayback(force = false) {
     if (!entry.video.seeking && (force || Math.abs(entry.video.currentTime - target) > .08)) entry.video.currentTime = target;
     try {entry.video.playbackRate = video.playbackRate;} catch {}
     const shouldPlay = (previewPlayback?.playing ?? !video.paused) && !previewWaiting && elapsed < clipDuration(entry);
+    if (shouldPlay && cloudStorage && storage.getNoAutoDownload() &&
+        !entry.video.getAttribute('src') && !entry.pendingDownload) {
+      entry.pendingDownload = true;
+      void storage.cachedPlaybackUrl(entry.clip.asset_id).then(url => {
+        if (!entry.video.isConnected || !url) return;
+        entry.video.src=url;
+        entry.video.load();
+      }).catch(error=>console.warn('Feedback will be available when downloaded:',error.message))
+        .finally(()=>{entry.pendingDownload=false;});
+    }
     if (!shouldPlay) entry.video.pause();
     else if (entry.video.paused && !entry.pending) {
       entry.pending = true;
@@ -4317,14 +4326,26 @@ async function updateLocalVideoUsage() {
     const usage=await storage.localMediaUsage();
     const size=(usage.bytes / (1024*1024)).toFixed(1);
     target.textContent=size+' MB in '+usage.count+' local video records. '+usage.pending+
-      ' pending or protected. Only server-verified, age-eligible downloads can be removed.';
+      ' pending or protected. Clear storage removes eligible cloud-backed videos of any age.';
   } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
 }
 bindClick('local-storage-settings', () => {
   if (!cloudStorage || !storage.user?.id) return;
   $('local-video-retention').value=String(storage.getLocalVideoRetention() ?? 'forever');
+  $('local-video-no-auto').checked=storage.getNoAutoDownload();
   openDialog('local-storage-dialog','local-video-retention');
   void updateLocalVideoUsage();
+});
+$('local-video-no-auto').addEventListener('change', event => {
+  if (!cloudStorage || !storage.user?.id) return;
+  try {
+    storage.setNoAutoDownload(event.target.checked);
+    if (isLmsStudent) void studentMediaPrefetch?.policyChanged();
+    $('local-storage-summary').textContent = event.target.checked
+      ? 'Automatic video downloading is off. Missing videos download only when you press Play.'
+      : 'Automatic video downloading is enabled for videos inside your retention window.';
+    void updateLocalVideoUsage();
+  } catch(error) {notify('Could not save the video download preference: '+error.message,true);}
 });
 $('local-video-retention').addEventListener('change', async event => {
   if (!cloudStorage || !storage.user?.id) return;
@@ -4344,10 +4365,19 @@ $('local-video-retention').addEventListener('change', async event => {
 bindClick('local-storage-free-space', async () => {
   if (!cloudStorage || !storage.user?.id) return;
   const button=$('local-storage-free-space');
+  if (!storage.getNoAutoDownload() && !confirm(
+    'Automatic downloads are still enabled. Videos you clear may be downloaded again. Continue?')) return;
   button.disabled=true; $('local-storage-summary').textContent='Checking R2 copies before removing eligible videos…';
   try {
-    const result=await storage.cleanupOldLocalVideos();
+    const result=await storage.cleanupOldLocalVideos({allAges:true});
     await updateLocalVideoUsage();
+    if (result.deletedBytes) {
+      // Reattach the selected player to its missing local bytes. In manual
+      // mode this now shows Play instead of silently re-fetching.
+      selectedAsset = null;
+      render();
+      window.dispatchEvent(new Event('still-local-cache-cleared'));
+    }
     notify(result.deletedBytes ?
       'Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB safely.' :
       'No eligible videos could be safely removed.');
@@ -4359,7 +4389,7 @@ bindClick('download-older-video', async () => {
   const id=selectedAsset, button=$('download-older-video');
   button.disabled=true; button.textContent='Downloading…';
   try {
-    await storage.bindPlayer(video,id,{onError:error=>notify(error.message,true)});
+    await storage.bindPlayer(video,id,{userInitiated:true,onError:error=>notify(error.message,true)});
     if(selectedAsset===id) {button.hidden=true;updateTransport();}
   } catch(error){notify(error.message,true);}
   finally {button.disabled=false;button.textContent='Get older video';}
