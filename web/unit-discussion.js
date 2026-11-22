@@ -42,6 +42,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       void Promise.resolve(onChanged(selected)).catch(error => say(error.message, true));
   };
   window.addEventListener('still-video-saved', onVideoSaved);
+  const onLocalCacheCleared = () => {
+    if (!selected || !root.isConnected) return;
+    initialized=false;
+    void choose(selected);
+  };
+  window.addEventListener('still-local-cache-cleared',onLocalCacheCleared);
   const seek = timestamp => {if (!selected || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
   const updatePlayback = () => {const button = $("[data-play]"); button.textContent = player.paused ? "▶" : "❚❚"; button.setAttribute("aria-label", player.paused ? "Play video" : "Pause video");};
   function updateTimeline() {
@@ -115,6 +121,13 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
     if (next) {
+      // Unit discussion owns a separate storage facade; provide the same
+      // authenticated asset date as Studio so the retention scheduler does
+      // not misclassify new lesson videos as age-unknown.
+      if (next.asset_id) storage.records.set(next.asset_id,{
+        id:next.asset_id,created_at:next.created_at,
+        archive_expires_at:next.archive_expires_at || null
+      });
       const requestedId = next.id;
       const olderButton = document.createElement('button');
       olderButton.type='button';
