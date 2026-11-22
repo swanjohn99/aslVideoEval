@@ -20,11 +20,6 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
   video.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';
   const localUrl = file ? URL.createObjectURL(file) : null;
   if (localUrl || src) video.src = localUrl || src;
-  else if (assetId && storage?.bindPlayer) {
-    void storage.bindPlayer(video, assetId, {onError:error => {
-      video.insertAdjacentText('afterend', 'Video unavailable: ' + error.message);
-    }});
-  }
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
   if (onUse) {
@@ -59,6 +54,12 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
   });
   dialog.append(video, uploaderActions, controls);
   document.body.append(dialog);
+  if (!localUrl && !src && assetId && storage?.bindPlayer) {
+    // The player must be in the DOM before a deferred Play button is added.
+    void storage.bindPlayer(video, assetId, {automatic:true,onError:error => {
+      if (dialog.isConnected) video.insertAdjacentText('afterend', 'Video unavailable: ' + error.message);
+    }});
+  }
   dialog.showModal();
   return dialog;
 }
