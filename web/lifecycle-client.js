@@ -2,6 +2,7 @@ import {createStudentSubmissionController} from './student-submission-controller
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
 import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {localThumbnailUrl} from './local-thumbnails.js';
 import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
 
 // The page facade owns one coordinator per authenticated account. Controllers
@@ -124,6 +125,15 @@ export function createLifecycleClient(storage) {
     const asset={id:'local:'+saved.media.id,job_id:receipt.jobId,kind:'correction',filename:file.name||'feedback.webm',
       mime:file.type,size:file.size};
     storage.records.set(asset.id,asset);
+    // Library cards can show a thumbnail of this same local Blob before R2
+    // finishes. Only a small thumbnail is cached; the video is not copied.
+    if (typeof document !== 'undefined') {
+      void localThumbnailUrl(asset.id,file).then(() => {
+        if (!disposed && storage.user?.id === accountId)
+          window.dispatchEvent(new CustomEvent('still-library-thumbnail-ready',
+            {detail:{assetId:asset.id}}));
+      }).catch(error => console.warn('Local feedback thumbnail:',error.message));
+    }
     void storage.inspectUploadMetadata(file).then(measured => Object.assign(asset,measured)).catch(() => {});
     return asset;
   }

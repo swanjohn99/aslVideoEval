@@ -180,3 +180,36 @@ test('loading an assignment does not prefetch unrelated Library or feedback clip
   assert.match(cacheRoutine, /submission\(\)\?\.asset_id/);
   assert.match(app, /storage\.cacheMediaOnDemand\(assetId\)/);
 });
+
+test('attaching pending Library feedback reuses its local media without requesting R2', async () => {
+  const storage = new CloudflareStorage();
+  const owner = 'local-library-test-' + crypto.randomUUID();
+  const id = 'local:feedback-id';
+  const original = new Blob(['recorded feedback'], {type:'video/webm'});
+  let localLoads = 0, remoteLoads = 0, reuploads = 0;
+  storage.user = {id:owner};
+  storage.lifecycle = {
+    localBlob: async requested => {assert.equal(requested,id); return original;},
+    localUrl: async requested => {
+      assert.equal(requested,id);
+      localLoads++;
+      storage.mediaUrls.set(id,'blob:already-recorded');
+      return 'blob:already-recorded';
+    }
+  };
+  storage.mediaSession = {
+    ready:Promise.resolve(),
+    acquireUrl:async () => {remoteLoads++; throw new Error('R2 must not be consulted');},
+    enqueue:async () => {reuploads++; throw new Error('No second upload is allowed');}
+  };
+  storage.authorizeMedia = async () => {remoteLoads++; throw new Error('No remote authorization for local media');};
+  try {
+    assert.equal(await storage.videoBlob(id),original);
+    await storage.cacheMediaOnDemand(id);
+    assert.equal(storage.mediaUrl(id),'blob:already-recorded');
+    assert.equal(await storage.cachedPlaybackUrl(id),'blob:already-recorded');
+    assert.equal(localLoads,2);
+    assert.equal(remoteLoads,0);
+    assert.equal(reuploads,0);
+  } finally {storage.dispose();}
+});

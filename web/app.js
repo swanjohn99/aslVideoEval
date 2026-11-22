@@ -6,7 +6,7 @@ import {videoComposition} from './video-composition.js';
 import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
-import {CloudflareStorage} from './cloudflare-storage.js?v=20261119-library-delete';
+import {CloudflareStorage} from './cloudflare-storage.js?v=20261122-local-library';
 import {downloadVideo, videoDownloadButton} from './video-actions.js';
 import {createUploaderPlayerActions, updateUploaderPlayerActions, checkPlayerReplacementLock, DEFAULT_CLOSED_TOOLTIP} from './uploader-player-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
@@ -383,6 +383,9 @@ function dirty() {
   if (evaluatedFolderSelected()) return;
   if (studentPreviewOn()) syncStudentPreview(true);
   editCount++; $('save-state').textContent = 'Saving…'; $('save-state').classList.remove('failed');
+  // Pending Library metadata must survive a refresh before the debounced
+  // workspace save runs, including when the browser is offline.
+  if (cloudStorage && isLmsTeacher) persistPendingLibrary();
   clearTimeout(saveTimer); saveTimer = setTimeout(() => saveNow().catch(error => notify(error.message, true)), 650);
 }
 function pendingLibraryKey() {return 'still-library-pending-v1:' + (cloudStorage?.user?.id || '');}
@@ -412,6 +415,7 @@ async function saveNow() {
   if (cloudStorage && isLmsStudent) {savedCount = editCount; $('save-state').textContent = 'Saved in this browser'; return;}
   if (cloudStorage && studioConnectivity.isOffline()) {
     if (storage.lifecycle && isLmsTeacher && submission()) storage.lifecycle.captureReview(submission());
+    if (isLmsTeacher) persistPendingLibrary();
     savedCount = editCount;
     deferredOfflineWorkspaceSave = true;
     $('save-state').textContent = 'Saved on device · cloud pending';
@@ -4284,7 +4288,11 @@ $('library-form').addEventListener('submit', event => {
   let entry;
   if (editEntryId) {entry = state.library.find(item => item.id === editEntryId); Object.assign(entry, values);}
   else if (newEntryAsset) {
-    entry = {id: uid(), asset_id: newEntryAsset, ...(assets.get(newEntryAsset)?.job_id ? {job_id:assets.get(newEntryAsset).job_id} : {}), ...values, category: 'General feedback', archived: false, version: 1, used_at: 0}; state.library.push(entry);
+    const jobId = assets.get(newEntryAsset)?.job_id || storage.records?.get(newEntryAsset)?.job_id;
+    if (cloudStorage && String(newEntryAsset).startsWith('local:') && !jobId) {
+      notify('This local recording is missing its durable upload job. Try recording it again.',true); return;
+    }
+    entry = {id: uid(), asset_id: newEntryAsset, ...(jobId ? {job_id:jobId} : {}), ...values, category: 'General feedback', archived: false, version: 1, used_at: 0}; state.library.push(entry);
     const clip = submission()?.feedback.flatMap(item => item.clips).find(row => row.id === libraryClipId);
     if (clip) {clip.library_id = entry.id; entry.used_at = now();}
   }

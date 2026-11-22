@@ -3,7 +3,7 @@ import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
-import {createLifecycleClient} from './lifecycle-client.js';
+import {createLifecycleClient} from './lifecycle-client.js?v=20261122-local-library';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
@@ -345,6 +345,14 @@ export class CloudflareStorage extends CloudCacheStorage {
     return this.mediaDownloads.get(id);
   }
   async cacheMediaOnDemand(id) {
+    // Pending feedback and Library entries both point at the same IndexedDB
+    // media ID. Use its local URL; never ask the remote playback manager to
+    // authorize/download a local: identifier or enqueue a second upload.
+    if (String(id).startsWith('local:')) {
+      if (!this.lifecycle) throw new Error('Local video storage is unavailable.');
+      await this.lifecycle.localUrl(id);
+      return;
+    }
     // An Attach click is another explicit cache trigger, just like Preview.
     // Existing local blob URLs may already come from prior previews/uploads;
     // do not force an additional download just to populate another cache.
