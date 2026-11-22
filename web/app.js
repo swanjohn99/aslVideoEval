@@ -1372,14 +1372,20 @@ function renderPlayer(view = buildSubmissionView()) {
     clearMediaPlayer(video);
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
+    $('download-older-video').hidden = true;
     if (selectedAsset && !item.cleaned_at) {
       const source = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(selectedAsset);
       if (source) video.src = source;
       else video.removeAttribute('src');
       video.load();
       if (!source && cloudStorage && !asset?.evaluated_version) {
-        void storage.bindPlayer(video,selectedAsset,{onError:error=>notify(error.message,true)})
-          .then(() => {if (selectedAsset === item.asset_id) updateTransport();});
+        void storage.bindPlayer(video,selectedAsset,{
+          automatic:true,
+          onDeferred: () => {
+            if (selectedAsset === item.asset_id) $('download-older-video').hidden = false;
+          },
+          onError:error=>notify(error.message,true)
+        }).then(() => {if (selectedAsset === item.asset_id) updateTransport();});
       }
       if (!source && asset?.evaluated_version && !browserStorage) {
         void storage.cacheEvaluatedMedia(asset, url => {
@@ -1620,10 +1626,30 @@ function renderStudentAssignmentLanding() {
         notify('Could not verify the current assignment video. Try Play again.', true);
       },
     });
-    // Media elements must only receive local blob URLs; never stream /media directly.
-    // The storage layer downloads once into Chrome CacheStorage, then creates a local URL.
+    // Auto-download obeys the student's device retention preference. An
+    // older lesson can still be requested explicitly without re-enabling
+    // automatic downloads for other old videos.
+    const olderDownload = element('button', 'quiet small', 'Download older lesson video');
+    olderDownload.type = 'button';
+    olderDownload.hidden = true;
+    landing.append(olderDownload);
     void storage.cacheTeacherMedia([assetId], (id, url) => {
-      if (id === assetId && lessonVideo.isConnected && url) lessonVideo.src = url;
+      if (id === assetId && lessonVideo.isConnected && url) {
+        lessonVideo.src = url;
+        olderDownload.hidden = true;
+      }
+    }).then(() => {
+      if (lessonVideo.isConnected && !lessonVideo.getAttribute('src') &&
+          !storage.isAutomaticMediaAllowed(assetId)) olderDownload.hidden = false;
+    });
+    olderDownload.addEventListener('click', async () => {
+      olderDownload.disabled = true;
+      olderDownload.textContent = 'Downloading…';
+      try {
+        const url = await storage.cachedPlaybackUrl(assetId);
+        if (lessonVideo.isConnected) { lessonVideo.src = url; olderDownload.hidden = true; }
+      } catch(error) {notify(error.message,true);}
+      finally {olderDownload.disabled = false; olderDownload.textContent = 'Download older lesson video';}
     });
   }
   const actions = element('div', 'stage-actions');
@@ -3825,6 +3851,7 @@ async function boot() {
     if (cloudStorage) $('classes-link').setAttribute('href', '/classes');
     if (isLmsStudent) applyVideoMode('student');
     if (!browserStorage && (isLmsTeacher || isLmsStudent)) $('classes-link').hidden = false;
+    if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
       $('ready-review').hidden = true;
@@ -4221,6 +4248,55 @@ bindClick('remove-feedback', () => {
   }
   state.session.feedback_id = submission().feedback[0]?.id || null;
   render();
+});
+async function updateLocalVideoUsage() {
+  if (!cloudStorage || !storage.user?.id) return;
+  const target=$('local-storage-summary');
+  try {
+    const usage=await storage.localMediaUsage();
+    const size=(usage.bytes / (1024*1024)).toFixed(1);
+    target.textContent=size+' MB in '+usage.count+' local video records. '+usage.pending+
+      ' pending or protected. Only server-verified, age-eligible downloads can be removed.';
+  } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
+}
+bindClick('local-storage-settings', () => {
+  if (!cloudStorage || !storage.user?.id) return;
+  $('local-video-retention').value=String(storage.getLocalVideoRetention() ?? 'forever');
+  openDialog('local-storage-dialog','local-video-retention');
+  void updateLocalVideoUsage();
+});
+$('local-video-retention').addEventListener('change', async event => {
+  if (!cloudStorage || !storage.user?.id) return;
+  try {
+    storage.setLocalVideoRetention(event.target.value);
+    $('local-storage-summary').textContent='Preference saved. Checking safe cleanup…';
+    const result=await storage.cleanupOldLocalVideos();
+    await updateLocalVideoUsage();
+    if (result.deletedBytes) notify('Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB from local cache.');
+  } catch(error) {notify('Could not update local video retention: '+error.message,true);}
+});
+bindClick('local-storage-free-space', async () => {
+  if (!cloudStorage || !storage.user?.id) return;
+  const button=$('local-storage-free-space');
+  button.disabled=true; $('local-storage-summary').textContent='Checking R2 copies before removing eligible videos…';
+  try {
+    const result=await storage.cleanupOldLocalVideos();
+    await updateLocalVideoUsage();
+    notify(result.deletedBytes ?
+      'Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB safely.' :
+      'No eligible videos could be safely removed.');
+  } catch(error) {notify(error.message,true);}
+  finally {button.disabled=false;}
+});
+bindClick('download-older-video', async () => {
+  if (!cloudStorage || !selectedAsset) return;
+  const id=selectedAsset, button=$('download-older-video');
+  button.disabled=true; button.textContent='Downloading…';
+  try {
+    await storage.bindPlayer(video,id,{onError:error=>notify(error.message,true)});
+    if(selectedAsset===id) {button.hidden=true;updateTransport();}
+  } catch(error){notify(error.message,true);}
+  finally {button.disabled=false;button.textContent='Get older video';}
 });
 bindClick('editor-upload', () => { if (!reviewLocked() && feedback() && !isLmsStudent) $('feedback-clip-import').click(); });
 $('feedback-clip-import').addEventListener('change', async event => {
