@@ -493,11 +493,13 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
-  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = 0 } = {}) {
+  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = 0, ids = null } = {}) {
+    const selected = ids == null ? null : new Set(ids);
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
     const busy = new Set(jobs.filter(job => !['synced', 'discarded'].includes(job.status)).map(job => job.mediaId));
-    const candidates = media.filter(item => item.disposable && ['downloaded', 'synced'].includes(item.status) &&
+    const candidates = media.filter(item => (selected == null || selected.has(item.id)) &&
+      item.disposable && ['downloaded', 'synced'].includes(item.status) &&
       !(item.pins || []).length && !busy.has(item.id) && now() - item.updatedAt >= olderThan)
       .sort((a, b) => a.updatedAt - b.updatedAt);
     let bytes = 0;
@@ -509,7 +511,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         const request = store.get(item.key);
         request.onsuccess = () => {
           const current = request.result;
-          if (!current || current.owner !== account || !current.disposable ||
+          if (!current || (selected && !selected.has(current.id)) || current.owner !== account || !current.disposable ||
               (current.pins || []).length || now() - current.updatedAt < olderThan ||
               !['downloaded', 'synced'].includes(current.status)) { set(0); return; }
           const lookup = tx.objectStore('jobs').getAll();
