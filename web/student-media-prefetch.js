@@ -47,6 +47,7 @@ export function createStudentMediaPrefetch({
   const accountId = getAccountId();
   let targets = [], running = null, stopped = false;
   const completed = new Set(), skipped = new Set(), failed = new Set(), active = new Set();
+  const activeRequests = new Map();
   const available = () => !stopped && !!accountId && getAccountId() === accountId && isOnline();
   const outstanding = () => targets.some(id => !completed.has(id) &&
     !skipped.has(id) && !failed.has(id) && !active.has(id));
@@ -57,6 +58,8 @@ export function createStudentMediaPrefetch({
         !skipped.has(value) && !failed.has(value) && !active.has(value));
       if (!id) return;
       active.add(id);
+      const controller = new AbortController();
+      activeRequests.set(id, controller);
       try {
         if (!storage.isAutomaticMediaAllowed(id)) {skipped.add(id); continue;}
         if (await storage.hasCachedMedia(id)) {
@@ -71,12 +74,14 @@ export function createStudentMediaPrefetch({
         // network state might have changed while awaiting IndexedDB.
         if (!available()) return;
         if (!storage.isAutomaticMediaAllowed(id)) {skipped.add(id); continue;}
-        await storage.cacheMediaOnDemand(id);
-        completed.add(id);
+        const cached = await storage.cacheMediaOnDemand(id, {automatic:true,signal:controller.signal});
+        if (cached) completed.add(id);
+        else skipped.add(id);
       } catch (error) {
         failed.add(id); // Retry at reconnection or a subsequent refresh.
         onError(id, error);
       } finally {
+        if (activeRequests.get(id) === controller) activeRequests.delete(id);
         active.delete(id);
       }
     }
@@ -99,7 +104,18 @@ export function createStudentMediaPrefetch({
     return start();
   }
   function resume() {failed.clear(); return start();}
-  function policyChanged() {skipped.clear(); failed.clear(); return start();}
-  function stop() {stopped = true; targets = [];}
+  function policyChanged() {
+    // Abort already-running prefetches when a newly selected policy excludes
+    // them. Without this, Clear storage could race an old large download.
+    for (const [id, controller] of activeRequests)
+      if (!storage.isAutomaticMediaAllowed(id)) controller.abort();
+    skipped.clear(); failed.clear();
+    return start();
+  }
+  function stop() {
+    stopped = true;
+    for (const controller of activeRequests.values()) controller.abort();
+    targets = [];
+  }
   return {update, resume, policyChanged, stop};
 }
