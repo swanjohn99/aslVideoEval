@@ -269,7 +269,7 @@ export function requestMediaPlayerPlay(element) {
   const binding = playerBindings.get(element);
   return binding?.manualPlay?.() || null;
 }
-export async function bindMediaPlayer(element, assetId, {session, fallback, onError, deferDownload = false} = {}) {
+export async function bindMediaPlayer(element, assetId, {session, fallback, onError, onLoaded, deferDownload = false} = {}) {
   clearMediaPlayer(element);
   let disposed = false, lease = null, generation = Symbol('player');
   const state = {assetId, generation, clear() {
@@ -300,6 +300,7 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
         if (!element.getAttribute('src')) throw new Error('This video could not be downloaded.');
         if (!element.isConnected) return current;
         await element.play();
+        onLoaded?.();
         return current;
       })().catch(error => {
         onError?.(error);
