@@ -1,0 +1,98 @@
+// Prepare every video a student can reach, without browsing the teacher's
+// entire Library or unpublished feedback. The server supplies authorized IDs.
+export function collectStudentPrefetchAssets({
+  classes = [], submissions = [], unitVideos = [], knownAssetIds = [],
+  selectedAssignmentId = null, selectedSubmissionId = null, selectedUnitVideoId = null,
+} = {}) {
+  const known = knownAssetIds instanceof Set ? knownAssetIds : new Set(knownAssetIds);
+  const buckets = [[], [], []], seen = new Set();
+  function add(value, tier) {
+    if (value == null) return;
+    const id = String(value).trim();
+    if (!id || id.startsWith('local:') || !known.has(id) || seen.has(id)) return;
+    seen.add(id);
+    buckets[tier].push(id);
+  }
+  for (const submission of submissions) {
+    const tier = submission.id === selectedSubmissionId ||
+      submission.assignment_id === selectedAssignmentId ? 0 : 1;
+    add(submission.asset_id, tier);
+    add(submission.timed_playback?.teacher_asset_id, tier);
+    if (!submission.published) continue;
+    // Rendered publications already use submission.asset_id; logical
+    // publications also expose public feedback clips and corrections.
+    for (const entry of submission.feedback || [])
+      for (const clip of entry.clips || []) add(clip.asset_id, tier);
+    add(submission.correction?.asset_id, tier);
+  }
+  for (const course of classes) for (const unit of course.units || [])
+    for (const assignment of unit.assignments || []) {
+      const tier = assignment.id === selectedAssignmentId ? 0 : 1;
+      add(assignment.video_asset_id, tier);
+      add(assignment.evaluation_attempt?.teacher_asset_id, tier);
+    }
+  for (const entry of unitVideos)
+    add(entry.asset_id, entry.id === selectedUnitVideoId ? 0 : 2);
+  return buckets.flat();
+}
+
+// The playback manager owns the versioned IndexedDB cache and coalescing.
+// Prefetch only schedules missing IDs and releases temporary URL leases.
+export function createStudentMediaPrefetch({
+  storage, isOnline = () => true, getAccountId = () => storage.user?.id,
+  concurrency = 2, onError = () => {},
+} = {}) {
+  if (!storage?.cacheMediaOnDemand || !storage?.hasCachedMedia ||
+      !storage?.isAutomaticMediaAllowed) throw new Error('A cloud media cache is required.');
+  const accountId = getAccountId();
+  let targets = [], running = null, stopped = false;
+  const completed = new Set(), skipped = new Set(), failed = new Set(), active = new Set();
+  const available = () => !stopped && !!accountId && getAccountId() === accountId && isOnline();
+  const outstanding = () => targets.some(id => !completed.has(id) &&
+    !skipped.has(id) && !failed.has(id) && !active.has(id));
+
+  async function worker() {
+    while (available()) {
+      const id = targets.find(value => !completed.has(value) &&
+        !skipped.has(value) && !failed.has(value) && !active.has(value));
+      if (!id) return;
+      active.add(id);
+      try {
+        if (!storage.isAutomaticMediaAllowed(id)) {skipped.add(id); continue;}
+        if (await storage.hasCachedMedia(id)) {completed.add(id); continue;}
+        // Recheck after the asynchronous cache lookup: settings, account and
+        // network state might have changed while awaiting IndexedDB.
+        if (!available()) return;
+        if (!storage.isAutomaticMediaAllowed(id)) {skipped.add(id); continue;}
+        await storage.cacheMediaOnDemand(id);
+        completed.add(id);
+      } catch (error) {
+        failed.add(id); // Retry at reconnection or a subsequent refresh.
+        onError(id, error);
+      } finally {
+        active.delete(id);
+      }
+    }
+  }
+  function start() {
+    if (running) return running;
+    if (!available() || !outstanding()) return Promise.resolve();
+    running = Promise.all(Array.from({length:Math.min(2,Math.max(1,concurrency))}, () => worker()))
+      .finally(() => {
+        running = null;
+        if (available() && outstanding()) void start();
+      });
+    return running;
+  }
+  function update(ids) {
+    targets = [...new Set((ids || []).filter(id => typeof id === 'string' && id && !id.startsWith('local:')))];
+    const keep = new Set(targets);
+    for (const set of [completed, skipped, failed])
+      for (const id of set) if (!keep.has(id)) set.delete(id);
+    return start();
+  }
+  function resume() {failed.clear(); return start();}
+  function policyChanged() {skipped.clear(); failed.clear(); return start();}
+  function stop() {stopped = true; targets = [];}
+  return {update, resume, policyChanged, stop};
+}
