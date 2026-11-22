@@ -1,4 +1,4 @@
-import {clearMediaPlayer} from './media-session.js';
+import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,checkPlayerReplacementLock} from './uploader-player-actions.js';
@@ -157,7 +157,14 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   }
   player.addEventListener('timeupdate', updateTimeline); player.addEventListener('loadedmetadata', updateTimeline); player.addEventListener('durationchange', updateTimeline);
   player.addEventListener("play", updatePlayback); player.addEventListener("pause", updatePlayback);
-  $("[data-play]").onclick = () => {if (!selected) return; if (player.paused) void player.play().catch(error => say(error.message, true)); else player.pause();};
+  $("[data-play]").onclick = () => {
+    if (!selected) return;
+    if (player.paused) {
+      const pending=requestMediaPlayerPlay(player);
+      if (pending) {void pending.catch(error=>say(error.message,true));return;}
+      void player.play().catch(error=>say(error.message,true));
+    } else player.pause();
+  };
   $("[data-back]").onclick = () => seek((player.currentTime || 0) - 0.1);
   $("[data-forward]").onclick = () => seek((player.currentTime || 0) + 0.1);
   $("[data-fullscreen]").onclick = () => {const target = $(".unit-player"); if (document.fullscreenElement) void document.exitFullscreen(); else void target.requestFullscreen().catch(error => say(error.message, true));};
