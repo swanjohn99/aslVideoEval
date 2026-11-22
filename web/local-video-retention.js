@@ -22,12 +22,12 @@ export function eligibleForAutomaticDownload(asset, days, now = Date.now()) {
   // Unknown age is not an invitation to download a large video automatically.
   return created != null && created > now - days * DAY_MS;
 }
-export function eligibleForLocalCleanup(record, asset, days, now = Date.now()) {
-  if (days == null || record?.kind !== 'download' || !record?.disposable ||
+export function eligibleForLocalCleanup(record, asset, days, now = Date.now(), {allAges = false} = {}) {
+  if ((!allAges && days == null) || record?.kind !== 'download' || !record?.disposable ||
       record?.status !== 'downloaded' || !record?.id?.startsWith('playback:') ||
       record?.pins?.length || !asset) return false;
   const created = mediaDate(record.metadata?.availableAt ?? asset.created_at);
-  if (created == null || created > now - days * DAY_MS) return false;
+  if (!allAges && (created == null || created > now - days * DAY_MS)) return false;
   // An expired or soon-expiring R2 object is NOT a reliable backup.
   const expiry = mediaDate(asset.archive_expires_at);
   if (asset.archive_deleted_at || (expiry != null && expiry <= now + 2 * DAY_MS)) return false;
