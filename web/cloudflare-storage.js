@@ -245,10 +245,11 @@ export class CloudflareStorage extends CloudCacheStorage {
     await forgetLocalThumbnail(id);
     if (broadcast) this.channel?.postMessage({userId: this.user?.id, assetId: id});
   }
-  async authorizeMedia(id) {
+  async authorizeMedia(id, {version = null} = {}) {
     // The authorization decision is D1-backed. R2 may have expired while
     // the user's previously downloaded bytes are still available locally.
-    const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}`, {
+    const query = version ? '?version=' + encodeURIComponent(version) : '';
+    const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}${query}`, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
       // Retryable server failures are not proof that an authorization grant
@@ -261,6 +262,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       error.status = response.status;
       throw error;
     }
+    return response.json();
   }
   async cacheUploadedMedia(id, blob) {
     if (this.revokedMedia.has(id)) throw new Error('This video is no longer available to this account.');
@@ -434,7 +436,13 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Existing local blob URLs may already come from prior previews/uploads;
     // do not force an additional download just to populate another cache.
     if (this.mediaUrls.has(id)) {
-      await this.authorizeMedia(id);
+      // Even already-open URLs need a signed permission grant for offline use.
+      const session = this.mediaSession;
+      await session?.ready;
+      if (session === this.mediaSession && session?.playbackManager) {
+        const lease = await session.acquireUrl(id);
+        lease.release?.();
+      } else await this.authorizeMedia(id);
       return;
     }
     const session = this.mediaSession;

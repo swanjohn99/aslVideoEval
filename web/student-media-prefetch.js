@@ -59,7 +59,14 @@ export function createStudentMediaPrefetch({
       active.add(id);
       try {
         if (!storage.isAutomaticMediaAllowed(id)) {skipped.add(id); continue;}
-        if (await storage.hasCachedMedia(id)) {completed.add(id); continue;}
+        if (await storage.hasCachedMedia(id)) {
+          // Even previously cached videos need a fresh, server-issued offline
+          // grant. Reuse the bytes; this does not download the media again.
+          if (!available()) return;
+          await storage.cacheMediaOnDemand(id);
+          completed.add(id);
+          continue;
+        }
         // Recheck after the asynchronous cache lookup: settings, account and
         // network state might have changed while awaiting IndexedDB.
         if (!available()) return;

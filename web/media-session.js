@@ -1,3 +1,6 @@
+import {createOfflineMediaGrantStore} from './offline-media-grants.js';
+import {studioConnectivity} from './studio-connectivity.js';
+
 // PR4 adapter. All PR2/PR3 factories are injected or loaded lazily: a standalone
 // PR4 checkout must not import modules that have not yet merged.
 const sessions = new Map();
@@ -104,15 +107,22 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at ?? null}});
           }
         };
+        const offlineGrants = createOfflineMediaGrantStore();
         player = dependencies.playback.createPlaybackManager({
           store:playbackStore,
           getAccountId:() => accountId,
-          authorize: async asset => {await storage?.authorizeMedia?.(asset.assetId || asset.id); return {allowed:true};},
+          authorize: async asset => {
+            const permission = await storage?.authorizeMedia?.(asset.assetId || asset.id,
+              {version:asset.version});
+            return {allowed:true,...(permission?.grant ? {grant:permission.grant} : {})};
+          },
+          loadGrant: offlineGrants.loadGrant,
+          saveGrant: offlineGrants.saveGrant,
+          verifyOfflineGrant: offlineGrants.verifyOfflineGrant,
           download: async (asset, {signal}) => fetch('/media/' + encodeURIComponent(asset.assetId || asset.id),
             {credentials:'same-origin',signal,cache:'no-store'}),
-          // Never synthesize offline grants: PR3 fails closed unless a
-          // server-issued grant is genuinely available and verified.
-          isOffline:() => typeof navigator !== 'undefined' && navigator.onLine === false,
+          // Follow the Studio's network state; never invent a grant offline.
+          isOffline:() => studioConnectivity.isOffline(),
         });
       }
       if(queue?.start)queue.start();

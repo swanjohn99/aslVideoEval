@@ -1,0 +1,25 @@
+name: Verify offline media permissions
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/offline-media-grants.js'
+      - 'web/offline-media-grants.js'
+      - 'web/media-session.js'
+      - 'web/cloudflare-storage.js'
+      - 'web/student-media-prefetch.js'
+      - 'cloudflare/lms.js'
+      - 'tests/offline-media-grants.test.js'
+      - 'tests/student-media-prefetch.test.js'
+      - '.github/workflows/test-offline-media-grants.yml'
+permissions:
+  contents: read
+jobs:
+  signed-grants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/offline-media-grants.test.js tests/student-media-prefetch.test.js
+      - run: node --check web/media-session.js && node --check web/cloudflare-storage.js && node --check cloudflare/lms.js
