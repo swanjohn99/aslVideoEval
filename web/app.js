@@ -26,6 +26,7 @@ import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js'
 import {studioConnectivity} from './studio-connectivity.js';
 import {installMediaFreshnessGate} from './media-freshness.js';
 import {collectStudentPrefetchAssets, createStudentMediaPrefetch} from './student-media-prefetch.js';
+import {checkStudentOfflineReadiness} from './student-offline-readiness.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -130,6 +131,7 @@ let studentReviewCheckSequence = 0;
 let studentReviewCheckInFlight = null;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
 let studentMediaPrefetch = null;
+let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
 function clearTeacherQuizSheet() {
@@ -3840,17 +3842,39 @@ async function loadLmsContext() {
     isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
 }
+// Readiness is based on the complete eligible prefetch set, not on network
+// status or a successful download alone. Revalidate on grant expiry and when
+// the browser becomes active, without triggering any network requests.
+async function refreshStudentOfflineIndicator() {
+  const badge=$('studio-offline-ready'), revision=++offlineReadinessRevision;
+  clearTimeout(offlineReadinessTimer);
+  offlineReadinessTimer=null;
+  badge.hidden=true;
+  if (!cloudStorage || !isLmsStudent || !state || !studentOfflineTargetIds.length) return;
+  const accountId=String(storage.user?.id || ''), expectedTargets=studentOfflineTargetIds;
+  if (!accountId) return;
+  try {
+    const result=await checkStudentOfflineReadiness({storage,assetIds:expectedTargets});
+    if (revision!==offlineReadinessRevision || expectedTargets!==studentOfflineTargetIds ||
+        String(storage.user?.id || '')!==accountId || !isLmsStudent) return;
+    badge.hidden=!result.ready;
+    if (result.ready) {
+      badge.title=result.count+' automatically downloaded student videos are cached with valid offline permissions until '+
+        new Date(result.expiresAt).toLocaleString()+'. Older videos excluded by your retention setting may still require internet.';
+      offlineReadinessTimer=setTimeout(() => {
+        badge.hidden=true;
+        void refreshStudentOfflineIndicator();
+      },Math.max(1,result.expiresAt-Date.now()+1));
+    }
+  } catch (error) {
+    if (revision===offlineReadinessRevision) badge.hidden=true;
+    console.warn('Could not verify student offline readiness:',error.message);
+  }
+}
 function scheduleStudentMediaPrefetch() {
   if (!cloudStorage || !isLmsStudent || !state || !lmsUser?.id) return;
-  studentMediaPrefetch ||= createStudentMediaPrefetch({
-    storage,
-    isOnline: () => !studioConnectivity.isOffline(),
-    getAccountId: () => storage.user?.id,
-    onError: (id, error) => console.warn('Student offline media download:', id, error.message),
-  });
   // /api/state contains only the student's authorized asset records.
-  // The shared storage layer enforces the separate retention setting.
-  void studentMediaPrefetch.update(collectStudentPrefetchAssets({
+  studentOfflineTargetIds=collectStudentPrefetchAssets({
     classes: lmsClassTree?.classes || [],
     submissions: state.submissions || [],
     unitVideos,
@@ -3858,7 +3882,19 @@ function scheduleStudentMediaPrefetch() {
     selectedAssignmentId: state.session.assignment_id,
     selectedSubmissionId: state.session.submission_id,
     selectedUnitVideoId: selectedUnitVideo?.id,
-  }));
+  });
+  $('studio-offline-ready').hidden=true;
+  ++offlineReadinessRevision;
+  clearTimeout(offlineReadinessTimer);
+  studentMediaPrefetch ||= createStudentMediaPrefetch({
+    storage,
+    isOnline: () => !studioConnectivity.isOffline(),
+    getAccountId: () => storage.user?.id,
+    onError: (id, error) => console.warn('Student offline media download:', id, error.message),
+    onIdle: () => {void refreshStudentOfflineIndicator();},
+  });
+  // The shared storage layer enforces the separate retention setting.
+  void studentMediaPrefetch.update(studentOfflineTargetIds);
 }
 function cacheCurrentTeacherAssignment() {
   if (browserStorage || !state) return;
@@ -4294,10 +4330,14 @@ $('local-video-retention').addEventListener('change', async event => {
   if (!cloudStorage || !storage.user?.id) return;
   try {
     storage.setLocalVideoRetention(event.target.value);
-    if (isLmsStudent) void studentMediaPrefetch?.policyChanged();
+    if (isLmsStudent) {
+      $('studio-offline-ready').hidden=true;
+      void studentMediaPrefetch?.policyChanged();
+    }
     $('local-storage-summary').textContent='Preference saved. Checking safe cleanup…';
     const result=await storage.cleanupOldLocalVideos();
     await updateLocalVideoUsage();
+    if (isLmsStudent) void refreshStudentOfflineIndicator();
     if (result.deletedBytes) notify('Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB from local cache.');
   } catch(error) {notify('Could not update local video retention: '+error.message,true);}
 });
@@ -4489,6 +4529,15 @@ if (cloudStorage) {
 window.addEventListener('still-studio-online', () => {
   if (isLmsStudent) void studentMediaPrefetch?.resume();
 });
+window.addEventListener('still-studio-connectivity-change', () => {
+  if (isLmsStudent) void refreshStudentOfflineIndicator();
+});
+window.addEventListener('still-media-cache-changed', () => {
+  if (isLmsStudent) void refreshStudentOfflineIndicator();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && isLmsStudent) void refreshStudentOfflineIndicator();
+});
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
@@ -4498,7 +4547,7 @@ void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
   .catch(error=>notify('Unable to start the review studio: '+error.message,true));
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
-window.addEventListener('pagehide', () => {renderTask?.controller.abort(); pausePreview(); destroyPreview();});
+window.addEventListener('pagehide', () => {clearTimeout(offlineReadinessTimer); renderTask?.controller.abort(); pausePreview(); destroyPreview();});
 
 // Drag or keyboard-adjust the feedback panel without stretching the video aspect ratio.
 (() => {

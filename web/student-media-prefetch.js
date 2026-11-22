@@ -40,7 +40,7 @@ export function collectStudentPrefetchAssets({
 // Prefetch only schedules missing IDs and releases temporary URL leases.
 export function createStudentMediaPrefetch({
   storage, isOnline = () => true, getAccountId = () => storage.user?.id,
-  concurrency = 2, onError = () => {},
+  concurrency = 2, onError = () => {}, onIdle = () => {},
 } = {}) {
   if (!storage?.cacheMediaOnDemand || !storage?.hasCachedMedia ||
       !storage?.isAutomaticMediaAllowed) throw new Error('A cloud media cache is required.');
@@ -83,11 +83,12 @@ export function createStudentMediaPrefetch({
   }
   function start() {
     if (running) return running;
-    if (!available() || !outstanding()) return Promise.resolve();
+    if (!available() || !outstanding()) {onIdle(); return Promise.resolve();}
     running = Promise.all(Array.from({length:Math.min(2,Math.max(1,concurrency))}, () => worker()))
       .finally(() => {
         running = null;
         if (available() && outstanding()) void start();
+        else onIdle();
       });
     return running;
   }

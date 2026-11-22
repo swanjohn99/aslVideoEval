@@ -7,9 +7,14 @@ on:
       - 'web/media-session.js'
       - 'web/cloudflare-storage.js'
       - 'web/student-media-prefetch.js'
+      - 'web/student-offline-readiness.js'
+      - 'web/app.js'
+      - 'web/index.html'
+      - 'web/studio-connectivity.css'
       - 'cloudflare/lms.js'
       - 'tests/offline-media-grants.test.js'
       - 'tests/student-media-prefetch.test.js'
+      - 'tests/student-offline-readiness.test.js'
       - '.github/workflows/test-offline-media-grants.yml'
 permissions:
   contents: read
@@ -21,5 +26,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/offline-media-grants.test.js tests/student-media-prefetch.test.js
-      - run: node --check web/media-session.js && node --check web/cloudflare-storage.js && node --check cloudflare/lms.js
+      - run: node --test tests/offline-media-grants.test.js tests/student-media-prefetch.test.js tests/student-offline-readiness.test.js
+      - run: node --check web/media-session.js && node --check web/cloudflare-storage.js && node --check cloudflare/lms.js && node --check web/app.js && node --check web/student-offline-readiness.js

@@ -4,3 +4,7 @@
 .studio-connection-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#82c594}
 .studio-connection-status[data-connection="offline"]{color:#ffe0b5}
 .studio-connection-status[data-connection="offline"]::before{background:#ffcb7d}
+ /* Student-only readiness indicator stays small and adjacent to Online/Offline. */
+ .studio-offline-ready{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#82dca2;font-size:.66rem;font-weight:600}
+ .studio-offline-ready::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#79d99a}
+ .studio-offline-ready[hidden]{display:none!important}
