@@ -6,6 +6,7 @@ import {validateContentManifest,lifecycleSha256} from '../web/lifecycle-contract
 import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDraftMedia,
   discardStudentDraftWorkflow,projectFinalSubmissionTiles} from './student-submissions.js';
 import {reconcileReviewPublications} from './review-lifecycle.js';
+import {issueOfflineMediaGrant} from './offline-media-grants.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -1381,7 +1382,21 @@ export async function handleLms(req, env, user, path, ctx) {
         WHERE f.asset_id=v.id AND m.user_id=?)
     )`,id,user.id,user.id,user.id,user.id,user.id);
     if (!asset) throw new HttpError('This video is no longer available to your account.',403);
-    return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null});
+    // Only an authenticated, currently authorized media request may mint a
+    // signed permission for offline playback of already downloaded bytes.
+    const sourceVersion = new URL(req.url).searchParams.get('version');
+    let grant = null;
+    if (sourceVersion) try {
+      grant = await issueOfflineMediaGrant(env.DB, {
+        accountId:String(user.id),assetId:String(asset.id),version:sourceVersion,
+      });
+    } catch (error) {
+      // A missing migration/signing service must not break ordinary online
+      // playback. Offline use still fails closed without a valid grant.
+      console.error('Offline media grant issuance failed:', error);
+    }
+    return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null,
+      ...(grant ? {grant} : {})});
   }
   if (path === '/api/media/attachments' && req.method === 'POST')
     return json(await attachPrivateMedia(env,user,await req.json()));

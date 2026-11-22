@@ -32,14 +32,15 @@ test('skip missing assets and local-only IDs', () => {
   }),['allowed']);
 });
 
-test('prefetch deduplicates, skips old/cached media and uses at most two workers', async () => {
-  const downloaded=[],cached=new Set(['cached']);
+test('prefetch deduplicates, renews cached media grants, skips old media and limits workers', async () => {
+  const downloaded=[],renewed=[],cached=new Set(['cached']);
   let parallel=0,maxParallel=0,release;
   const gate=new Promise(resolve=>{release=resolve;});
   const storage={
     user:{id:'student'},isAutomaticMediaAllowed:id=>id!=='old',
     hasCachedMedia:async id=>cached.has(id),
     cacheMediaOnDemand:async id=>{
+      if (cached.has(id)) {renewed.push(id);return;}
       parallel++;maxParallel=Math.max(maxParallel,parallel);
       downloaded.push(id);await gate;parallel--;cached.add(id);
     },
@@ -50,6 +51,7 @@ test('prefetch deduplicates, skips old/cached media and uses at most two workers
   assert.equal(maxParallel,2);
   release();await work;
   assert.deepEqual(downloaded.sort(),['a','b','c']);
+  assert.deepEqual(renewed,['cached']);
   await queue.update(['cached','old','a','b','c']);
   assert.equal(downloaded.length,3);
 });
