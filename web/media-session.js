@@ -274,9 +274,13 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
   let disposed = false, lease = null, generation = Symbol('player');
   const state = {assetId, generation, clear() {
     disposed = true; if (lease) lease.release?.();
-    if (playerBindings.get(element) === state) playerBindings.delete(element);
+    if (playerBindings.get(element) === state) {
+      playerBindings.delete(element);
+      if (element?.dataset) delete element.dataset.mediaAssetId;
+    }
   }};
   playerBindings.set(element, state);
+  if (element?.dataset && assetId) element.dataset.mediaAssetId=String(assetId);
   if (!assetId || !element) return state;
   if (deferDownload && typeof document !== 'undefined') {
     const action = document.createElement('button');
@@ -314,7 +318,10 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
       if (disposed) return;
       disposed = true;
       action.remove();
-      if (playerBindings.get(element) === state) playerBindings.delete(element);
+      if (playerBindings.get(element) === state) {
+        playerBindings.delete(element);
+        if (element?.dataset) delete element.dataset.mediaAssetId;
+      }
     };
     return state;
   }
@@ -334,7 +341,10 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
     state.clear = () => {
       if (disposed) return;
       disposed = true; player.destroy();
-      if (playerBindings.get(element) === state) playerBindings.delete(element);
+      if (playerBindings.get(element) === state) {
+        playerBindings.delete(element);
+        if (element?.dataset) delete element.dataset.mediaAssetId;
+      }
     };
     state.retry = () => player.retry();
     try {await player.load(session.describeAsset(assetId));} catch { /* PR3 already displays retry UI. */ }
