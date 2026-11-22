@@ -1357,7 +1357,8 @@ export async function handleLms(req, env, user, path, ctx) {
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
-  const cachePermission = /^\\/api\\/media\\/cache-permission\\/([^/]+)$/.exec(path);
+  const cachedMediaPrefix='/api/media/cache-permission/';
+  const cachePermission=path.startsWith(cachedMediaPrefix) ? [null,path.slice(cachedMediaPrefix.length)] : null;
   if (cachePermission && req.method === 'GET') {
     const id=decodeURIComponent(cachePermission[1]);
     // Access to locally retained bytes is independent of whether R2 still
