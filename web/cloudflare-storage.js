@@ -322,8 +322,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return response.blob();
   }
-  getLocalVideoRetention() { return this.localVideoRetentionDays; }
-  getNoAutoDownload() { return this.noAutoVideoDownload; }
+  getLocalVideoRetention() { return readLocalVideoRetention(this.user?.id); }
+  getNoAutoDownload() { return readNoAutoDownload(this.user?.id); }
   setNoAutoDownload(value) {
     this.noAutoVideoDownload = saveNoAutoDownload(this.user?.id, value);
     return this.noAutoVideoDownload;
@@ -334,8 +334,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     return this.localVideoRetentionDays;
   }
   isAutomaticMediaAllowed(id) {
-    return !this.noAutoVideoDownload &&
-      eligibleForAutomaticDownload(this.records.get(id),this.localVideoRetentionDays);
+    return !this.getNoAutoDownload() &&
+      eligibleForAutomaticDownload(this.records.get(id),this.getLocalVideoRetention());
   }
   async hasCachedMedia(id) {
     const session=this.mediaSession;
