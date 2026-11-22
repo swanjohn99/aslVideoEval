@@ -145,7 +145,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       });
       void storage.bindPlayer(player, next.asset_id, {
         automatic:true,
-        onDeferred:()=>{if(selected?.id===requestedId)olderButton.hidden=false;},
+        onDeferred:()=>{if(selected?.id===requestedId && !storage.getNoAutoDownload())olderButton.hidden=false;},
         onError:error => say(error.message,true)
       }).then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
       void loadComments();
