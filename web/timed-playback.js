@@ -19,6 +19,7 @@ export function separateTimedManifest(value) {
 export function createTimedPlayback({student, teacher, pane, shell, audioButton, onError = () => {}, onLayout = () => {}}) {
   let key = '', manifest = null, loading = false, generation = 0, raf = 0, pendingPlay = false;
   let displayed = false, reportedFailure = false;
+  let pendingResolve = null, startOnPlay = false;
 
   function display(show) {
     if (displayed === show) return;
@@ -60,21 +61,24 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
     if (!manifest && !key) return;
     generation++;
     key = ''; manifest = null; loading = false; reportedFailure = false;
+    pendingResolve = null; startOnPlay = false;
     stopLoop();
     teacher.pause(); teacher.removeAttribute('src'); teacher.load();
     teacher.muted = true;
     audioButton.textContent = 'Unmute teacher audio';
     display(false);
   }
-  function load(nextKey, nextManifest, resolveUrl) {
-    if (!separateTimedManifest(nextManifest)) {clear(); return;}
-    if (key === nextKey) {sync(); return;}
-    clear();
-    key = nextKey; manifest = nextManifest; loading = true;
+  function beginTeacherLoad() {
+    const resolveUrl = pendingResolve;
+    if (!resolveUrl) return;
+    pendingResolve = null;
+    startOnPlay = false;
     const id = generation;
-    // Do not allow a new student video to run before its paired prompt is ready.
+    // The prompt remains in sync with the student's take. Do not let the
+    // student video advance while its teacher prompt is downloading.
     void Promise.resolve().then(resolveUrl).then(url => {
-      if (id !== generation || !url) return;
+      if (id !== generation) return;
+      if (!url) throw new Error('The teacher video is not available locally.');
       teacher.src = url;
       teacher.load();
     }).catch(error => {
@@ -82,6 +86,15 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
       reportedFailure = true;
       onError('Teacher video unavailable: ' + error.message);
     });
+  }
+  function load(nextKey, nextManifest, resolveUrl, {deferUntilPlay = false} = {}) {
+    if (!separateTimedManifest(nextManifest)) {clear(); return;}
+    if (key === nextKey) {sync(); return;}
+    clear();
+    key = nextKey; manifest = nextManifest; loading = true;
+    pendingResolve = resolveUrl;
+    startOnPlay = !!deferUntilPlay;
+    if (!startOnPlay) beginTeacherLoad();
     display(timedFrame(manifest, student.currentTime).teacherVisible);
   }
   teacher.addEventListener('loadeddata', () => {
@@ -105,7 +118,8 @@ export function createTimedPlayback({student, teacher, pane, shell, audioButton,
     student.addEventListener(event, () => {
       if (event === 'play' && loading) {
         student.pause();
-        onError('Loading the teacher video. Try Play again when it is ready.');
+        if (startOnPlay) beginTeacherLoad();
+        onError('Loading the teacher video. Press Play again when it is ready.');
       }
       sync();
       if (event === 'play' && !raf) raf = requestAnimationFrame(loop);
