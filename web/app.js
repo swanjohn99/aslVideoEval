@@ -4349,7 +4349,7 @@ bindClick('download-older-video', async () => {
   const id=selectedAsset, button=$('download-older-video');
   button.disabled=true; button.textContent='Downloading…';
   try {
-    await storage.bindPlayer(video,id,{onError:error=>notify(error.message,true)});
+    await storage.bindPlayer(video,id,{userInitiated:true,onError:error=>notify(error.message,true)});
     if(selectedAsset===id) {button.hidden=true;updateTransport();}
   } catch(error){notify(error.message,true);}
   finally {button.disabled=false;button.textContent='Get older video';}
