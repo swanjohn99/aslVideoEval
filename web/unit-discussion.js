@@ -116,8 +116,25 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     }
     if (next) {
       const requestedId = next.id;
-      void storage.bindPlayer(player, next.asset_id, {onError:error => say(error.message,true)})
-        .then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
+      const olderButton = document.createElement('button');
+      olderButton.type='button';
+      olderButton.className='quiet small';
+      olderButton.textContent='Download older video';
+      olderButton.hidden=true;
+      actions.append(olderButton);
+      olderButton.addEventListener('click', async () => {
+        olderButton.disabled=true;
+        try {
+          await storage.bindPlayer(player, next.asset_id, {onError:error => say(error.message,true)});
+          if (selected?.id === requestedId) olderButton.hidden=true;
+        } catch(error) {say(error.message,true);}
+        finally {olderButton.disabled=false;}
+      });
+      void storage.bindPlayer(player, next.asset_id, {
+        automatic:true,
+        onDeferred:()=>{if(selected?.id===requestedId)olderButton.hidden=false;},
+        onError:error => say(error.message,true)
+      }).then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
       void loadComments();
     }
     renderComments(); updateTimeline();

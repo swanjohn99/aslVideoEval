@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:core": "node --test tests/browser-storage.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/library-preview.test.js tests/r2-thumbnails.test.js tests/studio-sidebar-order.test.js tests/cloud-portal-order.test.js tests/assignment-media-save.test.js tests/local-first-video-interfaces.test.js tests/uploader-player-actions.test.js tests/student-feedback-panel.test.js tests/teacher-feedback-timestamp.test.js tests/studio-connectivity.test.js tests/review-local-store.test.js tests/recorder-countdown.test.js tests/shared-recorder-integration.test.js",
+    "test:core": "node --test tests/browser-storage.test.js tests/local-video-retention.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/library-preview.test.js tests/r2-thumbnails.test.js tests/studio-sidebar-order.test.js tests/cloud-portal-order.test.js tests/assignment-media-save.test.js tests/local-first-video-interfaces.test.js tests/uploader-player-actions.test.js tests/student-feedback-panel.test.js tests/teacher-feedback-timestamp.test.js tests/studio-connectivity.test.js tests/review-local-store.test.js tests/recorder-countdown.test.js tests/shared-recorder-integration.test.js",
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js",
     "test:personal": "node --test tests/google-auth.test.js",
     "test:captions": "node scripts/test-caption-layout.cjs",
@@ -13,7 +13,7 @@
     "build:cloudflare": "npm run build:slide-recorder && node scripts/build-cloudflare.mjs",
     "build:slide-recorder": "npm ci --prefix slide-recorder && npm run build --prefix slide-recorder",
     "test:media:integration": "node --test tests/media-app-integration.test.js",
-    "check:media:syntax": "node --check web/app.js && node --check web/lms.js && node --check web/cloudflare-storage.js && node --check web/media-session.js && node --check web/media-sync-ui.js && node --check web/workspace-media-rebase.js && node --check web/quiz-student.js && node --check web/unit-discussion.js",
+    "check:media:syntax": "node --check web/app.js && node --check web/local-video-retention.js && node --check web/lms.js && node --check web/cloudflare-storage.js && node --check web/media-session.js && node --check web/media-sync-ui.js && node --check web/workspace-media-rebase.js && node --check web/quiz-student.js && node --check web/unit-discussion.js",
     "test:lifecycle": "node --test tests/lifecycle-contracts.test.js tests/lifecycle-migrations.test.js tests/lifecycle-services.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js",
     "test:lifecycle:integration": "node --test --test-timeout=180000 tests/lifecycle-integration.test.js"
   },
