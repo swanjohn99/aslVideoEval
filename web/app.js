@@ -1509,16 +1509,15 @@ function renderEditor(view = buildSubmissionView()) {
   syncFeedbackClipPreview(clip);
   if (clip) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
-    const saved = !!(clip.library_id && state.library.some(entry => entry.id === clip.library_id));
-    const actions = element('div', 'row');
-    actions.append(button('Preview', () => previewAsset(clip.asset_id, clip.title)));
     if (!reviewLocked(view.submission)) {
+      const actions = element('div', 'row');
       actions.append(button('Remove clip', () => {
           if (feedbackDraft?.item === item) {item.clips = []; persistLifecycleTeacherDraft(); render(); return;}
           remember(); item.clips = []; touch(); dirty(); render();
         }));
+      card.append(actions);
     }
-    card.append(actions); $('attached-clips').append(card);
+    $('attached-clips').append(card);
   } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
