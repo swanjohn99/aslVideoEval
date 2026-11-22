@@ -87,7 +87,15 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             // Never reuse an older unversioned file if the immutable source
             // changed. Only a matching, explicitly stamped upload is eligible.
             const legacy = await localStore.getMedia?.(assetId, owner);
-            return legacy?.metadata?.sourceKey === version ? legacy.blob : null;
+            if (legacy?.metadata?.sourceKey === version) return legacy.blob;
+            // An expired R2 asset may be absent from today's D1 asset list,
+            // so its source key is no longer available. Asset IDs are immutable:
+            // after server permission succeeds, an older locally retained
+            // versioned blob for this exact asset ID is still safe to use.
+            const historical=(await localStore.listMedia?.(owner) || []).find(item =>
+              item.id.startsWith('playback:'+assetId+':') && item.kind==='download' &&
+              item.blob?.size);
+            return historical?.blob || null;
           },
           saveLocal({assetId, version, accountId: owner, blob}) {
             const source=storage?.records?.get(assetId);
