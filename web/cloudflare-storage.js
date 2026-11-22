@@ -370,7 +370,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     const now=Date.now(), allowed=[];
     for(const item of media) {
       const asset=item.metadata?.assetId ? this.records.get(item.metadata.assetId) :
-        [...this.records.values()].find(entry=>item.id?.startsWith('playback:'+entry.id+':'));
+        [...this.records.values()].find(entry=>item.id===entry.id ||
+          item.id?.startsWith('playback:'+entry.id+':'));
       const assetId=asset?.id;
       if (!assetId || !eligibleForLocalCleanup(item,asset,days,now,{allAges})) continue;
       // Don't interrupt a playing video. An explicit Clear can close idle
