@@ -13,10 +13,12 @@ export async function recordCameraVideo({
   if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog unified-record-dialog';
-  dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:var(--surface,#fff);color:var(--text,#222)';
+  dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:#fff;color:#000';
   const heading = document.createElement('h2');
   heading.textContent = title;
+  heading.style.color = '#000';
   const status = document.createElement('p');
+  status.style.color = '#000';
   status.setAttribute('role','status');
   status.setAttribute('aria-live','polite');
   status.textContent = 'Requesting camera access…';
