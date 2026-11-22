@@ -1457,12 +1457,12 @@ function syncFeedbackClipPreview(clip) {
       player.load();
     }
   }
-  player.hidden = !source && !player.getAttribute('src');
-  empty.hidden = !!source || !!player.getAttribute('src');
+  player.hidden = !assetId;
+  empty.hidden = !!assetId;
   if (!source && assetId && cloudStorage && player.dataset.asset !== assetId) {
     player.dataset.asset = assetId;
     void storage.bindPlayer(player,assetId,{onError:error=>notify(error.message,true)}).then(() => {
-      if (player.dataset.asset !== assetId || !player.getAttribute('src')) return;
+      if (player.dataset.asset !== assetId) return;
       player.hidden = false; empty.hidden = true;
     });
   }
@@ -2144,6 +2144,10 @@ function playPause() {
   // parallel so a paused student player sees In progress / Published updates.
   if (cloudStorage && isLmsStudent && video.paused && !showingCorrection)
     void requestStudentReviewLockFromD1(currentAssignment()?.id, {force: true});
+  if (cloudStorage && !showingCorrection && video.paused) {
+    const pending = requestMediaPlayerPlay(video);
+    if (pending) {void pending.catch(error=>notify(error.message,true));return;}
+  }
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen && !showingCorrection) {
     const pending = pendingTeacherAction?.kind === 'transport' ? pendingTeacherAction : null;
     void requestTeacherAction({kind: 'transport', time: pending?.time ?? studentPosition(),
@@ -2151,6 +2155,8 @@ function playPause() {
     return;
   }
   if (showingCorrection) {
+    const pending = correctionVideo.paused && requestMediaPlayerPlay(correctionVideo);
+    if (pending) {void pending.catch(error=>notify(error.message,true));return;}
     if (correctionVideo.paused) correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
     else correctionVideo.pause();
     return;
@@ -2806,7 +2812,7 @@ function attachLibraryEntry(assetId, title, libraryId = null) {
   const attached = libraryTarget === 'correction'
     ? attachSavedCorrection(assetId, title, libraryId)
     : attachAsset(assetId, title, libraryId);
-  if (attached && cloudStorage && assetId) {
+  if (attached && cloudStorage && assetId && !storage.getNoAutoDownload()) {
     // Attach and Preview both explicitly trigger the same cache-first
     // download. The feedback panel may already be binding this asset;
     // the playback manager coalesces those requests into one transfer.
@@ -3124,7 +3130,13 @@ function playCorrection() {
   video.pause();
   if (correctionVideo.dataset.asset !== correction.asset_id) {
     correctionVideo.dataset.asset = correction.asset_id;
-    correctionVideo.src = storage.mediaUrl(correction.asset_id);
+    const cached = storage.mediaUrl(correction.asset_id);
+    if (cached) correctionVideo.src = cached;
+    else if (cloudStorage) {
+      void storage.bindPlayer(correctionVideo,correction.asset_id,{
+        userInitiated:true,onError:error=>notify('Correction could not load: '+error.message,true)
+      }).then(()=>{if (showingCorrection && correctionVideo.getAttribute('src')) void correctionVideo.play().catch(()=>{});});
+    }
   }
   destroyPreview();
   showingCorrection = true;
@@ -3134,7 +3146,8 @@ function playCorrection() {
   syncCorrectionSubtitle();
   syncCorrectionControl();
   updateTransport();
-  correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
+  if (correctionVideo.getAttribute('src'))
+    correctionVideo.play().catch(error => notify('Correction could not play: ' + error.message, true));
 }
 function rememberExport(id, data) {
   const local = state.submissions.find(row => row.id === id);
