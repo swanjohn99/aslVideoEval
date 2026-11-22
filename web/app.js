@@ -4331,6 +4331,13 @@ bindClick('local-storage-free-space', async () => {
   try {
     const result=await storage.cleanupOldLocalVideos({allAges:true});
     await updateLocalVideoUsage();
+    if (result.deletedBytes) {
+      // Reattach the selected player to its missing local bytes. In manual
+      // mode this now shows Play instead of silently re-fetching.
+      selectedAsset = null;
+      render();
+      window.dispatchEvent(new Event('still-local-cache-cleared'));
+    }
     notify(result.deletedBytes ?
       'Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB safely.' :
       'No eligible videos could be safely removed.');
