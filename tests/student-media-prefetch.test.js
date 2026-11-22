@@ -34,6 +34,7 @@ test('skip missing assets and local-only IDs', () => {
 
 test('prefetch deduplicates, renews cached media grants, skips old media and limits workers', async () => {
   const downloaded=[],renewed=[],cached=new Set(['cached']);
+  let idle=0;
   let parallel=0,maxParallel=0,release;
   const gate=new Promise(resolve=>{release=resolve;});
   const storage={
@@ -45,15 +46,17 @@ test('prefetch deduplicates, renews cached media grants, skips old media and lim
       downloaded.push(id);await gate;parallel--;cached.add(id);
     },
   };
-  const queue=createStudentMediaPrefetch({storage});
+  const queue=createStudentMediaPrefetch({storage,onIdle:()=>{idle++;}});
   const work=queue.update(['cached','old','a','a','b','c']);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(maxParallel,2);
   release();await work;
   assert.deepEqual(downloaded.sort(),['a','b','c']);
   assert.deepEqual(renewed,['cached']);
+  assert.equal(idle,1);
   await queue.update(['cached','old','a','b','c']);
   assert.equal(downloaded.length,3);
+  assert.equal(idle,2);
 });
 
 test('offline queue resumes, but never transfers into another account', async () => {

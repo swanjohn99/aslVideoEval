@@ -6,6 +6,7 @@ import {inspectVideoBlob} from './media-inspection.js';
 import {createLifecycleClient} from './lifecycle-client.js?v=20261122-local-library';
 import {createMediaSession, bindMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention} from './local-video-retention.js';
 
@@ -26,6 +27,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records = new Map();
     this.revokedMedia = new Set();
     this.mediaSession = null;
+    this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
     this.lastLocalCleanupAt = 0;
     // Leases obtained for legacy URLs share the versioned playback-manager
@@ -243,6 +245,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaUrls.delete(id);
     await (await this.mediaCache()).delete(new Request(new URL(`/media/${id}`, location.origin)));
     await forgetLocalThumbnail(id);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('still-media-cache-changed'));
     if (broadcast) this.channel?.postMessage({userId: this.user?.id, assetId: id});
   }
   async authorizeMedia(id, {version = null} = {}) {
@@ -343,6 +346,28 @@ export class CloudflareStorage extends CloudCacheStorage {
     const entries=await store.listMedia(owner);
     return entries.some(item => item.kind==='download' && item.blob?.size &&
       (item.metadata?.assetId===id || item.id.startsWith('playback:'+id+':')));
+  }
+  // Read-only readiness check: no network access and no media downloads.
+  // This must match the playback manager's account/version/grant requirements.
+  async offlineMediaReadiness(id) {
+    const session=this.mediaSession, owner=String(this.user?.id || '');
+    if (!owner || !session || this.revokedMedia.has(id)) return null;
+    await session.ready;
+    if (session !== this.mediaSession || String(this.user?.id || '') !== owner) return null;
+    const version=session.describeAsset(id).version;
+    const info={accountId:owner,assetId:String(id),version};
+    const grant=await this.offlineMediaGrants.loadGrant(info);
+    const issued=Number(grant?.issuedAt), expires=Number(grant?.expiresAt), now=Date.now();
+    const expiresAt=Math.min(expires,issued+86400000);
+    if (!grant || grant.accountId!==owner || grant.assetId!==String(id) ||
+        grant.version!==version || !Number.isFinite(issued) || !Number.isFinite(expires) ||
+        issued>now || expires<=issued || expiresAt<=now) return null;
+    if (!await this.hasCachedMedia(id) ||
+        !await this.offlineMediaGrants.verifyOfflineGrant(grant,{assetId:String(id),version}))
+      return null;
+    if (session !== this.mediaSession || String(this.user?.id || '') !== owner ||
+        this.revokedMedia.has(id) || expiresAt<=Date.now()) return null;
+    return {expiresAt};
   }
   async shouldAutoLoad(id) {
     return this.isAutomaticMediaAllowed(id) || await this.hasCachedMedia(id);
