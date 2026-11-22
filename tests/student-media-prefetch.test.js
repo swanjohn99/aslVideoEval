@@ -67,3 +67,28 @@ test('offline queue resumes, but never transfers into another account', async ()
   online=true;await queue.resume();assert.equal(downloads,1);
   account='another';await queue.update(['two']);assert.equal(downloads,1);
 });
+
+test('manual-only mode aborts an in-flight background download and prevents refilling', async () => {
+  let manualOnly=false, started=0, aborted=0, begin;
+  const active=new Promise(resolve => {begin=resolve;});
+  const storage={
+    user:{id:'student'},
+    isAutomaticMediaAllowed:()=>!manualOnly,
+    hasCachedMedia:async()=>false,
+    cacheMediaOnDemand:async (_id,{signal})=>{
+      started++;begin();
+      return new Promise(resolve=>{
+        signal.addEventListener('abort',()=>{aborted++;resolve(false);},{once:true});
+      });
+    },
+  };
+  const queue=createStudentMediaPrefetch({storage});
+  const running=queue.update(['a','b']);
+  await active;
+  manualOnly=true;
+  await queue.policyChanged();
+  await running;
+  await queue.resume();
+  assert.equal(started,2);
+  assert.equal(aborted,2);
+});
