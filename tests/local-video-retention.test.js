@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {eligibleForAutomaticDownload,eligibleForLocalCleanup,normalizedRetention,
-  readLocalVideoRetention,saveLocalVideoRetention,DAY_MS} from '../web/local-video-retention.js';
+  readLocalVideoRetention,saveLocalVideoRetention,readNoAutoDownload,saveNoAutoDownload,DAY_MS} from '../web/local-video-retention.js';
 const now = Date.parse('2026-11-22T16:00:00Z');
 const sample = {id:'playback:asset:v1',kind:'download',disposable:true,
   status:'downloaded',pins:[],metadata:{availableAt:now-70*DAY_MS}};
@@ -24,13 +24,28 @@ test('pending, pinned, and non-download media are protected',()=>{
   assert.equal(eligibleForLocalCleanup({...sample,status:'local'},asset,30,now),false);
   assert.equal(eligibleForLocalCleanup({...sample,kind:'recording'},asset,30,now),false);
 });
-test('preferences are account-scoped and default to forever',()=>{
+test('preferences default to 30 days, include 7/15, and remain account scoped',()=>{
   const entries=new Map();
   const storage={getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,v)};
-  assert.equal(readLocalVideoRetention('student',storage),null);
+  assert.equal(readLocalVideoRetention('student',storage),30);
   assert.equal(saveLocalVideoRetention('student',30,storage),30);
   assert.equal(readLocalVideoRetention('student',storage),30);
-  assert.equal(readLocalVideoRetention('teacher',storage),null);
+  assert.equal(readLocalVideoRetention('teacher',storage),30);
   assert.equal(saveLocalVideoRetention('student','forever',storage),null);
-  assert.equal(normalizedRetention('invalid'),null);
+  assert.equal(normalizedRetention('invalid'),30);
+  assert.equal(normalizedRetention('7'),7);
+  assert.equal(normalizedRetention('15'),15);
+  assert.equal(readNoAutoDownload('student',storage),false);
+  assert.equal(saveNoAutoDownload('student',true,storage),true);
+  assert.equal(readNoAutoDownload('student',storage),true);
+  assert.equal(readNoAutoDownload('teacher',storage),false);
+});
+
+test('Clear now may remove even recent downloads, but never local-only or expired R2 media',()=>{
+  const recent={...sample,metadata:{availableAt:now-2*DAY_MS}};
+  const asset={created_at:now-2*DAY_MS,archive_expires_at:now+60*DAY_MS};
+  assert.equal(eligibleForLocalCleanup(recent,asset,30,now),false);
+  assert.equal(eligibleForLocalCleanup(recent,asset,30,now,{allAges:true}),true);
+  assert.equal(eligibleForLocalCleanup(recent,{...asset,archive_deleted_at:now},30,now,{allAges:true}),false);
+  assert.equal(eligibleForLocalCleanup({...recent,kind:'recording'},asset,30,now,{allAges:true}),false);
 });
