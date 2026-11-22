@@ -25,6 +25,7 @@ import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {installMediaFreshnessGate} from './media-freshness.js';
+import {collectStudentPrefetchAssets, createStudentMediaPrefetch} from './student-media-prefetch.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -128,6 +129,7 @@ let lastRequestedStudentReviewAssignment = null;
 let studentReviewCheckSequence = 0;
 let studentReviewCheckInFlight = null;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
+let studentMediaPrefetch = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
 function clearTeacherQuizSheet() {
@@ -1861,6 +1863,7 @@ function applyUnitVideoSelection(id) {
   const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id, unit_video: item.id});
   historyReplace(`/studio?${query}`);
   render();
+  cacheCurrentTeacherAssignment();
 }
 function selectUnitContext(course, unit) {
   if (!course || !unit) return;
@@ -2869,6 +2872,7 @@ function applyWorkspace(data) {
     lastRequestedStudentReviewAssignment = null;
   }
   render();
+  cacheCurrentTeacherAssignment();
   if (restoredPendingLibrary) dirty();
 }
 function deletedClipUseCount(entry) {
@@ -3836,11 +3840,32 @@ async function loadLmsContext() {
     isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
 }
+function scheduleStudentMediaPrefetch() {
+  if (!cloudStorage || !isLmsStudent || !state || !lmsUser?.id) return;
+  studentMediaPrefetch ||= createStudentMediaPrefetch({
+    storage,
+    isOnline: () => !studioConnectivity.isOffline(),
+    getAccountId: () => storage.user?.id,
+    onError: (id, error) => console.warn('Student offline media download:', id, error.message),
+  });
+  // /api/state contains only the student's authorized asset records.
+  // The shared storage layer enforces the separate retention setting.
+  void studentMediaPrefetch.update(collectStudentPrefetchAssets({
+    classes: lmsClassTree?.classes || [],
+    submissions: state.submissions || [],
+    unitVideos,
+    knownAssetIds: new Set(assets.keys()),
+    selectedAssignmentId: state.session.assignment_id,
+    selectedSubmissionId: state.session.submission_id,
+    selectedUnitVideoId: selectedUnitVideo?.id,
+  }));
+}
 function cacheCurrentTeacherAssignment() {
-  if (browserStorage || !state || studioConnectivity.isOffline()) return;
-  // Only pre-warm the selected submission video. Library and feedback clips
-  // are intentionally lazy: Preview, Attach or opening their playback panel
-  // initiates the shared cache check/download, never assignment navigation.
+  if (browserStorage || !state) return;
+  if (isLmsStudent) {scheduleStudentMediaPrefetch(); return;}
+  if (studioConnectivity.isOffline()) return;
+  // Teacher pre-warming remains limited to the selected submission;
+  // Library media and unpublished feedback are still on demand.
   const assetId = submission()?.asset_id;
   if (assetId) void storage.cacheTeacherMedia([assetId]);
 }
@@ -3933,7 +3958,7 @@ async function boot() {
       if (newest) state.session.assignment_id = newest.assignment_id;
     } else if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
-    if (!browserStorage) await storage.cacheTeacherMedia([submission()?.asset_id]);
+    if (!browserStorage && !isLmsStudent) await storage.cacheTeacherMedia([submission()?.asset_id]);
     render(); viewChanged();
     if (cloudStorage) {
       const assignment = state.session.assignment_id ? `&assignment=${encodeURIComponent(state.session.assignment_id)}` : '';
@@ -4269,6 +4294,7 @@ $('local-video-retention').addEventListener('change', async event => {
   if (!cloudStorage || !storage.user?.id) return;
   try {
     storage.setLocalVideoRetention(event.target.value);
+    if (isLmsStudent) void studentMediaPrefetch?.policyChanged();
     $('local-storage-summary').textContent='Preference saved. Checking safe cleanup…';
     const result=await storage.cleanupOldLocalVideos();
     await updateLocalVideoUsage();
@@ -4430,6 +4456,7 @@ async function refreshLmsNavigation() {
   if (!response.ok) throw new Error('Class navigation could not be refreshed.');
   lmsDashboard = await response.json();
   lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+  if (isLmsStudent && state) cacheCurrentTeacherAssignment();
   if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
     location.assign('/studio');
     return;
@@ -4459,6 +4486,9 @@ if (cloudStorage) {
   window.addEventListener('still-media-synced', () => {void refreshCloudWorkspace();});
   window.addEventListener('still-cloud-published', () => {pausePreview(); video.removeAttribute('src'); video.load(); void refreshCloudWorkspace();});
 }
+window.addEventListener('still-studio-online', () => {
+  if (isLmsStudent) void studentMediaPrefetch?.resume();
+});
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
