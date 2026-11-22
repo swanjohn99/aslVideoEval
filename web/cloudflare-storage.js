@@ -246,7 +246,10 @@ export class CloudflareStorage extends CloudCacheStorage {
     if (broadcast) this.channel?.postMessage({userId: this.user?.id, assetId: id});
   }
   async authorizeMedia(id) {
-    const response = await fetch(`/media/${encodeURIComponent(id)}`, {method: 'HEAD', credentials: 'same-origin', cache: 'no-store'});
+    // The authorization decision is D1-backed. R2 may have expired while
+    // the user's previously downloaded bytes are still available locally.
+    const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}`, {
+      method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
       // Retryable server failures are not proof that an authorization grant
       // was revoked. Only a definitive denial removes the cached video.
@@ -336,8 +339,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Preexisting caches may have been stored under an older source key.
     // Only an immutable matching asset ID is eligible for reuse.
     const entries=await store.listMedia(owner);
-    return entries.some(item => item.metadata?.assetId===id && item.kind==='download' &&
-      item.id.startsWith('playback:') && item.blob?.size);
+    return entries.some(item => item.kind==='download' && item.blob?.size &&
+      (item.metadata?.assetId===id || item.id.startsWith('playback:'+id+':')));
   }
   async shouldAutoLoad(id) {
     return this.isAutomaticMediaAllowed(id) || await this.hasCachedMedia(id);
