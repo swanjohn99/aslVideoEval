@@ -63,7 +63,9 @@ function metadata(value) {
 }
 function assetView(asset) {
   return {...parse(asset.metadata_json), id: asset.id, name: asset.filename, original: asset.filename,
-    filename: asset.filename, kind: asset.kind, size: asset.size, mime: asset.mime};
+    filename: asset.filename, kind: asset.kind, size: asset.size, mime: asset.mime,
+    created_at: asset.created_at, archive_expires_at: asset.archive_expires_at,
+    archive_deleted_at: asset.archive_deleted_at};
 }
 function jsonInserts(env, table, records) {
   if (!records.length) return [];
