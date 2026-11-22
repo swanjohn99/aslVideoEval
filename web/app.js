@@ -1401,7 +1401,8 @@ function renderPlayer(view = buildSubmissionView()) {
   if (cloudStorage && item && !item.cleaned_at && separateTimedManifest(item.timed_playback)) {
     const prompt = item.timed_playback;
     timedPlayback.load(item.id + ':' + item.asset_id + ':' + prompt.teacher_asset_id, prompt,
-      () => storage.cachedPlaybackUrl(prompt.teacher_asset_id));
+      () => storage.cachedPlaybackUrl(prompt.teacher_asset_id),
+      {deferUntilPlay:storage.getNoAutoDownload()});
   } else if (timedPlayback.activeKey) timedPlayback.clear();
   updateTransport();
   syncStudentPreview(true);
