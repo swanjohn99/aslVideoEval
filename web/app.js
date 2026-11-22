@@ -19,7 +19,7 @@ import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
-import {clearMediaPlayer} from './media-session.js';
+import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
@@ -4281,14 +4281,26 @@ async function updateLocalVideoUsage() {
     const usage=await storage.localMediaUsage();
     const size=(usage.bytes / (1024*1024)).toFixed(1);
     target.textContent=size+' MB in '+usage.count+' local video records. '+usage.pending+
-      ' pending or protected. Only server-verified, age-eligible downloads can be removed.';
+      ' pending or protected. Clear storage removes eligible cloud-backed videos of any age.';
   } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
 }
 bindClick('local-storage-settings', () => {
   if (!cloudStorage || !storage.user?.id) return;
   $('local-video-retention').value=String(storage.getLocalVideoRetention() ?? 'forever');
+  $('local-video-no-auto').checked=storage.getNoAutoDownload();
   openDialog('local-storage-dialog','local-video-retention');
   void updateLocalVideoUsage();
+});
+$('local-video-no-auto').addEventListener('change', event => {
+  if (!cloudStorage || !storage.user?.id) return;
+  try {
+    storage.setNoAutoDownload(event.target.checked);
+    if (isLmsStudent) void studentMediaPrefetch?.policyChanged();
+    $('local-storage-summary').textContent = event.target.checked
+      ? 'Automatic video downloading is off. Missing videos download only when you press Play.'
+      : 'Automatic video downloading is enabled for videos inside your retention window.';
+    void updateLocalVideoUsage();
+  } catch(error) {notify('Could not save the video download preference: '+error.message,true);}
 });
 $('local-video-retention').addEventListener('change', async event => {
   if (!cloudStorage || !storage.user?.id) return;
@@ -4304,9 +4316,11 @@ $('local-video-retention').addEventListener('change', async event => {
 bindClick('local-storage-free-space', async () => {
   if (!cloudStorage || !storage.user?.id) return;
   const button=$('local-storage-free-space');
+  if (!storage.getNoAutoDownload() && !confirm(
+    'Automatic downloads are still enabled. Videos you clear may be downloaded again. Continue?')) return;
   button.disabled=true; $('local-storage-summary').textContent='Checking R2 copies before removing eligible videos…';
   try {
-    const result=await storage.cleanupOldLocalVideos();
+    const result=await storage.cleanupOldLocalVideos({allAges:true});
     await updateLocalVideoUsage();
     notify(result.deletedBytes ?
       'Freed '+(result.deletedBytes/(1024*1024)).toFixed(1)+' MB safely.' :
