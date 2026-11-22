@@ -48,4 +48,6 @@ test('Clear now may remove even recent downloads, but never local-only or expire
   assert.equal(eligibleForLocalCleanup(recent,asset,30,now,{allAges:true}),true);
   assert.equal(eligibleForLocalCleanup(recent,{...asset,archive_deleted_at:now},30,now,{allAges:true}),false);
   assert.equal(eligibleForLocalCleanup({...recent,kind:'recording'},asset,30,now,{allAges:true}),false);
+  assert.equal(eligibleForLocalCleanup({...recent,id:'asset',metadata:{sourceKey:'asset'}},
+    {id:'asset',...asset},30,now,{allAges:true}),true);
 });
