@@ -90,8 +90,10 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             return legacy?.metadata?.sourceKey === version ? legacy.blob : null;
           },
           saveLocal({assetId, version, accountId: owner, blob}) {
+            const source=storage?.records?.get(assetId);
             return localStore.saveLocal({id:versionedId(assetId, version), owner,
-              blob, kind:'download', disposable:true});
+              blob, kind:'download', disposable:true,
+              metadata:{assetId,sourceKey:version,availableAt:source?.created_at ?? null}});
           }
         };
         player = dependencies.playback.createPlaybackManager({
