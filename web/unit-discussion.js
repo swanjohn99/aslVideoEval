@@ -138,7 +138,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       olderButton.addEventListener('click', async () => {
         olderButton.disabled=true;
         try {
-          await storage.bindPlayer(player, next.asset_id, {onError:error => say(error.message,true)});
+          await storage.bindPlayer(player, next.asset_id, {userInitiated:true,onError:error => say(error.message,true)});
           if (selected?.id === requestedId) olderButton.hidden=true;
         } catch(error) {say(error.message,true);}
         finally {olderButton.disabled=false;}
