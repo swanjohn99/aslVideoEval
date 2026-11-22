@@ -1384,7 +1384,8 @@ function renderPlayer(view = buildSubmissionView()) {
         void storage.bindPlayer(video,selectedAsset,{
           automatic:true,
           onDeferred: () => {
-            if (selectedAsset === item.asset_id) $('download-older-video').hidden = false;
+            if (selectedAsset === item.asset_id && !storage.getNoAutoDownload())
+              $('download-older-video').hidden = false;
           },
           onError:error=>notify(error.message,true)
         }).then(() => {if (selectedAsset === item.asset_id) updateTransport();});
@@ -1631,27 +1632,9 @@ function renderStudentAssignmentLanding() {
     // Auto-download obeys the student's device retention preference. An
     // older lesson can still be requested explicitly without re-enabling
     // automatic downloads for other old videos.
-    const olderDownload = element('button', 'quiet small', 'Download older lesson video');
-    olderDownload.type = 'button';
-    olderDownload.hidden = true;
-    landing.append(olderDownload);
-    void storage.cacheTeacherMedia([assetId], (id, url) => {
-      if (id === assetId && lessonVideo.isConnected && url) {
-        lessonVideo.src = url;
-        olderDownload.hidden = true;
-      }
-    }).then(() => {
-      if (lessonVideo.isConnected && !lessonVideo.getAttribute('src') &&
-          !storage.isAutomaticMediaAllowed(assetId)) olderDownload.hidden = false;
-    });
-    olderDownload.addEventListener('click', async () => {
-      olderDownload.disabled = true;
-      olderDownload.textContent = 'Downloading…';
-      try {
-        const url = await storage.cachedPlaybackUrl(assetId);
-        if (lessonVideo.isConnected) { lessonVideo.src = url; olderDownload.hidden = true; }
-      } catch(error) {notify(error.message,true);}
-      finally {olderDownload.disabled = false; olderDownload.textContent = 'Download older lesson video';}
+    void storage.bindPlayer(lessonVideo,assetId,{
+      automatic:true,
+      onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
   }
   const actions = element('div', 'stage-actions');
