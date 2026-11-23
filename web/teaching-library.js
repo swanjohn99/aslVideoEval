@@ -43,7 +43,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return !dirty() || window.confirm('Discard unsaved lesson changes?');
   };
   const page = $('teaching-library-page');
-  const editQueues = new Map();
   const syncing = new Set();
   const storageKey = () => 'clipresponse-teaching-library-pending-v1:' + (storage.user?.id || '');
   const readPending = () => {
@@ -66,7 +65,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       local.asset_id && local.asset_id === item.asset_id)))];
   const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
   const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');
-  const isDraft = item => Boolean(item.added===false);
   const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();
   const titleTaken = (title,type,excludedId) => entries().some(entry =>
@@ -112,14 +110,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     try {
       const result = await request('/api/teaching-library');
       if (sequence === loadSequence) {
-        // Keep optimistic inline edits visible while their ordered PATCH calls run.
-        const previousEntries = new Map(serverEntries.map(entry=>[entry.id,entry]));
-        serverEntries = (result.entries || []).map(entry=>{
-          const editing = previousEntries.get(entry.id);
-          return editing && editQueues.has(entry.id)
-            ? {...entry,title:editing.title,tags:editing.tags,description:editing.description,updated_at:editing.updated_at}
-            : entry;
-        });
+        // The unsaved editor lives separately from server snapshots.
+        serverEntries = result.entries || [];
         render();
       }
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
