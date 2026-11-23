@@ -437,11 +437,7 @@ export function createUnitLessonEditor({request,storage,library,notify,onSaved})
     $('unit-lesson-save').disabled=true;
     setStatus('Saving unit…');
     try{
-      if(unitId){
-        await request('/api/units/'+encodeURIComponent(unitId),{
-          method:'PATCH',body:JSON.stringify({title})
-        });
-      }else{
+      if(!unitId){
         const created=await request('/api/units',{
           method:'POST',body:JSON.stringify({class_id:classId,title})
         });
@@ -449,7 +445,7 @@ export function createUnitLessonEditor({request,storage,library,notify,onSaved})
       }
       const saved=await request('/api/units/'+encodeURIComponent(unitId)+'/lessons',{
         method:'PUT',body:JSON.stringify({
-          expected_revision:revision,
+          expected_revision:revision,title,
           lessons:lessons.map(item=>({
             id:item.id,library_entry_id:item.library_entry_id,
             source_title:item.source_title,source_description:item.source_description,
