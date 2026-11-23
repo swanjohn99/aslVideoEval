@@ -43,10 +43,12 @@ const classPeriodSql = `WITH class_assets AS (${CLASS_ASSET_REFERENCES})
  SELECT MAX(c.video_retention_days) AS days FROM class_assets ca JOIN classes c ON c.id=ca.class_id WHERE ca.asset_id=?`;
 
 export async function isLibraryObject(env, objectKey) {
-  return !!await env.DB.prepare(`SELECT 1 FROM workspace_states w
-    JOIN json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
-    JOIN assets a ON a.id=json_extract(j.value,'$.asset_id')
-    WHERE a.object_key=? LIMIT 1`).bind(objectKey).first();
+  return !!await env.DB.prepare(`SELECT 1 FROM assets a WHERE a.object_key=? AND (
+    EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(
+      CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
+      ON json_extract(j.value,'$.asset_id')=a.id)
+    OR EXISTS (SELECT 1 FROM teaching_library_entries t WHERE t.asset_id=a.id)
+  ) LIMIT 1`).bind(objectKey).first();
 }
 
 export async function videoRetentionStatus(env, asset, now = Date.now()) {
@@ -80,6 +82,9 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
       AND COALESCE(a.updated_at,a.created_at)<=?
       AND NOT EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
         JOIN assets linked ON linked.id=json_extract(j.value,'$.asset_id')
+        WHERE linked.object_key=a.object_key)
+      AND NOT EXISTS (SELECT 1 FROM teaching_library_entries t
+        JOIN assets linked ON linked.id=t.asset_id
         WHERE linked.object_key=a.object_key)
       ORDER BY COALESCE(a.updated_at,a.created_at),a.id LIMIT 5000`)
     .bind(now - DEFAULT_VIDEO_RETENTION_DAYS * DAY_MS).all()).results;

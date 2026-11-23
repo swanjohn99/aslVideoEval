@@ -37,6 +37,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM submission_intents i WHERE i.selected_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM workspace_states t,json_each(CASE WHEN json_valid(t.library_json) THEN t.library_json ELSE '[]' END) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
+  EXISTS(SELECT 1 FROM teaching_library_entries l WHERE l.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.asset_id=${alias}.id AND b.readiness='ready') OR
@@ -188,6 +189,7 @@ async function teacherSubmission(env, user, id) {
 async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
+    EXISTS(SELECT 1 FROM teaching_library_entries t WHERE t.owner_id=? AND t.asset_id=v.id) OR
     EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND e.teacher_asset_id=v.id) OR
     EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
@@ -199,7 +201,7 @@ async function visibleAssets(env, user, view = 'all') {
       WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
-      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
@@ -251,6 +253,12 @@ async function visibleAsset(env, user, id) {
     user.id,user.id, user.id,user.id, user.id,user.id,
     user.id,user.id,user.id,user.id,user.id);
   if(direct)return direct;
+  // Permanent teacher Library references continue granting private playback
+  // even when the original assignment or unit has been deleted.
+  const libraryAsset = await first(env, `SELECT v.* FROM assets v
+    JOIN teaching_library_entries t ON t.asset_id=v.id
+    WHERE v.id=? AND t.owner_id=?`,id,user.id);
+  if(libraryAsset)return libraryAsset;
   if(Number((await policyFor(env)).active_protocol)!==2)return null;
   return (await boundAssets(env,user,'all',id))[0]||null;
 }
@@ -1090,7 +1098,10 @@ async function attachPrivateMedia(env, user, body) {
   if (!object || object.size !== asset.size) throw new HttpError('This private video is not ready yet.', 409);
   const now = Date.now();
   if (body.kind === 'assignment') {
-    if (!['reference','assignment'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const reusable = await first(env, 'SELECT 1 FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND asset_id=?',
+      user.id,'assignment',assetId);
+    if (!['reference','assignment'].includes(asset.kind) && !reusable)
+      throw new HttpError('This video is already attached elsewhere.', 409);
     const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
     const destinationKey=replacementDestination('assignment',assignment.id);
     const expected = body.expected_asset_id || null;
@@ -1114,22 +1125,40 @@ async function attachPrivateMedia(env, user, body) {
     return {asset_id:assetId,kind:'assignment',attached:true};
   }
   if (body.kind === 'unit_feedback') {
-    if (!['reference','unit_feedback'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const reusable = await first(env, 'SELECT 1 FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND asset_id=?',
+      user.id,'unit',assetId);
+    if (!['reference','unit_feedback'].includes(asset.kind) && !reusable)
+      throw new HttpError('This video is already attached elsewhere.', 409);
     const unit = await unitFor(env, user, body.unit_id, true);
     const bindingId = text(body.client_request_id, 100);
+    // unit_feedback_videos.asset_id is UNIQUE. Reuse creates a D1 alias for
+    // the same object_key; the R2 video is never duplicated.
+    const attachedAssetId = reusable ? 'unit-library:' + bindingId : assetId;
     const prior = await first(env, 'SELECT * FROM unit_feedback_videos WHERE id=?', bindingId);
     if (prior) {
-      if (prior.unit_id !== unit.id || prior.asset_id !== assetId)
+      if (prior.unit_id !== unit.id ||
+          (prior.asset_id !== assetId && (!reusable || prior.asset_id !== attachedAssetId)))
         throw new HttpError('This attachment ID belongs to another video.', 409);
-      return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+      return {asset_id:prior.asset_id,kind:'unit_feedback',attachment_id:bindingId,attached:true};
     }
-    await env.DB.batch([
-      statement(env, `INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
-        VALUES(?,?,?,?,?)`,bindingId,unit.id,assetId,text(body.title || asset.filename),now),
-      statement(env, "UPDATE assets SET kind='unit_feedback',updated_at=? WHERE id=? AND owner_id=? AND kind='reference'",now,assetId,user.id),
-      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id),
-    ]);
-    return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+    const actions = [];
+    if (reusable) {
+      actions.push(statement(env, `INSERT OR IGNORE INTO assets
+        (id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at,updated_at)
+        SELECT ?,owner_id,'unit_feedback',object_key,filename,mime,size,metadata_json,?,?
+        FROM assets WHERE id=? AND owner_id=?`,
+        attachedAssetId,now,now,assetId,user.id));
+    }
+    actions.push(statement(env, `INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
+      VALUES(?,?,?,?,?)`,bindingId,unit.id,attachedAssetId,text(body.title || asset.filename),now));
+    if (!reusable) {
+      actions.push(statement(env,
+        "UPDATE assets SET kind='unit_feedback',updated_at=? WHERE id=? AND owner_id=? AND kind='reference'",
+        now,assetId,user.id));
+    }
+    actions.push(statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+    await env.DB.batch(actions);
+    return {asset_id:attachedAssetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
   }
   throw new HttpError('This video destination is unavailable.', 400);
 }
@@ -1313,7 +1342,19 @@ export async function serveThumbnail(req, env, user, path) {
     await env.VIDEOS.put(key, bytes, {httpMetadata: {contentType:'image/jpeg'}});
     return json({asset_id:id, size}, 201);
   }
-  const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  let object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  // An individual unit post gets a D1 asset alias without another R2 video.
+  // Resolve its thumbnail through the protected Library's original asset.
+  if (!object && id.startsWith('unit-library:')) {
+    const source = await first(env, `SELECT t.asset_id FROM teaching_library_entries t
+      JOIN assets original ON original.id=t.asset_id
+      WHERE original.object_key=? AND t.owner_id=? LIMIT 1`,
+      asset.object_key,asset.owner_id);
+    if (source && source.asset_id !== id) {
+      const sharedKey = thumbnailKey(source.asset_id,size);
+      object = req.method === 'HEAD' ? await env.VIDEOS.head(sharedKey) : await env.VIDEOS.get(sharedKey);
+    }
+  }
   if (!object) {
     if (req.method === 'HEAD') return new Response(null, {status:204,
       headers:{'Cache-Control':'private, no-store','X-Thumbnail-Missing':'1'}});
@@ -1581,6 +1622,75 @@ export async function handleLms(req, env, user, path, ctx) {
   const libraryDelete = /^\/api\/library\/([^/]+)$/.exec(path);
   if (libraryDelete && req.method === 'DELETE')
     return deleteLibraryEntry(env, user, decodeURIComponent(libraryDelete[1]), await req.json());
+  // Dedicated teaching libraries are independent of Studio feedback documents.
+  // A committed entry is an explicit, permanent R2 reference; local cache
+  // cleanup never consults this table.
+  const teachingLibraryRoute = new RegExp('^/api/teaching-library(?:/([^/]+))?$').exec(path);
+  if (teachingLibraryRoute) {
+    const entryId = teachingLibraryRoute[1] ? decodeURIComponent(teachingLibraryRoute[1]) : null;
+    const libraryType = value => {
+      if (value !== 'unit' && value !== 'assignment')
+        throw new HttpError('Select a Unit Lesson or Assignment Library.');
+      return value;
+    };
+    const libraryTags = value => {
+      if (!Array.isArray(value) || value.length > 12 ||
+          value.some(tag => typeof tag !== 'string' || tag.length > 60))
+        throw new HttpError('Choose up to 12 tags, each up to 60 characters.');
+      return [...new Set(value.map(tag => tag.trim()).filter(Boolean))];
+    };
+    if (!entryId && req.method === 'GET') {
+      const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
+        l.created_at,l.updated_at,a.filename,a.mime,a.size
+        FROM teaching_library_entries l JOIN assets a ON a.id=l.asset_id
+        WHERE l.owner_id=? ORDER BY l.updated_at DESC,l.id DESC`,user.id));
+      return json({entries:list.map(({tags_json,...entry})=>({...entry,tags:parse(tags_json)}))});
+    }
+    if (!entryId && req.method === 'POST') {
+      const body = await req.json();
+      const type = libraryType(body.library_type);
+      const id = text(body.id,100), assetId = text(body.asset_id,100);
+      const title = text(body.title);
+      const tags = libraryTags(body.tags || []);
+      const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+      if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+        throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+      if (asset.retention_deleted_at || asset.archive_deleted_at ||
+          !(await env.VIDEOS?.head(asset.object_key)))
+        throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      const now = Date.now();
+      await run(env, `INSERT OR IGNORE INTO teaching_library_entries
+        (id,owner_id,library_type,asset_id,title,tags_json,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?)`,id,user.id,type,assetId,title,JSON.stringify(tags),now,now);
+      const saved = await first(env,`SELECT id FROM teaching_library_entries
+        WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
+      if (!saved) throw new HttpError('This Library entry ID is already in use.',409);
+      return json({id:saved.id,asset_id:assetId,library_type:type},201);
+    }
+    if (entryId && req.method === 'PATCH') {
+      const body = await req.json();
+      const title = text(body.title);
+      const tags = libraryTags(body.tags || []);
+      const changed = await run(env,`UPDATE teaching_library_entries
+        SET title=?,tags_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+        title,JSON.stringify(tags),Date.now(),entryId,user.id);
+      if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+      return json({ok:true});
+    }
+    if (entryId && req.method === 'DELETE') {
+      const entry = await first(env,`SELECT l.asset_id,a.object_key FROM teaching_library_entries l
+        JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.owner_id=?`,entryId,user.id);
+      if (!entry) throw new HttpError('Library entry not found.',404);
+      const changed = await env.DB.batch([
+        statement(env,'DELETE FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id),
+        statement(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+          entry.object_key,Date.now())
+      ]);
+      if (!changes(changed[0])) throw new HttpError('Library entry not found.',404);
+      return json({ok:true});
+    }
+    throw new HttpError('Unsupported teaching Library operation.',405);
+  }
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   const inboxRoute = path.match(/^\/api\/assignments\/([^/]+)\/generic-videos$/);
   if (inboxRoute && req.method === 'GET') {
