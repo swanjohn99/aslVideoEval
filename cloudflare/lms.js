@@ -8,6 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
+import {unitLessonsRoute,unitLessonRows} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -38,6 +39,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM workspace_states t,json_each(CASE WHEN json_valid(t.library_json) THEN t.library_json ELSE '[]' END) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries l WHERE l.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_asset_id=${alias}.id OR ul.asset_override_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.asset_id=${alias}.id AND b.readiness='ready') OR
@@ -231,7 +233,14 @@ async function visibleAssets(env, user, view = 'all') {
     AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids])));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
-  return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
+  const lessonAssets=await rows(statement(env,`SELECT DISTINCT v.* FROM assets v
+    JOIN unit_lessons ul ON v.id=CASE WHEN ul.video_removed=1 OR ul.pending_job_id IS NOT NULL
+      THEN NULL ELSE COALESCE(ul.asset_override_id,t.asset_id,ul.source_asset_id) END
+    LEFT JOIN teaching_library_entries t ON t.id=ul.library_entry_id
+    JOIN units u ON u.id=ul.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE ${view === 'teaching' ? 'c.owner_id=?' :
+      'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`,user.id));
+  return [...new Map([...ordinary, ...unitVideoAssets, ...lessonAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
   const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
@@ -255,6 +264,14 @@ async function visibleAsset(env, user, id) {
   if(direct)return direct;
   // Permanent teacher Library references continue granting private playback
   // even when the original assignment or unit has been deleted.
+  const lessonAsset=await first(env,`SELECT DISTINCT v.* FROM assets v
+    JOIN unit_lessons ul ON v.id=CASE WHEN ul.video_removed=1 OR ul.pending_job_id IS NOT NULL
+      THEN NULL ELSE COALESCE(ul.asset_override_id,t.asset_id,ul.source_asset_id) END
+    LEFT JOIN teaching_library_entries t ON t.id=ul.library_entry_id
+    JOIN units u ON u.id=ul.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE v.id=? AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m
+      WHERE m.class_id=c.id AND m.user_id=?)) LIMIT 1`,id,user.id,user.id);
+  if(lessonAsset)return lessonAsset;
   const libraryAsset = await first(env, `SELECT v.* FROM assets v
     JOIN teaching_library_entries t ON t.asset_id=v.id
     WHERE v.id=? AND t.owner_id=?`,id,user.id);
@@ -322,6 +339,7 @@ async function classTree(env, user, view) {
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
+  const lessonRows = await unitLessonRows(env,units.map(row=>row.id));
   const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
@@ -350,6 +368,7 @@ async function classTree(env, user, view) {
       id: row.id, email: row.email, user_id: row.user_id, display_name: row.display_name, status: row.user_id ? 'active' : 'pending',
     }));
     course.units = units.filter(unit => unit.class_id === course.id).map(unit => ({...unit,
+      lessons:lessonRows.filter(lesson=>lesson.unit_id===unit.id),
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
         if (view === 'teaching') {
           const stats = quizStatsByAssignment.get(assignment.id);
@@ -1552,6 +1571,8 @@ export async function handleLms(req, env, user, path, ctx) {
     throw new HttpError('Unsupported quiz action.', 405);
   }
 
+  const lessonResponse = await unitLessonsRoute(req,env,user,path);
+  if(lessonResponse)return lessonResponse;
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
   const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
