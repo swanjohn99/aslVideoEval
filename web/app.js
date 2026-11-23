@@ -16,6 +16,7 @@ import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
+import {renderTeachingDescription} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
@@ -145,6 +146,14 @@ let lastRequestedStudentReviewAssignment = null;
 let studentReviewCheckSequence = 0;
 let studentReviewCheckInFlight = null;
 let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitId = null;
+// Teacher Library entries have no per-student copies. Compose the active
+// referenced lessons with legacy discussion videos only for participating view.
+function unitVideosFromWorkspace(data) {
+  const legacy=data.unit_videos || [];
+  if(!isLmsStudent)return legacy;
+  const suppressed=new Set(data.suppressed_unit_video_ids || []);
+  return [...legacy.filter(item=>!suppressed.has(item.id)),...(data.unit_lessons || [])];
+}
 let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
@@ -771,13 +780,14 @@ function unitVideoCard(item, index) {
   card.addEventListener('click', () => selectUnitVideo(item.id));
   const asset = assets.get(item.asset_id);
   const thumbnail = element('img'); thumbnail.alt = ''; thumbnail.loading = 'lazy';
-  void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
+  if(item.asset_id)void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
+  else thumbnail.hidden=true;
   thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
   const preview = element('span', 'video-list-preview');
-  preview.append(thumbnail, element('span', 'video-list-meta', clock(asset?.duration || item.duration)));
+  preview.append(thumbnail, element('span', 'video-list-meta', item.asset_id ? clock(asset?.duration || item.duration) : 'Text lesson'));
   const details = element('span', 'video-list-details');
   const title = element('span', 'video-list-name', item.title || 'Unit video'); title.title = item.title || 'Unit video';
-  details.append(title, element('span', 'unit-video-label', 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
+  details.append(title, element('span', 'unit-video-label', item.is_unit_lesson ? 'Unit lesson · Posted by teacher' : 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   return card;
 }
@@ -1653,7 +1663,11 @@ function renderStudentAssignmentLanding() {
   landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
   landing.append(element('h1', '', context.assignment.title || 'Assignment'));
   landing.append(element('h2', '', 'Assignment description'));
-  landing.append(element('p', 'assignment-description', context.assignment.instructions || context.assignment.description || 'No description provided.'));
+  const assignmentDescription=element('div','assignment-description student-rich-description');
+  renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
+    fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
+  });
+  landing.append(assignmentDescription);
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
   if (context.assignment.quiz_question_count > 0) {
     const quizRoot = element('section', 'student-quiz-root');
@@ -1888,7 +1902,7 @@ function renderUnitDiscussion() {
   const root = $('unit-discussion'), {course, unit} = unitDiscussionContext;
   unitDiscussion = mountUnitDiscussion(root, {entry: selectedUnitVideo, unit, isTeacher: !!isLmsTeacher, userId: lmsUser?.id,
     onChanged: async preferred => {
-      const data = await storage.loadWorkspace(); unitVideos = data.unit_videos || [];
+      const data = await storage.loadWorkspace(); unitVideos = unitVideosFromWorkspace(data);
       for (const asset of data.assets) assets.set(asset.id, asset);
       const stillInUnit = unitDiscussionContext?.unit.id === unit.id;
       if (!stillInUnit) {renderProgress(); return;}
@@ -2904,7 +2918,7 @@ function applyWorkspace(data) {
   if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
   lastServerWorkspace = cloudStorage ? clone(data.state) : null;
   revision = data.revision;
-  unitVideos = data.unit_videos || [];
+  unitVideos = unitVideosFromWorkspace(data);
   if (requestedUnitVideoId) selectedUnitVideo = unitVideos.find(item => item.id === requestedUnitVideoId) || null;
   else if (selectedUnitVideo) selectedUnitVideo = unitVideos.find(item => item.id === selectedUnitVideo.id) || null;
   if (selectedUnitVideo) {
@@ -4023,7 +4037,7 @@ async function boot() {
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
-    unitVideos = data.unit_videos || [];
+    unitVideos = unitVideosFromWorkspace(data);
     selectedUnitVideo = requestedUnitVideoId ? unitVideos.find(item => item.id === requestedUnitVideoId) || null : null;
     if (selectedUnitVideo) {
       const course = (lmsClassTree?.classes || []).find(item => item.id === selectedUnitVideo.class_id);
@@ -4618,8 +4632,8 @@ async function refreshCloudWorkspace() {
     const fresh = await storage.loadWorkspace();
     if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
-    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at]));
-    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) || unitVideoShape(fresh.unit_videos) !== unitVideoShape(unitVideos)) {
+    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at, item.title, item.description]));
+    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) || unitVideoShape(unitVideosFromWorkspace(fresh)) !== unitVideoShape(unitVideos)) {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();
