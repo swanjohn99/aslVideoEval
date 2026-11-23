@@ -5,7 +5,7 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-unique-titles';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-token-tags-delete';
 
 const $ = id => document.getElementById(id);
 const assignmentPreviewUploaderActions = createUploaderPlayerActions({
