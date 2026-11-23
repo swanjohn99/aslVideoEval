@@ -1,205 +1,284 @@
-// Unit-scoped lesson metadata overlays reusable Library entries without copying R2 objects.
-import {hasTeachingDescription} from '../web/teaching-description.js';
-
+// Unit lessons are metadata references. No unit/library operation copies R2 objects.
+// A null override inherits; [] and video_mode='remove' deliberately suppress content.
+const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
+const rows=async statement=>(await statement.all()).results;
+const prepare=(env,sql,...values)=>env.DB.prepare(sql).bind(...values);
 const fail=(message,status=400)=>{const error=new Error(message);error.status=status;throw error;};
-const stmt=(env,sql,...params)=>env.DB.prepare(sql).bind(...params);
-const one=(env,sql,...params)=>stmt(env,sql,...params).first();
-const many=async(env,sql,...params)=>(await stmt(env,sql,...params).all()).results;
-const asJson=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
-const readJson=(value,fallback=[])=>{try{const parsed=JSON.parse(value);return Array.isArray(parsed)?parsed:fallback;}catch{return fallback;}};
-const string=(value,label,max=200)=>{
-  if(typeof value!=='string'||!value.trim()||value.length>max)fail('Enter a valid '+label+'.');
+const parse=value=>{try{return JSON.parse(value||'[]');}catch{return [];}};
+const title=value=>{
+  if(typeof value!=='string'||!value.trim()||value.length>200)fail('Each lesson needs a title (up to 200 characters).');
   return value.trim();
 };
-const nullableString=(value,label,max=100)=>value===null||value===undefined?null:string(value,label,max);
-function description(value) {
-  if(!Array.isArray(value))fail('Description must be structured rich text.');
-  const json=JSON.stringify(value);
-  if(json.length>300000)fail('Description is too large.');
-  let count=0,images=0;
+export function validateLessonDescription(value){
+  if(!Array.isArray(value)||JSON.stringify(value).length>300000)fail('Invalid or oversized lesson description.');
+  let count=0,images=0,hasContent=false;
   const allowed=new Set(['p','strong','em','u','ul','ol','li']);
   const visit=(nodes,depth=0)=>{
     if(depth>12)fail('Description nesting is too deep.');
     for(const node of nodes){
-      if(++count>3000||!node||typeof node!=='object'||Array.isArray(node))
-        fail('Invalid description content.');
+      if(++count>3000||!node||typeof node!=='object'||Array.isArray(node))fail('Invalid description node.');
       if(node.type==='text'){
         if(typeof node.text!=='string'||node.text.length>10000)fail('Invalid description text.');
+        if(node.text.trim())hasContent=true;
       }else if(node.type==='img'){
         if(++images>6||typeof node.src!=='string'||node.src.length>100000||
-           !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))
-          fail('Use up to six compressed JPEG images.');
+          !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))fail('Use up to six small inline JPEG images.');
+        hasContent=true;
       }else if(node.type==='br'){
         if(node.children!==undefined)fail('Invalid line break.');
       }else if(allowed.has(node.type)){
-        if(!Array.isArray(node.children))fail('Invalid description children.');
+        if(!Array.isArray(node.children))fail('Invalid formatted description.');
         visit(node.children,depth+1);
       }else fail('Unsupported description formatting.');
     }
   };
   visit(value);
-  return json;
+  return {json:JSON.stringify(value),hasContent};
 }
-const effectiveSource=row=>({
-  title:row.library_title??row.source_title,
-  description:readJson(row.library_description_json??row.source_description_json),
-  asset_id:row.library_asset_id??row.source_asset_id
-});
-export function unitLessonView(row) {
-  const source=effectiveSource(row);
-  const descriptionOverride=row.description_override_json===null?null:readJson(row.description_override_json);
-  const pending=!!row.pending_job_id;
+function present(record,source){
+  const inheritedTitle=source?.title||record.base_title;
+  const inheritedDescription=source?.description_json||record.base_description_json;
+  const inheritedAsset=source?.asset_id||record.base_asset_id;
+  const video=record.video_mode==='remove'?null:
+    record.video_mode==='replace'?record.asset_override_id:inheritedAsset;
+  const description=record.description_override_json===null
+    ?parse(inheritedDescription):parse(record.description_override_json);
   return {
-    id:row.id,unit_id:row.unit_id,library_entry_id:row.library_entry_id,
-    source_title:source.title,source_description:source.description,source_asset_id:source.asset_id,
-    title_override:row.title_override,description_override:descriptionOverride,
-    asset_override_id:row.asset_override_id,video_removed:!!row.video_removed,
-    pending_job_id:row.pending_job_id,position:row.position,
-    title:row.title_override??source.title,
-    description:descriptionOverride??source.description,
-    asset_id:row.video_removed||pending?null:(row.asset_override_id??source.asset_id)
+    id:record.id,source_library_id:record.source_library_id,
+    source_title:source?.title||null,source_description:source?parse(source.description_json):null,
+    source_asset_id:source?.asset_id||null,
+    source_feedback_id:record.source_feedback_id,base_title:record.base_title,
+    base_description:parse(record.base_description_json),base_asset_id:record.base_asset_id,
+    title_override:record.title_override,description_override:record.description_override_json===null
+      ?null:parse(record.description_override_json),
+    video_mode:record.video_mode,asset_override_id:record.asset_override_id,
+    pending_job_id:record.pending_job_id,position:record.position,
+    title:record.title_override ?? inheritedTitle,description,
+    asset_id:video,has_video:!!(video||record.pending_job_id)
   };
 }
-const selectLesson=`SELECT ul.*,l.title AS library_title,l.description_json AS library_description_json,
-  l.asset_id AS library_asset_id FROM unit_lessons ul
-  LEFT JOIN teaching_library_entries l ON l.id=ul.library_entry_id`;
-export async function unitLessonRows(env,unitIds){
-  if(!unitIds.length)return [];
-  const rows=await many(env,selectLesson+` WHERE ul.unit_id IN
-    (SELECT value FROM json_each(?)) ORDER BY ul.unit_id,ul.position,ul.created_at,ul.id`,JSON.stringify(unitIds));
-  return rows.map(unitLessonView);
-}
-async function authorizeUnit(env,user,id,ownerOnly=false){
-  const row=await one(env,`SELECT u.*,c.owner_id FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id);
-  if(!row||(row.owner_id!==user.id && (ownerOnly||!await one(env,
-    'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',row.class_id,user.id))))
+async function ownerUnit(env,user,id,write){
+  const unit=await prepare(env,`SELECT u.*,c.owner_id FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
+  if(!unit)fail('Unit not found.',404);
+  if(unit.owner_id!==user.id&&(write||!(await prepare(env,
+    'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',unit.class_id,user.id).first())))
     fail('This unit is unavailable.',403);
-  return row;
+  return unit;
 }
-async function ownerAsset(env,user,id){
-  if(!id)return;
-  const asset=await one(env,'SELECT id,kind FROM assets WHERE id=? AND owner_id=? AND retention_deleted_at IS NULL AND archive_deleted_at IS NULL',id,user.id);
-  if(!asset||!['reference','assignment','unit_feedback'].includes(asset.kind))
-    fail('The selected video cannot be reused by this account.',403);
-}
-async function prepareLesson(env,user,unitId,input,existing,position){
-  const id=string(input.id,'lesson ID',100);
-  if(existing && existing.unit_id!==unitId)fail('A lesson belongs to a different unit.',409);
-  const libraryId=existing?existing.library_entry_id:nullableString(input.library_entry_id,'Library entry ID');
-  let source;
-  if(existing){
-    source={title:existing.source_title,description:readJson(existing.source_description_json),
-      asset_id:existing.source_asset_id};
-  }else if(libraryId){
-    const sourceRow=await one(env,'SELECT title,description_json,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',
-      libraryId,user.id);
-    if(!sourceRow)fail('The selected Library entry is unavailable.',404);
-    source={title:sourceRow.title,description:readJson(sourceRow.description_json),asset_id:sourceRow.asset_id};
-  }else{
-    source={title:string(input.source_title||input.title_override,'lesson title'),description:input.source_description??[],
-      asset_id:nullableString(input.source_asset_id,'source video ID')};
-    description(source.description);
-    await ownerAsset(env,user,source.asset_id);
+async function listUnitLessons(env,unit){
+  const persisted=await rows(prepare(env,'SELECT * FROM unit_lessons WHERE unit_id=? ORDER BY position,id',unit.id));
+  const libraryIds=[...new Set(persisted.map(item=>item.source_library_id).filter(Boolean))];
+  const sources=new Map();
+  for(const id of libraryIds){
+    const entry=await prepare(env,'SELECT * FROM teaching_library_entries WHERE id=? AND owner_id=?',id,unit.owner_id).first();
+    if(entry)sources.set(id,entry);
   }
-  // null means inherit. [] means deliberately remove all rich text.
-  const titleOverride=input.title_override===null||input.title_override===undefined?null:
-    string(input.title_override,'lesson title');
-  const descOverride=input.description_override===null||input.description_override===undefined?null:
-    input.description_override;
-  const descJson=descOverride===null?null:description(descOverride);
-  const assetOverride=nullableString(input.asset_override_id,'video ID');
-  const videoRemoved=input.video_removed===true;
-  const pendingJob=nullableString(input.pending_job_id,'pending upload job');
-  if(videoRemoved&&(assetOverride||pendingJob))fail('Cannot remove and replace a video at the same time.');
-  if(pendingJob&&assetOverride)fail('A video cannot be pending and committed at the same time.');
-  await ownerAsset(env,user,assetOverride);
-  const inherited=libraryId?await one(env,'SELECT title,description_json,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',libraryId,user.id):null;
-  const finalTitle=titleOverride??inherited?.title??source.title;
-  const finalDesc=descOverride??readJson(inherited?.description_json??JSON.stringify(source.description));
-  const finalVideo=videoRemoved?null:pendingJob||assetOverride||inherited?.asset_id||source.asset_id;
-  if(!finalTitle.trim()||(!finalVideo&&!hasTeachingDescription(finalDesc)))
-    fail('Every lesson needs a title and a video or description.');
-  const now=Date.now();
-  return {
-    id,unit_id:unitId,library_entry_id:libraryId,
-    source_title:source.title,source_description_json:JSON.stringify(source.description),
-    source_asset_id:source.asset_id,title_override:titleOverride,
-    description_override_json:descJson,asset_override_id:assetOverride,
-    video_removed:videoRemoved?1:0,pending_job_id:pendingJob,
-    position,created_at:existing?.created_at??now,updated_at:now
-  };
+  const items=persisted.filter(item=>!item.hidden).map(item=>present(item,sources.get(item.source_library_id)));
+  // Existing unit discussion videos predate Lesson Entities. Project them into
+  // the editor once, without moving/duplicating their underlying media.
+  const existingFeedback=new Set(persisted.map(item=>item.source_feedback_id).filter(Boolean));
+  const feedback=await rows(prepare(env,`SELECT f.id,f.title,f.asset_id
+    FROM unit_feedback_videos f WHERE f.unit_id=? ORDER BY f.created_at,f.id`,unit.id));
+  for(const post of feedback){
+    if(existingFeedback.has(post.id))continue;
+    items.push(present({id:'legacy:'+post.id,source_feedback_id:post.id,source_library_id:null,
+      base_title:post.title||'Unit video',base_description_json:'[]',base_asset_id:post.asset_id,
+      title_override:null,description_override_json:null,video_mode:'inherit',
+      asset_override_id:null,pending_job_id:null,position:items.length},null));
+  }
+  return {items,feedback,persisted};
 }
-const columns=['id','unit_id','library_entry_id','source_title','source_description_json','source_asset_id',
-  'title_override','description_override_json','asset_override_id','video_removed','pending_job_id',
-  'position','created_at','updated_at'];
+async function verifiedAsset(env,user,assetId){
+  if(!assetId)return null;
+  if(typeof assetId!=='string'||assetId.length>100)fail('Invalid video reference.');
+  const asset=await prepare(env,'SELECT id FROM assets WHERE id=? AND owner_id=?',assetId,user.id).first();
+  if(!asset)fail('Video is not available to this teacher.',403);
+  return asset.id;
+}
 export async function unitLessonsRoute(req,env,user,path){
-  const match=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+))?$/.exec(path);
-  if(!match)return null;
+  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)\/media)?$/.exec(path);
+  if(!route)return null;
   try{
-    const unitId=decodeURIComponent(match[1]);
-    const lessonId=match[2]?decodeURIComponent(match[2]):null;
-    const unit=await authorizeUnit(env,user,unitId,req.method!=='GET');
-    if(req.method==='GET'&&!lessonId)
-      return asJson({revision:unit.lesson_revision||0,lessons:await unitLessonRows(env,[unitId])});
-    if(req.method==='PUT'&&!lessonId){
-      const body=await req.json();
-      const lessons=body.lessons,expected=body.expected_revision;
-      const unitTitle=string(body.title??unit.title,'unit name');
-      if(!Array.isArray(lessons)||lessons.length>100||!Number.isInteger(expected)||expected<0)
-        fail('Invalid lesson changes.');
-      if(expected!==unit.lesson_revision)fail('Unit lessons changed in another window. Reopen Edit Unit.',409);
-      const ids=lessons.map(item=>item?.id);
-      if(new Set(ids).size!==ids.length)fail('Duplicate lesson IDs are not allowed.');
-      const previous=await many(env,'SELECT * FROM unit_lessons WHERE unit_id=?',unitId);
-      const prior=new Map(previous.map(row=>[row.id,row]));
-      const checked=[];
-      for(const [position,item] of lessons.entries()){
-        if(!item||typeof item!=='object')fail('Invalid lesson.');
-        if(!prior.has(item.id)&&await one(env,'SELECT 1 FROM unit_lessons WHERE id=?',item.id))
-          fail('A lesson ID is already in use.',409);
-        checked.push(await prepareLesson(env,user,unitId,item,prior.get(item.id),position));
+    const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
+    if(req.method==='GET'&&!route[2]){
+      const {items}=await listUnitLessons(env,unit);
+      return json({unit:{id:unit.id,title:unit.title,revision:unit.lessons_revision||0},
+        lessons:items});
+    }
+    if(req.method==='PATCH'&&route[2]){
+      const id=decodeURIComponent(route[2]),body=await req.json();
+      const row=await prepare(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0',id,unit.id).first();
+      // A committed upload may be retried after recovery. A superseded job
+      // must never overwrite a newer asset or an unlinked lesson.
+      if(row&&!row.pending_job_id&&row.committed_job_id===body.job_id){
+        const asset=row.video_mode==='replace'?row.asset_override_id:row.base_asset_id;
+        if(asset&&asset===body.asset_id)
+          return json({ok:true,asset_id:asset,already_synced:true});
       }
-      const prepared=JSON.stringify(checked);
-      if(prepared.length>850000)fail('Unit lesson content is too large.');
-      const token=crypto.randomUUID();
-      const projection=columns.map(col=>`json_extract(value,'$.${col}')`).join(',');
-      // Transactionally replace this unit's lesson rows only if this editor
-      // wins the revision fence. Token guards protect all follow-up statements.
-      const commands=[
-        stmt(env,'UPDATE units SET title=?,lesson_revision=lesson_revision+1,lesson_update_token=? WHERE id=? AND lesson_revision=?',
-          unitTitle,token,unitId,expected),
-        stmt(env,`DELETE FROM unit_lessons WHERE unit_id=? AND
-          EXISTS(SELECT 1 FROM units WHERE id=? AND lesson_update_token=?)`,unitId,unitId,token),
-        stmt(env,`INSERT INTO unit_lessons(${columns.join(',')})
-          SELECT ${projection} FROM json_each(?) WHERE
-          EXISTS(SELECT 1 FROM units WHERE id=? AND lesson_update_token=?)`,prepared,unitId,token),
-        stmt(env,`UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND
-          EXISTS(SELECT 1 FROM units WHERE id=? AND lesson_update_token=?)`,user.id,unitId,token)
-      ];
-      const results=await env.DB.batch(commands);
-      if(!results[0].meta.changes)fail('Unit lessons changed in another window. Reopen Edit Unit.',409);
-      return asJson({ok:true,revision:expected+1});
+      if(!row||!row.pending_job_id||row.pending_job_id!==body.job_id)
+        fail('This upload is no longer linked to the lesson.',409);
+      const assetId=await verifiedAsset(env,user,body.asset_id);
+      if(!assetId)fail('A synchronized video is required.');
+      if(row.video_mode==='remove')fail('Video was removed from this lesson.',409);
+      const updated=await prepare(env,`UPDATE unit_lessons SET
+        base_asset_id=CASE WHEN video_mode='inherit' THEN ? ELSE base_asset_id END,
+        asset_override_id=CASE WHEN video_mode='replace' THEN ? ELSE asset_override_id END,
+        pending_job_id=NULL,committed_job_id=?,updated_at=?
+        WHERE id=? AND unit_id=? AND pending_job_id=?`,
+        assetId,assetId,body.job_id,Date.now(),id,unit.id,body.job_id).run();
+      if(!updated.meta?.changes)
+        fail('This upload was superseded before it could be linked.',409);
+      await prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id).run();
+      return json({ok:true,asset_id:assetId});
     }
-    if(req.method==='PATCH'&&lessonId){
-      const body=await req.json();
-      const pending=string(body.expected_job_id,'pending upload job',100);
-      const assetId=string(body.asset_id,'video asset ID',100);
-      await ownerAsset(env,user,assetId);
-      const lesson=await one(env,'SELECT pending_job_id,asset_override_id FROM unit_lessons WHERE id=? AND unit_id=?',lessonId,unitId);
-      if(!lesson)fail('Lesson no longer exists.',404);
-      if(!lesson.pending_job_id&&lesson.asset_override_id===assetId)
-        return asJson({ok:true,already_synced:true});
-      if(lesson.pending_job_id!==pending)fail('This lesson video has been replaced again.',409);
-      const result=await stmt(env,`UPDATE unit_lessons SET asset_override_id=?,pending_job_id=NULL,
-        video_removed=0,updated_at=? WHERE id=? AND unit_id=? AND pending_job_id=?`,
-        assetId,Date.now(),lessonId,unitId,pending).run();
-      if(!result.meta.changes)fail('This lesson video has been replaced again.',409);
-      await stmt(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id).run();
-      return asJson({ok:true,asset_id:assetId});
+    if(req.method!=='PUT'||route[2])fail('Unsupported lesson operation.',405);
+    const body=await req.json();
+    if(!Array.isArray(body.lessons)||body.lessons.length>100)
+      fail('A unit can have up to 100 lessons.');
+    if(Number(body.revision)!==Number(unit.lessons_revision||0))
+      fail('This unit changed in another window. Reopen the editor before saving.',409);
+    const unitTitle=title(body.title);
+    const {feedback,persisted}=await listUnitLessons(env,unit);
+    const old=new Map(persisted.map(item=>[item.id,item]));
+    const feedbackById=new Map(feedback.map(item=>[item.id,item]));
+    const seen=new Set(),keptFeedback=new Set(),now=Date.now(),statements=[];
+    // Protect all writes in this D1 transaction using the successful revision
+    // CAS token. A concurrent editor cannot overwrite a newer Unit Save.
+    const token=crypto.randomUUID();
+    const winner='EXISTS (SELECT 1 FROM units WHERE id=? AND lesson_save_token=?)';
+    for(const [index,input] of body.lessons.entries()){
+      if(!input||typeof input!=='object')fail('Invalid lesson.');
+      const id=input.id;
+      if(typeof id!=='string'||id.length>100||!id.trim()||seen.has(id))
+        fail('Each lesson needs a unique identifier.');
+      seen.add(id);
+      const previous=old.get(id);
+      const external=await prepare(env,'SELECT unit_id FROM unit_lessons WHERE id=?',id).first();
+      if(external&&external.unit_id!==unit.id)fail('A lesson belongs to another unit.',409);
+      const sourceId=previous?.source_library_id||input.source_library_id||null;
+      if(sourceId&&(typeof sourceId!=='string'||sourceId.length>100))fail('Invalid Library reference.');
+      if(previous&&input.source_library_id&&input.source_library_id!==previous.source_library_id)
+        fail('A saved lesson cannot change its source.',409);
+      const library=sourceId?await prepare(env,
+        'SELECT * FROM teaching_library_entries WHERE id=? AND owner_id=?',sourceId,user.id).first():null;
+      const feedbackId=previous?.source_feedback_id||input.source_feedback_id||null;
+      const legacy=feedbackId?feedbackById.get(feedbackId):null;
+      if(feedbackId&&!legacy)fail('This previously attached video is no longer available.',409);
+      if(feedbackId)keptFeedback.add(feedbackId);
+      const pending=typeof input.pending_job_id==='string'&&input.pending_job_id.length<=120
+        ?input.pending_job_id:null;
+      if(sourceId&&!library&&!previous&&!pending)
+        fail('The chosen Library entry is unavailable.',409);
+      const sourceDescription=library?validateLessonDescription(parse(library.description_json)).json:'[]';
+      const baseDescription=previous?.base_description_json||(
+        library?sourceDescription:validateLessonDescription(input.base_description||[]).json);
+      const baseTitle=previous?.base_title||library?.title||legacy?.title||title(input.base_title||input.title_override||'Untitled lesson');
+      const baseAsset=previous?.base_asset_id||library?.asset_id||legacy?.asset_id||null;
+      const overrideTitle=input.title_override===null||input.title_override===undefined?null:title(input.title_override);
+      const overrideDescription=input.description_override===null||input.description_override===undefined
+        ?null:validateLessonDescription(input.description_override).json;
+      const mode=['inherit','replace','remove'].includes(input.video_mode)?input.video_mode:'inherit';
+      if(mode==='remove'&&pending)fail('A removed video cannot retain a pending upload.');
+      const overrideAsset=mode==='replace'?await verifiedAsset(env,user,input.asset_override_id||null):null;
+      const inherited=library?.asset_id||baseAsset;
+      const effectiveVideo=mode==='remove'?null:mode==='replace'?overrideAsset:inherited;
+      const effectiveDescription=overrideDescription===null
+        ?validateLessonDescription(parse(library?.description_json||baseDescription))
+        :validateLessonDescription(parse(overrideDescription));
+      if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
+        fail('Every lesson requires a video or a description.');
+      const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
+        overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now];
+      statements.push(prepare(env,`INSERT INTO unit_lessons
+        (id,unit_id,source_library_id,source_feedback_id,base_title,base_description_json,
+        base_asset_id,title_override,description_override_json,video_mode,asset_override_id,
+        pending_job_id,position,hidden,created_at,updated_at)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
+        ON CONFLICT(id) DO UPDATE SET
+        title_override=excluded.title_override,description_override_json=excluded.description_override_json,
+        video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
+        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
+        ...fields,unit.id,token));
     }
-    fail('Unsupported lesson operation.',405);
+    for(const item of persisted){
+      if(seen.has(item.id))continue;
+      if(item.source_feedback_id)
+        statements.push(prepare(env,`UPDATE unit_lessons SET hidden=1,pending_job_id=NULL
+          WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));
+      else statements.push(prepare(env,`DELETE FROM unit_lessons
+        WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));
+    }
+    for(const video of feedback){
+      if(keptFeedback.has(video.id)||persisted.some(item=>item.source_feedback_id===video.id))continue;
+      statements.push(prepare(env,`INSERT INTO unit_lessons(id,unit_id,source_feedback_id,base_title,
+        base_description_json,base_asset_id,position,hidden,created_at,updated_at)
+        SELECT ?,?,?,?,'[]',?,0,1,?,? WHERE ${winner}`,
+        'legacy:'+video.id,unit.id,video.id,video.title||'Unit video',video.asset_id,now,now,unit.id,token));
+    }
+    statements.unshift(prepare(env,`UPDATE units
+      SET title=?,lessons_revision=lessons_revision+1,lesson_save_token=?
+      WHERE id=? AND lessons_revision=?`,
+      unitTitle,token,unit.id,Number(body.revision)));
+    statements.push(prepare(env,`UPDATE workspace_states SET revision=revision+1
+      WHERE user_id=? AND ${winner}`,user.id,unit.id,token));
+    const results=await env.DB.batch(statements);
+    if(!results[0]?.meta?.changes)
+      fail('This unit changed in another window. Reopen the editor before saving.',409);
+    return json({ok:true,revision:Number(unit.lessons_revision||0)+1});
   }catch(error){
-    if(error.status)return asJson({error:error.message},error.status);
-    throw error;
+    return json({error:{message:error.message||'Could not save unit lessons.'}},error.status||500);
   }
+}
+
+
+// Project Unit Lesson Entities into the same workspace collection as older
+// unit discussion videos. The same media reference can serve many lessons.
+const effectiveAssetSQL=`CASE
+  WHEN l.video_mode='remove' THEN NULL
+  WHEN l.video_mode='replace' THEN l.asset_override_id
+  ELSE COALESCE(t.asset_id,l.base_asset_id)
+END`;
+export async function unitLessonWorkspace(env,user,view){
+  const permission=view==='teaching'?'c.owner_id=?'
+    :'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)';
+  const list=await rows(prepare(env,`SELECT
+    l.*,u.class_id,u.title AS unit_title,c.name AS course_name,
+    t.title AS library_title,t.description_json AS library_description_json,t.asset_id AS library_asset_id,
+    f.asset_id AS feedback_asset_id,
+    a.filename,a.mime,a.size,a.metadata_json,
+    ${effectiveAssetSQL} AS effective_asset_id
+    FROM unit_lessons l
+    JOIN units u ON u.id=l.unit_id
+    JOIN classes c ON c.id=u.class_id
+    LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
+    LEFT JOIN unit_feedback_videos f ON f.id=l.source_feedback_id
+    LEFT JOIN assets a ON a.id=${effectiveAssetSQL}
+    WHERE l.hidden=0 AND ${permission}
+    ORDER BY u.position,l.position,l.id`,user.id));
+  return list.map(row=>{
+    const title=row.title_override??row.library_title??row.base_title;
+    const description=parse(row.description_override_json??row.library_description_json??row.base_description_json);
+    const assetId=row.effective_asset_id||null;
+    const details=assetId?parse(row.metadata_json):{};
+    return {
+      id:row.id,unit_id:row.unit_id,class_id:row.class_id,
+      unit_title:row.unit_title,course_name:row.course_name,title,
+      position:row.position,pending_job_id:row.pending_job_id,
+      description,lesson_entity:true,source_feedback_id:row.source_feedback_id,
+      source_feedback_asset_id:row.feedback_asset_id||null,
+      asset_id:assetId,created_at:row.created_at,
+      pending_media:!!row.pending_job_id&&!assetId,
+      ...details,
+      asset:assetId?{id:assetId,filename:row.filename,mime:row.mime,size:row.size,kind:'unit_feedback'}:null
+    };
+  });
+}
+export async function authorizedUnitLessonAsset(env,user,assetId) {
+  return !!await prepare(env,`SELECT 1 FROM unit_lessons l
+    JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+    LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
+    WHERE l.hidden=0 AND ${effectiveAssetSQL}=? AND
+      (c.owner_id=? OR EXISTS(
+        SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))
+    LIMIT 1`,assetId,user.id,user.id).first();
 }

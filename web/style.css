@@ -267,3 +267,16 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .unit-lesson-picker-item{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:.7rem .8rem;border:1px solid #c9d6df;border-radius:10px;background:#f7fafd;color:#17324d}
 .unit-lesson-picker-actions{display:flex;gap:.5rem;flex-wrap:wrap}
 .unit-lesson-library-picker button{min-height:36px}
+
+/* Read-only student descriptions share the teacher's safe structured text format. */
+.student-rich-description{line-height:1.55;white-space:normal;overflow-wrap:anywhere;max-width:850px}
+.student-rich-description p{white-space:pre-wrap;margin:.55em 0}
+.student-rich-description ul,.student-rich-description ol{margin:.5em 0;padding-inline-start:1.5em}
+.student-rich-description li{margin:.25em 0}
+.student-rich-description .teaching-description-image{display:block;max-width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin:10px 0}
+.unit-lesson-description{padding:12px 14px;margin:8px 0 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.unit-lesson-description h2{font-size:1rem;margin:0 0 8px}
+.unit-discussion .unit-player[hidden],.unit-discussion .unit-timeline[hidden],
+.unit-discussion .unit-controls[hidden],.unit-discussion .unit-markers[hidden],
+.unit-discussion .unit-comments[hidden],.unit-discussion .unit-lesson-description[hidden]{display:none!important}
+@media(min-width:801px){.unit-discussion.no-comments{grid-template-columns:minmax(0,1fr)}}
