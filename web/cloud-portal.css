@@ -269,12 +269,42 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   border:1px solid transparent;border-radius:6px;font-size:.87rem;background:transparent;color:#17324d;
 }
 .teaching-library-item-title:focus,.teaching-library-item-title:hover {background:#fff;border-color:#9aafc0;}
-.teaching-library-row-tags {display:flex;align-items:center;gap:.25rem;flex-wrap:wrap;min-width:0;}
-.teaching-library-tag-chip {
-  border-radius:100px;background:#dce7ff;color:#173d75;
-  border:1px solid #b8cdf3;padding:.18rem .45rem;font-size:.76rem;
+.teaching-library-row-tags {
+  display:flex;align-items:center;gap:.35rem;min-width:0;
 }
-.teaching-library-tag-edit {border:1px solid #aabbd1;border-radius:6px;background:#fff;color:#415575;padding:.16rem .4rem;font-size:.74rem;}
+.teaching-library-row-tag-field {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;
+  flex:1 1 auto;min-width:0;min-height:36px;box-sizing:border-box;
+  border:1px solid #aabbd1;border-radius:7px;padding:.2rem .4rem;
+  background:#fff;cursor:text;
+}
+.teaching-library-row-tag-field:focus-within {
+  border-color:#2563eb;box-shadow:0 0 0 2px #c4d8fa;
+}
+.teaching-library-tag-chip {
+  display:inline-flex;align-items:center;gap:.2rem;max-width:100%;
+  border-radius:100px;background:#dce7ff;color:#173d75;
+  border:1px solid #b8cdf3;padding:.1rem .25rem .1rem .45rem;
+  font-size:.76rem;white-space:nowrap;
+}
+.teaching-library-tag-x {
+  background:transparent;border:0;color:#173d75;border-radius:50%;
+  min-width:19px;min-height:19px;padding:0;cursor:pointer;
+  font-size:.9rem;line-height:1;
+}
+.teaching-library-tag-x:hover {background:#b8cef4;}
+.teaching-library-row-tag-input {
+  flex:1 1 90px;min-width:65px;width:80px;max-width:100%;
+  background:transparent;border:0!important;outline:0!important;
+  box-shadow:none!important;color:#17324d;padding:.2rem;font-size:.78rem;
+}
+.teaching-library-tag-edit {
+  flex:none;width:32px;min-height:32px;
+  border:1px solid #aabbd1;border-radius:7px;
+  background:#fff;color:#174c9e;font-weight:700;font-size:1.2rem;
+  cursor:pointer;
+}
+.teaching-library-tag-edit:hover {background:#edf3ff;}
 .teaching-library-row-date {font-size:.78rem;text-align:center;color:#52677b;}
 .teaching-library-item-actions {display:flex;align-items:center;justify-content:flex-end;gap:.2rem;}
 .teaching-library-item-actions button {font-size:.85rem;padding:.25rem .5rem;}
