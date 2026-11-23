@@ -5,7 +5,8 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-explicit-save';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-unit-lessons-merged';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-unit-lessons-merged';
 
 const $ = id => document.getElementById(id);
 const assignmentPreviewUploaderActions = createUploaderPlayerActions({
@@ -225,12 +226,17 @@ function message(text, error = false) {
 }
 const classesPageTitle = document.title;
 let returnToLibraryEditor = false, skipNextEditorClose = false;
+let returnToUnitLessonEditor = false, pickingUnitLesson = false;
 const libraryHash = type => type === 'unit' ? '#unit-lesson-library' : '#assignment-library';
 function enterTeachingLibrary({type, selecting, navigate}) {
   if (selecting && $('text-dialog').open) {
     returnToLibraryEditor = true;
     skipNextEditorClose = true;
     $('text-dialog').close();
+  }
+  if (selecting && $('unit-lessons-dialog').open) {
+    returnToUnitLessonEditor = true;
+    $('unit-lessons-dialog').close();
   }
   $('dashboard').hidden = true;
   document.body.classList.add('teaching-library-route');
@@ -247,6 +253,10 @@ function leaveTeachingLibrary({navigate}) {
     returnToLibraryEditor = false;
     $('text-dialog').showModal();
   }
+  if (returnToUnitLessonEditor) {
+    returnToUnitLessonEditor = false;
+    $('unit-lessons-dialog').showModal();
+  }
   if (navigate) {
     if (history.state?.clipresponseTeachingLibrary) history.back();
     else history.replaceState(history.state, '', location.pathname + location.search);
@@ -255,6 +265,15 @@ function leaveTeachingLibrary({navigate}) {
 const teachingLibrary = createTeachingLibrary({
   request, storage:videoStorage, notify:message, onChoose:useTeachingLibraryVideo,
   onOpen:enterTeachingLibrary, onClose:leaveTeachingLibrary
+});
+const unitLessonEditor = createUnitLessonEditor({
+  request,storage:videoStorage,notify:message,
+  pickLibrary:type=>{
+    pickingUnitLesson=true;
+    teachingLibrary.open(type,{select:true});
+  },
+  saveToLibrary:entry=>teachingLibrary.saveFromEditor(entry),
+  onSaved:()=>refresh()
 });
 function syncTeachingLibraryRoute() {
   if (!data?.user) return;
@@ -266,6 +285,11 @@ function syncTeachingLibraryRoute() {
 window.addEventListener('popstate',syncTeachingLibraryRoute);
 window.addEventListener('hashchange',syncTeachingLibraryRoute);
 function useTeachingLibraryVideo(entry) {
+  if (pickingUnitLesson) {
+    pickingUnitLesson=false;
+    unitLessonEditor.importLibraryEntry(entry);
+    return;
+  }
   const form = $('text-form');
   if (!form.open && !$('text-dialog').open) return;
   if (form.dataset.replacementNotAllowed === 'true') return;
@@ -471,7 +495,7 @@ function renderTeachingClass(course) {
     const section = document.createElement('section'); section.className = 'cloud-unit';
     const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4>`;
     const actions = document.createElement('div'); actions.className = 'unit-actions';
-    actions.append(actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)), actionButton('Edit',()=>openText('unit',course.id,'Edit unit',false,{id:unit.id,value:unit.title})), deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions)));
+    actions.append(actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)), actionButton('Edit',()=>void unitLessonEditor.open({id:unit.id,title:unit.title})), deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions)));
     title.append(actions); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
   }
   card.append(units); return card;
@@ -512,6 +536,7 @@ async function refresh() {
   if (teachingLibraryAccount !== data.user.id) {
     teachingLibraryAccount = data.user.id;
     teachingLibrary.setUser();
+    unitLessonEditor.resume();
   }
   resumePreparedAttachments();
   renderDashboard();
@@ -617,6 +642,7 @@ $('import-form').onsubmit = async event => {
 $('open-unit-library').onclick=()=>teachingLibrary.open('unit');
 $('open-assignment-library').onclick=()=>teachingLibrary.open('assignment');
 $('assignment-video-library').onclick=()=>{
+  pickingUnitLesson=false;
   const type = $('text-form').elements.action.value === 'unit' ? 'unit' : 'assignment';
   if ($('assignment-video-library').disabled) return;
   teachingLibrary.open(type,{select:true});
