@@ -97,6 +97,75 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     try {const result = await request(`/api/feedback/videos/${id}/comments`); if (sequence !== requestId || selected?.id !== id) return; comments = result.comments; renderComments(); say('');}
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
+  async function saveCurrentLessonToLibrary() {
+    if (!isTeacher || !selected?.asset_id) return;
+    try {
+      await request('/api/teaching-library', {
+        method:'POST',body:JSON.stringify({
+          id:crypto.randomUUID(),library_type:'unit',asset_id:selected.asset_id,
+          title:selected.title || 'Unit lesson',tags:[]
+        })
+      });
+      say('Lesson saved to the Unit Lesson Library. It is protected on R2, not in the local cache.');
+    } catch(error) {say(error.message,true);}
+  }
+  async function openLessonLibraryPicker() {
+    if (!isTeacher || !selectedUnit?.id) return;
+    let response;
+    try {response=await request('/api/teaching-library');}
+    catch(error) {say(error.message,true);return;}
+    const entries=(response.entries || []).filter(item => item.library_type==='unit');
+    const dialog=document.createElement('dialog');
+    dialog.className='unit-lesson-library-picker';
+    const heading=document.createElement('h2');heading.textContent='Unit Lesson Library';
+    const instructions=document.createElement('p');
+    instructions.textContent='Reuse a saved lesson without uploading another video. R2 storage is protected; device copies can still be cleared.';
+    const search=document.createElement('input');search.type='search';
+    search.placeholder='Search lesson titles and tags';search.setAttribute('aria-label','Search Unit Lesson Library');
+    const list=document.createElement('div');list.className='unit-lesson-picker-list';
+    const preview=document.createElement('video');preview.controls=true;preview.playsInline=true;preview.preload='none';
+    preview.style.cssText='display:none;width:100%;max-height:250px;background:#141c20;border-radius:8px';
+    const close=document.createElement('button');close.type='button';close.className='quiet small';close.textContent='Close';
+    close.onclick=()=>dialog.close();
+    const render=()=>{
+      const term=search.value.trim().toLowerCase();
+      const filtered=entries.filter(item=>[item.title,...(item.tags||[])].join(' ').toLowerCase().includes(term));
+      list.replaceChildren();
+      for (const entry of filtered) {
+        const row=document.createElement('div');row.className='unit-lesson-picker-item';
+        const title=document.createElement('strong');title.textContent=entry.title;
+        const actions=document.createElement('div');actions.className='unit-lesson-picker-actions';
+        const inspect=document.createElement('button');inspect.type='button';inspect.className='quiet small';inspect.textContent='Preview';
+        inspect.onclick=()=>void storage.cachedPlaybackUrl(entry.asset_id).then(url=>{
+          if(dialog.open){preview.src=url;preview.style.display='block';}
+        }).catch(error=>say(error.message,true));
+        const attach=document.createElement('button');attach.type='button';attach.className='primary small';attach.textContent='Post to this unit';
+        attach.onclick=()=>void (async()=>{
+          attach.disabled=true;
+          try {
+            await request('/api/media/attachments',{
+              method:'POST',body:JSON.stringify({
+                asset_id:entry.asset_id,kind:'unit_feedback',
+                unit_id:selectedUnit.id,title:entry.title,client_request_id:crypto.randomUUID()
+              })
+            });
+            dialog.close();
+            await onChanged(selected);
+            say('Saved lesson posted to this unit.');
+          }catch(error){attach.disabled=false;say(error.message,true);}
+        })();
+        actions.append(inspect,attach);row.append(title,actions);list.append(row);
+      }
+      if(!filtered.length) {
+        const blank=document.createElement('p');blank.textContent=entries.length?'No matching lessons.':'No saved unit lessons yet. Use Save to Library on a posted video.';
+        list.append(blank);
+      }
+    };
+    search.addEventListener('input',render);
+    dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');dialog.remove();});
+    dialog.append(heading,instructions,search,list,preview,close);
+    document.body.append(dialog);render();dialog.showModal();
+  }
   async function choose(next) {
     if (initialized && selected?.id === next?.id) return;
     initialized = true;
@@ -117,7 +186,16 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       const files = document.createElement('input'); files.type = 'file'; files.accept = 'video/*'; files.multiple = true; files.hidden = true; files.dataset.files = '';
       files.onchange = () => void postFiles(files.files);
       const record = document.createElement('button'); record.type = 'button'; record.className = 'quiet small'; record.textContent = 'Record video'; record.onclick = () => {const target = selectedUnit; void recordStudentSubmission({title: 'Record unit video', onSubmit: async file => {await storage.saveVideo(file, {kind: 'unit_feedback', unit_id: target.id, title: 'Unit recording', filename: file.name || 'unit-recording.webm'});}}).catch(error => say(error.message, true));};
-      actions.append(titleField, files, upload, record);
+      const chooseLibrary = document.createElement('button');
+      chooseLibrary.type='button';chooseLibrary.className='quiet small';chooseLibrary.textContent='Add from Library';
+      chooseLibrary.onclick=()=>void openLessonLibraryPicker();
+      actions.append(titleField, files, upload, chooseLibrary, record);
+      if (next?.asset_id) {
+        const saveLibrary = document.createElement('button');
+        saveLibrary.type='button';saveLibrary.className='quiet small';saveLibrary.textContent='Save to Library';
+        saveLibrary.onclick=()=>void saveCurrentLessonToLibrary();
+        actions.append(saveLibrary);
+      }
       if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
     if (next) {
