@@ -1,10 +1,9 @@
-/* Connectivity appears in the existing header row immediately before Sign out. */
+/* Connectivity still controls the header tint, without a separate text indicator. */
 .topbar.studio-offline{background:#56361f;border-bottom-color:#b67b45;transition:background .2s,border-color .2s}
-.studio-connection-status{flex:0 0 auto;font-size:.74rem;font-weight:600;white-space:nowrap;color:#bad6bb;display:inline-flex;align-items:center;gap:6px}
-.studio-connection-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#82c594}
-.studio-connection-status[data-connection="offline"]{color:#ffe0b5}
-.studio-connection-status[data-connection="offline"]::before{background:#ffcb7d}
- /* Student-only readiness indicator stays small and adjacent to Online/Offline. */
- .studio-offline-ready{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#82dca2;font-size:.66rem;font-weight:600}
- .studio-offline-ready::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#79d99a}
- .studio-offline-ready[hidden]{display:none!important}
+/* The sole student indicator means the eligible videos really are ready offline. */
+.studio-offline-ready{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#82dca2;font-size:.66rem;font-weight:600}
+.studio-offline-ready::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#79d99a}
+/* Flip the same label to orange immediately on connectivity loss. */
+.topbar.studio-offline .studio-offline-ready{color:#ffc98a}
+.topbar.studio-offline .studio-offline-ready::before{background:#ffb86a}
+.studio-offline-ready[hidden]{display:none!important}

@@ -162,7 +162,7 @@ window.addEventListener('still-review-cloud-saved',event=>{
   if(Number.isSafeInteger(latest))revision=Math.max(revision,latest);
 });
 let deferredOfflineWorkspaceSave = false;
-studioConnectivity.mount({header:document.querySelector('.topbar'),label:$('studio-connection-status')});
+studioConnectivity.mount({header:document.querySelector('.topbar')});
 window.addEventListener('still-studio-online', () => {
   if (!cloudStorage || !state || !deferredOfflineWorkspaceSave) return;
   deferredOfflineWorkspaceSave = false;
