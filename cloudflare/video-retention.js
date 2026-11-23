@@ -30,8 +30,8 @@ const CLASS_ASSET_REFERENCES = `
  UNION ALL SELECT g.asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.asset_id IS NOT NULL
  UNION ALL SELECT g.evaluated_asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.evaluated_asset_id IS NOT NULL
  UNION ALL SELECT g.published_asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.published_asset_id IS NOT NULL
- UNION ALL SELECT j.value,u.class_id FROM submissions s JOIN json_tree(s.review_json) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
- UNION ALL SELECT j.value,u.class_id FROM assignment_inbox_reviews g JOIN json_tree(g.review_json) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
+ UNION ALL SELECT j.value,u.class_id FROM submissions s JOIN json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
+ UNION ALL SELECT j.value,u.class_id FROM assignment_inbox_reviews g JOIN json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
  UNION ALL SELECT f.asset_id,u.class_id FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id WHERE f.asset_id IS NOT NULL
  UNION ALL SELECT cm.asset_id,u.class_id FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id WHERE cm.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
@@ -44,7 +44,7 @@ const classPeriodSql = `WITH class_assets AS (${CLASS_ASSET_REFERENCES})
 
 export async function isLibraryObject(env, objectKey) {
   return !!await env.DB.prepare(`SELECT 1 FROM workspace_states w
-    JOIN json_each(w.library_json) j
+    JOIN json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
     JOIN assets a ON a.id=json_extract(j.value,'$.asset_id')
     WHERE a.object_key=? LIMIT 1`).bind(objectKey).first();
 }
@@ -53,12 +53,23 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
   if (!asset) return {expired:true, library:false, expiresAt:0};
   if (asset.retention_deleted_at || asset.archive_deleted_at)
     return {expired:true, library:false, expiresAt:0};
-  if (await isLibraryObject(env, asset.object_key))
-    return {expired:false, library:true, expiresAt:null};
-  const policy = await env.DB.prepare(classPeriodSql).bind(asset.id).first();
-  const days = normalizeVideoRetentionDays(policy?.days);
-  const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);
-  return {expired:!expiresAt || now >= expiresAt, library:false, expiresAt, days};
+  try {
+    if (await isLibraryObject(env, asset.object_key))
+      return {expired:false, library:true, expiresAt:null};
+    const policy = await env.DB.prepare(classPeriodSql).bind(asset.id).first();
+    const days = normalizeVideoRetentionDays(policy?.days);
+    const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);
+    return {expired:!expiresAt || now >= expiresAt, library:false, expiresAt, days};
+  } catch (error) {
+    // A transient D1 lookup failure must not turn all online playback into a
+    // 500. Restrict the fallback to the default 60-day period; never extend
+    // server access when a class's longer retention policy cannot be checked.
+    // Cleanup must treat lookupFailed as a hard stop before deleting bytes.
+    console.error('Video retention lookup failed; using default 60-day playback deadline:', error);
+    const days = DEFAULT_VIDEO_RETENTION_DAYS;
+    const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);
+    return {expired:!expiresAt || now >= expiresAt, library:false, expiresAt, days, lookupFailed:true};
+  }
 }
 
 export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
@@ -67,7 +78,7 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
   const candidates = (await env.DB.prepare(`SELECT * FROM assets a
     WHERE a.retention_deleted_at IS NULL AND a.archive_deleted_at IS NULL
       AND COALESCE(a.updated_at,a.created_at)<=?
-      AND NOT EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(w.library_json) j
+      AND NOT EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
         JOIN assets linked ON linked.id=json_extract(j.value,'$.asset_id')
         WHERE linked.object_key=a.object_key)
       ORDER BY COALESCE(a.updated_at,a.created_at),a.id LIMIT 5000`)
@@ -76,7 +87,8 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
   for (const candidate of candidates) {
     if (deleted>=limit) break;
     try {
-      if (!(await videoRetentionStatus(env,candidate,now)).expired) continue;
+      const candidateStatus=await videoRetentionStatus(env,candidate,now);
+      if (candidateStatus.lookupFailed || !candidateStatus.expired) continue;
       const siblings=(await env.DB.prepare('SELECT * FROM assets WHERE object_key=?').bind(candidate.object_key).all()).results;
       const unfinished=await env.DB.prepare(`SELECT 1 FROM media_workflows w
         JOIN assets a ON a.id=w.asset_id WHERE a.object_key=? AND
@@ -84,7 +96,8 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
       if (unfinished) continue;
       let stillNeeded=false;
       for (const sibling of siblings) {
-        if (!(await videoRetentionStatus(env,sibling,now)).expired) {stillNeeded=true;break;}
+        const siblingStatus=await videoRetentionStatus(env,sibling,now);
+        if (siblingStatus.lookupFailed || !siblingStatus.expired) {stillNeeded=true;break;}
       }
       if (stillNeeded) {
         // Expire this ID's playback while preserving another class's R2 object.
@@ -98,7 +111,9 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
       let extended=false;
       for (const sibling of siblings) {
         const current=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(sibling.id).first();
-        if (!current || !(await videoRetentionStatus(env,current,Date.now())).expired) {extended=true;break;}
+        if (!current) {extended=true;break;}
+        const currentStatus=await videoRetentionStatus(env,current,Date.now());
+        if (currentStatus.lookupFailed || !currentStatus.expired) {extended=true;break;}
       }
       if (extended) continue;
       // Do not remove the metadata: review_json and timestamps still reference it.
