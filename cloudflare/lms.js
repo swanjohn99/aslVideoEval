@@ -1342,7 +1342,19 @@ export async function serveThumbnail(req, env, user, path) {
     await env.VIDEOS.put(key, bytes, {httpMetadata: {contentType:'image/jpeg'}});
     return json({asset_id:id, size}, 201);
   }
-  const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  let object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  // An individual unit post gets a D1 asset alias without another R2 video.
+  // Resolve its thumbnail through the protected Library's original asset.
+  if (!object && id.startsWith('unit-library:')) {
+    const source = await first(env, `SELECT t.asset_id FROM teaching_library_entries t
+      JOIN assets original ON original.id=t.asset_id
+      WHERE original.object_key=? AND t.owner_id=? LIMIT 1`,
+      asset.object_key,asset.owner_id);
+    if (source && source.asset_id !== id) {
+      const sharedKey = thumbnailKey(source.asset_id,size);
+      object = req.method === 'HEAD' ? await env.VIDEOS.head(sharedKey) : await env.VIDEOS.get(sharedKey);
+    }
+  }
   if (!object) {
     if (req.method === 'HEAD') return new Response(null, {status:204,
       headers:{'Cache-Control':'private, no-store','X-Thumbnail-Missing':'1'}});
