@@ -108,6 +108,10 @@ export async function participatingUnitLessons(env,user){
         unit_title:unit.title,course_name:unit.course_name,is_unit_lesson:true,
         title:item.title,description:item.description,asset_id:item.asset_id,
         source_feedback_id:item.source_feedback_id,
+        // Historical timestamps and comments belong to the original video.
+        // Show them only if the lesson still references that same asset.
+        comment_video_id:item.source_feedback_id && item.asset_id===item.base_asset_id
+          ? item.source_feedback_id : null,
         created_at:persisted.find(row=>row.id===item.id)?.created_at||0,
         position:item.position
       });
