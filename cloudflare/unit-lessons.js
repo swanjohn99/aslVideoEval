@@ -108,17 +108,27 @@ export async function unitLessonsRoute(req,env,user,path){
     if(req.method==='PATCH'&&route[2]){
       const id=decodeURIComponent(route[2]),body=await req.json();
       const row=await prepare(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0',id,unit.id).first();
+      // A committed upload may be retried after recovery. A superseded job
+      // must never overwrite a newer asset or an unlinked lesson.
+      if(row&&!row.pending_job_id&&row.committed_job_id===body.job_id){
+        const asset=row.video_mode==='replace'?row.asset_override_id:row.base_asset_id;
+        if(asset&&asset===body.asset_id)
+          return json({ok:true,asset_id:asset,already_synced:true});
+      }
       if(!row||!row.pending_job_id||row.pending_job_id!==body.job_id)
         fail('This upload is no longer linked to the lesson.',409);
       const assetId=await verifiedAsset(env,user,body.asset_id);
       if(!assetId)fail('A synchronized video is required.');
       if(row.video_mode==='remove')fail('Video was removed from this lesson.',409);
-      await prepare(env,`UPDATE unit_lessons SET
+      const updated=await prepare(env,`UPDATE unit_lessons SET
         base_asset_id=CASE WHEN video_mode='inherit' THEN ? ELSE base_asset_id END,
         asset_override_id=CASE WHEN video_mode='replace' THEN ? ELSE asset_override_id END,
-        pending_job_id=NULL,updated_at=?
+        pending_job_id=NULL,committed_job_id=?,updated_at=?
         WHERE id=? AND unit_id=? AND pending_job_id=?`,
-        assetId,assetId,Date.now(),id,unit.id,body.job_id).run();
+        assetId,assetId,body.job_id,Date.now(),id,unit.id,body.job_id).run();
+      if(!updated.meta?.changes)
+        fail('This upload was superseded before it could be linked.',409);
+      await prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id).run();
       return json({ok:true,asset_id:assetId});
     }
     if(req.method!=='PUT'||route[2])fail('Unsupported lesson operation.',405);
@@ -132,6 +142,10 @@ export async function unitLessonsRoute(req,env,user,path){
     const old=new Map(persisted.map(item=>[item.id,item]));
     const feedbackById=new Map(feedback.map(item=>[item.id,item]));
     const seen=new Set(),keptFeedback=new Set(),now=Date.now(),statements=[];
+    // Protect all writes in this D1 transaction using the successful revision
+    // CAS token. A concurrent editor cannot overwrite a newer Unit Save.
+    const token=crypto.randomUUID();
+    const winner='EXISTS (SELECT 1 FROM units WHERE id=? AND lesson_save_token=?)';
     for(const [index,input] of body.lessons.entries()){
       if(!input||typeof input!=='object')fail('Invalid lesson.');
       const id=input.id;
@@ -179,30 +193,37 @@ export async function unitLessonsRoute(req,env,user,path){
         (id,unit_id,source_library_id,source_feedback_id,base_title,base_description_json,
         base_asset_id,title_override,description_override_json,video_mode,asset_override_id,
         pending_job_id,position,hidden,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
         ON CONFLICT(id) DO UPDATE SET
         title_override=excluded.title_override,description_override_json=excluded.description_override_json,
         video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
         pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
-        ...fields));
+        ...fields,unit.id,token));
     }
     for(const item of persisted){
       if(seen.has(item.id))continue;
       if(item.source_feedback_id)
-        statements.push(prepare(env,'UPDATE unit_lessons SET hidden=1,pending_job_id=NULL WHERE id=? AND unit_id=?',item.id,unit.id));
-      else statements.push(prepare(env,'DELETE FROM unit_lessons WHERE id=? AND unit_id=?',item.id,unit.id));
+        statements.push(prepare(env,`UPDATE unit_lessons SET hidden=1,pending_job_id=NULL
+          WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));
+      else statements.push(prepare(env,`DELETE FROM unit_lessons
+        WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));
     }
     for(const video of feedback){
       if(keptFeedback.has(video.id)||persisted.some(item=>item.source_feedback_id===video.id))continue;
       statements.push(prepare(env,`INSERT INTO unit_lessons(id,unit_id,source_feedback_id,base_title,
         base_description_json,base_asset_id,position,hidden,created_at,updated_at)
-        VALUES(?,?,?,?,'[]',?,0,1,?,?)`,
-        'legacy:'+video.id,unit.id,video.id,video.title||'Unit video',video.asset_id,now,now));
+        SELECT ?,?,?,?,'[]',?,0,1,?,? WHERE ${winner}`,
+        'legacy:'+video.id,unit.id,video.id,video.title||'Unit video',video.asset_id,now,now,unit.id,token));
     }
-    statements.unshift(prepare(env,'UPDATE units SET title=?,lessons_revision=lessons_revision+1 WHERE id=?',
-      unitTitle,unit.id));
-    statements.push(prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
-    await env.DB.batch(statements);
+    statements.unshift(prepare(env,`UPDATE units
+      SET title=?,lessons_revision=lessons_revision+1,lesson_save_token=?
+      WHERE id=? AND lessons_revision=?`,
+      unitTitle,token,unit.id,Number(body.revision)));
+    statements.push(prepare(env,`UPDATE workspace_states SET revision=revision+1
+      WHERE user_id=? AND ${winner}`,user.id,unit.id,token));
+    const results=await env.DB.batch(statements);
+    if(!results[0]?.meta?.changes)
+      fail('This unit changed in another window. Reopen the editor before saving.',409);
     return json({ok:true,revision:Number(unit.lessons_revision||0)+1});
   }catch(error){
     return json({error:{message:error.message||'Could not save unit lessons.'}},error.status||500);

@@ -98,8 +98,10 @@ test('pending local-first media attaches after upload without changing the sourc
   assert.equal(lesson.asset_id,'asset');
   assert.equal(lesson.pending_job_id,null);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
-  assert.equal((await send(env,path+'/upload-lesson/media','PATCH',
-    {job_id:'device-queued-job',asset_id:'asset'})).status,409);
+  const repeated=await send(env,path+'/upload-lesson/media','PATCH',
+    {job_id:'device-queued-job',asset_id:'asset'});
+  assert.equal(repeated.status,200);
+  assert.equal(repeated.body.already_synced,true);
 });
 
 test('legacy unit videos appear in the new editor and can be removed without deleting media',async t=>{
@@ -201,4 +203,70 @@ test('Studio projection preserves lesson positions, rich text, and inherited ass
   assert.equal(projected[2].pending_job_id,'job');
   assert.equal(projected[0].unit_id,'unit');
   assert.equal(projected[0].class_id,'class');
+});
+
+test('a concurrent Unit Save cannot overwrite newer lessons after its initial read',async t=>{
+  const {db,env}=await fixture(t);
+  const raceDB={
+    prepare:(...args)=>db.prepare(...args),
+    batch:async statements=>{
+      // Race occurs after the handler has checked the old revision and built
+      // its D1 statements, immediately before its atomic batch begins.
+      await db.prepare('UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?')
+        .bind('unit').run();
+      return db.batch(statements);
+    }
+  };
+  const result=await send({...env,DB:raceDB},'/api/units/unit/lessons','PUT',{
+    revision:0,title:'Stale title',lessons:[{
+      id:'raced',base_title:'Do not save',description_override:description('Stale lesson'),
+      video_mode:'remove'
+    }]
+  });
+  assert.equal(result.status,409,JSON.stringify(result.body));
+  const unit=await db.prepare('SELECT title,lessons_revision FROM units WHERE id=?')
+    .bind('unit').first();
+  assert.equal(unit.title,'Greetings');
+  assert.equal(unit.lessons_revision,1);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_lessons').first()).n,0);
+});
+
+test('a locally queued lesson video binds only to its job and accepts exact retries',async t=>{
+  const {db,env}=await fixture(t);
+  const route='/api/units/unit/lessons';
+  const first=await send(env,route,'PUT',{
+    revision:0,title:'Greetings',lessons:[{
+      id:'pending',base_title:'New video',description_override:description('Watch soon'),
+      video_mode:'replace',pending_job_id:'job-one'
+    }]
+  });
+  assert.equal(first.status,200,JSON.stringify(first.body));
+  const attach=await send(env,route+'/pending/media','PATCH',{
+    job_id:'job-one',asset_id:'asset'
+  });
+  assert.equal(attach.status,200,JSON.stringify(attach.body));
+  const retry=await send(env,route+'/pending/media','PATCH',{
+    job_id:'job-one',asset_id:'asset'
+  });
+  assert.equal(retry.status,200,JSON.stringify(retry.body));
+  assert.equal(retry.body.already_synced,true);
+  const wrongAsset=await send(env,route+'/pending/media','PATCH',{
+    job_id:'job-one',asset_id:'other'
+  });
+  assert.equal(wrongAsset.status,409);
+  const second=await send(env,route,'PUT',{
+    revision:1,title:'Greetings',lessons:[{
+      id:'pending',base_title:'New video',description_override:description('Watch soon'),
+      video_mode:'replace',pending_job_id:'job-two'
+    }]
+  });
+  assert.equal(second.status,200,JSON.stringify(second.body));
+  const stale=await send(env,route+'/pending/media','PATCH',{
+    job_id:'job-one',asset_id:'asset'
+  });
+  assert.equal(stale.status,409);
+  const pending=await db.prepare('SELECT pending_job_id FROM unit_lessons WHERE id=?')
+    .bind('pending').first();
+  assert.equal(pending.pending_job_id,'job-two');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
 });
