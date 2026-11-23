@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {CloudflareStorage} from '../web/cloudflare-storage.js';
+import {createBrowserMediaStore} from '../web/browser-media-store.js';
+import {FakeIndexedDB} from './helpers/fake-indexeddb.js';
 import {eligibleForAutomaticDownload,eligibleForLocalCleanup,normalizedRetention,
   readLocalVideoRetention,saveLocalVideoRetention,readNoAutoDownload,saveNoAutoDownload,DAY_MS} from '../web/local-video-retention.js';
 
@@ -58,4 +61,25 @@ test('Clear now removes recent and server-expired completed copies even under Fo
   assert.equal(eligibleForLocalCleanup({...recent,status:'local'},null,null,now,{allAges:true}),false);
   assert.equal(eligibleForLocalCleanup({...recent,kind:'recording',status:'synced',disposable:false},
     null,null,now,{allAges:true}),true);
+});
+
+test('local cleanup does not contact R2 and can delete a completed file when D1 no longer lists it',async()=>{
+  const owner='retention-expired-video', store=createBrowserMediaStore({
+    indexedDB:new FakeIndexedDB(),dbName:'retention-expired',accountId:owner,
+    now:()=>now,
+  });
+  await store.saveLocal({id:'playback:expired:v1',blob:new Blob(['expired']),
+    owner,kind:'download',metadata:{assetId:'expired',availableAt:now-100*DAY_MS}});
+  await store.saveLocal({id:'pending',blob:new Blob(['only-local-copy']),owner,
+    kind:'recording',job:{id:'pending-upload',status:'failed'}});
+  const storage=new CloudflareStorage();
+  storage.user={id:owner};
+  storage.localVideoRetentionDays=30;
+  storage.mediaSession={ready:Promise.resolve(),store};
+  // No D1 record, no R2 object and no network call required.
+  const result=await storage.cleanupOldLocalVideos({allAges:true});
+  assert.equal(result.deletedBytes,'expired'.length);
+  assert.equal(await store.readBlob('playback:expired:v1',owner),null);
+  assert.ok(await store.readBlob('pending',owner));
+  storage.dispose();
 });
