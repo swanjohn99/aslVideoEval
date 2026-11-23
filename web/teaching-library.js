@@ -39,6 +39,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-validation-error').hidden=true;
   };
   const confirmDiscard = () => {
+    if(saving)return false;
     descriptionEditor.flush();
     return !dirty() || window.confirm('Discard unsaved lesson changes?');
   };
@@ -85,6 +86,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
     $('teaching-library-open-existing').hidden=!match;
     $('teaching-library-title').setAttribute('aria-invalid',String(!!match));
+    $('teaching-library-title').disabled=saving;
+    $('teaching-library-new-tag-input').disabled=saving;
+    $('teaching-library-add-tag').disabled=saving;
+    $('teaching-library-record').disabled=saving;
+    $('teaching-library-upload').disabled=saving;
+    $('teaching-library-clear').disabled=saving;
+    $('teaching-library-delete').disabled=saving;
+    $('teaching-library-description').contentEditable=String(!saving);
+    for(const button of document.querySelectorAll('[data-teaching-format]'))button.disabled=saving;
+    $('teaching-library-insert-image').disabled=saving;
     $('teaching-library-save').disabled=saving || !selectedId || !dirty() || !isValid || !!match;
     $('teaching-library-save-new').disabled=saving || !isValid || !!existingTitle;
     $('teaching-library-save-new').title=existingTitle
@@ -181,14 +192,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const title=document.createElement('input');
     title.type='text';title.className='teaching-library-item-title';
     title.value=shown.title||'';title.placeholder=displayTitle(item);title.maxLength=200;
-    title.readOnly=!selected;
+    title.readOnly=!selected||saving;
     title.setAttribute('aria-label','Lesson title');
     title.addEventListener('focus',()=>{
       if(!selected)void preview(item,{keepFocus:true});
       title.readOnly=selectedId!==item.id;
     });
     title.addEventListener('input',()=>{
-      if(selectedId!==item.id)return;
+      if(selectedId!==item.id||saving)return;
       editor.title=title.value;
       $('teaching-library-title').value=title.value;
       updateEditorState();
@@ -327,7 +338,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     updateEditorState();
   }
   function stageMetadata(item,changes) {
-    if(selectedId!==item.id)return;
+    if(selectedId!==item.id||saving)return;
     if(changes.title!==undefined) {
       editor.title=String(changes.title);
       $('teaching-library-title').value=editor.title;
@@ -337,6 +348,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     render();
   }
   function addTag(raw) {
+    if(saving)return;
     const values=String(raw||'').split(',').map(value=>value.trim()).filter(Boolean);
     if(!values.length)return;
     if(values.some(value=>value.length>60)){
@@ -442,7 +454,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       showTitleError(error.message);
     } finally {
       saving=false;
-      updateEditorState();
+      render();
     }
   }
   function close({navigate = true} = {}) {
@@ -465,6 +477,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(close())onChoose({...item});
   }
   async function preview(item,{keepFocus=false}={}) {
+    if(saving)return false;
     if(selectedId!==item.id) {
       if(!confirmDiscard())return false;
       resetEditor(item);
@@ -490,6 +503,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return true;
   }
   async function remove(item) {
+    if(saving)return;
     if(!window.confirm('Delete this lesson from '+titleFor(item.library_type)+
       '? Existing class attachments will remain usable.'))return;
     const onServer=serverEntries.some(row=>row.id===item.id);
@@ -558,7 +572,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return entry;
   }
   function open(type,{select=false,navigate=true}={}) {
-    if(!validType(type))return;
+    if(saving||!validType(type))return;
     if(!page.hidden&&currentType===type&&choosing===!!select)return;
     if(!page.hidden&&!confirmDiscard())return;
     currentType=type;choosing=!!select;
