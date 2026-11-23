@@ -204,7 +204,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       new Date(item.created_at || Date.now()).toLocaleDateString();
     const actions=document.createElement('div');
     actions.className='teaching-library-item-actions';
-    if (choosing && !isDraft(item) && (item.asset_id || item.job_id)) {
+    if (choosing && !isDraft(item) && (item.asset_id || item.job_id || hasTeachingDescription(item.description))) {
       const use=document.createElement('button');
       use.type='button';use.className='primary';use.textContent='Use';
       use.addEventListener('click',()=>choose(item));actions.append(use);
@@ -256,7 +256,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-new-tag-input').disabled=!item;
     $('teaching-library-add-tag').disabled=!item;
     $('teaching-library-add-to-library').hidden=!item||!isDraft(item);
-    $('teaching-library-use').hidden=!item||!choosing||isDraft(item)||(!item.asset_id&&!item.job_id);
+    $('teaching-library-use').hidden=!item||!choosing||isDraft(item)||(!item.asset_id&&!item.job_id&&!hasTeachingDescription(item.description));
     $('teaching-library-delete').hidden=!item;
     $('teaching-library-sync-status').textContent=!item?'Select an entry below':
       isDraft(item)?'Draft · Not yet added to Library':
@@ -490,18 +490,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     notify('Video saved locally. Enter a title and click Add to Library to protect it on R2.');
     return entry;
   }
-  async function saveFromEditor({type,assetId,jobId,localId,title}) {
+  async function saveFromEditor({type,assetId,jobId,localId,title,description=[]}) {
     if (!validType(type)) throw new Error('Invalid teaching library.');
-    if (!assetId && !jobId) throw new Error('Select a video before saving to the Library.');
-    const already = entries().find(item=>item.library_type===type &&
-      (jobId ? item.job_id===jobId : item.asset_id===assetId));
-    if (already) return already;
+    if (!assetId && !jobId && !hasTeachingDescription(description))
+      throw new Error('A Library entry needs a video or a description.');
     const cleanTitle=String(title||'').trim();
     if (!cleanTitle) throw new Error('Enter a title before adding to the Library.');
     if (titleTaken(cleanTitle,type,null)) throw new Error(duplicateTitleError());
     const entry = {
       id:crypto.randomUUID(),library_type:type,title:cleanTitle.slice(0,200),
-      tags:[],description:[],added:true,created_at:Date.now()
+      tags:[],description,added:true,created_at:Date.now()
     };
     if (jobId) {
       Object.assign(entry,{job_id:jobId,local_id:localId || null});
