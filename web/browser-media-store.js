@@ -102,6 +102,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   const getJob = (id, owner) => get('jobs', makeKey(ownerOf(owner), id));
   const listJobs = async owner => (await all('jobs')).filter(job => job.owner === ownerOf(owner));
   const listMedia = async owner => (await all('media')).filter(media => media.owner === ownerOf(owner));
+  const listAssetAliases = async owner => (await all('assetAliases')).filter(alias => alias.owner === ownerOf(owner));
 
 
   // A draft record owns local attachment and final-action intents. The account
@@ -493,14 +494,20 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
-  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = 0, ids = null } = {}) {
+  async function evictDisposableMedia({ owner, targetBytes = Infinity, olderThan = 0, ids = null,
+    allowCompleted = false } = {}) {
     const selected = ids == null ? null : new Set(ids);
+    // allowCompleted is deliberately opt-in. User-initiated and retention
+    // cleanup may remove ALL completed local videos (including synced
+    // recordings with stale attachment pins); the general quota evictor keeps
+    // its existing conservative behavior.
+    const eligible = media => ['downloaded','synced'].includes(media.status) &&
+      (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
     const busy = new Set(jobs.filter(job => !['synced', 'discarded'].includes(job.status)).map(job => job.mediaId));
     const candidates = media.filter(item => (selected == null || selected.has(item.id)) &&
-      item.disposable && ['downloaded', 'synced'].includes(item.status) &&
-      !(item.pins || []).length && !busy.has(item.id) && now() - item.updatedAt >= olderThan)
+      eligible(item) && !busy.has(item.id) && now() - item.updatedAt >= olderThan)
       .sort((a, b) => a.updatedAt - b.updatedAt);
     let bytes = 0;
     for (const item of candidates) {
@@ -511,9 +518,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         const request = store.get(item.key);
         request.onsuccess = () => {
           const current = request.result;
-          if (!current || (selected && !selected.has(current.id)) || current.owner !== account || !current.disposable ||
-              (current.pins || []).length || now() - current.updatedAt < olderThan ||
-              !['downloaded', 'synced'].includes(current.status)) { set(0); return; }
+          if (!current || (selected && !selected.has(current.id)) || current.owner !== account ||
+              !eligible(current) || now() - current.updatedAt < olderThan) { set(0); return; }
           const lookup = tx.objectStore('jobs').getAll();
           lookup.onsuccess = () => {
             if (lookup.result.some(job => job.owner === account && job.mediaId === current.id &&
@@ -579,7 +585,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   return { open, saveLocal, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, getAssetAlias,
-    readBlob, getMedia, getJob, listJobs, listMedia, addPin, removePin,
+    readBlob, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
     importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };

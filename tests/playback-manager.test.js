@@ -186,3 +186,17 @@ test('wrong byte count never becomes a playable or persisted file', async () => 
   assert.equal(f.blobs.size, 0);
   f.manager.destroy();
 });
+
+test('Play downloads a deleted local video again when its server asset remains available',async()=>{
+  const f=fixture(), a=asset();
+  const first=await f.manager.acquireUrl(a);
+  assert.equal(f.downloads,1);
+  first.release();
+  // Simulate "Clear storage now" removing the cached complete blob.
+  f.blobs.delete(f.key({assetId:'one',version:'v1',accountId:'student-a'}));
+  const restored=await f.manager.acquireUrl(a);
+  assert.equal(f.downloads,2);
+  assert.equal((await f.store.readBlob({assetId:'one',version:'v1',accountId:'student-a'})).size,5);
+  restored.release();
+  f.manager.destroy();
+});
