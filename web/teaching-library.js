@@ -159,17 +159,19 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   const resume = () => { for (const item of pending) void synchronize(item); };
   const rowTemplate = item => {
+    const selected=item.id===selectedId;
+    const shown=selected?editor:item;
     const row=document.createElement('article');
     row.className='teaching-library-item';
     row.dataset.entryId=item.id;
     row.tabIndex=0;
-    if (item.id===selectedId) row.classList.add('is-selected');
-    row.setAttribute('aria-label','Select ' + displayTitle(item) + ' for preview');
+    if(selected)row.classList.add('is-selected');
+    row.setAttribute('aria-label','Select '+displayTitle(item)+' to edit');
     row.addEventListener('click',event=>{
       if (!event.target.closest('button, input, .teaching-library-row-tags')) void preview(item);
     });
     row.addEventListener('keydown',event=>{
-      if (event.target===row && (event.key==='Enter' || event.key===' ')) {
+      if(event.target===row && (event.key==='Enter'||event.key===' ')) {
         event.preventDefault();void preview(item);
       }
     });
@@ -178,23 +180,31 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     icon.textContent=item.asset_id||item.job_id?'▣':'▤';
     icon.classList.toggle('is-text',!item.asset_id&&!item.job_id);
     icon.setAttribute('aria-hidden','true');
-    icon.title='Select to show in preview above (does not start playback)';
+    icon.title='Select to edit in preview above (does not start playback)';
     const details=document.createElement('div');
     details.className='teaching-library-item-detail';
     const title=document.createElement('input');
     title.type='text';title.className='teaching-library-item-title';
-    title.value=item.title || '';title.placeholder=displayTitle(item);title.maxLength=200;
-    title.setAttribute('aria-label','Video title');
-    title.addEventListener('focus',()=>void preview(item,{keepFocus:true}));
+    title.value=shown.title||'';title.placeholder=displayTitle(item);title.maxLength=200;
+    title.readOnly=!selected;
+    title.setAttribute('aria-label','Lesson title');
+    title.addEventListener('focus',()=>{
+      if(!selected)void preview(item,{keepFocus:true});
+      title.readOnly=selectedId!==item.id;
+    });
+    title.addEventListener('input',()=>{
+      if(selectedId!==item.id)return;
+      editor.title=title.value;
+      $('teaching-library-title').value=title.value;
+      updateEditorState();
+    });
     title.addEventListener('keydown',event=>{if(event.key==='Enter')title.blur();});
-    title.addEventListener('change',()=>void saveMetadata(item,{title:title.value}));
+    title.addEventListener('blur',()=>render());
     details.append(title);
-    if(!item.asset_id&&!item.job_id) {
+    if(!item.asset_id&&!item.job_id){
       const hint=document.createElement('small');hint.className='teaching-library-entry-type';
       hint.textContent='Description only';details.append(hint);
     }
-    // Windows-style token input: removable chips live inside the same bordered
-    // field where users enter comma-separated tags. The + button is outside.
     const tags=document.createElement('div');
     tags.className='teaching-library-row-tags';
     const field=document.createElement('div');
@@ -203,89 +213,70 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     input.type='text';input.className='teaching-library-row-tag-input';
     input.placeholder='Add tags (CSV)';
     input.setAttribute('aria-label','Add comma-separated tags to '+displayTitle(item));
-    input.addEventListener('focus',()=>{
-      // Keep focus in the token box while selecting this video in the preview.
-      void preview(item,{keepFocus:true});
-    });
-    for(const label of item.tags||[]) {
+    input.addEventListener('focus',()=>void preview(item,{keepFocus:true}));
+    for(const label of shown.tags||[]){
       const chip=document.createElement('span');
       chip.className='teaching-library-tag-chip';
-      const word=document.createElement('span');
-      word.textContent=label;
+      const word=document.createElement('span');word.textContent=label;
       const removeTag=document.createElement('button');
       removeTag.type='button';removeTag.className='teaching-library-tag-x';
-      removeTag.textContent='×';
-      removeTag.title='Remove tag '+label;
+      removeTag.textContent='×';removeTag.title='Remove tag '+label;
       removeTag.setAttribute('aria-label','Remove tag '+label);
       removeTag.addEventListener('click',event=>{
         event.stopPropagation();
-        void saveMetadata(item,{
-          tags:(item.tags||[]).filter(t=>!sameTag(t,label))
+        void preview(item,{keepFocus:true});
+        if(selectedId===item.id)stageMetadata(item,{
+          tags:(editor.tags||[]).filter(tag=>!sameTag(tag,label))
         });
       });
-      chip.append(word,removeTag);
-      field.append(chip);
+      chip.append(word,removeTag);field.append(chip);
     }
     const commit=()=>{
-      const raw=input.value.trim();
-      if(!raw)return;
+      if(selectedId!==item.id){void preview(item,{keepFocus:true});if(selectedId!==item.id)return;}
+      const raw=input.value.trim();if(!raw)return;
       const values=raw.split(',').map(tag=>tag.trim()).filter(Boolean);
-      if(values.some(tag=>tag.length>60)){
-        notify('Each tag must be at most 60 characters.',true);return;
-      }
-      const next=[...(item.tags||[])];
-      for(const value of values)
-        if(!next.some(tag=>sameTag(tag,value)))next.push(value);
-      if(next.length>12){
-        notify('A video can have at most 12 tags.',true);return;
-      }
-      input.value='';
-      void saveMetadata(item,{tags:next});
+      if(values.some(tag=>tag.length>60)){notify('Each tag must be at most 60 characters.',true);return;}
+      const next=[...(editor.tags||[])];
+      for(const value of values)if(!next.some(tag=>sameTag(tag,value)))next.push(value);
+      if(next.length>12){notify('Use at most 12 tags.',true);return;}
+      input.value='';stageMetadata(item,{tags:next});
     };
     input.addEventListener('keydown',event=>{
       if(event.key==='Enter'){event.preventDefault();commit();}
     });
-    field.addEventListener('click',event=>{
-      if(!event.target.closest('button'))input.focus();
-    });
+    field.addEventListener('click',event=>{if(!event.target.closest('button'))input.focus();});
     field.append(input);
     const addButton=document.createElement('button');
     addButton.type='button';addButton.className='teaching-library-tag-edit';
-    addButton.textContent='+';
-    addButton.title='Add comma-separated tags';
+    addButton.textContent='+';addButton.title='Add comma-separated tags';
     addButton.setAttribute('aria-label','Add tags to '+displayTitle(item));
     addButton.addEventListener('click',event=>{event.stopPropagation();commit();});
     tags.append(field,addButton);
     const date=document.createElement('time');
     date.className='teaching-library-row-date';
-    date.textContent=isDraft(item) ? 'Not added' :
-      item.job_id ? 'Uploading' :
-      new Date(item.created_at || Date.now()).toLocaleDateString();
+    date.textContent=item.job_id?'Uploading':new Date(item.created_at||Date.now()).toLocaleDateString();
     const actions=document.createElement('div');
     actions.className='teaching-library-item-actions';
-    if (choosing && !isDraft(item) && (item.asset_id || item.job_id)) {
+    if(choosing && (item.asset_id||item.job_id)){
       const use=document.createElement('button');
       use.type='button';use.className='primary';use.textContent='Use';
       use.addEventListener('click',()=>choose(item));actions.append(use);
     }
-    const image=document.createElement('img');
-    image.className='teaching-library-card-thumbnail';
-    image.alt='';image.loading='lazy';
-    if(item.asset_id && typeof storage.thumbnailRemoteUrl==='function')
-      image.src=storage.thumbnailRemoteUrl(item.asset_id,'small');
-    row.append(image,icon,details,tags,date,actions);
+    const thumbnail=document.createElement('img');
+    thumbnail.className='teaching-library-card-thumbnail';
+    thumbnail.alt='';thumbnail.loading='lazy';
+    if(item.asset_id&&typeof storage.thumbnailRemoteUrl==='function')
+      thumbnail.src=storage.thumbnailRemoteUrl(item.asset_id,'small');
+    row.append(thumbnail,icon,details,tags,date,actions);
     return row;
   };
   function render() {
     const term=$('teaching-library-search').value.trim().toLowerCase();
     const inLibrary=entries().filter(item=>item.library_type===currentType)
       .sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
-    // A fresh recording/upload must remain visible, even before its title is edited.
     const items=inLibrary.filter(item=>!term ||
       [displayTitle(item),...(item.tags||[])].join(' ').toLowerCase().includes(term));
-    if (!selectedEntry()) selectedId=inLibrary[0]?.id||null;
-    const body=$('teaching-library-rows');
-    body.replaceChildren();
+    const body=$('teaching-library-rows');body.replaceChildren();
     const list=$('teaching-library-list');
     list.classList.toggle('is-list',viewMode==='list');
     list.classList.toggle('is-grid',viewMode==='grid');
@@ -297,32 +288,25 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     for(const item of items)body.append(rowTemplate(item));
     if(!items.length) {
       const blank=document.createElement('p');blank.className='form-note';
-      blank.textContent=term?'No titles or tags match your search.':
-        'No entries yet. Click New Entry to add a description, or Record/Upload a video.';
+      blank.textContent=term?'No matching titles or tags.':
+        'No saved entries yet. Enter a title and description or video above, then press Save New.';
       body.append(blank);
     }
     renderEditor();
   }
-  function renderEditor() {
-    const item=selectedEntry();
-    const hasVideo=!!(item?.asset_id||item?.local_id||item?.job_id);
+  function renderEditor(){
+    const hasVideo=mediaExists(editor);
     $('teaching-library-preview').hidden=!hasVideo;
     $('teaching-library-empty-preview').hidden=hasVideo;
-    $('teaching-library-empty-preview').textContent=item
-      ? 'No video attached. Add a rich-text description below.' : 'Select an entry or click New Entry.';
-    descriptionEditor.select(item?.id||null,item?.description||[]);
-    $('teaching-library-title').disabled=!item;
-    $('teaching-library-new-tag-input').disabled=!item;
-    $('teaching-library-add-tag').disabled=!item;
-    $('teaching-library-add-to-library').hidden=!item||!isDraft(item);
-    $('teaching-library-use').hidden=!item||!choosing||isDraft(item)||(!item.asset_id&&!item.job_id);
-    $('teaching-library-delete').hidden=!item;
-    $('teaching-library-sync-status').textContent=!item?'Select an entry below':
-      isDraft(item)?'Draft · Not yet added to Library':
-      item.job_id?'Added · Syncing video to R2':
-      item.asset_id?'Saved · Video protected on R2':'Saved · Description-only entry';
+    $('teaching-library-empty-preview').textContent='Add a description below or record/upload a video.';
+    descriptionEditor.select(editor.editorKey,editor.description||[]);
+    $('teaching-library-title').disabled=false;
+    $('teaching-library-new-tag-input').disabled=false;
+    $('teaching-library-add-tag').disabled=false;
+    $('teaching-library-use').hidden=!selectedId||!choosing||!mediaExists(editor);
+    $('teaching-library-delete').hidden=!selectedId;
     const title=$('teaching-library-title');
-    if(document.activeElement!==title)title.value=item?.title||'';
+    if(document.activeElement!==title)title.value=editor.title||'';
     const known=new Map();
     for(const entry of entries())
       for(const tag of entry.tags||[])
@@ -337,18 +321,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       const label=document.createElement('label');
       label.className='teaching-library-check-tag';
       const check=document.createElement('input');check.type='checkbox';
-      check.checked=!!item?.tags?.some(t=>sameTag(t,tag));
-      check.disabled=!item||(!check.checked&&(item.tags||[]).length>=12);
+      check.checked=!!editor.tags?.some(t=>sameTag(t,tag));
+      check.disabled=!check.checked&&(editor.tags||[]).length>=12;
       check.addEventListener('change',()=>{
-        const current=selectedEntry();
-        if(!current)return;
-        const tags=check.checked?[...(current.tags||[]),tag]:
-          (current.tags||[]).filter(t=>!sameTag(t,tag));
-        void saveMetadata(current,{tags});
+        const tags=check.checked?[...(editor.tags||[]),tag]:
+          (editor.tags||[]).filter(t=>!sameTag(t,tag));
+        editor.tags=tags;render();
       });
-      label.append(check,document.createTextNode(' '+tag));
-      existing.append(label);
+      label.append(check,document.createTextNode(' '+tag));existing.append(label);
     }
+    updateEditorState();
   }
   async function saveMetadata(item, changes) {
     const title=(changes.title === undefined ? item.title : String(changes.title)).trim();
