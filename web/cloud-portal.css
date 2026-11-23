@@ -375,3 +375,49 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media(max-width:720px) {.teaching-library-description-editor {min-height:75px;max-height:140px;}}
 
 #teaching-library-preview[hidden],#teaching-library-empty-preview[hidden] {display:none!important;}
+
+/* Unit lesson editor uses the same clean surfaces as the full-page Libraries. */
+.cloud-portal #unit-lesson-dialog{width:min(1050px,96vw);max-width:none;max-height:94dvh;box-sizing:border-box;padding:clamp(16px,2.5vw,30px)}
+.cloud-portal #unit-lesson-dialog form{display:grid;gap:14px}
+.cloud-portal #unit-lesson-dialog h2,.cloud-portal #unit-lesson-dialog h3{margin:0;color:#19364b}
+.cloud-portal #unit-lesson-dialog h3{font-size:1.06rem}
+.cloud-portal #unit-lesson-dialog label{display:block;font-weight:650;color:#27465a}
+.cloud-portal #unit-lesson-dialog input[type=text],.cloud-portal #unit-lesson-dialog label input{width:100%;box-sizing:border-box}
+.cloud-portal .unit-lesson-editor-preview{background:#f7fafc;border:1px solid #d6e2e8;border-radius:12px;padding:18px;display:grid;gap:12px}
+.cloud-portal .unit-lesson-editor-preview[hidden]{display:none}
+.cloud-portal .unit-lesson-video-area{background:#eef2f5;border:1px solid #d8e2e8;border-radius:10px;min-height:100px;display:grid;place-items:center;overflow:hidden}
+.cloud-portal .unit-lesson-video-area video{display:block;max-height:300px;width:100%;background:#0d171a}
+.cloud-portal .unit-lesson-video-area video[hidden]{display:none}
+.cloud-portal .unit-lesson-controls,.cloud-portal .unit-lesson-formatting{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.cloud-portal .unit-lesson-formatting button{min-width:38px;padding:5px 8px}
+.cloud-portal .unit-lesson-rich-editor{min-height:75px;max-height:230px;overflow-y:auto;border:1px solid #c8d8df;border-radius:8px;background:white;padding:12px;color:#173142;line-height:1.55;outline-offset:2px}
+.cloud-portal .unit-lesson-rich-editor:focus{outline:2px solid #2676a8}
+.cloud-portal .unit-lesson-rich-editor:empty::before{content:attr(data-placeholder);color:#6b7984;pointer-events:none}
+.cloud-portal .unit-lesson-rich-editor img,.cloud-portal .unit-lesson-row-description img{max-width:min(100%,230px);height:auto}
+.cloud-portal .unit-lesson-list-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cloud-portal .unit-lesson-rows{display:grid;gap:8px}
+.cloud-portal .unit-lesson-row{border:1px solid #d6e2e8;border-radius:10px;background:white;padding:12px;display:grid;gap:7px}
+.cloud-portal .unit-lesson-row.is-selected{border-color:#3b8cb8;box-shadow:0 0 0 1px #c5e6f6}
+.cloud-portal .unit-lesson-row-header{display:flex;align-items:center;gap:8px}
+.cloud-portal .unit-lesson-position{flex:0 0 24px;text-align:center;font-weight:700;color:#536b7b}
+.cloud-portal .unit-lesson-inline-title,.cloud-portal .unit-lesson-pick-row{flex:1;min-width:0;width:100%;text-align:left}
+.cloud-portal .unit-lesson-pick-row{border:0!important;background:transparent!important;color:#1b4662!important;font-weight:700;cursor:pointer;padding:6px;text-align:left}
+.cloud-portal .unit-lesson-kind{color:#526a7d;font-size:.77rem;white-space:nowrap}
+.cloud-portal .unit-lesson-row-header .unit-lesson-move,.cloud-portal .unit-lesson-row-header .unit-lesson-row-remove{padding:5px 7px;min-width:34px}
+.cloud-portal .unit-lesson-row-description{font-size:.85rem;color:#405667;cursor:pointer;max-height:84px;overflow:hidden}
+.cloud-portal .unit-lesson-row-description p{margin:0 0 4px}
+.cloud-portal .unit-lesson-inline-tools{display:none}
+.cloud-portal .unit-lesson-row.is-selected:focus-within .unit-lesson-inline-tools{display:flex}
+.cloud-portal .unit-lesson-row.is-selected .unit-lesson-rich-editor{min-height:60px;max-height:180px;font-size:.85rem}
+.cloud-portal #unit-lesson-status.error{color:#a42319;font-weight:650}
+.cloud-portal #unit-lesson-dialog .actions{position:sticky;bottom:-30px;z-index:1;background:white;border-top:1px solid #d6e2e8;padding:12px 0}
+.cloud-portal #unit-lesson-picker{width:min(690px,94vw);max-height:85dvh}
+.cloud-portal .unit-lesson-picker-rows{display:grid;gap:8px;max-height:55vh;overflow-y:auto}
+.cloud-portal .unit-lesson-picker-row{display:flex;justify-content:space-between;align-items:center;gap:14px;border:1px solid #d6e2e8;border-radius:8px;padding:11px}
+.cloud-portal .unit-lesson-picker-row div{display:grid;gap:4px;min-width:0}
+.cloud-portal .unit-lesson-picker-row small{color:#607787}
+@media(max-width:700px){
+ .cloud-portal .unit-lesson-row-header{flex-wrap:wrap}
+ .cloud-portal .unit-lesson-kind{margin-left:auto}
+ .cloud-portal .unit-lesson-list-heading .unit-lesson-controls{width:100%}
+}
