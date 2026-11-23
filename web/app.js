@@ -149,10 +149,15 @@ let unitVideos = [], selectedUnitVideo = null, unitDiscussionContext = null, uni
 // Teacher Library entries have no per-student copies. Compose the active
 // referenced lessons with legacy discussion videos only for participating view.
 function unitVideosFromWorkspace(data) {
-  const legacy=data.unit_videos || [];
-  if(!isLmsStudent)return legacy;
-  const suppressed=new Set(data.suppressed_unit_video_ids || []);
-  return [...legacy.filter(item=>!suppressed.has(item.id)),...(data.unit_lessons || [])];
+  const entries=data.unit_videos || [];
+  if(!isLmsStudent)return entries;
+  // The Unit Editor projects references directly into the workspace. Do not
+  // duplicate them; simply connect unchanged legacy videos to their comments.
+  return entries.map(item=>item.lesson_entity ? {
+    ...item,is_unit_lesson:true,
+    comment_video_id:item.source_feedback_id && item.asset_id &&
+      item.asset_id===item.source_feedback_asset_id ? item.source_feedback_id : null
+  } : item);
 }
 let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;

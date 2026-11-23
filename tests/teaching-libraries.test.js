@@ -46,3 +46,23 @@ test('saved lesson and assignment libraries permanently retain the same R2 objec
   assert.equal(await isLibraryObject({DB:db},'media/shared.webm'),false);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM unit_feedback_videos').first()).n,2);
 });
+
+test('a single asset can back multiple uniquely titled lessons without allowing duplicate names or empty entries',async t=>{
+  const app=await lifecycleMiniflareFixture();
+  t.after(()=>app.close());
+  const db=app.db, now=Date.now();
+  await db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind('owner','owner@example.test','Owner','salt','hash',1,now).run();
+  await db.prepare('INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .bind('shared','owner','reference','media/shared.webm','shared.webm','video/webm',500,now,now).run();
+  const insert='INSERT INTO teaching_library_entries(id,owner_id,library_type,asset_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?,?)';
+  await db.prepare(insert).bind('first','owner','unit','shared','Numbers lesson',now,now).run();
+  await db.prepare(insert).bind('second','owner','unit','shared','Numbers practice',now,now).run();
+  const rows=(await db.prepare('SELECT id,asset_id FROM teaching_library_entries WHERE owner_id=? ORDER BY id').bind('owner').all()).results;
+  assert.deepEqual(rows.map(row=>row.id),['first','second']);
+  assert.deepEqual(rows.map(row=>row.asset_id),['shared','shared']);
+  await assert.rejects(db.prepare(insert).bind('duplicate','owner','unit','shared',' NUMBERS LESSON ',now,now).run());
+  await assert.rejects(db.prepare(insert).bind('empty','owner','unit',null,'Empty lesson',now,now).run());
+  // Titles are scoped to the selected teaching Library.
+  await db.prepare(insert).bind('assignment','owner','assignment','shared','Numbers lesson',now,now).run();
+});

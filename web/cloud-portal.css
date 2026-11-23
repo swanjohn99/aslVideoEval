@@ -225,6 +225,15 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-tools button {font-size:.85rem;}
 .teaching-library-tools .form-note {margin-left:auto;font-size:.78rem;}
 .teaching-library-error {color:#b42318;font-weight:600;margin:.25rem 0 0;}
+.teaching-library-title-help {display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;font-size:.83rem;color:#b42318;}
+.teaching-library-title-help[hidden] {display:none!important;}
+.teaching-library-title-help button {padding:.18rem .4rem;font-size:.82rem;text-decoration:underline;color:#225ee3;}
+#teaching-library-title[aria-invalid="true"] {border-color:#b42318;outline-color:#b42318;}
+#teaching-library-editor-mode {margin-right:.5rem;font-weight:700;}
+#teaching-library-editor-mode {margin-left:0;}
+.teaching-library-tools #teaching-library-sync-status {margin-left:auto;}
+.teaching-library-item-title[readonly] {cursor:pointer;}
+
 .teaching-library-search-row {display:flex;align-items:center;gap:.7rem;flex:none;}
 .teaching-library-search-row input[type="search"] {
   flex:1;min-width:0;padding:.65rem .75rem;border:1px solid #9aafc0;border-radius:8px;
@@ -366,7 +375,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media(max-width:720px) {.teaching-library-description-editor {min-height:75px;max-height:140px;}}
 
 #teaching-library-preview[hidden],#teaching-library-empty-preview[hidden] {display:none!important;}
-
 
 /* Unit lessons mirror the Library's single-preview + ordered-row workflow. */
 .cloud-portal #unit-lessons-dialog {

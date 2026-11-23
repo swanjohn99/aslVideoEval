@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
-import {unitLessonsRoute,participatingUnitLessons,validateLessonDescription} from '../cloudflare/unit-lessons.js';
+import {unitLessonsRoute,unitLessonWorkspace,validateLessonDescription} from '../cloudflare/unit-lessons.js';
 
 const user={id:'teacher',email:'teacher@example.test'};
 const description=text=>[{type:'p',children:[{type:'text',text}]}];
@@ -142,21 +142,21 @@ test('enrolled students receive resolved rich descriptions and text-only lessons
       title_override:'Reading notes',description_override:null,video_mode:'remove'}
   ]});
   assert.equal(response.status,200,JSON.stringify(response.body));
-  const projection=await participatingUnitLessons(env,{id:'student'});
-  assert.equal(projection.lessons.length,3);
-  assert.deepEqual(projection.suppressedLegacyVideoIds,['original-video']);
-  const original=projection.lessons.find(item=>item.lesson_id==='legacy:original-video');
-  assert.equal(original.comment_video_id,'original-video');
+  const projection=await unitLessonWorkspace(env,{id:'student'},'participating');
+  assert.equal(projection.length,3);
+  // Legacy linked posts are filtered by workspace() and replaced by lesson rows.
+  const original=projection.find(item=>item.id==='legacy:original-video');
+  assert.equal(original.source_feedback_id,'original-video');
+  assert.equal(original.source_feedback_asset_id,'asset');
   assert.deepEqual(original.description,description('Words for the original video'));
-  const linked=projection.lessons.find(item=>item.lesson_id==='linked-lesson');
+  const linked=projection.find(item=>item.id==='linked-lesson');
   assert.equal(linked.asset_id,'asset');
   assert.deepEqual(linked.description,description('Formatted teacher notes'));
-  const notes=projection.lessons.find(item=>item.lesson_id==='text-lesson');
+  const notes=projection.find(item=>item.id==='text-lesson');
   assert.equal(notes.asset_id,null);
   assert.deepEqual(notes.description,description('Read before class'));
-  assert.equal(notes.comment_video_id,null);
-  assert.deepEqual(await participatingUnitLessons(env,{id:'outsider'}),
-    {lessons:[],suppressedLegacyVideoIds:[]});
+  assert.equal(notes.source_feedback_id,null);
+  assert.deepEqual(await unitLessonWorkspace(env,{id:'outsider'},'participating'),[]);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
 });
 
@@ -171,7 +171,6 @@ test('hidden legacy posts remain hidden from students while preserving original 
   assert.equal((await send(env,'/api/units/unit/lessons','PUT',
     {revision:0,title:'Greetings',lessons:[]})).status,200);
   const projection=await participatingUnitLessons(env,{id:'student'});
-  assert.deepEqual(projection.lessons,[]);
-  assert.deepEqual(projection.suppressedLegacyVideoIds,['original-video']);
+  assert.deepEqual(projection,[]);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_feedback_videos').first()).n,1);
 });

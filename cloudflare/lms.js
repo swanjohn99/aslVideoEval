@@ -8,7 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
-import {unitLessonsRoute,participatingUnitLessons,validateLessonDescription} from './unit-lessons.js';
+import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset,validateLessonDescription} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -233,16 +233,7 @@ async function visibleAssets(env, user, view = 'all') {
     AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids])));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
-  // Library media linked to unit lessons must remain directly playable by
-  // enrolled students, even without an old unit_feedback_videos row.
-  const lessonAssets = await rows(statement(env, `SELECT DISTINCT a.* FROM assets a
-    JOIN unit_lessons ul ON ul.hidden=0
-    JOIN units u ON u.id=ul.unit_id
-    JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=?
-    LEFT JOIN teaching_library_entries t ON t.id=ul.source_library_id
-    WHERE (ul.video_mode='replace' AND ul.asset_override_id=a.id)
-      OR (ul.video_mode='inherit' AND COALESCE(t.asset_id,ul.base_asset_id)=a.id)`,user.id));
-  return [...new Map([...ordinary, ...unitVideoAssets, ...lessonAssets].map(asset => [asset.id, asset])).values()];
+  return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
   const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
@@ -264,24 +255,14 @@ async function visibleAsset(env, user, id) {
     user.id,user.id, user.id,user.id, user.id,user.id,
     user.id,user.id,user.id,user.id,user.id);
   if(direct)return direct;
+  if(await authorizedUnitLessonAsset(env,user,id))
+    return first(env,'SELECT * FROM assets WHERE id=?',id);
   // Permanent teacher Library references continue granting private playback
   // even when the original assignment or unit has been deleted.
   const libraryAsset = await first(env, `SELECT v.* FROM assets v
     JOIN teaching_library_entries t ON t.asset_id=v.id
     WHERE v.id=? AND t.owner_id=?`,id,user.id);
   if(libraryAsset)return libraryAsset;
-  // A reusable Library asset can also be watched through a unit lesson.
-  // Membership and the effective (not removed/overridden) video are required.
-  const lessonAsset=await first(env,`SELECT DISTINCT v.* FROM assets v
-    JOIN unit_lessons ul ON ul.hidden=0
-    JOIN units u ON u.id=ul.unit_id
-    JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=?
-    LEFT JOIN teaching_library_entries t ON t.id=ul.source_library_id
-    WHERE v.id=? AND (
-      (ul.video_mode='replace' AND ul.asset_override_id=v.id) OR
-      (ul.video_mode='inherit' AND COALESCE(t.asset_id,ul.base_asset_id)=v.id)
-    )`,user.id,id);
-  if(lessonAsset)return lessonAsset;
   if(Number((await policyFor(env)).active_protocol)!==2)return null;
   return (await boundAssets(env,user,'all',id))[0]||null;
 }
@@ -343,7 +324,9 @@ async function classTree(env, user, view) {
     ? statement(env, 'SELECT * FROM classes WHERE owner_id=? ORDER BY name', user.id)
     : statement(env, 'SELECT c.* FROM classes c JOIN class_memberships m ON m.class_id=c.id WHERE m.user_id=? ORDER BY c.name', user.id));
   const classIds = JSON.stringify(classes.map(course => course.id));
-  const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
+  const units = await rows(statement(env, `SELECT u.*,((SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)) +
+      (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.hidden=0)) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
   const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
   // Quiz answers are stored separately from video submissions. Expose a
@@ -406,6 +389,15 @@ export async function workspace(env, user, view) {
   const tree = await classTree(env, user, view);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
+  const lessonItems = await unitLessonWorkspace(env,user,view);
+  const extraAssetIds=[...new Set(lessonItems.map(item=>item.asset_id).filter(Boolean))];
+  if(extraAssetIds.length) {
+    const extra=await rows(statement(env,
+      'SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))',
+      JSON.stringify(extraAssetIds)));
+    const seen=new Set(records.map(item=>item.id));
+    for(const asset of extra)if(!seen.has(asset.id)){records.push(asset);seen.add(asset.id);}
+  }
   const v2=Number((await policyFor(env)).active_protocol)===2;
   if(v2)records.push(...await boundAssets(env,user,view));
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
@@ -448,15 +440,11 @@ export async function workspace(env, user, view) {
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
     FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
     WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
     asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
-  const unitLessonProjection=view==='participating'
-    ?await participatingUnitLessons(env,user)
-    :{lessons:[],suppressedLegacyVideoIds:[]};
-  return {revision: saved?.revision || 0, unit_videos: publicUnitVideos,
-    unit_lessons:unitLessonProjection.lessons,
-    suppressed_unit_video_ids:unitLessonProjection.suppressedLegacyVideoIds,
+  return {revision: saved?.revision || 0, unit_videos: [...lessonItems,...publicUnitVideos],
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -1580,7 +1568,7 @@ export async function handleLms(req, env, user, path, ctx) {
     throw new HttpError('Unsupported quiz action.', 405);
   }
 
-  const lessons = await unitLessonsRoute(req, env, user, path);
+  const lessons = await unitLessonsRoute(req,env,user,path);
   if (lessons) return lessons;
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
@@ -1751,7 +1739,8 @@ export async function handleLms(req, env, user, path, ctx) {
       try {
         await run(env, `INSERT INTO teaching_library_entries
           (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`,
+          VALUES(?,?,?,?,?,?,?,?,?)
+          `,
           id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
@@ -1766,16 +1755,35 @@ export async function handleLms(req, env, user, path, ctx) {
       const description=teachingDescription(body.description || []);
       const current=await first(env,'SELECT library_type,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
       if(!current)throw new HttpError('Library entry not found.',404);
-      if(!current.asset_id && !description.hasContent)
+      const assetId = Object.prototype.hasOwnProperty.call(body,'asset_id')
+        ? (body.asset_id == null ? null : text(body.asset_id,100))
+        : current.asset_id;
+      if(!assetId && !description.hasContent)
         throw new HttpError('A Library entry must contain a video or a description.',400);
       await ensureUniqueTeachingTitle(current.library_type,title,entryId);
+      if(assetId && assetId!==current.asset_id) {
+        const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+        if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+          throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+        if (asset.retention_deleted_at || asset.archive_deleted_at ||
+            !(await env.VIDEOS?.head(asset.object_key)))
+          throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      }
       let changed;
       try {
         changed = await run(env,`UPDATE teaching_library_entries
-          SET title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
-          title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
+          SET asset_id=?,title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+          assetId,title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+      if(current.asset_id && assetId!==current.asset_id) {
+        // Replaced or removed library video: reclaim only after all other
+        // references (including copies made with Save New) are gone.
+        const previous=await first(env,'SELECT object_key FROM assets WHERE id=?',current.asset_id);
+        if(previous?.object_key)
+          await run(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+            previous.object_key,Date.now());
+      }
       return json({ok:true});
     }
     if (entryId && req.method === 'DELETE') {
