@@ -98,8 +98,10 @@ test('pending local-first media attaches after upload without changing the sourc
   assert.equal(lesson.asset_id,'asset');
   assert.equal(lesson.pending_job_id,null);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
-  assert.equal((await send(env,path+'/upload-lesson/media','PATCH',
-    {job_id:'device-queued-job',asset_id:'asset'})).status,409);
+  const repeated=await send(env,path+'/upload-lesson/media','PATCH',
+    {job_id:'device-queued-job',asset_id:'asset'});
+  assert.equal(repeated.status,200);
+  assert.equal(repeated.body.already_synced,true);
 });
 
 test('legacy unit videos appear in the new editor and can be removed without deleting media',async t=>{
