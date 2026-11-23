@@ -34,6 +34,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : 'Untitled upload');
   const isDraft = item => Boolean(item.job_id && item.added===false);
   const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+  const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();
+  const titleTaken = (title,type,excludedId) => entries().some(entry =>
+    entry.id!==excludedId && entry.library_type===type &&
+    !isDraft(entry) && normalizedTitle(entry.title)===normalizedTitle(title));
+  const duplicateTitleError = () => 'A video with this title already exists in this Library.';
+  const showTitleError = message => {
+    const error=$('teaching-library-validation-error');
+    error.textContent=message;error.hidden=false;
+    notify(message,true);
+  };
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
       id:item.id, library_type:item.library_type, asset_id:item.asset_id,
@@ -71,6 +81,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       persist();
       await refresh();
     } catch (error) {
+      if (/title already exists|unique constraint/i.test(error.message||'')) {
+        entry.added=false;
+        persist();
+        showTitleError(duplicateTitleError()+' Choose another title, then click Add to Library.');
+      }
       console.warn('Teaching Library will retry after synchronization:',error.message);
     } finally { syncing.delete(entry.id); render(); }
   }
@@ -226,9 +241,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       notify('Enter a title up to 200 characters.',true);
       render(); return;
     }
+    if (title && titleTaken(title,item.library_type,item.id)) {
+      showTitleError(duplicateTitleError());
+      render(); return;
+    }
     if (tags.length > 12 || tags.some(tag=>!tag.trim() || tag.length>60)) {
       notify('Use up to 12 tags of at most 60 characters.',true); render(); return;
     }
+    const previousTitle=item.title,previousTags=[...(item.tags||[])];
     item.title=title; item.tags=[...tags]; item.updated_at=Date.now();
     if (item.job_id) {
       persist(); render(); return;
@@ -244,7 +264,13 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     });
     editQueues.set(item.id,next);
     void next.catch(error=>{
-      notify('Could not save Library metadata: ' + error.message,true);
+      if (normalizedTitle(item.title)===normalizedTitle(title) &&
+          JSON.stringify(item.tags)===JSON.stringify(tags)) {
+        item.title=previousTitle;item.tags=previousTags;
+        if (selectedId===item.id) $('teaching-library-title').value=previousTitle;
+      }
+      showTitleError('Could not save Library metadata: '+error.message);
+      render();
       void refresh();
     }).finally(()=>{if(editQueues.get(item.id)===next) editQueues.delete(item.id);});
     render();
@@ -276,6 +302,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       error.hidden=false;
       $('teaching-library-title').focus();
       window.alert('Enter a title before adding this video to the Library.');
+      return;
+    }
+    if (titleTaken(title,item.library_type,item.id)) {
+      showTitleError(duplicateTitleError());
+      $('teaching-library-title').focus();
+      window.alert(duplicateTitleError());
       return;
     }
     $('teaching-library-validation-error').hidden=true;
@@ -337,12 +369,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     });
     const entry = {
       id:crypto.randomUUID(),library_type:destinationType,
-      title:recorded ? '' : (file.name || '').replace(/\.[^.]+$/, '').slice(0,200),
-      recorded,added:false,tags:[],job_id:saved.job_id,local_id:saved.id,
+      // Fresh media must never inherit metadata from the previously selected tile.
+      title:'',recorded,added:false,tags:[],job_id:saved.job_id,local_id:saved.id,
       created_at:Date.now(),updated_at:Date.now()
     };
-    pending.push(entry); persist();
+    pending.push(entry);persist();
     $('teaching-library-search').value='';
+    $('teaching-library-title').value='';
+    $('teaching-library-new-tag-input').value='';
+    $('teaching-library-validation-error').hidden=true;
     selectedId=entry.id;
     render();
     if ($('teaching-library-dialog').open) {
@@ -360,8 +395,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     const already = entries().find(item=>item.library_type===type &&
       (jobId ? item.job_id===jobId : item.asset_id===assetId));
     if (already) return already;
+    const cleanTitle=String(title||'').trim();
+    if (!cleanTitle) throw new Error('Enter a title before adding to the Library.');
+    if (titleTaken(cleanTitle,type,null)) throw new Error(duplicateTitleError());
     const entry = {
-      id:crypto.randomUUID(),library_type:type,title:(title || 'Teaching video').slice(0,200),
+      id:crypto.randomUUID(),library_type:type,title:cleanTitle.slice(0,200),
       tags:[],added:true,created_at:Date.now()
     };
     if (jobId) {
