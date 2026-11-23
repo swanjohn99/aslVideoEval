@@ -36,7 +36,7 @@ test('teaching Libraries use a navigable full page instead of a modal',()=>{
   assert.match(portal,/history\.pushState\(/);
   assert.match(portal,/addEventListener\('popstate',syncTeachingLibraryRoute\)/);
   assert.match(portal,/skipNextEditorClose/);
-  assert.match(library,/page\.hidden = false/);
+  assert.match(library,/page\.hidden\s*=\s*false/);
   assert.match(library,/onClose\?\.\(\{navigate\}\)/);
   assert.doesNotMatch(library,/showModal\(\)/);
 });
