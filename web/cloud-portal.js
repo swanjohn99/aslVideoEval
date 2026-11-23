@@ -5,7 +5,8 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-explicit-save';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-unit-lesson-editor';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-unit-lesson-editor';
 
 const $ = id => document.getElementById(id);
 const assignmentPreviewUploaderActions = createUploaderPlayerActions({
@@ -215,6 +216,7 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error=new Error(result.error?.message || result.error || `Request failed (${response.status}).`);
     error.code=result.error?.code || result.code;
+    error.status=response.status;
     throw error;
   }
   return result;
@@ -255,6 +257,10 @@ function leaveTeachingLibrary({navigate}) {
 const teachingLibrary = createTeachingLibrary({
   request, storage:videoStorage, notify:message, onChoose:useTeachingLibraryVideo,
   onOpen:enterTeachingLibrary, onClose:leaveTeachingLibrary
+});
+const unitLessonEditor=createUnitLessonEditor({
+  request,storage:videoStorage,library:teachingLibrary,notify:message,
+  onSaved:()=>refresh().catch(error=>message('Saved, but could not refresh classes: '+error.message,true))
 });
 function syncTeachingLibraryRoute() {
   if (!data?.user) return;
@@ -361,6 +367,10 @@ async function prepareAssignmentVideo(file, source) {
 }
 
 function openText(action, parent, title, assignment = false, current = null) {
+  if (action === 'unit') {
+    void unitLessonEditor.open({id:current?.id||null,title:current?.value||'',classId:parent});
+    return;
+  }
   const form = $('text-form');
   const unit = action === 'unit';
   const hasVideoControls = assignment || unit;
@@ -512,6 +522,7 @@ async function refresh() {
   if (teachingLibraryAccount !== data.user.id) {
     teachingLibraryAccount = data.user.id;
     teachingLibrary.setUser();
+    unitLessonEditor.setUser();
   }
   resumePreparedAttachments();
   renderDashboard();
