@@ -1,12 +1,13 @@
 import {clearMediaPlayer} from './media-session.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {videoDialogStyle} from './video-dialog-theme.js';
 
 // Recording and feedback playback share one popup style.
 function createVideoDialog(title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog';
-  dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:var(--surface,#fff);color:var(--text,#222)';
+  dialog.style.cssText = videoDialogStyle;
   const heading = document.createElement('h2'); heading.textContent = title;
   dialog.append(heading);
   return dialog;

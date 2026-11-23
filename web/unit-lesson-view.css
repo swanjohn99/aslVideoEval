@@ -1,0 +1,45 @@
+/* Unit-based lesson tiles and read-only rich-text lesson stage. */
+.video-unit-heading{
+  margin:12px 6px 5px;padding:7px 5px 5px;
+  border-top:1px solid var(--line);
+  color:var(--muted);font-size:.72rem;line-height:1.4;font-weight:650;
+  overflow-wrap:anywhere;
+}
+.unit-lesson-card{
+  display:grid;grid-template-columns:24px minmax(0,1fr);
+  grid-template-rows:auto auto;align-items:start;gap:4px 8px;padding:8px;
+}
+.unit-lesson-card .video-list-count{grid-column:1;grid-row:1;align-self:center}
+.unit-lesson-card .video-list-preview{
+  grid-column:2;grid-row:1;width:100%;min-width:0;
+  grid-template-columns:minmax(0,1fr) auto;align-items:center;
+}
+.unit-lesson-card .video-list-details{grid-column:2;grid-row:2;gap:3px}
+.unit-lesson-card img{width:100%;height:auto;aspect-ratio:16/9}
+.unit-lesson-text-preview{display:flex!important;align-items:center;gap:10px;min-height:48px}
+.unit-lesson-text-symbol{
+  display:grid;place-items:center;flex:0 0 48px;height:38px;border-radius:6px;
+  background:var(--soft);color:var(--text);border:1px solid var(--line);
+  font-size:1rem;font-weight:700;
+}
+.unit-lesson-navigation{display:flex;gap:7px;flex-wrap:wrap}
+.unit-lesson-navigation button:disabled{opacity:.45;cursor:default}
+.unit-lesson-stage{width:100%;max-width:1000px;margin:0 auto}
+.unit-lesson-stage .stage-heading{margin-bottom:18px;gap:14px}
+.unit-lesson-stage .stage-heading h1{overflow-wrap:anywhere;white-space:normal}
+.unit-lesson-player{display:block;width:100%;max-height:65vh;aspect-ratio:16/9;object-fit:contain;background:#080e0a;border-radius:10px}
+.unit-lesson-rich-description{
+  margin-top:22px;padding:18px 20px;border:1px solid var(--line);
+  border-radius:12px;background:var(--panel);line-height:1.65;
+  overflow-wrap:anywhere;
+}
+.unit-lesson-rich-description:only-child{margin-top:0}
+.unit-lesson-rich-description p{margin:0 0 .9em}
+.unit-lesson-rich-description ul,.unit-lesson-rich-description ol{margin:0 0 1em;padding-left:1.6em}
+.unit-lesson-rich-description img{max-width:100%;height:auto;border-radius:6px}
+.unit-lesson-pending,.unit-lesson-media-error{color:var(--muted);margin:15px 0}
+@media(max-width:800px){
+  .unit-lesson-stage .stage-heading{flex-wrap:wrap}
+  .unit-lesson-navigation{width:100%}
+  .unit-lesson-rich-description{padding:12px}
+}

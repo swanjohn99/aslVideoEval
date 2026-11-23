@@ -1,0 +1,408 @@
+// Unit Lesson Editor: local-first media, reference-only imports, field-specific overrides.
+// A lesson with neither video nor description is removed from its unit, not its Library.
+import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
+import {probeVideo} from './cloudflare-storage.js';
+import {recordStudentSubmission} from './student-recorder.js';
+
+const $=id=>document.getElementById(id);
+const makeId=()=>crypto.randomUUID();
+const clone=value=>JSON.parse(JSON.stringify(value||[]));
+const plainText=nodes=>(nodes||[]).map(node=>{
+  if(node.type==='text')return node.text||'';
+  if(node.type==='img')return '[Image]';
+  return plainText(node.children);
+}).join(' ').replace(/\s+/g,' ').trim();
+
+export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveToLibrary,onSaved}) {
+  const dialog=$('unit-lessons-dialog'),rows=$('unit-lesson-rows');
+  const previewVideo=$('unit-lesson-video-preview'),previewDescription=$('unit-lesson-description');
+  const inlineDescription=document.createElement('div');
+  inlineDescription.id='unit-lesson-inline-description';
+  inlineDescription.className='teaching-library-description-editor unit-lesson-inline-editor';
+  inlineDescription.setAttribute('role','textbox');
+  inlineDescription.setAttribute('aria-label','Inline rich-text lesson description');
+  inlineDescription.setAttribute('aria-multiline','true');
+  inlineDescription.setAttribute('data-placeholder','Write lesson description…');
+  const inlineImage=document.createElement('input');
+  inlineImage.type='file';inlineImage.accept='image/*';inlineImage.multiple=true;inlineImage.hidden=true;
+  let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,previewToken=0,previewUrl=null,saving=false;
+  const synchronizing=new Set();
+  const localKey=()=> 'clipresponse-unit-lesson-uploads-v1:'+(storage.user?.id||'');
+  function pendingUploads(){
+    try {const result=JSON.parse(localStorage.getItem(localKey())||'[]');
+      return Array.isArray(result)?result:[];}catch{return [];}
+  }
+  function storePending(items){
+    try {if(items.length)localStorage.setItem(localKey(),JSON.stringify(items));
+      else localStorage.removeItem(localKey());}
+    catch(error){console.warn('Unable to retain pending lesson uploads:',error);}
+  }
+  function current(){return lessons.find(item=>item.id===selectedId)||null;}
+  function effectiveTitle(item){return item.title_override??item.source_title??item.base_title??'';}
+  function effectiveDescription(item){return item.description_override??item.source_description??item.base_description??[];}
+  function effectiveAsset(item){
+    return item.video_mode==='remove'?null:
+      item.video_mode==='replace'?(item.asset_override_id||null):
+      (item.source_asset_id||item.base_asset_id||null);
+  }
+  function hasVideo(item){return !!(effectiveAsset(item)||item.pending_job_id);}
+  function isEmpty(item){return !hasVideo(item)&&!hasTeachingDescription(effectiveDescription(item));}
+  function showError(message){
+    const node=$('unit-lesson-error');node.textContent=message;node.hidden=false;notify(message,true);
+  }
+  function clearError(){$('unit-lesson-error').hidden=true;}
+  function syncDescription(id,value,origin){
+    const item=lessons.find(row=>row.id===id);
+    if(!item)return;
+    item.description_override=clone(value);
+    const other=origin==='preview'?inlineDescription:previewDescription;
+    if(!other.contains(document.activeElement)){
+      if(origin==='preview')inlineEditor.restore(id,value);
+      else previewEditor.restore(id,value);
+    }
+    // Never replace the edited row's DOM during input; that loses the caret.
+    const summary=[...rows.querySelectorAll('[data-lesson-id]')].find(row=>row.dataset.lessonId===id)
+      ?.querySelector('.unit-lesson-row-summary');
+    if(summary)summary.textContent=plainText(value)||'No description';
+  }
+  const previewEditor=createTeachingDescriptionEditor({
+    editor:previewDescription,imageInput:$('unit-lesson-image-file'),notify,
+    onChange:(id,value)=>syncDescription(id,value,'preview')
+  });
+  const inlineEditor=createTeachingDescriptionEditor({
+    editor:inlineDescription,imageInput:inlineImage,notify,
+    onChange:(id,value)=>syncDescription(id,value,'inline')
+  });
+  const inlineToolbar=document.createElement('div');
+  inlineToolbar.className='teaching-library-formatting unit-lesson-inline-toolbar';
+  inlineToolbar.setAttribute('role','toolbar');
+  inlineToolbar.setAttribute('aria-label','Inline description formatting');
+  function bindFormat(button,editor,command){
+    button.addEventListener('mousedown',event=>event.preventDefault());
+    button.addEventListener('click',()=>{
+      editor.focus();document.execCommand(command,false,null);
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+  }
+  for(const [label,command] of [['B','bold'],['I','italic'],['U','underline'],['•','insertUnorderedList'],['1.','insertOrderedList']]){
+    const button=document.createElement('button');button.type='button';
+    button.className='secondary';button.textContent=label;button.title=command;
+    bindFormat(button,inlineDescription,command);
+    inlineToolbar.append(button);
+  }
+  const inlineImageButton=document.createElement('button');inlineImageButton.type='button';
+  inlineImageButton.className='secondary';inlineImageButton.textContent='Image';
+  inlineImageButton.addEventListener('click',()=>inlineImage.click());
+  inlineToolbar.append(inlineImageButton,inlineImage);
+
+  function flush(){previewEditor.flush();inlineEditor.flush();}
+  function stopPreview(){
+    ++previewToken;
+    previewVideo.pause();previewVideo.removeAttribute('src');previewVideo.load();
+    if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+  }
+  function renderVideo(){
+    const item=current(),asset=item&&(effectiveAsset(item)||item.local_id);
+    stopPreview();
+    previewVideo.hidden=!asset;
+    $('unit-lesson-no-video').hidden=!!asset;
+    $('unit-lesson-media-status').textContent=item?.pending_job_id?'Saved in local cache · R2 sync in background':
+      asset?'Video linked to existing resource':'No video attached';
+    if(!asset)return;
+    const token=previewToken;
+    void storage.cachedPlaybackUrl(asset).then(url=>{
+      if(token===previewToken&&dialog.open){previewVideo.src=url;previewVideo.load();}
+    }).catch(error=>{
+      if(token===previewToken)$('unit-lesson-media-status').textContent='Video preview unavailable: '+error.message;
+    });
+  }
+  function renderPreview(){
+    const item=current(),enabled=!!item;
+    $('unit-lesson-selection-hint').textContent=item
+      ?'Lesson '+(lessons.indexOf(item)+1)+' of '+lessons.length:'Add or select a lesson below';
+    const name=$('unit-lesson-title');
+    name.disabled=!enabled;name.value=item?effectiveTitle(item):'';
+    for(const id of ['unit-lesson-record','unit-lesson-upload','unit-lesson-remove-video',
+      'unit-lesson-clear-description','unit-lesson-save-library','unit-lesson-insert-image'])
+      $(id).disabled=!enabled||(id==='unit-lesson-remove-video'&&!item&&true);
+    $('unit-lesson-remove-video').disabled=!item||!hasVideo(item);
+    previewEditor.select(item?.id||null,item?effectiveDescription(item):[]);
+    renderVideo();
+  }
+  function renderRows(){
+    rows.replaceChildren();
+    $('unit-lesson-count').textContent='('+lessons.length+')';
+    if(!lessons.length){
+      const empty=document.createElement('p');empty.className='form-note';
+      empty.textContent='No lessons yet. Add a lesson or choose one from either Library.';
+      rows.append(empty);return;
+    }
+    for(const [index,item] of lessons.entries()){
+      const row=document.createElement('article');row.className='unit-lesson-row';
+      row.dataset.lessonId=item.id;row.tabIndex=0;
+      const selected=item.id===selectedId;
+      row.classList.toggle('is-selected',selected);
+      row.setAttribute('aria-label','Lesson '+(index+1)+': '+effectiveTitle(item));
+      const head=document.createElement('div');head.className='unit-lesson-row-head';
+      const position=document.createElement('span');position.className='unit-lesson-position';
+      position.textContent=String(index+1)+'.';
+      const name=document.createElement('input');name.value=effectiveTitle(item);
+      name.maxLength=200;name.placeholder='Lesson title';name.setAttribute('aria-label','Lesson '+(index+1)+' title');
+      name.addEventListener('input',()=>{
+        item.title_override=name.value;
+        if(item.id===selectedId)$('unit-lesson-title').value=name.value;
+      });
+      const summary=document.createElement('span');summary.className='unit-lesson-row-summary';
+      summary.textContent=plainText(effectiveDescription(item))||'No description';
+      const kind=document.createElement('span');kind.className='unit-lesson-video-indicator';
+      kind.textContent=hasVideo(item)?'▶ Video':'▤ Text';
+      const controls=document.createElement('div');controls.className='unit-lesson-row-controls';
+      function control(label,handler,disabled=false){
+        const button=document.createElement('button');button.type='button';button.className='secondary';
+        button.textContent=label;button.disabled=disabled;
+        button.addEventListener('click',event=>{event.stopPropagation();handler();});
+        controls.append(button);
+      }
+      control('↑',()=>move(item,-1),index===0);
+      control('↓',()=>move(item,1),index===lessons.length-1);
+      control('Remove',()=>remove(item));
+      head.append(position,name,kind,controls);
+      row.append(head,summary);
+      if(selected){
+        const expanded=document.createElement('div');expanded.className='unit-lesson-row-expanded';
+        const caption=document.createElement('strong');caption.textContent='Description — rich text';
+        expanded.append(caption,inlineToolbar,inlineDescription);
+        row.append(expanded);
+        inlineEditor.select(item.id,effectiveDescription(item));
+      }
+      row.addEventListener('click',event=>{
+        if(!event.target.closest('input,button,[contenteditable]'))select(item.id);
+      });
+      row.addEventListener('keydown',event=>{
+        if(event.target===row&&(event.key==='Enter'||event.key===' ')){
+          event.preventDefault();select(item.id);
+        }
+      });
+      rows.append(row);
+    }
+  }
+  function render(){renderRows();renderPreview();}
+  function select(id){
+    if(selectedId===id)return;
+    flush();selectedId=id;clearError();render();
+  }
+  function move(item,direction){
+    flush();
+    const index=lessons.indexOf(item),next=index+direction;
+    if(index<0||next<0||next>=lessons.length)return;
+    [lessons[index],lessons[next]]=[lessons[next],lessons[index]];
+    renderRows();$('unit-lesson-selection-hint').textContent='Lesson '+(lessons.indexOf(current())+1)+' of '+lessons.length;
+  }
+  function remove(item){
+    flush();lessons=lessons.filter(row=>row!==item);
+    if(item.id===selectedId)selectedId=lessons[0]?.id||null;
+    render();
+  }
+  function removeIfEmpty(item){
+    if(isEmpty(item)){remove(item);notify('Lesson removed because it has no video or description.');return true;}
+    return false;
+  }
+  function add(){
+    flush();
+    const item={id:makeId(),base_title:'',base_description:[],base_asset_id:null,
+      title_override:'',description_override:[],video_mode:'inherit',asset_override_id:null,
+      pending_job_id:null,local_id:null,source_library_id:null,source_feedback_id:null};
+    lessons.push(item);selectedId=item.id;render();
+    $('unit-lesson-title').focus();
+  }
+  function importLibraryEntry(entry){
+    if(!unitId)return;
+    flush();
+    const item={id:makeId(),source_library_id:entry.id,
+      source_title:entry.title,source_description:clone(entry.description),
+      source_asset_id:entry.asset_id||null,base_title:entry.title,
+      base_description:clone(entry.description),base_asset_id:entry.asset_id||null,
+      title_override:null,description_override:null,video_mode:'inherit',asset_override_id:null,
+      pending_job_id:entry.job_id||null,local_id:entry.local_id||null,
+      source_feedback_id:null};
+    lessons.push(item);selectedId=item.id;
+    render();
+    notify('Lesson linked from '+(entry.library_type==='assignment'?'Assignment':'Unit')+' Library. You can override its content here.');
+  }
+  function serialize(item){
+    return {
+      id:item.id,source_library_id:item.source_library_id||null,
+      source_feedback_id:item.source_feedback_id||null,base_title:item.base_title||effectiveTitle(item),
+      title_override:item.title_override,
+      description_override:item.description_override,
+      video_mode:item.video_mode,
+      asset_override_id:item.video_mode==='replace'?item.asset_override_id:null,
+      pending_job_id:item.pending_job_id||null
+    };
+  }
+  function close(){
+    ++loadToken;stopPreview();dialog.close();
+    previewEditor.select(null,[]);inlineEditor.select(null,[]);
+    unitId=null;lessons=[];selectedId=null;
+  }
+  async function open({id,title}){
+    if(!id)return;
+    const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;
+    clearError();$('unit-lessons-unit-title').value=title||'';
+    $('unit-lesson-selection-hint').textContent='Loading lessons…';
+    if(!dialog.open)dialog.showModal();
+    try{
+      const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons');
+      if(token!==loadToken||!dialog.open)return;
+      revision=result.unit.revision||0;
+      $('unit-lessons-unit-title').value=result.unit.title||title||'';
+      const queue=pendingUploads();
+      lessons=(result.lessons||[]).map(lesson=>({
+        ...lesson,source_title:lesson.source_title||null,
+        source_description:lesson.source_description||null,
+        source_asset_id:lesson.source_asset_id||null,
+        local_id:queue.find(upload=>upload.unitId===id&&upload.lessonId===lesson.id)?.localId||null
+      }));
+      selectedId=lessons[0]?.id||null;
+      render();
+    }catch(error){if(token===loadToken)showError('Could not load unit lessons: '+error.message);}
+  }
+  async function save(){
+    if(!unitId||saving)return;
+    flush();clearError();
+    const title=$('unit-lessons-unit-title').value.trim();
+    if(!title){showError('Enter a unit title.');$('unit-lessons-unit-title').focus();return;}
+    const valid=[];
+    for(const item of lessons){
+      if(isEmpty(item))continue; // Deleting all content removes the lesson association.
+      if(!effectiveTitle(item).trim()){select(item.id);showError('Each lesson needs a title.');return;}
+      valid.push(item);
+    }
+    saving=true;$('unit-lessons-save').disabled=true;
+    try{
+      const id=unitId;
+      const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons',{
+        method:'PUT',body:JSON.stringify({revision,title,lessons:valid.map(serialize)})
+      });
+      revision=result.revision;
+      const all=pendingUploads().filter(item=>item.unitId!==id);
+      for(const lesson of valid){
+        if(lesson.pending_job_id)all.push({unitId:id,lessonId:lesson.id,
+          jobId:lesson.pending_job_id,localId:lesson.local_id||null});
+      }
+      storePending(all);
+      close();
+      notify('Unit saved successfully. Videos continue synchronizing in the background.');
+      void onSaved?.();
+      resume();
+    }catch(error){showError(error.message);}
+    finally{saving=false;$('unit-lessons-save').disabled=false;}
+  }
+  async function saveVideo(file){
+    const item=current();
+    if(!item)return;
+    if(!file||!file.size||file.size>2*1024**3)throw new Error('Choose a video up to 2 GB.');
+    const media=await probeVideo(file);
+    if(!(media.duration>0&&media.width>0&&media.height>0))
+      throw new Error('The selected video does not contain usable media.');
+    const saved=await storage.saveVideo(file,{kind:'reference',filename:file.name||'unit-lesson.webm'});
+    if(!lessons.includes(item))return;
+    item.video_mode='replace';item.asset_override_id=null;
+    item.pending_job_id=saved.job_id;item.local_id=saved.id;
+    renderVideo();renderRows();
+    notify('Video saved in local cache. Saving the unit links its asynchronous R2 upload.');
+  }
+  async function saveSelectedToLibrary(){
+    flush();const item=current();
+    if(!item)return;
+    const name=effectiveTitle(item).trim(),description=clone(effectiveDescription(item));
+    if(!name){showError('Enter a title before saving to the Unit Library.');return;}
+    if(!hasVideo(item)&&!hasTeachingDescription(description)){
+      showError('Add a video or description first.');return;
+    }
+    try{
+      await saveToLibrary({
+        type:'unit',assetId:effectiveAsset(item),
+        jobId:item.pending_job_id||null,localId:item.local_id||null,
+        title:name,description
+      });
+      notify('Saved to Unit Lesson Library. Existing video resources were linked, not copied.');
+    }catch(error){showError(error.message);}
+  }
+  function resume(){
+    for(const pending of pendingUploads()){
+      const key=pending.unitId+':'+pending.lessonId;
+      if(synchronizing.has(key)||!pending.jobId)continue;
+      synchronizing.add(key);
+      void (async()=>{
+        try{
+          await storage.mediaSession?.ready;
+          const finished=await storage.mediaSession.awaitSynced(pending.jobId);
+          const assetId=finished?.asset_id||finished?.asset?.id||finished?.receipt?.asset_id;
+          if(!assetId)throw new Error('Upload has not produced a server asset.');
+          // The saved lesson may be deleted/replaced in another browser before sync.
+          await request('/api/units/'+encodeURIComponent(pending.unitId)+'/lessons/'+
+            encodeURIComponent(pending.lessonId)+'/media',{
+              method:'PATCH',body:JSON.stringify({job_id:pending.jobId,asset_id:assetId})
+            });
+          storePending(pendingUploads().filter(item=>
+            !(item.unitId===pending.unitId&&item.lessonId===pending.lessonId&&item.jobId===pending.jobId)));
+          const active=lessons.find(item=>item.id===pending.lessonId);
+          if(active&&unitId===pending.unitId&&active.pending_job_id===pending.jobId){
+            active.pending_job_id=null;
+            if(active.video_mode==='replace')active.asset_override_id=assetId;
+            else active.base_asset_id=assetId;
+            renderVideo();renderRows();
+          }
+        }catch(error){
+          if(/no longer linked|unavailable|not found/i.test(error.message||'')){
+            storePending(pendingUploads().filter(item=>
+              !(item.unitId===pending.unitId&&item.lessonId===pending.lessonId&&item.jobId===pending.jobId)));
+          }else console.warn('Lesson media upload will retry:',error.message);
+        }finally{synchronizing.delete(key);}
+      })();
+    }
+  }
+
+  $('unit-lesson-title').addEventListener('input',event=>{
+    const item=current();if(!item)return;
+    item.title_override=event.target.value;
+    const row=[...rows.querySelectorAll('[data-lesson-id]')].find(el=>el.dataset.lessonId===item.id);
+    if(row)row.querySelector('input').value=event.target.value;
+  });
+  $('unit-lesson-add').onclick=add;
+  $('unit-lessons-cancel').onclick=close;
+  $('unit-lessons-save').onclick=()=>void save();
+  $('unit-lesson-from-unit').onclick=()=>pickLibrary('unit');
+  $('unit-lesson-from-assignment').onclick=()=>pickLibrary('assignment');
+  $('unit-lesson-save-library').onclick=()=>void saveSelectedToLibrary();
+  $('unit-lesson-remove-video').onclick=()=>{
+    const item=current();if(!item)return;
+    item.video_mode='remove';item.asset_override_id=null;item.pending_job_id=null;item.local_id=null;
+    if(!removeIfEmpty(item)){renderVideo();renderRows();}
+  };
+  $('unit-lesson-clear-description').onclick=()=>{
+    const item=current();if(!item)return;
+    item.description_override=[];previewEditor.restore(item.id,[]);inlineEditor.restore(item.id,[]);
+    if(!removeIfEmpty(item))renderRows();
+  };
+  $('unit-lesson-upload').onclick=()=>$('unit-lesson-video-file').click();
+  $('unit-lesson-video-file').addEventListener('change',event=>{
+    const file=event.target.files?.[0];event.target.value='';
+    if(file)void saveVideo(file).catch(error=>showError(error.message));
+  });
+  $('unit-lesson-record').onclick=()=>void recordStudentSubmission({
+    title:'Record a unit lesson video',
+    onSubmit:async file=>saveVideo(file),
+    onError:error=>showError(error.message)
+  });
+  $('unit-lesson-insert-image').onclick=()=>$('unit-lesson-image-file').click();
+  for(const button of document.querySelectorAll('[data-unit-format]')){
+    bindFormat(button,previewDescription,button.dataset.unitFormat);
+  }
+  // Cancel via Escape must also invalidate outstanding preview/load callbacks.
+  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
+  window.addEventListener('online',resume);
+  window.addEventListener('still-media-synced',resume);
+  return {open,close,importLibraryEntry,resume,isOpen:()=>dialog.open};
+}
