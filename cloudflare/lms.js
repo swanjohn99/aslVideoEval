@@ -1639,6 +1639,20 @@ export async function handleLms(req, env, user, path, ctx) {
         throw new HttpError('Choose up to 12 tags, each up to 60 characters.');
       return [...new Set(value.map(tag => tag.trim()).filter(Boolean))];
     };
+    // D1's unique index is the final guard against simultaneous requests.
+    // Checking first also returns a clear 409 instead of leaking a SQL error.
+    const ensureUniqueTeachingTitle = async (type,title,exceptId=null) => {
+      const duplicate=await first(env,`SELECT id FROM teaching_library_entries
+        WHERE owner_id=? AND library_type=? AND lower(trim(title))=lower(trim(?))
+          AND (? IS NULL OR id<>?) LIMIT 1`,
+        user.id,type,title,exceptId,exceptId);
+      if(duplicate)throw new HttpError('A video with this title already exists in this Library.',409);
+    };
+    const translateTeachingTitleConflict = error => {
+      if(/UNIQUE constraint failed.*teaching_library|teaching_library_owner_type_title/i.test(String(error?.message||error)))
+        throw new HttpError('A video with this title already exists in this Library.',409);
+      throw error;
+    };
     if (!entryId && req.method === 'GET') {
       const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
         l.created_at,l.updated_at,a.filename,a.mime,a.size
@@ -1652,6 +1666,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const id = text(body.id,100), assetId = text(body.asset_id,100);
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
+      await ensureUniqueTeachingTitle(type,title);
       const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
       if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
         throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
@@ -1659,9 +1674,13 @@ export async function handleLms(req, env, user, path, ctx) {
           !(await env.VIDEOS?.head(asset.object_key)))
         throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
       const now = Date.now();
-      await run(env, `INSERT OR IGNORE INTO teaching_library_entries
-        (id,owner_id,library_type,asset_id,title,tags_json,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?)`,id,user.id,type,assetId,title,JSON.stringify(tags),now,now);
+      try {
+        await run(env, `INSERT INTO teaching_library_entries
+          (id,owner_id,library_type,asset_id,title,tags_json,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(owner_id,library_type,asset_id) DO NOTHING`,
+          id,user.id,type,assetId,title,JSON.stringify(tags),now,now);
+      } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
         WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
       if (!saved) throw new HttpError('This Library entry ID is already in use.',409);
@@ -1671,9 +1690,15 @@ export async function handleLms(req, env, user, path, ctx) {
       const body = await req.json();
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
-      const changed = await run(env,`UPDATE teaching_library_entries
-        SET title=?,tags_json=?,updated_at=? WHERE id=? AND owner_id=?`,
-        title,JSON.stringify(tags),Date.now(),entryId,user.id);
+      const current=await first(env,'SELECT library_type FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      if(!current)throw new HttpError('Library entry not found.',404);
+      await ensureUniqueTeachingTitle(current.library_type,title,entryId);
+      let changed;
+      try {
+        changed = await run(env,`UPDATE teaching_library_entries
+          SET title=?,tags_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+          title,JSON.stringify(tags),Date.now(),entryId,user.id);
+      } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
       return json({ok:true});
     }
