@@ -428,7 +428,7 @@ body.landing-mode {
   box-shadow: 0 24px 65px rgba(0, 34, 68, .28);
   color: var(--landing-navy);
 }
-.login-icon { display: grid; width: 46px; height: 46px; margin-bottom: 20px; place-items: center; border-radius: 13px; background: linear-gradient(135deg, #83b7d8, #07558f); color: #fff; font-size: 1rem; }
+.login-icon { display: grid; width: 46px; height: 46px; margin-bottom: 20px; place-items: center; border-radius: 13px; background: linear-gradient(135deg, #075b9d, #023b70); color: #fff; font-size: 1rem; }
 .login-card .eyebrow { margin-bottom: 7px; color: #35759f; font-size: .66rem; letter-spacing: .17em; }
 .login-card h2 { font-size: clamp(1.6rem, 2.1vw, 2.15rem); font-weight: 820; letter-spacing: -.035em; }
 .login-intro { margin: 9px 0 23px; color: #597087; font-size: .94rem; }
@@ -473,7 +473,7 @@ body.landing-mode {
   box-shadow: 0 15px 32px rgba(7, 57, 92, .24);
 }
 .preview-toolbar { display: flex; height: 44px; align-items: center; gap: 9px; padding: 0 15px; color: #082750; font-size: .86rem; }
-.preview-app-icon { display: grid; width: 28px; height: 25px; place-items: center; border-radius: 6px; background: linear-gradient(135deg, #a5c9df, #07578f); color: #fff; font-size: .65rem; }
+.preview-app-icon { display: grid; width: 28px; height: 25px; place-items: center; border-radius: 6px; background: linear-gradient(135deg, #075b9d, #023b70); color: #fff; font-size: .65rem; }
 .preview-toolbar-actions { margin-left: auto; color: #0a568e; font-size: 1.05rem; }
 .preview-body { display: grid; padding: 0 10px 10px; grid-template-columns: minmax(0, 1.72fr) minmax(155px, .78fr); gap: 10px; }
 .preview-video { position: relative; overflow: hidden; border-radius: 10px; background: #162534; }
