@@ -567,6 +567,11 @@ $('text-form').onsubmit = async event => {
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60)}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked}; }
+  // When a teacher reuses an Assignment Library entry, retain its formatted
+  // lesson notes as structured data; never flatten inline images to plain text.
+  if(values.action==='assignment' && Array.isArray(selectedLibraryVideo?.description)
+    && selectedLibraryVideo.description.length)
+    payload.description_rich=selectedLibraryVideo.description;
   if (values.action === 'assignment' && timedAssignmentEnabled &&
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
