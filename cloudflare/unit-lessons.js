@@ -208,3 +208,55 @@ export async function unitLessonsRoute(req,env,user,path){
     return json({error:{message:error.message||'Could not save unit lessons.'}},error.status||500);
   }
 }
+
+
+// Project Unit Lesson Entities into the same workspace collection as older
+// unit discussion videos. The same media reference can serve many lessons.
+const effectiveAssetSQL=`CASE
+  WHEN l.video_mode='remove' THEN NULL
+  WHEN l.video_mode='replace' THEN l.asset_override_id
+  ELSE COALESCE(t.asset_id,l.base_asset_id)
+END`;
+export async function unitLessonWorkspace(env,user,view){
+  const permission=view==='teaching'?'c.owner_id=?'
+    :'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)';
+  const list=await rows(prepare(env,`SELECT
+    l.*,u.class_id,u.title AS unit_title,c.name AS course_name,
+    t.title AS library_title,t.description_json AS library_description_json,t.asset_id AS library_asset_id,
+    f.asset_id AS feedback_asset_id,
+    a.filename,a.mime,a.size,a.metadata_json,
+    ${effectiveAssetSQL} AS effective_asset_id
+    FROM unit_lessons l
+    JOIN units u ON u.id=l.unit_id
+    JOIN classes c ON c.id=u.class_id
+    LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
+    LEFT JOIN unit_feedback_videos f ON f.id=l.source_feedback_id
+    LEFT JOIN assets a ON a.id=${effectiveAssetSQL}
+    WHERE l.hidden=0 AND ${permission}
+    ORDER BY u.position,l.position,l.id`,user.id));
+  return list.map(row=>{
+    const title=row.title_override??row.library_title??row.base_title;
+    const description=parse(row.description_override_json??row.library_description_json??row.base_description_json);
+    const assetId=row.effective_asset_id||null;
+    const details=assetId?parse(row.metadata_json):{};
+    return {
+      id:row.id,unit_id:row.unit_id,class_id:row.class_id,
+      unit_title:row.unit_title,course_name:row.course_name,title,
+      description,lesson_entity:true,source_feedback_id:row.source_feedback_id,
+      source_feedback_asset_id:row.feedback_asset_id||null,
+      asset_id:assetId,created_at:row.created_at,
+      pending_media:!!row.pending_job_id&&!assetId,
+      ...details,
+      asset:assetId?{id:assetId,filename:row.filename,mime:row.mime,size:row.size,kind:'unit_feedback'}:null
+    };
+  });
+}
+export async function authorizedUnitLessonAsset(env,user,assetId) {
+  return !!await prepare(env,`SELECT 1 FROM unit_lessons l
+    JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+    LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
+    WHERE l.hidden=0 AND ${effectiveAssetSQL}=? AND
+      (c.owner_id=? OR EXISTS(
+        SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))
+    LIMIT 1`,assetId,user.id,user.id).first();
+}
