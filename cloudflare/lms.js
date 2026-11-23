@@ -1846,7 +1846,7 @@ export async function handleLms(req, env, user, path, ctx) {
     let retentionDays;
     try {if(kind==='classes') retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
-    const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
+    const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200, kind !== 'assignments');
     let extraTime = null, maxAttempts = 1, continuousRecordingOnly = 0;
     if (kind === 'assignments') {
       maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
@@ -1914,7 +1914,7 @@ export async function handleLms(req, env, user, path, ctx) {
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
     await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description, 10000), '', unit.id),
+      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description ?? '', 10000, false), '', unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
