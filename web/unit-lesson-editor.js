@@ -249,7 +249,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     previewEditor.select(null,[]);inlineEditor.select(null,[]);
     unitId=null;lessons=[];selectedId=null;
   }
-  async function open({id,title}){
+  async function open({id,title,lessonId=null,addNew=false}){
     if(!id)return;
     const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;
     clearError();$('unit-lessons-unit-title').value=title||'';
@@ -267,7 +267,8 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
         source_asset_id:lesson.source_asset_id||null,
         local_id:queue.find(upload=>upload.unitId===id&&upload.lessonId===lesson.id)?.localId||null
       }));
-      selectedId=lessons[0]?.id||null;
+      selectedId=lessons.find(item=>item.id===lessonId)?.id||lessons[0]?.id||null;
+      if(addNew){add();return;}
       render();
     }catch(error){if(token===loadToken)showError('Could not load unit lessons: '+error.message);}
   }
@@ -320,7 +321,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     flush();const item=current();
     if(!item)return;
     const name=effectiveTitle(item).trim(),description=clone(effectiveDescription(item));
-    if(!name){showError('Enter a title before saving to the Unit Library.');return;}
+    if(!name){showError('Enter a title before saving to the Lesson Library.');return;}
     if(!hasVideo(item)&&!hasTeachingDescription(description)){
       showError('Add a video or description first.');return;
     }
@@ -330,7 +331,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
         jobId:item.pending_job_id||null,localId:item.local_id||null,
         title:name,description
       });
-      notify('Saved to Unit Lesson Library. Existing video resources were linked, not copied.');
+      notify('Saved to Lesson Library. Existing video resources were linked, not copied.');
     }catch(error){showError(error.message);}
   }
   function resume(){

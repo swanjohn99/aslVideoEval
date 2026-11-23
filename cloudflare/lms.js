@@ -92,7 +92,7 @@ async function teacherState(env, userId) {
 }
 async function assignmentFor(env, user, id, access = 'either') {
   const assignment = await first(env, `SELECT a.*,u.class_id,u.id AS unit_id,c.owner_id FROM assignments a
-    JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.id=?`, id);
+    JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.id=? AND a.archived_at IS NULL`, id);
   const owner = assignment?.owner_id === user.id;
   const member = assignment && !!await first(env, 'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?', assignment.class_id, user.id);
   if (!assignment || (access === 'owner' ? !owner : access === 'member' ? !member : !owner && !member)) {
@@ -111,7 +111,7 @@ async function unitFor(env, user, id, ownerOnly = false) {
 }
 async function feedbackVideoFor(env, user, id, ownerOnly = false) {
   const video = await first(env, `SELECT f.*,a.metadata_json FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.id=?`, id);
-  if (!video) throw new HttpError('This feedback video is no longer available.', 404);
+  if (!video || video.archived_at) throw new HttpError('This feedback video is no longer available.', 404);
   const unit = await unitFor(env, user, video.unit_id, ownerOnly);
   return {...video, owner_id: unit.owner_id};
 }
@@ -121,7 +121,7 @@ async function unitFeedbackRoute(req, env, user, path) {
     const unit = await unitFor(env, user, unitMatch[1]);
     const videos = await rows(statement(env, `SELECT f.*,a.metadata_json,
       (SELECT COUNT(*) FROM unit_feedback_comments c WHERE c.video_id=f.id) AS comment_count
-      FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.unit_id=? ORDER BY f.created_at,f.id`, unit.id));
+      FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.unit_id=? AND f.archived_at IS NULL ORDER BY f.created_at,f.id`, unit.id));
     return json({unit: {id: unit.id, title: unit.title, class_id: unit.class_id, class_name: unit.class_name},
       can_post_videos: unit.owner_id === user.id,
       videos: videos.map(({metadata_json, ...video}) => ({...video, ...parse(metadata_json)}))});
@@ -192,32 +192,32 @@ async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
     EXISTS(SELECT 1 FROM teaching_library_entries t WHERE t.owner_id=? AND t.asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND e.teacher_asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id) OR
-    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id
+    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND e.teacher_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id) OR
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.archived_at IS NULL AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
       (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
     EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j
-      JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+      JOIN assignments a ON a.id=g.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
       WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
-     EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
+     EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
       ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
-      JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? OR
-      EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`, user.id, user.id));
+      JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND (c.owner_id=? OR
+      EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))`, user.id, user.id));
     const commentVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_comments cm ON cm.asset_id=a.id
       JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
-      WHERE c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`, user.id, user.id));
+      WHERE f.archived_at IS NULL AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))`, user.id, user.id));
     return [...new Map([...teaching, ...participating, ...unitVideos, ...commentVideos].map(asset => [asset.id, asset])).values()];
   }
-  const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id
+  const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL
     JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=?`, user.id, user.id));
-  const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id IS NOT NULL`, user.id))).map(row=>row.video_asset_id));
-  for (const prompt of await rows(statement(env, 'SELECT e.teacher_asset_id FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE e.participant_id=? AND m.user_id=?', user.id, user.id))) ids.add(prompt.teacher_asset_id);
+  const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.video_asset_id IS NOT NULL`, user.id))).map(row=>row.video_asset_id));
+  for (const prompt of await rows(statement(env, 'SELECT e.teacher_asset_id FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE e.participant_id=? AND m.user_id=?', user.id, user.id))) ids.add(prompt.teacher_asset_id);
   for (const source of submissions) {
     if (source.timed_playback_json) ids.add(parse(source.timed_playback_json).teacher_asset_id);
     ids.add(source.asset_id);
@@ -238,18 +238,18 @@ async function visibleAssets(env, user, view = 'all') {
 async function visibleAsset(env, user, id) {
   const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
     ((v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
-      EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
-      EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
-      EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
-      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))) OR
-    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE e.teacher_asset_id=v.id AND (c.owner_id=? OR (e.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
-    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id AND (c.owner_id=? OR (s.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
-    (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND v.archive_deleted_at IS NULL) OR
-      v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND v.archive_deleted_at IS NULL) OR
-      EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND v.archive_deleted_at IS NULL)) OR
-    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
-    EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
+      EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.archived_at IS NULL AND a.video_asset_id=v.id) OR
+      EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
+      EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j JOIN assignments a ON a.id=g.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
+      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))) OR
+    EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE e.teacher_asset_id=v.id AND (c.owner_id=? OR (e.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id AND (c.owner_id=? OR (s.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
+    (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND v.archive_deleted_at IS NULL) OR
+      v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND v.archive_deleted_at IS NULL) OR
+      EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND v.archive_deleted_at IS NULL)) OR
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
+    EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
   )`, id,
     user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,
     user.id,user.id, user.id,user.id, user.id,user.id,
@@ -272,7 +272,7 @@ async function boundAssets(env,user,view,id=null) {
     JOIN (SELECT id,assignment_id,participant_id,published,'submission' AS kind FROM submissions
       UNION ALL SELECT id,assignment_id,teacher_id,published,'inbox' FROM assignment_inbox_reviews) r
       ON r.id=b.review_id AND r.kind=b.review_kind
-    JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+    JOIN assignments a ON a.id=r.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
     WHERE (? IS NULL OR v.id=?) AND v.archived_at IS NULL AND v.archive_deleted_at IS NULL
     AND ((? <> 'participating' AND c.owner_id=?) OR (? <> 'teaching' AND r.kind='submission'
       AND r.published=1 AND r.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))`,
@@ -324,11 +324,16 @@ async function classTree(env, user, view) {
     ? statement(env, 'SELECT * FROM classes WHERE owner_id=? ORDER BY name', user.id)
     : statement(env, 'SELECT c.* FROM classes c JOIN class_memberships m ON m.class_id=c.id WHERE m.user_id=? ORDER BY c.name', user.id));
   const classIds = JSON.stringify(classes.map(course => course.id));
-  const units = await rows(statement(env, `SELECT u.*,((SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id
-      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)) +
-      (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.hidden=0)) AS feedback_video_count
-    FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
+  const units = await rows(statement(env, `SELECT u.*,
+      ((SELECT COUNT(*) FROM assignments a WHERE a.unit_id=u.id AND a.archived_at IS NOT NULL)+
+       (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.archived_at IS NOT NULL)+
+       (SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id AND f.archived_at IS NOT NULL)) AS archived_content_count
+    FROM units u
+    WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
+  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.archived_at IS NULL AND a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
+  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position FROM unit_lessons l
+    WHERE l.archived_at IS NULL AND l.hidden=0 AND l.unit_id IN (SELECT value FROM json_each(?))
+    ORDER BY l.position,l.id`, JSON.stringify(units.map(unit => unit.id))));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
@@ -342,7 +347,8 @@ async function classTree(env, user, view) {
     LEFT JOIN users u ON u.id=m.user_id WHERE m.class_id IN (SELECT value FROM json_each(?)) ORDER BY m.email`, classIds)) : [];
   const submissions = view === 'participating' ? await rows(statement(env, `SELECT s.*,v.archive_expires_at,v.filename AS original_filename,
     ev.filename AS evaluated_filename FROM submissions s JOIN assets v ON v.id=s.asset_id
-    LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id) WHERE s.participant_id=?`, user.id)) : [];
+    LEFT JOIN assets ev ON ev.id=COALESCE(s.evaluated_asset_id,s.published_asset_id)
+    JOIN assignments sa ON sa.id=s.assignment_id AND sa.archived_at IS NULL WHERE s.participant_id=?`, user.id)) : [];
   const byAssignment = new Map(submissions.map(source => [source.assignment_id, source]));
   const finalTiles=Number((await policyFor(env)).active_protocol)===2 && view==='participating'
     ? await projectFinalSubmissionTiles(env,user,view):[];
@@ -356,6 +362,8 @@ async function classTree(env, user, view) {
       id: row.id, email: row.email, user_id: row.user_id, display_name: row.display_name, status: row.user_id ? 'active' : 'pending',
     }));
     course.units = units.filter(unit => unit.class_id === course.id).map(unit => ({...unit,
+      archived_content_count:view==='teaching'?unit.archived_content_count:undefined,
+      lessons: lessons.filter(lesson => lesson.unit_id === unit.id),
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
         if (view === 'teaching') {
           const stats = quizStatsByAssignment.get(assignment.id);
@@ -403,13 +411,13 @@ export async function workspace(env, user, view) {
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
   const sources = await rows(statement(env, `SELECT s.*,usr.display_name AS participant_name,c.name AS course_name,
     u.title AS unit_title,a.title AS assignment_title FROM submissions s
-    JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
+    JOIN users usr ON usr.id=s.participant_id JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id
     JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 's.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=s.participant_id)'}
     ${view === 'participating' ? 'ORDER BY MAX(s.created_at,COALESCE(s.published_at,0)) DESC,s.id' : ''}`, user.id));
   if (view === 'teaching') {
     const inbox = await rows(statement(env, `SELECT g.*,g.teacher_id AS participant_id,g.filename AS participant_name,
       c.name AS course_name,u.title AS unit_title,a.title AS assignment_title
-      FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id
+      FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id AND a.archived_at IS NULL
       JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=?`, user.id));
     sources.push(...inbox.map(row => ({...row,generic: true})));
   }
@@ -440,11 +448,12 @@ export async function workspace(env, user, view) {
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
     FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
     WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
-      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)
+      AND f.archived_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id AND ul.archived_at IS NULL)
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
     asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
-  return {revision: saved?.revision || 0, unit_videos: [...lessonItems,...publicUnitVideos],
+  return {revision: saved?.revision || 0, unit_lessons: lessonItems, unit_videos: lessonItems,
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -527,6 +536,8 @@ function workflowResult(row) {
     destination_key: row.destination_key, generation: row.generation};
 }
 async function validateWorkflowIntent(env, user, body, requestId) {
+  if (body.kind === 'unit_feedback' || body.kind === 'unit_comment')
+    workflowFail('DESTINATION_LOCKED','Unit videos and discussions are archived.',409);
   if (!env.VIDEOS) workflowFail('STORAGE_UNAVAILABLE', 'R2 storage is unavailable.', 503);
   if (!WORKFLOW_KINDS.has(body.kind)) workflowFail('BAD_REQUEST', 'Invalid video kind.', 400);
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO)
@@ -769,6 +780,7 @@ export async function projectPendingMedia(env, user, view = 'both') {
   const result = [];
   for (const entry of pending) {
     try {
+    if (entry.kind === 'unit_feedback' || entry.kind === 'unit_comment') continue;
     if (entry.relationship === 'teacher') {
         if(entry.protocol_version===2 && entry.kind==='submission') continue;
         if (view === 'participating' || !entry.assignment_id) continue;
@@ -796,7 +808,7 @@ export async function projectPendingMedia(env, user, view = 'both') {
 async function startUpload(env, user, body) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
-  if (!['submission','correction','reference','evaluated','assignment','unit_feedback','unit_comment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
+  if (!['submission','correction','reference','evaluated','assignment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
   if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_VIDEO) throw new HttpError('Choose a video no larger than 2 GB.');
   const details = metadata(body.metadata), id = uid(), assetId = uid();
   const recordingSource = kind === 'submission' ? (['uploaded', 'recorded'].includes(body.recording_source) ? body.recording_source : 'uploaded') : 'unknown';
@@ -871,6 +883,8 @@ async function startUpload(env, user, body) {
 async function ownedUpload(env, user, id) {
   const upload = await first(env, 'SELECT * FROM uploads WHERE id=? AND owner_id=?', id, user.id);
   if (!upload) throw new HttpError('This upload is unavailable.', 404);
+  if (upload.kind === 'unit_feedback' || upload.kind === 'unit_comment')
+    throw new HttpError('Unit videos and discussions are archived.',409);
   if (upload.kind === 'unit_feedback') await unitFor(env, user, upload.unit_id, true);
   if (upload.kind === 'unit_comment') await feedbackVideoFor(env, user, upload.feedback_video_id);
   if (upload.assignment_id) await assignmentFor(env, user, upload.assignment_id, upload.kind === 'submission' ? 'member' : 'owner');
@@ -969,6 +983,8 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt, com
 }
 export async function commitMediaWorkflow(env, user, workflowId) {
   let workflow = await getMediaWorkflow(env, user, workflowId);
+  if (workflow.kind === 'unit_feedback' || workflow.kind === 'unit_comment')
+    workflowFail('DESTINATION_LOCKED','Unit videos and discussions are archived.',409);
   if (workflow.status === 'committed') return workflowResult(workflow);
   await assertWorkflowCurrent(env, workflow);
   if (workflow.status !== 'ready') workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
@@ -1107,6 +1123,8 @@ async function mediaWorkflowRoute(req, env, user, path) {
 }
 
 async function attachPrivateMedia(env, user, body) {
+  if (body.kind === 'unit_feedback' || body.kind === 'unit_comment')
+    throw new HttpError('Unit videos and discussions are archived.',409);
   const assetId = text(body.asset_id, 100);
   const asset = await first(env, 'SELECT * FROM assets WHERE id=? AND owner_id=?', assetId, user.id);
   if (!asset) throw new HttpError('This private video is unavailable.', 404);
@@ -1429,8 +1447,8 @@ export async function handleLms(req, env, user, path, ctx) {
       v.owner_id=? OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id
         JOIN class_memberships m ON m.class_id=u.class_id
-        WHERE a.video_asset_id=v.id AND m.user_id=?) OR
-      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id
+        WHERE a.archived_at IS NULL AND a.video_asset_id=v.id AND m.user_id=?) OR
+      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL
         JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id
         WHERE s.participant_id=? AND m.user_id=? AND
           (s.asset_id=v.id OR (s.published=1 AND (s.published_asset_id=v.id
@@ -1438,7 +1456,7 @@ export async function handleLms(req, env, user, path, ctx) {
               WHERE j.key='asset_id' AND j.value=v.id))))) OR
       EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id
         JOIN class_memberships m ON m.class_id=u.class_id
-        WHERE f.asset_id=v.id AND m.user_id=?)
+        WHERE f.archived_at IS NULL AND f.asset_id=v.id AND m.user_id=?)
     )`,id,user.id,user.id,user.id,user.id,user.id);
     if (!asset) throw new HttpError('This video is no longer available to your account.',403);
     // Expired R2 bytes do not revoke an authorized user's locally cached copy.
@@ -1570,8 +1588,8 @@ export async function handleLms(req, env, user, path, ctx) {
 
   const lessons = await unitLessonsRoute(req,env,user,path);
   if (lessons) return lessons;
-  const feedback = await unitFeedbackRoute(req, env, user, path);
-  if (feedback) return feedback;
+  if (/^\/api\/(?:units\/[^/]+\/feedback|feedback\/videos\/)/.test(path))
+    throw new HttpError('Unit discussions are archived.', 404);
   const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
   if (continuityRoute && req.method === 'POST') {
     const body = await req.json();
@@ -1579,7 +1597,7 @@ export async function handleLms(req, env, user, path, ctx) {
     if (!['skipped','no_obvious_anomaly','possible_discontinuity'].includes(status))
       throw new HttpError('Invalid continuity analysis result.');
     const submission = await first(env, `SELECT s.id,s.asset_id,s.recording_source,a.extra_time_seconds,a.continuous_recording_only
-      FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE s.id=? AND s.participant_id=?`, continuityRoute[1], user.id);
+      FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL WHERE s.id=? AND s.participant_id=?`, continuityRoute[1], user.id);
     if (!submission) throw new HttpError('This submission is unavailable.', 404);
     if (submission.asset_id !== body.asset_id || submission.recording_source !== 'uploaded' ||
         submission.extra_time_seconds !== null || !submission.continuous_recording_only)
@@ -1842,7 +1860,7 @@ export async function handleLms(req, env, user, path, ctx) {
       ? 'units u JOIN classes c ON c.id=u.class_id'
       : 'assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id';
     const idColumn = kind === 'classes' ? 'c.id' : kind === 'units' ? 'u.id' : 'a.id';
-    if (!await first(env, `SELECT 1 FROM ${ownerJoin} WHERE ${idColumn}=? AND c.owner_id=?`, id, user.id))
+    if (!await first(env, `SELECT 1 FROM ${ownerJoin} WHERE ${idColumn}=? AND c.owner_id=?${kind === 'assignments' ? ' AND a.archived_at IS NULL' : ''}`, id, user.id))
       throw new HttpError('This item is unavailable.', 404);
     if (req.method === 'DELETE') {
       const protectedSql = kind === 'classes'
@@ -2013,7 +2031,7 @@ export async function scheduledCleanup(env) {
     const owners=await rows(statement(env,`SELECT DISTINCT c.owner_id AS id FROM review_publications p
       JOIN (SELECT id,assignment_id,'submission' AS kind FROM submissions UNION ALL
         SELECT id,assignment_id,'inbox' FROM assignment_inbox_reviews) r ON r.id=p.review_id AND r.kind=p.review_kind
-      JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+      JOIN assignments a ON a.id=r.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
       WHERE p.status='pending'`));
     for(const owner of owners) await reconcileReviewPublications(env,owner);
   }

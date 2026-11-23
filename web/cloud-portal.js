@@ -246,7 +246,7 @@ function enterTeachingLibrary({type, selecting, navigate}) {
   }
   $('dashboard').hidden = true;
   document.body.classList.add('teaching-library-route');
-  document.title = (type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library') + ' · ClipResponse';
+  document.title = (type === 'unit' ? 'Lesson Library' : 'Assignment Library') + ' · ClipResponse';
   if (navigate && location.hash !== libraryHash(type))
     history.pushState({clipresponseTeachingLibrary:type}, '', location.pathname + location.search + libraryHash(type));
   window.scrollTo(0,0);
@@ -402,7 +402,7 @@ async function prepareAssignmentVideo(file, source) {
 function openText(action, parent, title, assignment = false, current = null) {
   const form = $('text-form');
   const unit = action === 'unit';
-  const hasVideoControls = assignment || unit;
+  const hasVideoControls = assignment;
   form.reset();
   form.dataset.localIdentity = current?.id || crypto.randomUUID();
   quizRedirectPending = false;
@@ -419,7 +419,7 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('description-label').hidden = true;
   $('name-label').hidden = assignment;
   $('text-dialog').classList.toggle('lesson-authoring-dialog',hasVideoControls);
-  form.classList.toggle('unit-video-mode',unit);
+  form.classList.remove('unit-video-mode');
   $('class-video-retention-label').hidden = action !== 'class';
   $('class-video-retention').value = String(current?.video_retention_days || 60);
   form.elements.name.required = true;
@@ -444,13 +444,12 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('assignment-continuous-recording').checked = !!current?.continuous_recording_only;
   $('assignment-video-actions').hidden = !hasVideoControls;
   $('assignment-extras').hidden = !assignment;
-  $('assignment-video-save-library').textContent=unit
-    ? 'Save to Unit Library' : 'Save to Assignment Library';
+  $('assignment-video-save-library').textContent='Save to Assignment Library';
   $('assignment-quiz-controls').hidden = !assignment;
   $('assignment-evaluation-controls').hidden = !assignment;
   $('assignment-video-status').textContent = assignment && current?.video_asset_id
     ? 'Video attached. Recording, uploading, or choosing a Library video replaces it.'
-    : unit ? 'Teaching videos are available to students in the unit discussion. Uploading, recording, or choosing a Library video posts a new video.' : '';
+    : '';
   $('assignment-extra-time').value = current?.extra_time_seconds ?? '0';
   $('assignment-max-attempts').value = current?.max_attempts ?? 1;
   showAssignmentPreview(null, assignment ? current?.video_asset_id : '', current?.video_filename);
@@ -487,6 +486,19 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
   }
   return fragment;
 }
+function lessonRows(course,unit,view){
+  const list=document.createElement('div');list.className='lesson-rows';
+  for(const lesson of unit.lessons||[]){
+    const row=document.createElement('div');row.className='assignment-row';
+    const link=document.createElement('a');link.className='button';link.textContent=lesson.title||'Lesson';
+    link.href=`/studio?view=${encodeURIComponent(view)}&class=${encodeURIComponent(course.id)}&unit=${encodeURIComponent(unit.id)}&unit_lesson=${encodeURIComponent(lesson.id)}`;
+    row.append(link);
+    if(view==='teaching')row.append(actionButton('Edit',()=>void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId:lesson.id})));
+    list.append(row);
+  }
+  if(!unit.lessons?.length)list.append(empty('No lessons in this unit yet.'));
+  return list;
+}
 function actionButton(label, handler) { const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent=label; button.onclick=handler; return button; }
 function unitFeedbackLink(course, unit, teaching = false) {
   const link = document.createElement('a'); link.className = 'button secondary unit-feedback-link';
@@ -498,13 +510,13 @@ function deleteButton(kind,id,locked) {
  const button=actionButton('Delete',async()=>{ const label={classes:'class',units:'unit',assignments:'assignment'}[kind];
  if(!confirm(`Delete this ${label}?${kind === 'assignments' ? '' : ' Its assignments, unit videos, and discussion comments will also be removed.'}`))return;
  try { await request('/api/'+kind+'/'+encodeURIComponent(id),{method:'DELETE'}); await refresh(); message('Deleted.'); } catch(error){message(error.message,true);} });
- button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: student submissions have existed in this branch.'; return button;
+ button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: archived content or student submissions are preserved in this branch.'; return button;
 }
 function renderTeachingClass(course) {
   const card = document.createElement('article'); card.className = 'cloud-class';
   const head = document.createElement('div'); head.className = 'class-head';
   head.innerHTML = `<div><h3>${escapeHTML(course.name)}</h3><small>${course.members.length} participant${course.members.length === 1 ? '' : 's'}</small></div><div class="class-actions"><button class="secondary add-unit">Add unit</button></div>`;
-  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days})),deleteButton('classes',course.id,course.units.some(u=>u.assignments.some(a=>a.has_submissions)))); card.append(head);
+  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days})),deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions)))); card.append(head);
   const form = document.createElement('form'); form.className = 'member-form';
   form.innerHTML = '<label class="sr-only">Participant email addresses</label><textarea required placeholder="Add email addresses, separated by commas or new lines"></textarea><button>Add to class</button>';
   const note = document.createElement('p'); note.className = 'form-note'; note.textContent = 'No invitation email is sent. Share the ClipResponse signup link with new participants.';
@@ -528,8 +540,17 @@ function renderTeachingClass(course) {
     const section = document.createElement('section'); section.className = 'cloud-unit';
     const title = document.createElement('div'); title.className = 'unit-title'; title.innerHTML = `<h4>${escapeHTML(unit.title)}</h4>`;
     const actions = document.createElement('div'); actions.className = 'unit-actions';
-    actions.append(actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)), actionButton('Edit',()=>void unitLessonEditor.open({id:unit.id,title:unit.title})), deleteButton('units',unit.id,unit.assignments.some(a=>a.has_submissions)));
-    title.append(actions); section.append(title, assignmentRows(course, unit, 'teaching')); units.append(section);
+    actions.append(actionButton('Add lesson', () => void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true})),
+      actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)),
+      actionButton('Rename unit',()=>openText('unit',course.id,'Rename unit',false,{id:unit.id,name:unit.title})),
+      deleteButton('units',unit.id,!!unit.archived_content_count||unit.assignments.some(a=>a.has_submissions)));
+    title.append(actions); section.append(title);
+    section.append(document.createElement('h5'));section.lastElementChild.textContent='Lessons';
+    section.append(lessonRows(course,unit,'teaching'));
+    section.append(document.createElement('h5'));section.lastElementChild.textContent='Assignments';
+    if(unit.assignments.length)section.append(assignmentRows(course, unit, 'teaching'));
+    else section.append(empty('No assignments in this unit yet.'));
+    units.append(section);
   }
   card.append(units); return card;
 }
@@ -540,8 +561,10 @@ function renderParticipatingClass(course) {
   for (const unit of course.units) {
     const item = document.createElement('li');
     const section = document.createElement('details'); section.className = 'participating-unit'; section.open = true;
-    section.innerHTML = `<summary class="hierarchy-summary"><h4 class="hierarchy-heading"><span class="eyebrow">UNIT</span>${escapeHTML(unit.title)}</h4><span class="hierarchy-count">${unit.assignments.length} assignment${unit.assignments.length === 1 ? '' : 's'}</span></summary>`;
-    section.append(unitFeedbackLink(course, unit));
+    section.innerHTML = `<summary class="hierarchy-summary"><h4 class="hierarchy-heading"><span class="eyebrow">UNIT</span>${escapeHTML(unit.title)}</h4><span class="hierarchy-count">${(unit.lessons||[]).length} lessons · ${unit.assignments.length} assignments</span></summary>`;
+    section.append(document.createElement('h5'));section.lastElementChild.textContent='Lessons';
+    section.append(lessonRows(course,unit,'participating'));
+    section.append(document.createElement('h5'));section.lastElementChild.textContent='Assignments';
     if (unit.assignments.length) {
       const assignments = document.createElement('ul'); assignments.className = 'participating-assignments';
       assignments.append(assignmentRows(course, unit, 'participating', 'li')); section.append(assignments);
@@ -741,7 +764,7 @@ const assignmentLessonController=createLessonContentEditor({
       jobId:selectedLibraryVideo?.job_id||assignmentMediaJobId,
       localId:selectedLibraryVideo?.local_id||(assignmentMediaId?'local:'+assignmentMediaId:null)
     });
-    message('Saved to '+(type==='unit'?'Unit Lesson Library':'Assignment Library')+
+    message('Saved to '+(type==='unit'?'Lesson Library':'Assignment Library')+
       '. Linked media is reused without another R2 upload.');
   }
 });

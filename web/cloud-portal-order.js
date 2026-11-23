@@ -7,6 +7,7 @@ export function orderClassesNewestFirst(classes) {
     ...course,
     units: descending(course.units, 'position').map(unit => ({
       ...unit,
+      lessons: descending(unit.lessons||[], 'position'),
       assignments: descending(unit.assignments, 'position'),
     })),
   }));

@@ -5,7 +5,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 
 const $ = id => document.getElementById(id);
-const titleFor = type => type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library';
+const titleFor = type => type === 'unit' ? 'Lesson Library' : 'Assignment Library';
 const validType = type => type === 'unit' || type === 'assignment';
 
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose}) {

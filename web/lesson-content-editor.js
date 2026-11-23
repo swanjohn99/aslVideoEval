@@ -46,6 +46,8 @@ export function cloneLessonContentMarkup(source,target){
   }
   section.setAttribute('aria-label','Assignment lesson preview and editor');
   section.querySelector('#assignment-lesson-selection-hint').textContent='One lesson per assignment';
+  for(const id of ['assignment-video-library','assignment-video-assignment-library','assignment-video-save-library'])
+    section.querySelector('#'+id).hidden=false;
   section.querySelector('#assignment-video-save-library').textContent='Save to Assignment Library';
   target.replaceChildren(section);
   return section;

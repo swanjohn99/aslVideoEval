@@ -31,6 +31,18 @@ export async function setupLifecycle() {
   await app.db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1').bind(Date.now()).run();
   return {...app,teacher,student,course,unit,assignment};
 }
+test('archived assignments disappear from class trees and reject direct writes',async()=>{
+  const app=await setupLifecycle();
+  try{
+    await app.db.prepare('UPDATE assignments SET archived_at=? WHERE id=?').bind(Date.now(),app.assignment.id).run();
+    const dashboard=await app.ok('/api/lms/dashboard',{cookie:app.teacher.cookie,method:'GET'});
+    assert.deepEqual(dashboard.classes_teaching[0].units[0].assignments,[]);
+    const student=await app.ok('/api/lms/dashboard',{cookie:app.student.cookie,method:'GET'});
+    assert.deepEqual(student.classes_participating[0].units[0].assignments,[]);
+    assert.equal((await app.api('/api/assignments/'+app.assignment.id,{cookie:app.teacher.cookie,
+      method:'PATCH',body:{name:'Old'}})).status,404);
+  }finally{await app.close();}
+});
 async function createWorkflow(app,actor,kind,id,details={}) {
   const bytes=new Uint8Array([1,2,3,4]);
   return (await app.ok('/api/media/workflows',{cookie:actor.cookie,body:{protocol_version:2,client_request_id:id,
@@ -183,7 +195,7 @@ test('student upload and replacement produce four durable, idempotent D1 media e
   }finally{await app.close();}
 });
 
-test('private owner video uploads attach later without uploading a second copy',async()=>{
+test('private assignment uploads attach once while unit video attachments stay archived',async()=>{
   const app=await setupLifecycle();
   try {
     const {teacher,assignment,unit}=app;
@@ -204,11 +216,9 @@ test('private owner video uploads attach later without uploading a second copy',
     const unitReceipt=await finishWorkflow(app,teacher,unitVideo);
     const unitAttachment={client_request_id:'attach-unit',asset_id:unitReceipt.asset_id,kind:'unit_feedback',
       unit_id:unit.id,title:'Unit introduction'};
-    await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:unitAttachment});
-    await app.ok('/api/media/attachments',{cookie:teacher.cookie,body:unitAttachment});
+    assert.equal((await app.api('/api/media/attachments',{cookie:teacher.cookie,body:unitAttachment})).status,409);
     const row=await app.db.prepare('SELECT * FROM unit_feedback_videos WHERE id=?').bind('attach-unit').first();
-    assert.equal(row.asset_id,unitReceipt.asset_id);
-    assert.equal(row.title,'Unit introduction');
+    assert.equal(row,null);
   }finally{await app.close();}
 });
 

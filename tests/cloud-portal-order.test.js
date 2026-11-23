@@ -15,7 +15,9 @@ test('classes are ordered by creation time, not alphabetically', () => {
 
 test('newly added units and assignments appear first in each class', () => {
   const classes = [{id: 'course', created_at: 100, units: [
-    {id: 'unit-old', position: 0, assignments: [
+    {id: 'unit-old', position: 0, lessons:[
+      {id:'lesson-old',position:0},{id:'lesson-new',position:2}
+    ], assignments: [
       {id: 'assignment-old', position: 0}, {id: 'assignment-new', position: 2}, {id: 'assignment-middle', position: 1},
     ]},
     {id: 'unit-new', position: 3, assignments: [{id: 'newest', position: 0}]},
@@ -25,6 +27,7 @@ test('newly added units and assignments appear first in each class', () => {
   assert.deepEqual(result[0].units.map(unit => unit.id), ['unit-new', 'unit-middle', 'unit-old']);
   assert.deepEqual(result[0].units[2].assignments.map(assignment => assignment.id),
     ['assignment-new', 'assignment-middle', 'assignment-old']);
+  assert.deepEqual(result[0].units[2].lessons.map(lesson=>lesson.id),['lesson-new','lesson-old']);
   assert.deepEqual(classes[0].units.map(unit => unit.id), ['unit-old', 'unit-new', 'unit-middle']);
   assert.deepEqual(classes[0].units[0].assignments.map(assignment => assignment.id),
     ['assignment-old', 'assignment-new', 'assignment-middle']);

@@ -27,7 +27,7 @@ async function fixture(t){
   return {db,env:{DB:db,VIDEOS:{put(){throw new Error('Reusing a lesson must not copy media');}}},now};
 }
 
-test('unit title, rich description and video overrides never modify their source Library entry',async t=>{
+test('unit lessons reject direct Library links until linking is introduced',async t=>{
   const {db,env,now}=await fixture(t);
   await db.prepare(`INSERT INTO teaching_library_entries(id,owner_id,library_type,asset_id,title,description_json,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?)`)
@@ -38,31 +38,11 @@ test('unit title, rich description and video overrides never modify their source
     description_override:description('Unit only description'),
     video_mode:'inherit',asset_override_id:null
   }]});
-  assert.equal(saved.status,200,JSON.stringify(saved.body));
-  const result=await send(env,route);
-  assert.equal(result.body.unit.title,'Renamed unit');
-  assert.equal(result.body.lessons[0].title,'Custom greeting');
-  assert.deepEqual(result.body.lessons[0].description,description('Unit only description'));
-  assert.equal(result.body.lessons[0].asset_id,'asset');
-  const source=await db.prepare('SELECT title,description_json,asset_id FROM teaching_library_entries WHERE id=?').bind('source').first();
-  assert.equal(source.title,'ASL Greeting');
-  assert.deepEqual(JSON.parse(source.description_json),description('Library description'));
-  assert.equal(source.asset_id,'asset');
-  const restored=await send(env,route,'PUT',{revision:1,title:'Renamed unit',lessons:[{
-    id:'lesson',source_library_id:'source',title_override:null,
-    description_override:[],video_mode:'remove'
-  }]});
-  // Both effective sources removed: the API must not save an invalid lesson.
-  assert.equal(restored.status,400);
-  const revert=await send(env,route,'PUT',{revision:1,title:'Renamed unit',lessons:[{
-    id:'lesson',source_library_id:'source',title_override:null,
-    description_override:null,video_mode:'inherit'
-  }]});
-  assert.equal(revert.status,200);
-  assert.equal((await send(env,route)).body.lessons[0].title,'ASL Greeting');
+  assert.equal(saved.status,400,JSON.stringify(saved.body));
+  assert.match(saved.body.error.message,/created directly/);
 });
 
-test('unit lessons accept the same assignment Library asset without an R2 copy',async t=>{
+test('unit lessons reject assignment Library links',async t=>{
   const {db,env,now}=await fixture(t);
   await db.prepare(`INSERT INTO teaching_library_entries
     (id,owner_id,library_type,asset_id,title,description_json,created_at,updated_at)
@@ -73,11 +53,8 @@ test('unit lessons accept the same assignment Library asset without an R2 copy',
     {id:'a',source_library_id:'assignment-source',video_mode:'inherit'},
     {id:'b',source_library_id:'assignment-source',video_mode:'inherit',title_override:'Alternate lesson'}
   ]});
-  assert.equal(response.status,200,JSON.stringify(response.body));
-  const lessons=(await send(env,path)).body.lessons;
-  assert.deepEqual(lessons.map(item=>item.asset_id),['asset','asset']);
-  assert.deepEqual(lessons.map(item=>item.title),['Assignment Example','Alternate lesson']);
-  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
+  assert.equal(response.status,400,JSON.stringify(response.body));
+  assert.match(response.body.error.message,/created directly/);
 });
 
 test('pending local-first media attaches after upload without changing the source object',async t=>{
@@ -125,7 +102,7 @@ test('rich descriptions reject scriptable or external image content',()=>{
   assert.throws(()=>validateLessonDescription([{type:'script',children:[]}]));
 });
 
-test('enrolled students receive resolved rich descriptions and text-only lessons without duplicate assets',async t=>{
+test('enrolled students cannot see library-linked lessons before linking is enabled',async t=>{
   const {db,env,now}=await fixture(t);
   await db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
     .bind('student','student@example.test','Student','salt','hash',now,now).run();
@@ -143,23 +120,8 @@ test('enrolled students receive resolved rich descriptions and text-only lessons
     {id:'text-lesson',base_title:'Reading notes',base_description:description('Read before class'),
       title_override:'Reading notes',description_override:null,video_mode:'remove'}
   ]});
-  assert.equal(response.status,200,JSON.stringify(response.body));
-  const projection=await unitLessonWorkspace(env,{id:'student'},'participating');
-  assert.equal(projection.length,3);
-  // Legacy linked posts are filtered by workspace() and replaced by lesson rows.
-  const original=projection.find(item=>item.id==='legacy:original-video');
-  assert.equal(original.source_feedback_id,'original-video');
-  assert.equal(original.source_feedback_asset_id,'asset');
-  assert.deepEqual(original.description,description('Words for the original video'));
-  const linked=projection.find(item=>item.id==='linked-lesson');
-  assert.equal(linked.asset_id,'asset');
-  assert.deepEqual(linked.description,description('Formatted teacher notes'));
-  const notes=projection.find(item=>item.id==='text-lesson');
-  assert.equal(notes.asset_id,null);
-  assert.deepEqual(notes.description,description('Read before class'));
-  assert.equal(notes.source_feedback_id,null);
-  assert.deepEqual(await unitLessonWorkspace(env,{id:'outsider'},'participating'),[]);
-  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
+  assert.equal(response.status,400,JSON.stringify(response.body));
+  assert.match(response.body.error.message,/created directly/);
 });
 
 test('hidden legacy posts remain hidden from students while preserving original media',async t=>{
@@ -177,7 +139,7 @@ test('hidden legacy posts remain hidden from students while preserving original 
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_feedback_videos').first()).n,1);
 });
 
-test('Studio projection preserves lesson positions, rich text, and inherited asset references',async t=>{
+test('Studio rejects inherited library asset references before linking is enabled',async t=>{
   const {db,env,now}=await fixture(t);
   await db.prepare(`INSERT INTO teaching_library_entries
     (id,owner_id,library_type,asset_id,title,description_json,created_at,updated_at)
@@ -192,17 +154,8 @@ test('Studio projection preserves lesson positions, rich text, and inherited ass
         video_mode:'replace',pending_job_id:'job'}
     ]
   });
-  assert.equal(saved.status,200,JSON.stringify(saved.body));
-  const projected=await unitLessonWorkspace(env,user,'teaching');
-  assert.deepEqual(projected.map(item=>item.id),['text','linked','pending']);
-  assert.deepEqual(projected.map(item=>item.position),[0,1,2]);
-  assert.equal(projected[0].asset_id,null);
-  assert.deepEqual(projected[0].description,description('Read this first'));
-  assert.equal(projected[1].asset_id,'asset');
-  assert.deepEqual(projected[1].description,description('Inherited rich text'));
-  assert.equal(projected[2].pending_job_id,'job');
-  assert.equal(projected[0].unit_id,'unit');
-  assert.equal(projected[0].class_id,'class');
+  assert.equal(saved.status,400,JSON.stringify(saved.body));
+  assert.match(saved.body.error.message,/created directly/);
 });
 
 test('a concurrent Unit Save cannot overwrite newer lessons after its initial read',async t=>{
