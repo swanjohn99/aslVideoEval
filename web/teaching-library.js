@@ -17,7 +17,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   const readPending = () => {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
-      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type)) : [];
+      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type))
+        .map(item=>({...item,added:item.added !== false})) : [];
     } catch { return []; }
   };
   const persist = () => {
@@ -31,7 +32,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       local.asset_id && local.asset_id === item.asset_id)))];
   const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
   const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : 'Untitled upload');
-  const isDraft = item => Boolean(item.job_id && !item.added);
+  const isDraft = item => Boolean(item.job_id && item.added===false);
   const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
@@ -57,7 +58,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
   }
   async function synchronize(entry) {
-    if (!entry?.job_id || !entry.added || syncing.has(entry.id)) return;
+    if (!entry?.job_id || entry.added===false || syncing.has(entry.id)) return;
     syncing.add(entry.id);
     try {
       await storage.mediaSession?.ready;
@@ -353,7 +354,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if (already) return already;
     const entry = {
       id:crypto.randomUUID(),library_type:type,title:(title || 'Teaching video').slice(0,200),
-      tags:[],created_at:Date.now()
+      tags:[],added:true,created_at:Date.now()
     };
     if (jobId) {
       Object.assign(entry,{job_id:jobId,local_id:localId || null});
@@ -375,6 +376,42 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     $('teaching-library-dialog').showModal();
     render(); void refresh(); resume();
   }
+  // Windows-style resizable divider between the Title and Tags columns.
+  const resize=$('teaching-library-resize');
+  const list=$('teaching-library-list');
+  const clampWidth = value => Math.max(180,Math.min(900,Math.round(value)));
+  let titleWidth=330;
+  try {titleWidth=clampWidth(Number(localStorage.getItem('clipresponse-teaching-title-width')||330));}
+  catch {}
+  function setTitleWidth(value) {
+    titleWidth=clampWidth(value);
+    list.style.setProperty('--teaching-title-width',titleWidth+'px');
+    resize.setAttribute('aria-valuenow',String(titleWidth));
+  }
+  setTitleWidth(titleWidth);
+  resize.addEventListener('pointerdown',event=>{
+    if(viewMode!=='list')return;
+    event.preventDefault();
+    const startingX=event.clientX;
+    const startingWidth=titleWidth;
+    resize.setPointerCapture(event.pointerId);
+    const move=next=>setTitleWidth(startingWidth+next.clientX-startingX);
+    const end=()=> {
+      resize.removeEventListener('pointermove',move);
+      resize.removeEventListener('pointerup',end);
+      resize.removeEventListener('pointercancel',end);
+      try {localStorage.setItem('clipresponse-teaching-title-width',String(titleWidth));}catch{}
+    };
+    resize.addEventListener('pointermove',move);
+    resize.addEventListener('pointerup',end);
+    resize.addEventListener('pointercancel',end);
+  });
+  resize.addEventListener('keydown',event=>{
+    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+    event.preventDefault();
+    setTitleWidth(titleWidth+(event.key==='ArrowRight'?20:-20));
+    try {localStorage.setItem('clipresponse-teaching-title-width',String(titleWidth));}catch{}
+  });
   $('teaching-library-search').addEventListener('input',render);
   $('teaching-library-title').addEventListener('keydown',event=>{
     if(event.key==='Enter') $('teaching-library-title').blur();
