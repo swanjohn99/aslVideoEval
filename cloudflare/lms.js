@@ -1639,6 +1639,39 @@ export async function handleLms(req, env, user, path, ctx) {
         throw new HttpError('Choose up to 12 tags, each up to 60 characters.');
       return [...new Set(value.map(tag => tag.trim()).filter(Boolean))];
     };
+    // Structured rich text deliberately excludes arbitrary HTML, remote image URLs,
+    // scriptable attributes and other browser-executable payloads.
+    const teachingDescription = value => {
+      if (!Array.isArray(value)) throw new HttpError('Invalid rich-text description.');
+      const payload=JSON.stringify(value);
+      if (payload.length>300000) throw new HttpError('Description is too large.');
+      let nodes=0,images=0,hasContent=false;
+      const allowed=new Set(['p','strong','em','u','ul','ol','li']);
+      const validate=(list,depth=0)=>{
+        if(depth>12)throw new HttpError('Description nesting is too deep.');
+        for(const node of list) {
+          if(++nodes>3000 || !node || typeof node!=='object' || Array.isArray(node))
+            throw new HttpError('Invalid description content.');
+          if(node.type==='text') {
+            if(typeof node.text!=='string'||node.text.length>10000)
+              throw new HttpError('Invalid description text.');
+            if(node.text.trim())hasContent=true;
+          } else if(node.type==='img') {
+            if(++images>6 || typeof node.src!=='string'||node.src.length>100000 ||
+              !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))
+              throw new HttpError('Use up to six compressed inline JPEG images.');
+            hasContent=true;
+          } else if(node.type==='br') {
+            if(node.children!==undefined)throw new HttpError('Invalid line break.');
+          } else if(allowed.has(node.type)) {
+            if(!Array.isArray(node.children))throw new HttpError('Invalid description children.');
+            validate(node.children,depth+1);
+          } else throw new HttpError('Unsupported description formatting.');
+        }
+      };
+      validate(value);
+      return {json:payload,hasContent};
+    };
     // D1's unique index is the final guard against simultaneous requests.
     // Checking first also returns a clear 409 instead of leaking a SQL error.
     const ensureUniqueTeachingTitle = async (type,title,exceptId=null) => {
@@ -1655,66 +1688,83 @@ export async function handleLms(req, env, user, path, ctx) {
     };
     if (!entryId && req.method === 'GET') {
       const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
-        l.created_at,l.updated_at,a.filename,a.mime,a.size
-        FROM teaching_library_entries l JOIN assets a ON a.id=l.asset_id
+        l.description_json,l.created_at,l.updated_at,a.filename,a.mime,a.size
+        FROM teaching_library_entries l LEFT JOIN assets a ON a.id=l.asset_id
         WHERE l.owner_id=? ORDER BY l.updated_at DESC,l.id DESC`,user.id));
-      return json({entries:list.map(({tags_json,...entry})=>({...entry,tags:parse(tags_json)}))});
+      return json({entries:list.map(({tags_json,description_json,...entry})=>({
+        ...entry,tags:parse(tags_json),description:parse(description_json)||[]
+      }))});
     }
     if (!entryId && req.method === 'POST') {
       const body = await req.json();
       const type = libraryType(body.library_type);
-      const id = text(body.id,100), assetId = text(body.asset_id,100);
+      const id = text(body.id,100);
+      const assetId = body.asset_id == null ? null : text(body.asset_id,100);
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
-      // Saving the same underlying asset again remains an idempotent operation.
-      const existingAsset=await first(env,`SELECT id FROM teaching_library_entries
-        WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
-      if(existingAsset)return json({id:existingAsset.id,asset_id:assetId,library_type:type},200);
+      const description=teachingDescription(body.description || []);
+      if (!assetId && !description.hasContent)
+        throw new HttpError('Add a video, a description, or both before saving.',400);
+      if(assetId) {
+        const existingAsset=await first(env,`SELECT id FROM teaching_library_entries
+          WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
+        if(existingAsset)return json({id:existingAsset.id,asset_id:assetId,library_type:type},200);
+      }
+      const existingId=await first(env,
+        'SELECT id FROM teaching_library_entries WHERE id=? AND owner_id=?',id,user.id);
+      if(existingId)return json({id:existingId.id,asset_id:assetId,library_type:type},200);
       await ensureUniqueTeachingTitle(type,title);
-      const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
-      if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
-        throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
-      if (asset.retention_deleted_at || asset.archive_deleted_at ||
-          !(await env.VIDEOS?.head(asset.object_key)))
-        throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      if(assetId) {
+        const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+        if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+          throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+        if (asset.retention_deleted_at || asset.archive_deleted_at ||
+            !(await env.VIDEOS?.head(asset.object_key)))
+          throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      }
       const now = Date.now();
       try {
         await run(env, `INSERT INTO teaching_library_entries
-          (id,owner_id,library_type,asset_id,title,tags_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?)
+          (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?)
           ON CONFLICT(owner_id,library_type,asset_id) DO NOTHING`,
-          id,user.id,type,assetId,title,JSON.stringify(tags),now,now);
+          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
-        WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
-      if (!saved) throw new HttpError('This Library entry ID is already in use.',409);
+        WHERE owner_id=? AND library_type=? AND id=?`,user.id,type,id);
+      if (!saved) throw new HttpError('This Library entry could not be created.',409);
       return json({id:saved.id,asset_id:assetId,library_type:type},201);
     }
     if (entryId && req.method === 'PATCH') {
       const body = await req.json();
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
-      const current=await first(env,'SELECT library_type FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      const description=teachingDescription(body.description || []);
+      const current=await first(env,'SELECT library_type,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
       if(!current)throw new HttpError('Library entry not found.',404);
+      if(!current.asset_id && !description.hasContent)
+        throw new HttpError('A Library entry must contain a video or a description.',400);
       await ensureUniqueTeachingTitle(current.library_type,title,entryId);
       let changed;
       try {
         changed = await run(env,`UPDATE teaching_library_entries
-          SET title=?,tags_json=?,updated_at=? WHERE id=? AND owner_id=?`,
-          title,JSON.stringify(tags),Date.now(),entryId,user.id);
+          SET title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+          title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
       return json({ok:true});
     }
     if (entryId && req.method === 'DELETE') {
       const entry = await first(env,`SELECT l.asset_id,a.object_key FROM teaching_library_entries l
-        JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.owner_id=?`,entryId,user.id);
+        LEFT JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.owner_id=?`,entryId,user.id);
       if (!entry) throw new HttpError('Library entry not found.',404);
-      const changed = await env.DB.batch([
-        statement(env,'DELETE FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id),
+      const operations=[
+        statement(env,'DELETE FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id)
+      ];
+      if(entry.object_key) operations.push(
         statement(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
-          entry.object_key,Date.now())
-      ]);
+          entry.object_key,Date.now()));
+      const changed = await env.DB.batch(operations);
       if (!changes(changed[0])) throw new HttpError('Library entry not found.',404);
       return json({ok:true});
     }
