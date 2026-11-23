@@ -42,7 +42,9 @@ function setAssignmentVideoLock(locked) {
     hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,
     destination:assignmentPlayerDestination()
   });
-  $('assignment-video-save-library').disabled = !!locked || !(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId);
+  // Saving an existing teacher video as a reusable Library reference does
+  // not replace the locked assignment's video and must remain possible.
+  $('assignment-video-save-library').disabled = !(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId);
 }
 async function refreshAssignmentVideoLock() {
   const form = $('text-form'), assignmentId = form.dataset.editId;
@@ -147,8 +149,7 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
     }).catch(error => message('Video preview unavailable: ' + error.message, true));
   }
   $('assignment-preview-filename').textContent = file?.name || filename || (assetId ? 'Attached video' : '');
-  $('assignment-video-save-library').disabled = $('text-form').dataset.replacementNotAllowed === 'true' ||
-    !(file || assetId);
+  $('assignment-video-save-library').disabled = !(file || assetId);
   if (!$('assignment-evaluation-controls').hidden) updateTimedControls();
 }
 
