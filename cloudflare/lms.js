@@ -8,7 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
-import {unitLessonsRoute} from './unit-lessons.js';
+import {unitLessonsRoute,participatingUnitLessons,validateLessonDescription} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -233,7 +233,16 @@ async function visibleAssets(env, user, view = 'all') {
     AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids])));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
-  return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
+  // Library media linked to unit lessons must remain directly playable by
+  // enrolled students, even without an old unit_feedback_videos row.
+  const lessonAssets = await rows(statement(env, `SELECT DISTINCT a.* FROM assets a
+    JOIN unit_lessons ul ON ul.hidden=0
+    JOIN units u ON u.id=ul.unit_id
+    JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=?
+    LEFT JOIN teaching_library_entries t ON t.id=ul.source_library_id
+    WHERE (ul.video_mode='replace' AND ul.asset_override_id=a.id)
+      OR (ul.video_mode='inherit' AND COALESCE(t.asset_id,ul.base_asset_id)=a.id)`,user.id));
+  return [...new Map([...ordinary, ...unitVideoAssets, ...lessonAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
   const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
@@ -261,6 +270,18 @@ async function visibleAsset(env, user, id) {
     JOIN teaching_library_entries t ON t.asset_id=v.id
     WHERE v.id=? AND t.owner_id=?`,id,user.id);
   if(libraryAsset)return libraryAsset;
+  // A reusable Library asset can also be watched through a unit lesson.
+  // Membership and the effective (not removed/overridden) video are required.
+  const lessonAsset=await first(env,`SELECT DISTINCT v.* FROM assets v
+    JOIN unit_lessons ul ON ul.hidden=0
+    JOIN units u ON u.id=ul.unit_id
+    JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=?
+    LEFT JOIN teaching_library_entries t ON t.id=ul.source_library_id
+    WHERE v.id=? AND (
+      (ul.video_mode='replace' AND ul.asset_override_id=v.id) OR
+      (ul.video_mode='inherit' AND COALESCE(t.asset_id,ul.base_asset_id)=v.id)
+    )`,user.id,id);
+  if(lessonAsset)return lessonAsset;
   if(Number((await policyFor(env)).active_protocol)!==2)return null;
   return (await boundAssets(env,user,'all',id))[0]||null;
 }
@@ -324,7 +345,7 @@ async function classTree(env, user, view) {
   const classIds = JSON.stringify(classes.map(course => course.id));
   const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
@@ -430,7 +451,12 @@ export async function workspace(env, user, view) {
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
     asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
+  const unitLessonProjection=view==='participating'
+    ?await participatingUnitLessons(env,user)
+    :{lessons:[],suppressedLegacyVideoIds:[]};
   return {revision: saved?.revision || 0, unit_videos: publicUnitVideos,
+    unit_lessons:unitLessonProjection.lessons,
+    suppressed_unit_video_ids:unitLessonProjection.suppressedLegacyVideoIds,
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -1832,6 +1858,8 @@ export async function handleLms(req, env, user, path, ctx) {
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
     let extraTime = null, maxAttempts = 1, continuousRecordingOnly = 0;
+    const richDescription = kind === 'assignments' && body.description_rich !== undefined
+      ? validateLessonDescription(body.description_rich).json : null;
     if (kind === 'assignments') {
       maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
@@ -1845,7 +1873,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const hasQuiz = !!await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id);
       continuousRecordingOnly = extraTime === null && !hasQuiz && body.continuous_recording_only === true ? 1 : 0;
     }
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, richDescription, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
@@ -1897,8 +1925,10 @@ export async function handleLms(req, env, user, path, ctx) {
     const unit = await first(env, 'SELECT u.* FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?', body.unit_id, user.id);
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
-    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description, 10000), '', unit.id),
+    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position)
+      SELECT ?,?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`,
+      id,unit.id,text(body.name),text(body.description,10000),
+      body.description_rich===undefined?'[]':validateLessonDescription(body.description_rich).json,'',unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
