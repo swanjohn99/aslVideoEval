@@ -15,6 +15,7 @@ function db({days=60,library=false,assets=[]}={}) {
           if(sql.includes('workspace_states w'))return library?{exists:1}:null;
           if(sql.includes('MAX(c.video_retention_days)'))return {days};
           if(sql.includes('media_workflows w'))return null;
+          if(sql.includes('SELECT * FROM assets WHERE id=?'))return assets.find(asset=>asset.id===values[0]) || null;
           return null;
         },
         async all(){
