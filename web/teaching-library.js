@@ -9,13 +9,16 @@ const validType = type => type === 'unit' || type === 'assignment';
 
 export function createTeachingLibrary({request, storage, notify, onChoose}) {
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
-  let previewKey = null, loadSequence = 0;
+  let previewKey = null, selectedId = null, loadSequence = 0;
+  let viewMode = 'list';
+  const editQueues = new Map();
   const syncing = new Set();
   const storageKey = () => 'clipresponse-teaching-library-pending-v1:' + (storage.user?.id || '');
   const readPending = () => {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
-      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type)) : [];
+      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type))
+        .map(item=>({...item,added:item.added !== false})) : [];
     } catch { return []; }
   };
   const persist = () => {
@@ -27,7 +30,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   const entries = () => [...pending, ...serverEntries.filter(item =>
     !pending.some(local => local.id === item.id || (local.library_type === item.library_type &&
       local.asset_id && local.asset_id === item.asset_id)))];
-  const asTags = raw => raw.split(',').map(tag => tag.trim()).filter(Boolean).slice(0, 12);
+  const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
+  const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : 'Untitled upload');
+  const isDraft = item => Boolean(item.job_id && item.added===false);
+  const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
       id:item.id, library_type:item.library_type, asset_id:item.asset_id,
@@ -39,13 +45,20 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     try {
       const result = await request('/api/teaching-library');
       if (sequence === loadSequence) {
-        serverEntries = result.entries || [];
+        // Keep optimistic inline edits visible while their ordered PATCH calls run.
+        const previousEntries = new Map(serverEntries.map(entry=>[entry.id,entry]));
+        serverEntries = (result.entries || []).map(entry=>{
+          const editing = previousEntries.get(entry.id);
+          return editing && editQueues.has(entry.id)
+            ? {...entry,title:editing.title,tags:editing.tags,updated_at:editing.updated_at}
+            : entry;
+        });
         render();
       }
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
   }
   async function synchronize(entry) {
-    if (!entry?.job_id || syncing.has(entry.id)) return;
+    if (!entry?.job_id || entry.added===false || syncing.has(entry.id)) return;
     syncing.add(entry.id);
     try {
       await storage.mediaSession?.ready;
@@ -62,90 +75,258 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     } finally { syncing.delete(entry.id); render(); }
   }
   const resume = () => { for (const item of pending) void synchronize(item); };
-  function render() {
-    const search = $('teaching-library-search').value.trim().toLowerCase();
-    const list = $('teaching-library-list');
-    list.replaceChildren();
-    const items = entries().filter(item => item.library_type === currentType &&
-      (!search || [item.title, ...(item.tags || [])].join(' ').toLowerCase().includes(search)))
-      .sort((a,b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
-    $('teaching-library-heading').textContent = titleFor(currentType);
-    $('teaching-library-help').textContent = choosing
-      ? 'Choose a saved video to use in this ' + (currentType === 'unit' ? 'unit' : 'assignment') + '. The same server video can be reused in multiple classes.'
-      : 'Saved videos are protected from automatic R2 deletion. Local storage cleanup can still remove downloaded copies.';
-    $('teaching-library-select-hint').hidden = !choosing;
-    for (const item of items) {
-      const row = document.createElement('article'); row.className = 'teaching-library-item';
-      const details = document.createElement('div'); details.className = 'teaching-library-item-detail';
-      const heading = document.createElement('strong'); heading.textContent = item.title;
-      const description = document.createElement('small');
-      description.textContent = (item.tags || []).join(', ') +
-        (item.job_id ? ' · Saved locally, uploading to R2' : ' · Protected on R2');
-      details.append(heading,description);
-      const actions = document.createElement('div'); actions.className = 'teaching-library-item-actions';
-      function makeButton(label, handler, className = 'secondary') {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = className; button.textContent = label;
-        button.addEventListener('click',handler); actions.append(button); return button;
+  const rowTemplate = item => {
+    const row=document.createElement('article');
+    row.className='teaching-library-item';
+    row.dataset.entryId=item.id;
+    row.tabIndex=0;
+    if (item.id===selectedId) row.classList.add('is-selected');
+    row.setAttribute('aria-label','Select ' + displayTitle(item) + ' for preview');
+    row.addEventListener('click',event=>{
+      if (!event.target.closest('button, input')) void preview(item);
+    });
+    row.addEventListener('keydown',event=>{
+      if (event.target===row && (event.key==='Enter' || event.key===' ')) {
+        event.preventDefault();void preview(item);
       }
-      makeButton('Preview',() => void preview(item));
-      if (choosing) makeButton('Use this video',()=>{
-        $('teaching-library-dialog').close();
-        onChoose({...item});
-      },'primary');
-      makeButton('Edit',()=>void edit(item));
-      makeButton('Delete',()=>void remove(item),'quiet danger');
-      row.append(details,actions); list.append(row);
+    });
+    const icon=document.createElement('span');
+    icon.className='teaching-library-film-icon';
+    icon.textContent='▣';
+    icon.setAttribute('aria-hidden','true');
+    icon.title='Select to show in preview above (does not start playback)';
+    const details=document.createElement('div');
+    details.className='teaching-library-item-detail';
+    const title=document.createElement('input');
+    title.type='text';title.className='teaching-library-item-title';
+    title.value=item.title || '';title.placeholder=displayTitle(item);title.maxLength=200;
+    title.setAttribute('aria-label','Video title');
+    title.addEventListener('focus',()=>void preview(item,{keepFocus:true}));
+    title.addEventListener('keydown',event=>{if(event.key==='Enter')title.blur();});
+    title.addEventListener('change',()=>void saveMetadata(item,{title:title.value}));
+    details.append(title);
+    const tags=document.createElement('div');
+    tags.className='teaching-library-row-tags';
+    for (const label of item.tags || []) {
+      const chip=document.createElement('button');
+      chip.type='button';chip.className='teaching-library-tag-chip';
+      chip.textContent=label+' ×';
+      chip.title='Remove '+label;
+      chip.addEventListener('click',()=>void saveMetadata(item,{
+        tags:(item.tags || []).filter(t=>!sameTag(t,label))
+      }));
+      tags.append(chip);
     }
-    if (!items.length) {
-      const empty = document.createElement('p'); empty.className = 'form-note';
-      empty.textContent = search ? 'No videos match your search.' : 'No videos saved yet. Record or upload a reusable video.';
-      list.append(empty);
+    const edit=document.createElement('button');
+    edit.type='button';edit.className='teaching-library-tag-edit';
+    edit.textContent='+ Add tag';edit.title='Edit tags in the preview panel';
+    edit.addEventListener('click',()=>{
+      void preview(item);
+      $('teaching-library-new-tag-input').focus();
+    });
+    tags.append(edit);
+    const date=document.createElement('time');
+    date.className='teaching-library-row-date';
+    date.textContent=isDraft(item) ? 'Not added' :
+      item.job_id ? 'Uploading' :
+      new Date(item.created_at || Date.now()).toLocaleDateString();
+    const actions=document.createElement('div');
+    actions.className='teaching-library-item-actions';
+    if (choosing && !isDraft(item)) {
+      const use=document.createElement('button');
+      use.type='button';use.className='primary';use.textContent='Use';
+      use.addEventListener('click',()=>choose(item));actions.append(use);
     }
+    const removeButton=document.createElement('button');
+    removeButton.type='button';removeButton.className='quiet danger';
+    removeButton.textContent='⋯';removeButton.title='Remove from Library';
+    removeButton.setAttribute('aria-label','Delete '+displayTitle(item));
+    removeButton.addEventListener('click',()=>void remove(item));
+    actions.append(removeButton);
+    const image=document.createElement('img');
+    image.className='teaching-library-card-thumbnail';
+    image.alt='';image.loading='lazy';
+    if(item.asset_id && typeof storage.thumbnailRemoteUrl==='function')
+      image.src=storage.thumbnailRemoteUrl(item.asset_id,'small');
+    row.append(image,icon,details,tags,date,actions);
+    return row;
+  };
+  function render() {
+    const term=$('teaching-library-search').value.trim().toLowerCase();
+    const inLibrary=entries().filter(item=>item.library_type===currentType)
+      .sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
+    // A fresh recording/upload must remain visible, even before its title is edited.
+    const items=inLibrary.filter(item=>!term ||
+      [displayTitle(item),...(item.tags||[])].join(' ').toLowerCase().includes(term));
+    if (!selectedEntry()) selectedId=inLibrary[0]?.id||null;
+    const body=$('teaching-library-rows');
+    body.replaceChildren();
+    const list=$('teaching-library-list');
+    list.classList.toggle('is-list',viewMode==='list');
+    list.classList.toggle('is-grid',viewMode==='grid');
+    $('teaching-library-columns').hidden=viewMode!=='list';
+    $('teaching-library-grid-view').setAttribute('aria-pressed',String(viewMode==='grid'));
+    $('teaching-library-list-view').setAttribute('aria-pressed',String(viewMode==='list'));
+    $('teaching-library-count').textContent=items.length+' videos';
+    $('teaching-library-heading').textContent=titleFor(currentType);
+    for(const item of items)body.append(rowTemplate(item));
+    if(!items.length) {
+      const blank=document.createElement('p');blank.className='form-note';
+      blank.textContent=term?'No titles or tags match your search.':
+        'No videos yet. Record or upload a video above.';
+      body.append(blank);
+    }
+    renderEditor();
   }
-  async function preview(item) {
-    const video = $('teaching-library-preview');
-    const key = item.id; previewKey = key;
-    video.pause(); video.removeAttribute('src'); video.load();
-    $('teaching-library-preview-panel').hidden = false;
-    $('teaching-library-preview-title').textContent = item.title;
-    try {
-      const url = await storage.cachedPlaybackUrl(item.asset_id || item.local_id);
-      if (previewKey === key && $('teaching-library-dialog').open) video.src = url;
-    } catch (error) { notify('Video preview unavailable: ' + error.message,true); }
-  }
-  async function edit(item) {
-    const newTitle = prompt('Video title',item.title);
-    if (newTitle === null) return;
-    const title = newTitle.trim();
-    if (!title || title.length > 200) return notify('Enter a title up to 200 characters.',true);
-    const rawTags = prompt('Tags (comma separated)',(item.tags || []).join(', '));
-    if (rawTags === null) return;
-    const tags = asTags(rawTags);
-    if (item.job_id) {
-      item.title = title; item.tags = tags; persist(); render(); return;
+  function renderEditor() {
+    const item=selectedEntry();
+    $('teaching-library-empty-preview').hidden=!!item;
+    $('teaching-library-title').disabled=!item;
+    $('teaching-library-new-tag-input').disabled=!item;
+    $('teaching-library-add-tag').disabled=!item;
+    $('teaching-library-add-to-library').hidden=!item||!isDraft(item);
+    $('teaching-library-use').hidden=!item||!choosing||isDraft(item);
+    $('teaching-library-sync-status').textContent=!item?'Select a video below':
+      isDraft(item)?'Saved locally · Not yet added to Library':
+      item.job_id?'Added · Syncing to R2':'Saved · Protected on R2';
+    const title=$('teaching-library-title');
+    if(document.activeElement!==title)title.value=item?.title||'';
+    const known=new Map();
+    for(const entry of entries())
+      for(const tag of entry.tags||[])
+        if(!known.has(tag.toLowerCase()))known.set(tag.toLowerCase(),tag);
+    const existing=$('teaching-library-existing-tags');
+    existing.replaceChildren();
+    if(!known.size) {
+      const hint=document.createElement('small');hint.textContent='No saved tags yet.';
+      existing.append(hint);
     }
-    try {
-      await request('/api/teaching-library/' + encodeURIComponent(item.id), {
-        method:'PATCH',body:JSON.stringify({title,tags})
+    for(const tag of [...known.values()].sort((a,b)=>a.localeCompare(b))) {
+      const label=document.createElement('label');
+      label.className='teaching-library-check-tag';
+      const check=document.createElement('input');check.type='checkbox';
+      check.checked=!!item?.tags?.some(t=>sameTag(t,tag));
+      check.disabled=!item||(!check.checked&&(item.tags||[]).length>=12);
+      check.addEventListener('change',()=>{
+        const current=selectedEntry();
+        if(!current)return;
+        const tags=check.checked?[...(current.tags||[]),tag]:
+          (current.tags||[]).filter(t=>!sameTag(t,tag));
+        void saveMetadata(current,{tags});
       });
-      await refresh();
-    } catch (error) {notify(error.message,true);}
+      label.append(check,document.createTextNode(' '+tag));
+      existing.append(label);
+    }
+  }
+  async function saveMetadata(item, changes) {
+    const title=(changes.title === undefined ? item.title : String(changes.title)).trim();
+    if(title) $('teaching-library-validation-error').hidden=true;
+    const tags=changes.tags === undefined ? (item.tags || []) : changes.tags;
+    if ((!title && !isDraft(item)) || title.length > 200) {
+      notify('Enter a title up to 200 characters.',true);
+      render(); return;
+    }
+    if (tags.length > 12 || tags.some(tag=>!tag.trim() || tag.length>60)) {
+      notify('Use up to 12 tags of at most 60 characters.',true); render(); return;
+    }
+    item.title=title; item.tags=[...tags]; item.updated_at=Date.now();
+    if (item.job_id) {
+      persist(); render(); return;
+    }
+    // Serializing writes prevents rapid title/tag edits from arriving out of order.
+    const previous=editQueues.get(item.id) || Promise.resolve();
+    const next=previous.catch(()=>{}).then(async()=>{
+      const latest=entries().find(row=>row.id===item.id);
+      if (!latest) return;
+      await request('/api/teaching-library/' + encodeURIComponent(item.id), {
+        method:'PATCH',body:JSON.stringify({title:latest.title,tags:latest.tags || []})
+      });
+    });
+    editQueues.set(item.id,next);
+    void next.catch(error=>{
+      notify('Could not save Library metadata: ' + error.message,true);
+      void refresh();
+    }).finally(()=>{if(editQueues.get(item.id)===next) editQueues.delete(item.id);});
+    render();
+  }
+  function addTag(raw) {
+    const item=selectedEntry();
+    if(!item)return;
+    const values=String(raw||'').split(',').map(value=>value.trim()).filter(Boolean);
+    if(!values.length)return;
+    if(values.some(value=>value.length>60)) {
+      notify('Each tag must be at most 60 characters.',true);return;
+    }
+    const tags=[...(item.tags||[])];
+    for(const value of values)
+      if(!tags.some(tag=>sameTag(tag,value)))tags.push(value);
+    if(tags.length>12) {
+      notify('A video can have at most 12 tags.',true);return;
+    }
+    $('teaching-library-new-tag-input').value='';
+    void saveMetadata(item,{tags});
+  }
+  function addToLibrary() {
+    const item=selectedEntry();
+    if(!item||!isDraft(item))return;
+    const title=$('teaching-library-title').value.trim();
+    if(!title) {
+      const error=$('teaching-library-validation-error');
+      error.textContent='Enter a title before adding this video to the Library.';
+      error.hidden=false;
+      $('teaching-library-title').focus();
+      window.alert('Enter a title before adding this video to the Library.');
+      return;
+    }
+    $('teaching-library-validation-error').hidden=true;
+    item.title=title;item.added=true;item.updated_at=Date.now();
+    persist();render();void synchronize(item);
+    notify('Added to Library. R2 upload and registration continue in the background.');
+  }
+  function choose(item) {
+    $('teaching-library-dialog').close();
+    onChoose({...item});
+  }
+  async function preview(item,{keepFocus=false}={}) {
+    selectedId=item.id;
+    const video=$('teaching-library-preview');
+    const key=item.id;
+    previewKey=key;
+    video.pause();video.removeAttribute('src');video.load();
+    if(!keepFocus)render();
+    else {
+      for(const row of $('teaching-library-rows').querySelectorAll('.teaching-library-item'))
+        row.classList.toggle('is-selected',row.dataset.entryId===item.id);
+      $('teaching-library-title').value=item.title||'';
+      renderEditor();
+    }
+    try {
+      const url=await storage.cachedPlaybackUrl(item.asset_id || item.local_id);
+      if (previewKey===key && $('teaching-library-dialog').open) {
+        video.src=url;video.load();
+      }
+    } catch(error) {notify('Video preview unavailable: ' + error.message,true);}
   }
   async function remove(item) {
     if (!confirm('Remove this video from the ' + titleFor(item.library_type) +
         '? Videos attached to existing units or assignments will remain usable, but the Library will no longer protect the R2 object from retention cleanup.')) return;
-    if (item.job_id) {pending = pending.filter(row=>row.id !== item.id); persist(); render(); return;}
+    if (item.job_id) {
+      pending = pending.filter(row=>row.id !== item.id);
+      if (selectedId === item.id) {selectedId=null;previewKey=null;
+        const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();}
+      persist(); render(); return;
+    }
     try {
       await request('/api/teaching-library/' + encodeURIComponent(item.id),{method:'DELETE'});
-      if (previewKey === item.id) {
-        $('teaching-library-preview').pause();
-        $('teaching-library-preview-panel').hidden = true;
+      if (previewKey === item.id || selectedId === item.id) {
+        previewKey=null;selectedId=null;
+        const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();
       }
       await refresh();
     } catch (error) {notify(error.message,true);}
   }
-  async function storeFile(file) {
+  async function storeFile(file,{recorded=false}={}) {
+    const destinationType=currentType;
     if (!file || !file.size || file.size > 2 * 1024 ** 3)
       throw new Error('Choose a video up to 2 GB.');
     const media = await probeVideo(file);
@@ -155,13 +336,22 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       kind:'reference',filename:file.name || 'library-video.webm'
     });
     const entry = {
-      id:crypto.randomUUID(),library_type:currentType,
-      title:(file.name || 'Library video').replace(/\.[^.]+$/, '').slice(0,200),
-      tags:[],job_id:saved.job_id,local_id:saved.id,
-      created_at:Date.now()
+      id:crypto.randomUUID(),library_type:destinationType,
+      title:recorded ? '' : (file.name || '').replace(/\.[^.]+$/, '').slice(0,200),
+      recorded,added:false,tags:[],job_id:saved.job_id,local_id:saved.id,
+      created_at:Date.now(),updated_at:Date.now()
     };
-    pending.push(entry); persist(); render(); void synchronize(entry);
-    notify('Video saved locally. Its R2 upload continues in the background.');
+    pending.push(entry); persist();
+    $('teaching-library-search').value='';
+    selectedId=entry.id;
+    render();
+    if ($('teaching-library-dialog').open) {
+      void preview(entry);
+      $('teaching-library-rows').querySelector('.is-selected')?.scrollIntoView({block:'nearest'});
+      $('teaching-library-title').focus();$('teaching-library-title').select();
+    }
+    $('teaching-library-validation-error').hidden=true;
+    notify('Video saved locally. Enter a title and click Add to Library to protect it on R2.');
     return entry;
   }
   async function saveFromEditor({type,assetId,jobId,localId,title}) {
@@ -172,7 +362,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if (already) return already;
     const entry = {
       id:crypto.randomUUID(),library_type:type,title:(title || 'Teaching video').slice(0,200),
-      tags:[],created_at:Date.now()
+      tags:[],added:true,created_at:Date.now()
     };
     if (jobId) {
       Object.assign(entry,{job_id:jobId,local_id:localId || null});
@@ -188,12 +378,65 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if (!validType(type)) return;
     currentType = type; choosing = !!select;
     $('teaching-library-search').value = '';
-    $('teaching-library-preview-panel').hidden = true;
-    $('teaching-library-preview').pause();
+    $('teaching-library-validation-error').hidden=true;
+    selectedId=null;previewKey=null;
+    const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();
     $('teaching-library-dialog').showModal();
     render(); void refresh(); resume();
   }
+  // Windows-style resizable divider between the Title and Tags columns.
+  const resize=$('teaching-library-resize');
+  const list=$('teaching-library-list');
+  const clampWidth = value => Math.max(180,Math.min(900,Math.round(value)));
+  let titleWidth=330;
+  try {titleWidth=clampWidth(Number(localStorage.getItem('clipresponse-teaching-title-width')||330));}
+  catch {}
+  function setTitleWidth(value) {
+    titleWidth=clampWidth(value);
+    list.style.setProperty('--teaching-title-width',titleWidth+'px');
+    resize.setAttribute('aria-valuenow',String(titleWidth));
+  }
+  setTitleWidth(titleWidth);
+  resize.addEventListener('pointerdown',event=>{
+    if(viewMode!=='list')return;
+    event.preventDefault();
+    const startingX=event.clientX;
+    const startingWidth=titleWidth;
+    resize.setPointerCapture(event.pointerId);
+    const move=next=>setTitleWidth(startingWidth+next.clientX-startingX);
+    const end=()=> {
+      resize.removeEventListener('pointermove',move);
+      resize.removeEventListener('pointerup',end);
+      resize.removeEventListener('pointercancel',end);
+      try {localStorage.setItem('clipresponse-teaching-title-width',String(titleWidth));}catch{}
+    };
+    resize.addEventListener('pointermove',move);
+    resize.addEventListener('pointerup',end);
+    resize.addEventListener('pointercancel',end);
+  });
+  resize.addEventListener('keydown',event=>{
+    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+    event.preventDefault();
+    setTitleWidth(titleWidth+(event.key==='ArrowRight'?20:-20));
+    try {localStorage.setItem('clipresponse-teaching-title-width',String(titleWidth));}catch{}
+  });
   $('teaching-library-search').addEventListener('input',render);
+  $('teaching-library-title').addEventListener('keydown',event=>{
+    if(event.key==='Enter') $('teaching-library-title').blur();
+  });
+  $('teaching-library-title').addEventListener('change',()=>{
+    const item=selectedEntry();if(item) void saveMetadata(item,{title:$('teaching-library-title').value});
+  });
+  $('teaching-library-add-to-library').addEventListener('click',addToLibrary);
+  $('teaching-library-grid-view').addEventListener('click',()=>{viewMode='grid';render();});
+  $('teaching-library-list-view').addEventListener('click',()=>{viewMode='list';render();});
+  $('teaching-library-add-tag').addEventListener('click',()=>addTag($('teaching-library-new-tag-input').value));
+  $('teaching-library-new-tag-input').addEventListener('keydown',event=>{
+    if(event.key==='Enter'){event.preventDefault();addTag(event.target.value);}
+  });
+  $('teaching-library-use').addEventListener('click',()=>{
+    const item=selectedEntry();if(item && choosing) choose(item);
+  });
   $('teaching-library-upload').addEventListener('click',()=>$('teaching-library-file').click());
   $('teaching-library-file').addEventListener('change',event=>{
     const file=event.target.files?.[0];event.target.value='';
@@ -202,7 +445,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   $('teaching-library-record').addEventListener('click',()=>
     void recordStudentSubmission({
       title:'Record a reusable ' + (currentType === 'unit' ? 'unit lesson' : 'assignment') + ' video',
-      onSubmit:async file=>{await storeFile(file);},
+      onSubmit:async file=>{await storeFile(file,{recorded:true});},
       onError:error=>notify(error.message,true)
     })
   );
