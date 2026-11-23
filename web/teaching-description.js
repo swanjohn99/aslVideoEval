@@ -67,6 +67,7 @@ function decode(nodes) {
   for(const node of Array.isArray(nodes)?nodes:[])append(fragment,node);
   return fragment;
 }
+export function renderTeachingDescription(nodes) { return decode(nodes); }
 export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify}) {
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);
