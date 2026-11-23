@@ -435,7 +435,34 @@ export class CloudflareStorage extends CloudCacheStorage {
     // failed upload is never deleted, even if another tab starts it now.
     const deletedBytes=allowed.length && this.user?.id===owner && this.getLocalVideoRetention()===days
       ? await store.evictDisposableMedia({owner,ids:allowed,olderThan:0,allowCompleted:true}) : 0;
-    return {deletedBytes,eligible:allowed.length};
+    let legacyDeleted=0;
+    // Historic versions may also hold downloaded bytes in CacheStorage.
+    // That cache contains playback copies only; unfinished uploads live in
+    // a distinct journal/cache namespace and must never be touched here.
+    if (allAges && this.user?.id===owner && 'caches' in globalThis) {
+      const cache=await caches.open(this.mediaCacheName);
+      for (const request of await cache.keys()) {
+        const path=new URL(request.url).pathname;
+        if (!path.startsWith('/media/')) continue;
+        const assetId=decodeURIComponent(path.slice('/media/'.length));
+        const players=typeof document==='undefined' ? [] : [...document.querySelectorAll('video')];
+        const url=this.mediaUrls.get(assetId);
+        const attached=players.filter(player=>player.dataset.mediaAssetId===assetId ||
+          (url && (player.currentSrc===url || player.src===url)));
+        if (attached.some(player=>!player.paused)) continue;
+        for(const player of attached) {
+          clearMediaPlayer(player);
+          player.removeAttribute('src');
+          player.load();
+        }
+        this.mediaLeases.get(assetId)?.release?.();
+        this.mediaLeases.delete(assetId);
+        if (url) URL.revokeObjectURL(url);
+        this.mediaUrls.delete(assetId);
+        if (await cache.delete(request)) legacyDeleted++;
+      }
+    }
+    return {deletedBytes,legacyDeleted,eligible:allowed.length};
   }
   async bindPlayer(element, assetId, options = {}) {
     const deferred = !String(assetId).startsWith('local:') && !options.userInitiated &&
