@@ -77,14 +77,26 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   function select(id,description) {
     if(id===currentId)return;
-    // Before changing selection, persist the edited document still in the UI.
-    flush();
+    // Capture the old document before switching identity. Publishing that edit
+    // can synchronously re-render the library; set the new identity first so
+    // a re-entrant render cannot recursively flush the old editor forever.
+    const previousId=currentId;
+    let previousDescription=null;
+    clearTimeout(saved);
+    if(previousId) {
+      try {previousDescription=value();}
+      catch(error){notify(error.message,true);}
+    }
     currentId=id||null;
     editor.replaceChildren();
     if(id && Array.isArray(description))editor.append(decode(description));
     editor.contentEditable=String(!!id);
     editor.classList.toggle('is-disabled',!id);
     editor.dataset.empty=id?'false':'true';
+    if(previousId&&previousDescription!==null) {
+      try {onChange(previousId,previousDescription);}
+      catch(error){notify(error.message,true);}
+    }
   }
   function get() {return value();}
   const schedule=()=>{
