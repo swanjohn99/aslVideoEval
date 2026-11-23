@@ -8,7 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
-import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset} from './unit-lessons.js';
+import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset,validateLessonDescription} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -328,7 +328,7 @@ async function classTree(env, user, view) {
       AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)) +
       (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.hidden=0)) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
@@ -1866,6 +1866,8 @@ export async function handleLms(req, env, user, path, ctx) {
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
     let extraTime = null, maxAttempts = 1, continuousRecordingOnly = 0;
+    const richDescription = kind === 'assignments' && body.description_rich !== undefined
+      ? validateLessonDescription(body.description_rich).json : null;
     if (kind === 'assignments') {
       maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
@@ -1879,7 +1881,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const hasQuiz = !!await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id);
       continuousRecordingOnly = extraTime === null && !hasQuiz && body.continuous_recording_only === true ? 1 : 0;
     }
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, richDescription, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
@@ -1931,8 +1933,10 @@ export async function handleLms(req, env, user, path, ctx) {
     const unit = await first(env, 'SELECT u.* FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?', body.unit_id, user.id);
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
-    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description, 10000), '', unit.id),
+    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position)
+      SELECT ?,?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`,
+      id,unit.id,text(body.name),text(body.description,10000),
+      body.description_rich===undefined?'[]':validateLessonDescription(body.description_rich).json,'',unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }

@@ -67,6 +67,21 @@ function decode(nodes) {
   for(const node of Array.isArray(nodes)?nodes:[])append(fragment,node);
   return fragment;
 }
+// Read-only viewer for the exact node format used in the teacher editors.
+// Every element and image source is allowlisted by decode(); never use innerHTML.
+export function renderTeachingDescription(container,nodes,{fallback=''}={}){
+  container.replaceChildren();
+  if(hasTeachingDescription(nodes)){
+    container.append(decode(nodes));
+    return true;
+  }
+  if(typeof fallback==='string' && fallback.trim()){
+    container.textContent=fallback;
+    return true;
+  }
+  return false;
+}
+
 export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify}) {
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);
