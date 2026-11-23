@@ -98,6 +98,12 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       catch(error){notify(error.message,true);}
     }
   }
+  function restore(id,description) {
+    if(currentId!==id)return;
+    clearTimeout(saved);
+    editor.replaceChildren();
+    if(Array.isArray(description))editor.append(decode(description));
+  }
   function get() {return value();}
   const schedule=()=>{
     if(!currentId||uploadInProgress)return;
@@ -169,5 +175,5 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     const files=[...imageInput.files||[]];
     if(files.length)void insertImages(files);
   });
-  return {select,get,flush,insertImages};
+  return {select,get,flush,restore,insertImages};
 }
