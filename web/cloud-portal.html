@@ -87,43 +87,59 @@
   </main>
   <dialog id="text-dialog"><form id="text-form"><h2 id="text-title"></h2><input type="hidden" name="action"><input type="hidden" name="parent"><label id="name-label">Name<input name="name" required maxlength="200"></label><label id="description-label" hidden>Description<textarea name="description" rows="4" maxlength="10000"></textarea></label><label id="class-video-retention-label" hidden>Delete class videos after<select id="class-video-retention" name="video_retention_days"><option value="60">60 days (default)</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option><option value="730">730 days</option></select></label><div id="assignment-video-actions" hidden><div class="assignment-video-action-row"><button type="button" id="assignment-video-record">Record video</button><button type="button" id="assignment-video-upload">Upload video</button><button type="button" id="assignment-video-library" class="secondary">Add from Library</button><button type="button" id="assignment-video-save-library" class="secondary">Save to Library</button><label id="assignment-continuous-label" class="assignment-continuous-option"><input id="assignment-continuous-recording" type="checkbox"><span>Continuous recording only</span></label></div><p id="assignment-continuous-note" class="form-note">Students cannot pause ClipResponse recordings. Uploaded videos cannot be verified as continuous.</p><div id="assignment-quiz-controls" class="assignment-quiz-controls" hidden><button id="create-quiz" type="button" class="secondary" disabled>Create quiz</button><p id="assignment-quiz-note" class="form-note">Record or upload a video to enable Create quiz.</p></div><input type="file" id="assignment-video-file" accept="video/*" hidden><p id="assignment-video-status" role="status"></p><div id="assignment-preview-panel" hidden><strong>Video preview</strong><p id="assignment-preview-filename" class="form-note"></p><video id="assignment-video-preview" controls playsinline preload="metadata" style="display:block;width:100%;max-height:280px;background:#111;border-radius:8px"></video></div><div id="assignment-evaluation-controls"><label>Extra seconds after video playback<input id="assignment-extra-time" name="extra_time_seconds" type="number" min="0" max="3600" step="1" inputmode="numeric" value="0"></label><button type="button" id="assignment-timed-toggle" class="secondary" aria-controls="assignment-attempts-label" aria-expanded="false">Turn into a Timed Assignment</button><label id="assignment-attempts-label" hidden>Number of attempts<input id="assignment-max-attempts" name="max_attempts" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required></label><p id="assignment-timing-note" class="form-note"></p><section id="evaluation-attempts" hidden><h3>Student evaluation attempts</h3><div id="evaluation-attempt-list"></div></section></div></div><div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div></form></dialog>
   <dialog id="teaching-library-dialog" class="teaching-library-dialog" aria-label="Reusable teaching video library">
-    <div class="teaching-library-search-row">
-      <label for="teaching-library-search" class="visually-hidden">Search video titles and tags</label>
-      <input id="teaching-library-search" type="search" placeholder="Search titles and tags" autocomplete="off" aria-label="Search titles and tags">
+    <div class="teaching-library-header">
+      <h2 id="teaching-library-heading">Unit Lesson Library</h2>
       <button id="teaching-library-close" type="button" class="secondary" aria-label="Close Library">Close</button>
     </div>
-    <div class="teaching-library-header"><h2 id="teaching-library-heading">Unit Lesson Library</h2></div>
-    <p id="teaching-library-help" class="form-note"></p>
-    <p id="teaching-library-select-hint" class="form-note" hidden>Choose a tile, preview it, then select Use this video.</p>
     <section id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Selected video and metadata">
       <div class="teaching-library-preview-layout">
         <div class="teaching-library-player-area">
           <video id="teaching-library-preview" playsinline controls preload="none"></video>
-          <p id="teaching-library-empty-preview" class="form-note">Select a video below to preview it and edit its title and tags.</p>
-          <div class="teaching-library-tools">
-            <button type="button" id="teaching-library-record" class="secondary">Record video</button>
-            <button type="button" id="teaching-library-upload" class="secondary">Upload video</button>
-            <button type="button" id="teaching-library-use" class="primary" hidden>Use this video</button>
-            <input id="teaching-library-file" type="file" accept="video/*" hidden>
-          </div>
+          <p id="teaching-library-empty-preview" class="form-note">Select a video below to preview it and edit its details.</p>
         </div>
-        <div id="teaching-library-metadata" class="teaching-library-metadata" hidden>
-          <label for="teaching-library-title">Title</label>
-          <input id="teaching-library-title" maxlength="200" autocomplete="off" placeholder="Video title">
-          <label>Tags</label>
-          <div id="teaching-library-tags" class="teaching-library-tags" aria-label="Selected tags"></div>
-          <label for="teaching-library-existing-tag">Use existing tag</label>
-          <select id="teaching-library-existing-tag"><option value="">Select an existing tag…</option></select>
+        <div class="teaching-library-metadata">
+          <label for="teaching-library-title">Title <span aria-hidden="true">*</span></label>
+          <input id="teaching-library-title" maxlength="200" autocomplete="off" placeholder="Enter a video title">
+          <label>Existing tags (select any)</label>
+          <div id="teaching-library-existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Existing tags"></div>
+          <label for="teaching-library-new-tag-input">New tags (comma separated)</label>
           <div class="teaching-library-new-tag">
-            <input id="teaching-library-new-tag-input" maxlength="60" placeholder="New tag" aria-label="New tag">
-            <button type="button" id="teaching-library-add-tag" class="secondary">Add</button>
+            <input id="teaching-library-new-tag-input" placeholder="e.g. practice, review, lesson 3" aria-label="New tags, comma separated">
+            <button type="button" id="teaching-library-add-tag" class="secondary" aria-label="Add CSV tags">+</button>
           </div>
-          <p id="teaching-library-sync-status" class="form-note" role="status"></p>
         </div>
       </div>
+      <div class="teaching-library-tools">
+        <button type="button" id="teaching-library-record" class="secondary">Record</button>
+        <button type="button" id="teaching-library-upload" class="secondary">Upload</button>
+        <button type="button" id="teaching-library-add-to-library" class="primary" hidden>Add to Library</button>
+        <button type="button" id="teaching-library-use" class="primary" hidden>Use this video</button>
+        <input id="teaching-library-file" type="file" accept="video/*" hidden>
+        <span id="teaching-library-sync-status" class="form-note" role="status"></span>
+      </div>
+      <p id="teaching-library-validation-error" class="teaching-library-error" role="alert" hidden></p>
     </section>
-    <div id="teaching-library-list" class="teaching-library-list" aria-label="Library video tiles" tabindex="0"></div>
+    <div class="teaching-library-search-row">
+      <input id="teaching-library-search" type="search" placeholder="Search by title or tags…" autocomplete="off" aria-label="Search titles and tags">
+      <span id="teaching-library-count" class="teaching-library-count"></span>
+      <div class="teaching-library-view-toggle" role="group" aria-label="Library display mode">
+        <button id="teaching-library-grid-view" type="button" class="secondary" aria-pressed="false">▦ Thumbnail</button>
+        <button id="teaching-library-list-view" type="button" class="secondary" aria-pressed="true">☷ List</button>
+      </div>
+    </div>
+    <p id="teaching-library-help" class="form-note" hidden></p>
+    <p id="teaching-library-select-hint" class="form-note" hidden></p>
+    <div class="teaching-library-scroll">
+      <div id="teaching-library-list" class="teaching-library-list is-list" aria-label="Library video list" tabindex="0">
+        <div class="teaching-library-column-headers" id="teaching-library-columns">
+          <span>Title</span>
+          <span class="teaching-library-resize" id="teaching-library-resize" role="separator" tabindex="0" aria-label="Resize title and tags columns" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="900">↔</span>
+          <span>Tags</span><span>Added</span><span></span>
+        </div>
+        <div id="teaching-library-rows"></div>
+      </div>
+    </div>
   </dialog>
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-inline-library"></script>
+  <script type="module" src="/cloud-portal.js?v=20261123-library-details"></script>
 </body></html>
