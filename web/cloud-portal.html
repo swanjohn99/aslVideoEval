@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-explicit-save">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-unit-lessons-merged">
 <link rel="stylesheet" href="/media-sync.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -163,77 +163,116 @@
   </section>
     <p id="message" role="status" hidden></p>
   </main>
-<dialog id="text-dialog" class="lesson-authoring-dialog">
+  <dialog id="unit-lessons-dialog" class="unit-lessons-dialog" aria-labelledby="unit-lessons-heading">
+    <div class="unit-lessons-heading">
+      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit unit</h2></div>
+      <button type="button" id="unit-lessons-cancel" class="secondary">Cancel</button>
+    </div>
+    <label class="unit-lessons-unit-name">Unit title <input id="unit-lessons-unit-title" maxlength="200" required></label>
+    <section id="unit-lesson-preview" class="unit-lesson-preview" aria-label="Selected lesson preview and editor">
+      <div class="unit-lesson-preview-head">
+        <strong>Lesson preview / editor</strong><span id="unit-lesson-selection-hint" class="form-note"></span>
+      </div>
+      <label>Lesson title <input id="unit-lesson-title" maxlength="200" placeholder="Lesson title"></label>
+      <div class="unit-lesson-video-frame">
+        <video id="unit-lesson-video-preview" controls playsinline preload="none"></video>
+        <p id="unit-lesson-no-video" class="form-note">No video attached</p>
+      </div>
+      <div class="unit-lesson-video-actions">
+        <button id="unit-lesson-record" type="button" class="secondary">Record</button>
+        <button id="unit-lesson-upload" type="button" class="secondary">Upload</button>
+        <button id="unit-lesson-remove-video" type="button" class="secondary">Remove video</button>
+        <input id="unit-lesson-video-file" type="file" accept="video/*" hidden>
+        <span id="unit-lesson-media-status" class="form-note" role="status"></span>
+      </div>
+      <label id="unit-lesson-description-label">Description (rich text, inline images)</label>
+      <div class="teaching-library-formatting unit-lesson-formatting" role="toolbar" aria-label="Lesson description formatting">
+        <button type="button" data-unit-format="bold" class="secondary"><strong>B</strong></button>
+        <button type="button" data-unit-format="italic" class="secondary"><em>I</em></button>
+        <button type="button" data-unit-format="underline" class="secondary"><u>U</u></button>
+        <button type="button" data-unit-format="insertUnorderedList" class="secondary">• List</button>
+        <button type="button" data-unit-format="insertOrderedList" class="secondary">1. List</button>
+        <button type="button" id="unit-lesson-insert-image" class="secondary">Insert image</button>
+        <input type="file" id="unit-lesson-image-file" accept="image/*" multiple hidden>
+      </div>
+      <div id="unit-lesson-description" class="teaching-library-description-editor"
+        role="textbox" aria-multiline="true" aria-labelledby="unit-lesson-description-label"
+        contenteditable="false" data-placeholder="Write this lesson’s description…"></div>
+      <div class="unit-lesson-preview-actions">
+        <button id="unit-lesson-clear-description" type="button" class="secondary">Remove description</button>
+        <button id="unit-lesson-from-unit" type="button" class="secondary">Add from Unit Library</button>
+        <button id="unit-lesson-from-assignment" type="button" class="secondary">Add from Assignment Library</button>
+        <button id="unit-lesson-save-library" type="button" class="secondary">Save to Unit Library</button>
+      </div>
+    </section>
+    <div class="unit-lesson-list-heading">
+      <h3>Lessons in this unit <span id="unit-lesson-count"></span></h3>
+      <button type="button" id="unit-lesson-add" class="secondary">Add lesson</button>
+    </div>
+    <p class="form-note">Select a row to edit its rich-text description. Only the selected row loads an active editor.</p>
+    <div id="unit-lesson-rows" class="unit-lesson-rows" aria-label="Lessons in unit"></div>
+    <p id="unit-lesson-error" class="teaching-library-error" role="alert" hidden></p>
+    <div class="unit-lesson-dialog-footer">
+      <button type="button" id="unit-lessons-save" class="primary">Save Unit</button>
+    </div>
+  </dialog>
+  <dialog id="text-dialog">
     <form id="text-form">
       <h2 id="text-title"></h2>
       <input type="hidden" name="action"><input type="hidden" name="parent">
-      <section id="lesson-authoring-card" class="lesson-authoring-card">
-        <h3 id="assignment-lesson-heading" hidden>Lesson <small>One lesson per assignment</small></h3>
-        <label id="name-label"><span id="name-label-text">Name</span><input name="name" required maxlength="200"></label>
-        <label id="description-label" hidden>Description
-          <textarea name="description" rows="5" maxlength="10000"
-            placeholder="Add instructions or describe what students should do"></textarea>
-        </label>
-        <label id="class-video-retention-label" hidden>Delete class videos after
-          <select id="class-video-retention" name="video_retention_days">
-            <option value="60">60 days (default)</option><option value="90">90 days</option>
-            <option value="180">180 days</option><option value="365">365 days</option>
-            <option value="730">730 days</option>
-          </select>
-        </label>
-        <div id="assignment-video-actions" hidden>
-          <div id="assignment-preview-panel" class="lesson-video-preview" hidden>
-            <strong>Video preview</strong>
-            <p id="assignment-preview-filename" class="form-note"></p>
-            <video id="assignment-video-preview" controls playsinline preload="metadata"></video>
+      <label id="name-label">Name<input name="name" required maxlength="200"></label>
+      <label id="description-label" hidden>Description
+        <textarea name="description" rows="4" maxlength="10000"></textarea>
+      </label>
+      <label id="class-video-retention-label" hidden>Delete class videos after
+        <select id="class-video-retention" name="video_retention_days">
+          <option value="60">60 days (default)</option><option value="90">90 days</option>
+          <option value="180">180 days</option><option value="365">365 days</option>
+          <option value="730">730 days</option>
+        </select>
+      </label>
+      <div id="assignment-video-actions" hidden>
+        <!-- The same Lesson Content markup used by the Unit editor is cloned here.
+             No second authoring component, preview, or rich text renderer. -->
+        <div id="assignment-lesson-host"></div>
+        <section id="assignment-extras" class="assignment-extras" hidden>
+          <h3>Assignment options</h3>
+          <label id="assignment-continuous-label" class="assignment-continuous-option">
+            <input id="assignment-continuous-recording" type="checkbox">
+            <span>Continuous recording only</span>
+          </label>
+          <p id="assignment-continuous-note" class="form-note">Students cannot pause ClipResponse recordings. Uploaded videos cannot be verified as continuous.</p>
+          <div id="assignment-quiz-controls" class="assignment-quiz-controls" hidden>
+            <button id="create-quiz" type="button" class="secondary" disabled>Create quiz</button>
+            <p id="assignment-quiz-note" class="form-note">Record or upload a video to enable Create quiz.</p>
           </div>
-          <div class="assignment-video-action-row" aria-label="Lesson video">
-            <button type="button" id="assignment-video-record">Record video</button>
-            <button type="button" id="assignment-video-upload">Upload video</button>
-            <button type="button" id="assignment-video-library" class="secondary">From Unit Library</button>
-            <button type="button" id="assignment-video-assignment-library" class="secondary">From Assignment Library</button>
-            <button type="button" id="assignment-video-save-library" class="secondary">Save to Library</button>
+          <div id="assignment-evaluation-controls">
+            <fieldset class="assignment-mode">
+              <legend>Assignment type</legend>
+              <div class="assignment-mode-buttons">
+                <button type="button" id="assignment-regular-toggle" class="secondary" aria-pressed="true">Regular assignment</button>
+                <button type="button" id="assignment-timed-toggle" class="secondary"
+                  aria-controls="assignment-attempts-label" aria-expanded="false" aria-pressed="false">Turn into a Timed Assignment</button>
+              </div>
+              <p id="assignment-timing-note" class="form-note"></p>
+              <label id="assignment-extra-time-label" hidden>Extra seconds after video playback
+                <input id="assignment-extra-time" name="extra_time_seconds" type="number" min="0" max="3600" step="1" inputmode="numeric" value="0">
+              </label>
+              <label id="assignment-attempts-label" hidden>Number of attempts
+                <input id="assignment-max-attempts" name="max_attempts" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required>
+              </label>
+            </fieldset>
+            <section id="evaluation-attempts" hidden>
+              <h3>Student evaluation attempts</h3>
+              <div id="evaluation-attempt-list"></div>
+            </section>
           </div>
-          <input type="file" id="assignment-video-file" accept="video/*" hidden>
-          <p id="assignment-video-status" role="status"></p>
-          <section id="assignment-extras" class="assignment-extras" hidden>
-            <h3>Assignment options</h3>
-            <label id="assignment-continuous-label" class="assignment-continuous-option">
-              <input id="assignment-continuous-recording" type="checkbox">
-              <span>Continuous recording only</span>
-            </label>
-            <p id="assignment-continuous-note" class="form-note">Students cannot pause ClipResponse recordings. Uploaded videos cannot be verified as continuous.</p>
-            <div id="assignment-quiz-controls" class="assignment-quiz-controls" hidden>
-              <button id="create-quiz" type="button" class="secondary" disabled>Create quiz</button>
-              <p id="assignment-quiz-note" class="form-note">Record or upload a video to enable Create quiz.</p>
-            </div>
-            <div id="assignment-evaluation-controls">
-              <fieldset class="assignment-mode">
-                <legend>Assignment type</legend>
-                <div class="assignment-mode-buttons">
-                  <button type="button" id="assignment-regular-toggle" class="secondary" aria-pressed="true">Regular assignment</button>
-                  <button type="button" id="assignment-timed-toggle" class="secondary" aria-controls="assignment-attempts-label" aria-expanded="false" aria-pressed="false">Turn into a Timed Assignment</button>
-                </div>
-                <p id="assignment-timing-note" class="form-note"></p>
-                <label id="assignment-extra-time-label" hidden>Extra seconds after video playback
-                  <input id="assignment-extra-time" name="extra_time_seconds" type="number" min="0" max="3600" step="1" inputmode="numeric" value="0">
-                </label>
-                <label id="assignment-attempts-label" hidden>Number of attempts
-                  <input id="assignment-max-attempts" name="max_attempts" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required>
-                </label>
-              </fieldset>
-              <section id="evaluation-attempts" hidden>
-                <h3>Student evaluation attempts</h3>
-                <div id="evaluation-attempt-list"></div>
-              </section>
-            </div>
-          </section>
-        </div>
-      </section>
+        </section>
+      </div>
       <div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div>
     </form>
   </dialog>
 
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-teaching-page"></script>
+  <script type="module" src="/cloud-portal.js?v=20261123-unit-lessons-merged"></script>
 </body></html>

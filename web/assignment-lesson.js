@@ -3,8 +3,12 @@
 export function lessonHasVideo({assetId=null, library=null, file=null}={}) {
   return !!(file || assetId || library?.asset_id || library?.job_id || library?.local_id);
 }
-export function hasAssignmentLessonContent({description='',assetId=null,library=null,file=null}={}) {
-  return !!String(description||'').trim() || lessonHasVideo({assetId,library,file});
+export function hasAssignmentLessonContent({description='',descriptionNodes=[],assetId=null,library=null,file=null}={}) {
+  const containsTextOrImage=nodes=>Array.isArray(nodes)&&nodes.some(node=>
+    node?.type==='img'||(node?.type==='text'&&!!node.text?.trim())||
+    containsTextOrImage(node?.children));
+  return !!String(description||'').trim() || containsTextOrImage(descriptionNodes) ||
+    lessonHasVideo({assetId,library,file});
 }
 export function lessonNodeContainsImage(node) {
   return node?.type === 'img' ||

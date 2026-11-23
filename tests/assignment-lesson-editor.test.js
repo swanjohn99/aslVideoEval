@@ -3,63 +3,50 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText,lessonNodeContainsImage}
   from '../web/assignment-lesson.js';
+import {createLessonContentEditor,cloneLessonContentMarkup}
+  from '../web/lesson-content-editor.js';
 
-const html=readFileSync(new URL('../web/cloud-portal.html',import.meta.url),'utf8');
-const portal=readFileSync(new URL('../web/cloud-portal.js',import.meta.url),'utf8');
-const server=readFileSync(new URL('../cloudflare/lms.js',import.meta.url),'utf8');
-const library=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
+const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+const html=read('web/cloud-portal.html');
+const portal=read('web/cloud-portal.js');
+const unit=read('web/unit-lesson-editor.js');
+const server=read('cloudflare/lms.js');
+const shared=read('web/lesson-content-editor.js');
+const library=read('web/teaching-library.js');
 
-test('a single assignment lesson needs a description or one existing/pending media asset',()=>{
+test('description-only, video-only and linked pending media are valid assignment lessons',()=>{
   assert.equal(hasAssignmentLessonContent(),false);
-  assert.equal(hasAssignmentLessonContent({description:'   '}),false);
-  assert.equal(hasAssignmentLessonContent({description:'Practice signs'}),true);
-  assert.equal(hasAssignmentLessonContent({assetId:'r2-video'}),true);
-  assert.equal(hasAssignmentLessonContent({file:{size:4}}),true);
-  assert.equal(hasAssignmentLessonContent({library:{job_id:'background-upload'}}),true);
+  assert.equal(hasAssignmentLessonContent({description:'  '}),false);
+  assert.equal(hasAssignmentLessonContent({description:'Read this lesson'}),true);
+  assert.equal(hasAssignmentLessonContent({descriptionNodes:[{type:'img',src:'data:image/jpeg;base64,AA=='}]}),true);
+  assert.equal(hasAssignmentLessonContent({assetId:'existing-r2'}),true);
+  assert.equal(hasAssignmentLessonContent({file:{size:42}}),true);
+  assert.equal(hasAssignmentLessonContent({library:{job_id:'queued-r2'}}),true);
   assert.equal(lessonHasVideo({library:{description:[{type:'text',text:'Only text'}]}}),false);
-  assert.match(server,/text\(body\.description \?\? '', 10000, false\)/);
+  assert.match(server,/kind !== 'assignments'\)/);
+  assert.match(server,/text\(body\.description \?\? '',10000,false\)/);
 });
 
-test('assignment uses one lesson card and places extras after title, description, video',()=>{
-  const card=html.match(/<section id="lesson-authoring-card"[\s\S]*?<\/section>\s*<div class="actions"/)?.[0];
-  assert.ok(card);
-  const ids=['assignment-lesson-heading','name-label','description-label',
-    'assignment-preview-panel','assignment-video-record','assignment-video-upload',
-    'assignment-video-library','assignment-video-assignment-library','assignment-video-save-library',
-    'assignment-extras','assignment-continuous-label','create-quiz',
-    'assignment-regular-toggle','assignment-timed-toggle','assignment-extra-time',
-    'assignment-max-attempts','evaluation-attempts'];
-  let previous=-1;
-  for(const id of ids) {
-    const index=card.indexOf('id="'+id+'"');
-    assert.ok(index>previous,id+' is present in the correct order');
-    previous=index;
-  }
-  assert.equal(html.match(/id="assignment-video-preview"/g).length,1);
-  assert.match(html,/One lesson per assignment/);
-  assert.match(portal,/\$\('assignment-extras'\)\.hidden = !assignment/);
-  assert.match(portal,/\$\('assignment-regular-toggle'\)\.onclick=/);
+test('one shared content editor drives both the Unit and single-lesson Assignment forms',()=>{
+  assert.equal(typeof createLessonContentEditor,'function');
+  assert.equal(typeof cloneLessonContentMarkup,'function');
+  assert.match(unit,/createLessonContentEditor\(/);
+  assert.match(portal,/createLessonContentEditor\(/);
+  assert.match(portal,/cloneLessonContentMarkup\(/);
+  assert.match(html,/id="unit-lesson-preview"/);
+  assert.match(html,/id="assignment-lesson-host"/);
+  assert.doesNotMatch(html,/id="assignment-video-preview"/);
+  assert.match(shared,/cloneNode\(true\)/);
+  assert.match(shared,/createTeachingDescriptionEditor/);
+  assert.match(shared,/recordStudentSubmission/);
+  assert.match(shared,/cachedPlaybackUrl/);
+  assert.match(shared,/data-lesson-field/);
+  assert.match(portal,/assignmentDescriptionNodes/);
+  assert.match(portal,/payload\.description_rich=structuredClone\(assignmentDescriptionNodes\)/);
+  assert.match(portal,/assignmentLessonContent\.flush\(\)/);
 });
 
-test('timed-only controls and attempts remain behind the existing mode toggle',()=>{
-  assert.match(portal,/\$\('assignment-extra-time-label'\)\.hidden = !timedAssignmentEnabled/);
-  assert.match(portal,/\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
-  assert.match(portal,/\$\('evaluation-attempts'\)\.hidden = !timedAssignmentEnabled/);
-  assert.match(portal,/\$\('assignment-regular-toggle'\)\.setAttribute\('aria-pressed'/);
-  assert.match(portal,/\$\('assignment-max-attempts'\)\.value = current\?\.max_attempts \?\? 1/);
-  assert.match(portal,/if \(timedAssignmentEnabled\) void loadEvaluationAttempts\(current.id\)/);
-});
-
-test('both source libraries reuse the same attachment workflow without copying media',()=>{
-  assert.match(portal,/teachingLibrary\.open\('unit',\{select:true\}\)/);
-  assert.match(portal,/teachingLibrary\.open\('assignment',\{select:true\}\)/);
-  assert.match(portal,/await attachSelectedLibraryVideo\(/);
-  assert.match(portal,/else await queueAssignmentVideo\(/);
-  assert.match(library,/async function saveFromEditor\(\{type,assetId,jobId,localId,title,description=''/);
-  assert.match(library,/if\(!assetId&&!jobId&&!hasTeachingDescription\(nodes\)\)/);
-});
-
-test('structured Library descriptions are never inserted as unsafe HTML',()=>{
+test('structured inline images are stored intact, and plain text remains a fallback',()=>{
   const nodes=[
     {type:'p',children:[{type:'strong',children:[{type:'text',text:'Practice <b>ASL</b>'}]}]},
     {type:'p',children:[{type:'img',src:'data:image/jpeg;base64,AA=='},{type:'text',text:'Again'}]}
@@ -67,5 +54,37 @@ test('structured Library descriptions are never inserted as unsafe HTML',()=>{
   assert.equal(flattenLessonText(nodes),'Practice <b>ASL</b>\nAgain');
   assert.equal(lessonNodeContainsImage(nodes[1]),true);
   assert.equal(lessonNodeContainsImage(nodes[0]),false);
-  assert.match(portal,/form\.elements\.description\.value = plain\.slice\(0,10000\)/);
+  assert.match(portal,/structuredClone\(entry\.description\)/);
+  assert.match(portal,/restoreDescription\(form\.dataset\.localIdentity,assignmentDescriptionNodes\)/);
+  assert.doesNotMatch(portal,/innerHTML\s*=\s*entry\.description/);
+});
+
+test('record/upload is local-first; imported media and Library save do not duplicate R2',()=>{
+  assert.match(portal,/await videoStorage\.saveVideo\(file/);
+  assert.match(portal,/queueMediaBinding\(item\.job_id,destination\)/);
+  assert.match(portal,/\/api\/media\/attachments/);
+  assert.match(unit,/storage\.saveVideo\(file/);
+  assert.match(unit,/storage\.mediaSession\.awaitSynced\(pending\.jobId\)/);
+  assert.match(shared,/onFile\?\.\(file\)/);
+  assert.match(library,/async function saveFromEditor\(\{type,assetId,jobId,localId,title,description=\[\]/);
+  assert.match(library,/if\(!assetId&&!jobId&&!hasTeachingDescription\(description\)\)/);
+});
+
+test('assignment options remain underneath one lesson editor with lock protections',()=>{
+  const positions=['id="assignment-lesson-host"','id="assignment-extras"',
+    'id="assignment-continuous-recording"','id="create-quiz"',
+    'id="assignment-regular-toggle"','id="assignment-timed-toggle"',
+    'id="assignment-extra-time"','id="assignment-max-attempts"','id="evaluation-attempts"'];
+  let prior=-1;
+  for(const marker of positions){
+    const pos=html.indexOf(marker);
+    assert.ok(pos>prior,marker);
+    prior=pos;
+  }
+  assert.match(portal,/assignmentLessonContent\?\.setLocked\(!!locked\)/);
+  assert.match(portal,/refreshAssignmentVideoLock\(\)/);
+  assert.match(portal,/\$\('assignment-extra-time-label'\)\.hidden = !timedAssignmentEnabled/);
+  assert.match(portal,/\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
+  assert.match(portal,/\$\('assignment-regular-toggle'\)\.onclick=/);
+  assert.match(portal,/hasAssignmentLessonContent\(/);
 });
