@@ -98,7 +98,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if (item.id===selectedId) row.classList.add('is-selected');
     row.setAttribute('aria-label','Select ' + displayTitle(item) + ' for preview');
     row.addEventListener('click',event=>{
-      if (!event.target.closest('button, input')) void preview(item);
+      if (!event.target.closest('button, input, .teaching-library-row-tags')) void preview(item);
     });
     row.addEventListener('keydown',event=>{
       if (event.target===row && (event.key==='Enter' || event.key===' ')) {
