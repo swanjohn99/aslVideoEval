@@ -194,7 +194,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       updateEditorState();
     });
     title.addEventListener('keydown',event=>{if(event.key==='Enter')title.blur();});
-    title.addEventListener('blur',()=>render());
     details.append(title);
     if(!item.asset_id&&!item.job_id){
       const hint=document.createElement('small');hint.className='teaching-library-entry-type';
