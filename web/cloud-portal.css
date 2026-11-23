@@ -375,3 +375,97 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media(max-width:720px) {.teaching-library-description-editor {min-height:75px;max-height:140px;}}
 
 #teaching-library-preview[hidden],#teaching-library-empty-preview[hidden] {display:none!important;}
+
+/* One lesson per assignment, matching the Unit editor's authoring flow.
+   Assignment-specific settings follow the single video/description block. */
+.cloud-portal #text-dialog.lesson-authoring-dialog {
+  width:min(850px, calc(100vw - 32px));
+  max-width:850px;
+  max-height:90dvh;
+  overflow-y:auto;
+  box-sizing:border-box;
+}
+.cloud-portal .lesson-authoring-card {
+  display:flex;
+  flex-direction:column;
+  gap:.75rem;
+  padding:1rem;
+  background:#f7fafd;
+  border:1px solid #c7d6e2;
+  border-radius:12px;
+}
+.cloud-portal #assignment-lesson-heading {
+  display:flex;
+  gap:.75rem;
+  align-items:baseline;
+  margin:0;
+  font-size:1rem;
+  color:#17324d;
+}
+.cloud-portal #assignment-lesson-heading small {
+  font-size:.78rem;
+  font-weight:400;
+  color:#52677b;
+}
+.cloud-portal #lesson-authoring-card label:not(.assignment-continuous-option) {
+  display:flex;
+  flex-direction:column;
+  gap:.35rem;
+  min-width:0;
+}
+.cloud-portal #lesson-authoring-card textarea {
+  width:100%;
+  box-sizing:border-box;
+  min-height:115px;
+  resize:vertical;
+}
+.cloud-portal .lesson-video-preview {
+  padding:.75rem;
+  background:#fff;
+  border:1px solid #c7d6e2;
+  border-radius:10px;
+}
+.cloud-portal #assignment-video-preview {
+  display:block;
+  width:100%;
+  max-height:280px;
+  background:#111;
+  border-radius:8px;
+}
+.cloud-portal #assignment-video-status:empty {display:none;}
+.cloud-portal #assignment-video-actions {display:flex;flex-direction:column;gap:.5rem;}
+.cloud-portal #assignment-video-actions[hidden],
+.cloud-portal #assignment-preview-panel[hidden],
+.cloud-portal #assignment-lesson-heading[hidden],
+.cloud-portal #lesson-authoring-card label[hidden],
+.cloud-portal #assignment-extras[hidden],
+.cloud-portal #assignment-extra-time-label[hidden] {display:none!important;}
+.cloud-portal .assignment-extras {
+  margin-top:.6rem;
+  padding-top:1rem;
+  border-top:1px solid #c7d6e2;
+}
+.cloud-portal .assignment-extras > h3 {font-size:1.05rem;margin:0 0 .8rem;}
+.cloud-portal .assignment-mode {
+  min-width:0;
+  margin:.75rem 0;
+  padding:.85rem;
+  border:1px solid #c7d6e2;
+  border-radius:9px;
+  background:#fff;
+}
+.cloud-portal .assignment-mode legend {padding:0 .3rem;font-weight:700;}
+.cloud-portal .assignment-mode-buttons {display:flex;flex-wrap:wrap;gap:.5rem;}
+.cloud-portal .assignment-mode-buttons button[aria-pressed="true"] {
+  background:#075b9d;
+  color:#fff;
+  border-color:#075b9d;
+}
+.cloud-portal .assignment-mode label {margin-top:.65rem;}
+.cloud-portal .assignment-mode input[type="number"] {max-width:230px;}
+.cloud-portal #assignment-evaluation-controls #evaluation-attempts {margin-top:1rem;}
+@media(max-width:720px) {
+  .cloud-portal #text-dialog.lesson-authoring-dialog {width:calc(100vw - 18px);padding:.8rem;}
+  .cloud-portal .lesson-authoring-card {padding:.7rem;}
+  .cloud-portal #assignment-video-preview {max-height:220px;}
+}
