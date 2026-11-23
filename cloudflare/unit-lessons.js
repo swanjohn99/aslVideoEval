@@ -96,7 +96,7 @@ async function prepareLesson(env,user,unitId,input,existing,position){
     if(!sourceRow)fail('The selected Library entry is unavailable.',404);
     source={title:sourceRow.title,description:readJson(sourceRow.description_json),asset_id:sourceRow.asset_id};
   }else{
-    source={title:string(input.source_title,'lesson title'),description:input.source_description??[],
+    source={title:string(input.source_title||input.title_override,'lesson title'),description:input.source_description??[],
       asset_id:nullableString(input.source_asset_id,'source video ID')};
     description(source.description);
     await ownerAsset(env,user,source.asset_id);
