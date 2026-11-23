@@ -89,6 +89,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title').setAttribute('aria-invalid',String(!!match));
     $('teaching-library-save').disabled=saving || !selectedId || !dirty() || !isValid || !!match;
     $('teaching-library-save-new').disabled=saving || !isValid || !!existingTitle;
+    $('teaching-library-save-new').title=existingTitle
+      ? 'Use a different title to create a new entry.'
+      : 'Create a separate lesson without changing the selected one.';
     $('teaching-library-editor-mode').textContent=selectedId ? 'Editing existing lesson' : 'New lesson';
     $('teaching-library-sync-status').textContent=dirty()
       ? 'Unsaved changes'
