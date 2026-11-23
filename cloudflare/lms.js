@@ -1758,6 +1758,14 @@ export async function handleLms(req, env, user, path, ctx) {
           assetId,title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+      if(current.asset_id && assetId!==current.asset_id) {
+        // Replaced or removed library video: reclaim only after all other
+        // references (including copies made with Save New) are gone.
+        const previous=await first(env,'SELECT object_key FROM assets WHERE id=?',current.asset_id);
+        if(previous?.object_key)
+          await run(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+            previous.object_key,Date.now());
+      }
       return json({ok:true});
     }
     if (entryId && req.method === 'DELETE') {
