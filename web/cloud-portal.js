@@ -5,7 +5,7 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-unit-lessons-merged';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-unit-lessons-merged';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-shared-lesson-editor';
 import {createLessonContentEditor,cloneLessonContentMarkup} from './lesson-content-editor.js';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
@@ -261,6 +261,7 @@ function leaveTeachingLibrary({navigate}) {
   }
   if (returnToUnitLessonEditor) {
     returnToUnitLessonEditor = false;
+    pickingUnitLesson = false;
     $('unit-lessons-dialog').showModal();
   }
   if (navigate) {
@@ -443,6 +444,8 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('assignment-continuous-recording').checked = !!current?.continuous_recording_only;
   $('assignment-video-actions').hidden = !hasVideoControls;
   $('assignment-extras').hidden = !assignment;
+  $('assignment-video-save-library').textContent=unit
+    ? 'Save to Unit Library' : 'Save to Assignment Library';
   $('assignment-quiz-controls').hidden = !assignment;
   $('assignment-evaluation-controls').hidden = !assignment;
   $('assignment-video-status').textContent = assignment && current?.video_asset_id
@@ -726,7 +729,7 @@ const assignmentLessonController=createLessonContentEditor({
     assignmentDescriptionNodes=[];$('text-form').elements.description.value='';
     setAssignmentVideoLock($('text-form').dataset.replacementNotAllowed==='true');
   },
-  onLibrary:type=>teachingLibrary.open(type,{select:true}),
+  onLibrary:type=>{pickingUnitLesson=false;teachingLibrary.open(type,{select:true});},
   onSaveLibrary:async()=>{
     const form=$('text-form'),type=form.elements.action.value==='unit'?'unit':'assignment';
     await teachingLibrary.saveFromEditor({

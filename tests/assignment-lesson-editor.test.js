@@ -42,6 +42,8 @@ test('one shared content editor drives both the Unit and single-lesson Assignmen
   assert.match(shared,/cachedPlaybackUrl/);
   assert.match(shared,/data-lesson-field/);
   assert.match(portal,/assignmentDescriptionNodes/);
+  assert.match(portal,/description_rich:assignment\.description_rich/,
+    'editing must reload the structured teacher description, not flatten it');
   assert.match(portal,/payload\.description_rich=structuredClone\(assignmentDescriptionNodes\)/);
   assert.match(portal,/assignmentLessonContent\.flush\(\)/);
 });
