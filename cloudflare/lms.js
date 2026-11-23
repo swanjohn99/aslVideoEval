@@ -8,6 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
+import {unitLessonsRoute} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -38,6 +39,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM workspace_states t,json_each(CASE WHEN json_valid(t.library_json) THEN t.library_json ELSE '[]' END) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries l WHERE l.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.hidden=0 AND (ul.base_asset_id=${alias}.id OR ul.asset_override_id=${alias}.id)) OR
   EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.asset_id=${alias}.id AND b.readiness='ready') OR
@@ -1552,6 +1554,8 @@ export async function handleLms(req, env, user, path, ctx) {
     throw new HttpError('Unsupported quiz action.', 405);
   }
 
+  const lessons = await unitLessonsRoute(req, env, user, path);
+  if (lessons) return lessons;
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
   const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
@@ -1705,11 +1709,6 @@ export async function handleLms(req, env, user, path, ctx) {
       const description=teachingDescription(body.description || []);
       if (!assetId && !description.hasContent)
         throw new HttpError('Add a video, a description, or both before saving.',400);
-      if(assetId) {
-        const existingAsset=await first(env,`SELECT id FROM teaching_library_entries
-          WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
-        if(existingAsset)return json({id:existingAsset.id,asset_id:assetId,library_type:type},200);
-      }
       const existingId=await first(env,
         'SELECT id FROM teaching_library_entries WHERE id=? AND owner_id=?',id,user.id);
       if(existingId)return json({id:existingId.id,asset_id:assetId,library_type:type},200);
@@ -1726,8 +1725,7 @@ export async function handleLms(req, env, user, path, ctx) {
       try {
         await run(env, `INSERT INTO teaching_library_entries
           (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(owner_id,library_type,asset_id) DO NOTHING`,
+          VALUES(?,?,?,?,?,?,?,?,?)`,
           id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
