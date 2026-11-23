@@ -40,3 +40,21 @@ test('teaching Libraries use a navigable full page instead of a modal',()=>{
   assert.match(library,/onClose\?\.\(\{navigate\}\)/);
   assert.doesNotMatch(library,/showModal\(\)/);
 });
+
+test('lesson editing requires explicit Save or Save New and offers duplicate-title recovery',()=>{
+  const html=readFileSync(new URL('../web/cloud-portal.html',import.meta.url),'utf8');
+  const editor=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
+  for(const id of ['teaching-library-save','teaching-library-save-new',
+    'teaching-library-clear','teaching-library-open-existing','teaching-library-title-help'])
+    assert.match(html,new RegExp('id="'+id+'"'));
+  assert.doesNotMatch(html,/id="teaching-library-new-entry"/);
+  assert.doesNotMatch(html,/id="teaching-library-add-to-library"/);
+  assert.match(editor,/const dirty = \(\) => snapshot\(editor\)!==baseline/);
+  assert.match(editor,/function clearEditor\(/);
+  assert.match(editor,/function openExisting\(/);
+  assert.match(editor,/const conflict=duplicate\(editor\.title,asNew\?null:editor\.id\)/);
+  assert.match(editor,/if\(!mediaExists\(editor\)&&!hasTeachingDescription\(editor\.description\)\)/);
+  assert.doesNotMatch(editor,/function newEntry\(/);
+  assert.doesNotMatch(editor,/function saveMetadata\(/);
+  assert.doesNotMatch(editor,/function addToLibrary\(/);
+});
