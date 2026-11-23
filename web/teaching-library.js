@@ -77,7 +77,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       const assetId = result?.asset_id || result?.asset?.id || result?.receipt?.asset_id;
       if (!assetId) throw new Error('The upload has not committed an asset.');
       if (!pending.some(item => item.id === entry.id)) return;
+      const snapshot=JSON.stringify({title:entry.title,tags:entry.tags||[],description:entry.description||[]});
       await saveOnServer({...entry,asset_id:assetId});
+      const current=JSON.stringify({title:entry.title,tags:entry.tags||[],description:entry.description||[]});
+      if(snapshot!==current) {
+        await request('/api/teaching-library/'+encodeURIComponent(entry.id),{
+          method:'PATCH',body:current
+        });
+      }
       pending = pending.filter(item => item.id !== entry.id);
       persist();
       await refresh();
@@ -379,7 +386,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     const button=$('teaching-library-add-to-library');
     button.disabled=true;
     try {
+      const snapshot=JSON.stringify({title:item.title,tags:item.tags||[],description:item.description||[]});
       await saveOnServer(item);
+      const current=JSON.stringify({title:item.title,tags:item.tags||[],description:item.description||[]});
+      if(snapshot!==current) {
+        await request('/api/teaching-library/'+encodeURIComponent(item.id),{
+          method:'PATCH',body:current
+        });
+      }
       pending=pending.filter(row=>row.id!==item.id);
       persist();
       await refresh();
