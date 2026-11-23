@@ -41,7 +41,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     try {
       const result = await request('/api/teaching-library');
       if (sequence === loadSequence) {
-        serverEntries = result.entries || [];
+        // Keep optimistic inline edits visible while their ordered PATCH calls run.
+        const previousEntries = new Map(serverEntries.map(entry=>[entry.id,entry]));
+        serverEntries = (result.entries || []).map(entry=>{
+          const editing = previousEntries.get(entry.id);
+          return editing && editQueues.has(entry.id)
+            ? {...entry,title:editing.title,tags:editing.tags,updated_at:editing.updated_at}
+            : entry;
+        });
         render();
       }
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
