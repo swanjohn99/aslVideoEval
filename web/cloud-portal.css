@@ -230,6 +230,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-title-help button {padding:.18rem .4rem;font-size:.82rem;text-decoration:underline;color:#225ee3;}
 #teaching-library-title[aria-invalid="true"] {border-color:#b42318;outline-color:#b42318;}
 #teaching-library-editor-mode {margin-right:.5rem;font-weight:700;}
+#teaching-library-editor-mode {margin-left:0;}
 .teaching-library-tools #teaching-library-sync-status {margin-left:auto;}
 .teaching-library-item-title[readonly] {cursor:pointer;}
 
