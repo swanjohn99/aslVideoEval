@@ -46,6 +46,10 @@ export function createUnitLessonEditor({request,storage,library,notify,onSaved})
   function contentUpdated(id,nodes,origin){
     const lesson=lessons.find(item=>item.id===id);
     if(!lesson)return;
+    // Focusing, switching rows, or saving an untouched inherited description
+    // must not manufacture an override and freeze future Library updates.
+    if(lesson.description_override===null &&
+       JSON.stringify(nodes)===JSON.stringify(lesson.source_description))return;
     lesson.description_override=clone(nodes);
     if(id===selectedId){
       if(origin!=='top'&&document.activeElement!==topBox)topEditor.restore(id,nodes);
