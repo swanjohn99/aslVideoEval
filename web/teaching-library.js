@@ -32,14 +32,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     !pending.some(local => local.id === item.id || (local.library_type === item.library_type &&
       local.asset_id && local.asset_id === item.asset_id)))];
   const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
-  const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : 'Untitled upload');
+  const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');
   const isDraft = item => Boolean(item.added===false);
   const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();
   const titleTaken = (title,type,excludedId) => entries().some(entry =>
     entry.id!==excludedId && entry.library_type===type &&
     !isDraft(entry) && normalizedTitle(entry.title)===normalizedTitle(title));
-  const duplicateTitleError = () => 'A video with this title already exists in this Library.';
+  const duplicateTitleError = () => 'An entry with this title already exists in this Library.';
   const showTitleError = message => {
     const error=$('teaching-library-validation-error');
     error.textContent=message;error.hidden=false;
@@ -196,7 +196,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       new Date(item.created_at || Date.now()).toLocaleDateString();
     const actions=document.createElement('div');
     actions.className='teaching-library-item-actions';
-    if (choosing && !isDraft(item)) {
+    if (choosing && !isDraft(item) && (item.asset_id || item.job_id)) {
       const use=document.createElement('button');
       use.type='button';use.className='primary';use.textContent='Use';
       use.addEventListener('click',()=>choose(item));actions.append(use);
@@ -248,7 +248,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     $('teaching-library-new-tag-input').disabled=!item;
     $('teaching-library-add-tag').disabled=!item;
     $('teaching-library-add-to-library').hidden=!item||!isDraft(item);
-    $('teaching-library-use').hidden=!item||!choosing||isDraft(item);
+    $('teaching-library-use').hidden=!item||!choosing||isDraft(item)||(!item.asset_id&&!item.job_id);
     $('teaching-library-delete').hidden=!item;
     $('teaching-library-sync-status').textContent=!item?'Select an entry below':
       isDraft(item)?'Draft · Not yet added to Library':
@@ -305,7 +305,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     }
     const previousTitle=item.title,previousTags=[...(item.tags||[])],previousDescription=item.description||[];
     item.title=title; item.tags=[...tags];item.description=description;item.updated_at=Date.now();
-    if (item.job_id) {
+    if (isDraft(item) || item.job_id) {
       persist(); render(); return;
     }
     // Serializing writes prevents rapid title/tag edits from arriving out of order.
@@ -413,8 +413,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     } catch(error) {notify('Video preview unavailable: ' + error.message,true);}
   }
   async function remove(item) {
-    if (!confirm('Remove this video from the ' + titleFor(item.library_type) +
-        '? Videos attached to existing units or assignments will remain usable, but the Library will no longer protect the R2 object from retention cleanup.')) return;
+    if (!confirm('Remove this entry from the ' + titleFor(item.library_type) +
+        '? Existing video attachments will remain usable. Library R2 protection ends if a video is attached.')) return;
     if (isDraft(item) || item.job_id) {
       pending = pending.filter(row=>row.id !== item.id);
       if (selectedId === item.id) {selectedId=null;previewKey=null;
