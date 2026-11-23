@@ -1384,7 +1384,9 @@ export async function handleLms(req, env, user, path, ctx) {
         WHERE f.asset_id=v.id AND m.user_id=?)
     )`,id,user.id,user.id,user.id,user.id,user.id);
     if (!asset) throw new HttpError('This video is no longer available to your account.',403);
-    if ((await videoRetentionStatus(env,asset)).expired) throw new HttpError('Video no longer available.',410);
+    // Expired R2 bytes do not revoke an authorized user's locally cached copy.
+    // Only /media/ needs to reject an expired server object.
+    const retention = await videoRetentionStatus(env,asset);
     // Only an authenticated, currently authorized media request may mint a
     // signed permission for offline playback of already downloaded bytes.
     const sourceVersion = new URL(req.url).searchParams.get('version');
@@ -1399,6 +1401,7 @@ export async function handleLms(req, env, user, path, ctx) {
       console.error('Offline media grant issuance failed:', error);
     }
     return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null,
+      download_available:!retention.expired, retention_expired:retention.expired,
       ...(grant ? {grant} : {})});
   }
   if (path === '/api/media/attachments' && req.method === 'POST')

@@ -1397,7 +1397,7 @@ function renderPlayer(view = buildSubmissionView()) {
       const source = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(selectedAsset);
       if (source) video.src = source;
       else video.removeAttribute('src');
-      // The presence of local bytes never bypasses the server's expiration rule.
+      // Recheck membership/permissions; R2 expiration does not invalidate locally cached bytes.
       if (cloudStorage && source && !String(selectedAsset).startsWith('local:') && navigator.onLine !== false) {
         const assetId = selectedAsset;
         void storage.authorizeMedia(assetId).catch(error => reportMediaUnavailable(error,assetId));
@@ -4118,8 +4118,8 @@ $('seek').addEventListener('input', event => {
 video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
 video.addEventListener('play', () => {
   if (cloudStorage && selectedAsset && !$('expired-stage').hidden) {video.pause(); return;}
-  // Play/resume must revalidate cached objects: a user can keep a tab open past
-  // the class deadline without triggering another download or tile selection.
+  // Play/resume checks account permissions, not R2 retention. Videos already
+  // cached in this account remain playable after the R2 deletion deadline.
   if (cloudStorage && selectedAsset && !String(selectedAsset).startsWith('local:') && navigator.onLine !== false) {
     const assetId=selectedAsset;
     void storage.authorizeMedia(assetId).catch(error=>reportMediaUnavailable(error,assetId));

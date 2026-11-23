@@ -257,11 +257,14 @@ export class CloudflareStorage extends CloudCacheStorage {
     const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}${query}`, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
+      // An older backend could still use 410 for R2 retention. It must not
+      // evict or deny already-cached bytes; fresh downloads remain blocked.
+      if (response.status === 410) return {allowed:true,download_available:false};
       // Retryable server failures are not proof that an authorization grant
       // was revoked. Only a definitive denial removes the cached video.
-      const denied = [401, 403, 404, 410].includes(response.status);
+      const denied = [401, 403, 404].includes(response.status);
       if (denied) await this.evictMedia(id);
-      const error = new Error(response.status===410 ? 'Video no longer available.' : denied
+      const error = new Error(denied
         ? 'This video is no longer available to this account. Refresh the assignment.'
         : 'Could not verify access to this video. Retry when connected.');
       error.status = response.status;
