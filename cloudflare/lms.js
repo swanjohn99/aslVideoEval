@@ -1657,6 +1657,10 @@ export async function handleLms(req, env, user, path, ctx) {
         throw new HttpError('Choose up to 12 tags, each up to 60 characters.');
       return [...new Set(value.map(tag => tag.trim()).filter(Boolean))];
     };
+    const libraryFavorite = value => {
+      if (typeof value !== 'boolean') throw new HttpError('Favorite must be true or false.');
+      return value ? 1 : 0;
+    };
     // Structured rich text deliberately excludes arbitrary HTML, remote image URLs,
     // scriptable attributes and other browser-executable payloads.
     const teachingDescription = value => {
@@ -1706,16 +1710,17 @@ export async function handleLms(req, env, user, path, ctx) {
     };
     if (!entryId && req.method === 'GET') {
       const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
-        l.description_json,l.created_at,l.updated_at,a.filename,a.mime,a.size
+        l.description_json,l.favorite,l.created_at,l.updated_at,a.filename,a.mime,a.size
         FROM teaching_library_entries l LEFT JOIN assets a ON a.id=l.asset_id
         WHERE l.owner_id=? ORDER BY l.updated_at DESC,l.id DESC`,user.id));
       return json({entries:list.map(({tags_json,description_json,...entry})=>({
-        ...entry,tags:parse(tags_json),description:parse(description_json)||[]
+        ...entry,favorite:!!entry.favorite,tags:parse(tags_json),description:parse(description_json)||[]
       }))});
     }
     if (!entryId && req.method === 'POST') {
       const body = await req.json();
       const type = libraryType(body.library_type);
+      const favorite = libraryFavorite(body.favorite ?? false);
       const id = text(body.id,100);
       const assetId = body.asset_id == null ? null : text(body.asset_id,100);
       const title = text(body.title);
@@ -1738,10 +1743,10 @@ export async function handleLms(req, env, user, path, ctx) {
       const now = Date.now();
       try {
         await run(env, `INSERT INTO teaching_library_entries
-          (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?)
+          (id,owner_id,library_type,asset_id,title,tags_json,description_json,favorite,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)
           `,
-          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
+          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,favorite,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
         WHERE owner_id=? AND library_type=? AND id=?`,user.id,type,id);
@@ -1750,6 +1755,15 @@ export async function handleLms(req, env, user, path, ctx) {
     }
     if (entryId && req.method === 'PATCH') {
       const body = await req.json();
+      const favorite = Object.prototype.hasOwnProperty.call(body,'favorite')
+        ? libraryFavorite(body.favorite) : null;
+      // A star toggle must not replace concurrently edited title, text or media.
+      if (Object.keys(body).length === 1 && favorite !== null) {
+        const changed=await run(env,`UPDATE teaching_library_entries SET favorite=?,updated_at=?
+          WHERE id=? AND owner_id=?`,favorite,Date.now(),entryId,user.id);
+        if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+        return json({ok:true});
+      }
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
       const description=teachingDescription(body.description || []);
@@ -1772,8 +1786,8 @@ export async function handleLms(req, env, user, path, ctx) {
       let changed;
       try {
         changed = await run(env,`UPDATE teaching_library_entries
-          SET asset_id=?,title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
-          assetId,title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
+          SET asset_id=?,title=?,tags_json=?,description_json=?,favorite=COALESCE(?,favorite),updated_at=? WHERE id=? AND owner_id=?`,
+          assetId,title,JSON.stringify(tags),description.json,favorite,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
       if(current.asset_id && assetId!==current.asset_id) {

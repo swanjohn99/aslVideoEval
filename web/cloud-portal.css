@@ -239,6 +239,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   flex:1;min-width:0;padding:.65rem .75rem;border:1px solid #9aafc0;border-radius:8px;
 }
 .teaching-library-count {white-space:nowrap;font-weight:600;font-size:.87rem;}
+.teaching-library-transfer {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;flex:none;}
+.teaching-library-favorite[aria-pressed="true"] {color:#805600;background:#fff4cd;}
+#teaching-library-favorites[aria-pressed="true"] {background:#225ee3;color:white;border-color:#225ee3;}
 .teaching-library-view-toggle {display:flex;gap:.25rem;white-space:nowrap;}
 .teaching-library-view-toggle button[aria-pressed="true"] {background:#225ee3;color:white;border-color:#225ee3;}
 .teaching-library-scroll {
@@ -251,7 +254,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 }
 .teaching-library-column-headers {
   position:sticky;top:0;z-index:2;
-  display:grid;grid-template-columns:var(--teaching-title-width) minmax(260px,1fr) 112px 62px;
+  display:grid;grid-template-columns:var(--teaching-title-width) minmax(260px,1fr) 112px 110px;
   align-items:center;height:40px;background:#e7eefb;font-weight:700;font-size:.87rem;
   border-bottom:1px solid #a9bfdd;
 }
@@ -264,7 +267,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   padding:0!important;font-size:1.05rem;touch-action:none;
 }
 .teaching-library-item {
-  display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr) 110px 55px;
+  display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr) 110px 100px;
   gap:.45rem;align-items:center;padding:.4rem .55rem;min-width:0;
   background:white;border-bottom:1px solid #d7e2ef;cursor:pointer;
 }
@@ -320,7 +323,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-item-actions {display:flex;align-items:center;justify-content:flex-end;gap:.2rem;}
 .teaching-library-item-actions button {font-size:.85rem;padding:.25rem .5rem;}
 .teaching-library-list.is-list #teaching-library-rows .teaching-library-item {
-  grid-template-columns:40px minmax(0,calc(var(--teaching-title-width) - 54px)) minmax(150px,1fr) 110px 55px;
+  grid-template-columns:40px minmax(0,calc(var(--teaching-title-width) - 54px)) minmax(150px,1fr) 110px 100px;
 }
 .teaching-library-list.is-grid .teaching-library-column-headers {display:none;}
 .teaching-library-list.is-grid #teaching-library-rows {
