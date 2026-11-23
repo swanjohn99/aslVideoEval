@@ -173,7 +173,10 @@ function queueMediaBinding(jobId, destination) {
   const id = crypto.randomUUID();
   const binding = {id,job_id:jobId,destination:{...destination,
     ...(destination.kind === 'assignment' ? {expected_asset_id:$('text-form').dataset.videoAssetId || null} : {})}};
-  retainAttachments([...pendingAttachments().filter(item => item.job_id !== jobId &&
+  // One saved Library video may be attached to several units/assignments
+  // while its single R2 upload is still pending. Deduplicate the destination,
+  // never the shared upload job ID.
+  retainAttachments([...pendingAttachments().filter(item =>
     !(item.destination.kind === destination.kind &&
       (item.destination.assignment_id || item.destination.unit_id) === (destination.assignment_id || destination.unit_id))),binding]);
   void resumePreparedAttachment(id).catch(error => console.warn('Private media attachment will retry:',error.message));
