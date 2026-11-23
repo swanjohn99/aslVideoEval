@@ -143,7 +143,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     removeButton.setAttribute('aria-label','Delete '+displayTitle(item));
     removeButton.addEventListener('click',()=>void remove(item));
     actions.append(removeButton);
-    row.append(icon,details,tags,date,actions);
+    const image=document.createElement('img');
+    image.className='teaching-library-card-thumbnail';
+    image.alt='';image.loading='lazy';
+    if(item.asset_id && typeof storage.thumbnailRemoteUrl==='function')
+      image.src=storage.thumbnailRemoteUrl(item.asset_id,'small');
+    row.append(image,icon,details,tags,date,actions);
     return row;
   };
   function render() {
@@ -270,6 +275,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       error.textContent='Enter a title before adding this video to the Library.';
       error.hidden=false;
       $('teaching-library-title').focus();
+      window.alert('Enter a title before adding this video to the Library.');
       return;
     }
     $('teaching-library-validation-error').hidden=true;
@@ -289,6 +295,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     video.pause();video.removeAttribute('src');video.load();
     if(!keepFocus)render();
     else {
+      for(const row of $('teaching-library-rows').querySelectorAll('.teaching-library-item'))
+        row.classList.toggle('is-selected',row.dataset.entryId===item.id);
       $('teaching-library-title').value=item.title||'';
       renderEditor();
     }
