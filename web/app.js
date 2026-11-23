@@ -65,6 +65,21 @@ sidebarToggle.addEventListener('click', () => {
 });
 updateSidebarVisibility();
 const video = $('student-video');
+function expireMainVideo(assetId) {
+  if (!cloudStorage || !assetId || selectedAsset !== assetId) return;
+  video.pause();
+  clearMediaPlayer(video);
+  video.removeAttribute('src');
+  video.load();
+  $('expired-stage').hidden = false;
+  $('play').disabled = true;
+  $('download-older-video').hidden = true;
+}
+function reportMediaUnavailable(error, assetId) {
+  if (error?.status === 410 || error?.message === 'Video no longer available.') {
+    expireMainVideo(assetId);
+  } else if (error?.message) notify(error.message, true);
+}
 // The shared playback gate checks D1 on EVERY play/resume, including native controls.
 // It does not replace the tile-selection check or the server's Done/Publish race guard.
 installMediaFreshnessGate(video, {
@@ -104,7 +119,7 @@ const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), 
       console.warn('Library thumbnails will be retried on the next Preview:', error.message));
   }});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
-  resolveSource: id => storage.mediaUrl(id) || (cloudStorage ? storage.cachedPlaybackUrl(id) : ''),
+  resolveSource: id => cloudStorage && !String(id).startsWith('local:') ? storage.cachedPlaybackUrl(id) : storage.mediaUrl(id),
   onReady: () => renderEditor(),
   onError: message => notify(message, true)});
 const videoShell = () => $('video-shell');
@@ -1376,11 +1391,17 @@ function renderPlayer(view = buildSubmissionView()) {
     clearMediaPlayer(video);
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
+    $('expired-stage').hidden = true;
     $('download-older-video').hidden = true;
     if (selectedAsset && !item.cleaned_at) {
       const source = asset?.evaluated_version ? storage.evaluatedUrl(asset) : storage.mediaUrl(selectedAsset);
       if (source) video.src = source;
       else video.removeAttribute('src');
+      // The presence of local bytes never bypasses the server's expiration rule.
+      if (cloudStorage && source && !String(selectedAsset).startsWith('local:') && navigator.onLine !== false) {
+        const assetId = selectedAsset;
+        void storage.authorizeMedia(assetId).catch(error => reportMediaUnavailable(error,assetId));
+      }
       video.load();
       if (!source && cloudStorage && !asset?.evaluated_version) {
         void storage.bindPlayer(video,selectedAsset,{
@@ -1389,7 +1410,7 @@ function renderPlayer(view = buildSubmissionView()) {
             if (selectedAsset === item.asset_id && !storage.getNoAutoDownload())
               $('download-older-video').hidden = false;
           },
-          onError:error=>notify(error.message,true)
+          onError:error=>reportMediaUnavailable(error,item.asset_id)
         }).then(() => {if (selectedAsset === item.asset_id) updateTransport();});
       }
       if (!source && asset?.evaluated_version && !browserStorage) {
@@ -1445,7 +1466,7 @@ function syncFeedbackClipPreview(clip) {
     destination: assetId && !String(assetId).startsWith('local:')
       ? {kind:'asset',resourceId:String(assetId)} : null,
   });
-  const source = assetId ? storage.mediaUrl(assetId) : '';
+  const source = assetId && (!cloudStorage || String(assetId).startsWith('local:')) ? storage.mediaUrl(assetId) : '';
   if (player.dataset.asset !== (assetId || '')) {
     player.dataset.expiredVideo = '';
     empty.textContent = 'No video attached.';
@@ -4079,7 +4100,16 @@ $('seek').addEventListener('input', event => {
   } else seek(Number(event.target.value));
 });
 video.addEventListener('loadedmetadata', () => {applyVideoAspect(); video.currentTime = Math.min(submission()?.position || 0, activeDuration()); if (state.session.marked_in !== undefined) {markedIn = state.session.marked_in; markedOut = state.session.marked_out;} updateTransport(); syncStudentPreview(true);});
-video.addEventListener('play', () => {updateTransport(); syncStudentPreview(true);}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) rememberPosition();});
+video.addEventListener('play', () => {
+  if (cloudStorage && selectedAsset && !$('expired-stage').hidden) {video.pause(); return;}
+  // Play/resume must revalidate cached objects: a user can keep a tab open past
+  // the class deadline without triggering another download or tile selection.
+  if (cloudStorage && selectedAsset && !String(selectedAsset).startsWith('local:') && navigator.onLine !== false) {
+    const assetId=selectedAsset;
+    void storage.authorizeMedia(assetId).catch(error=>reportMediaUnavailable(error,assetId));
+  }
+  updateTransport(); syncStudentPreview(true);
+}); video.addEventListener('pause', () => {updateTransport(); syncStudentPreview(true); if (submission() && selectedAsset === submission().asset_id && video.readyState >= 2) rememberPosition();});
 video.addEventListener('seeked', () => {
   if (studentPreviewOn() && previewPlayback && !previewSeeking) {
     const timeline = previewTimeline();

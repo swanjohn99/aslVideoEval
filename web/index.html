@@ -38,6 +38,7 @@
       <p id="evaluated-warning" class="evaluated-warning" role="alert" hidden>Already evaluated videos are read-only. Do not edit videos in the evaluated folder. New evaluated videos appear automatically. Browse to the original video folder to make changes.</p>
       <div class="video-fit"><div class="video-navigation"><button id="previous-student" class="video-nav-button" aria-label="Previous video" aria-keyshortcuts="&lt;" title="Previous video (&lt;)"><span class="video-nav-arrow" aria-hidden="true">&lt;</span></button><div class="video-viewport"><div id="video-shell" class="video-shell">
         <video id="student-video" playsinline preload="metadata" aria-label="Original submission video"></video>
+        <div id="expired-stage" class="empty-stage" hidden role="status"><h2>Video no longer available.</h2><p>Saved text feedback and timestamps remain available below.</p></div>
         <div id="timed-teacher-pane" class="timed-teacher-pane" hidden>
           <video id="timed-teacher-video" playsinline preload="auto" muted aria-label="Teacher prompt in timed evaluation"></video>
           <button id="timed-audio-toggle" type="button" class="timed-audio-toggle">Unmute teacher audio</button>

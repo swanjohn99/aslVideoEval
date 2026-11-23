@@ -64,9 +64,13 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
 export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
   if (!env.DB || !env.VIDEOS) return {deleted:0};
   // A single scheduled pass is bounded; pending uploads are never candidates.
-  const candidates = (await env.DB.prepare(`SELECT * FROM assets
-    WHERE retention_deleted_at IS NULL AND archive_deleted_at IS NULL
-      AND COALESCE(updated_at,created_at)<=? ORDER BY COALESCE(updated_at,created_at),id LIMIT 5000`)
+  const candidates = (await env.DB.prepare(`SELECT * FROM assets a
+    WHERE a.retention_deleted_at IS NULL AND a.archive_deleted_at IS NULL
+      AND COALESCE(a.updated_at,a.created_at)<=?
+      AND NOT EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(w.library_json) j
+        JOIN assets linked ON linked.id=json_extract(j.value,'$.asset_id')
+        WHERE linked.object_key=a.object_key)
+      ORDER BY COALESCE(a.updated_at,a.created_at),a.id LIMIT 5000`)
     .bind(now - DEFAULT_VIDEO_RETENTION_DAYS * DAY_MS).all()).results;
   let deleted=0;
   for (const candidate of candidates) {
