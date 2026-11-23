@@ -1,6 +1,7 @@
 import {createCameraRecorder} from './camera-recorder.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {createRecordingCountdown} from './recorder-countdown.js';
+import {videoDialogStyle} from './video-dialog-theme.js';
 
 // Shared recorder for student submissions, teacher lessons, feedback, and library clips.
 // Every destination uses the same preview and Save interaction. Destination
@@ -13,7 +14,7 @@ export async function recordCameraVideo({
   if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog unified-record-dialog';
-  dialog.style.cssText = 'max-width:min(92vw,760px);width:100%;border:1px solid #aaa;border-radius:14px;padding:22px;background:#fff;color:#000';
+  dialog.style.cssText = videoDialogStyle;
   const heading = document.createElement('h2');
   heading.textContent = title;
   heading.style.color = '#000';
