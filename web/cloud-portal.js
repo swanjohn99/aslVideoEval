@@ -5,7 +5,7 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-rich-descriptions';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-teaching-page';
 
 const $ = id => document.getElementById(id);
 const assignmentPreviewUploaderActions = createUploaderPlayerActions({
@@ -223,9 +223,48 @@ function message(text, error = false) {
   const box = $('message'); box.hidden = false; box.textContent = text; box.className = error ? 'error' : '';
   clearTimeout(message.timer); message.timer = setTimeout(() => { box.hidden = true; }, 7000);
 }
+const classesPageTitle = document.title;
+let returnToLibraryEditor = false, skipNextEditorClose = false;
+const libraryHash = type => type === 'unit' ? '#unit-lesson-library' : '#assignment-library';
+function enterTeachingLibrary({type, selecting, navigate}) {
+  if (selecting && $('text-dialog').open) {
+    returnToLibraryEditor = true;
+    skipNextEditorClose = true;
+    $('text-dialog').close();
+  }
+  $('dashboard').hidden = true;
+  document.body.classList.add('teaching-library-route');
+  document.title = (type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library') + ' · ClipResponse';
+  if (navigate && location.hash !== libraryHash(type))
+    history.pushState({clipresponseTeachingLibrary:type}, '', location.pathname + location.search + libraryHash(type));
+  window.scrollTo(0,0);
+}
+function leaveTeachingLibrary({navigate}) {
+  document.body.classList.remove('teaching-library-route');
+  if (data?.user) $('dashboard').hidden = false;
+  document.title = classesPageTitle;
+  if (returnToLibraryEditor) {
+    returnToLibraryEditor = false;
+    $('text-dialog').showModal();
+  }
+  if (navigate) {
+    if (history.state?.clipresponseTeachingLibrary) history.back();
+    else history.replaceState(history.state, '', location.pathname + location.search);
+  }
+}
 const teachingLibrary = createTeachingLibrary({
-  request, storage:videoStorage, notify:message, onChoose:useTeachingLibraryVideo
+  request, storage:videoStorage, notify:message, onChoose:useTeachingLibraryVideo,
+  onOpen:enterTeachingLibrary, onClose:leaveTeachingLibrary
 });
+function syncTeachingLibraryRoute() {
+  if (!data?.user) return;
+  const type = location.hash === '#unit-lesson-library' ? 'unit' :
+    location.hash === '#assignment-library' ? 'assignment' : null;
+  if (type) teachingLibrary.open(type,{navigate:false});
+  else teachingLibrary.close({navigate:false});
+}
+window.addEventListener('popstate',syncTeachingLibraryRoute);
+window.addEventListener('hashchange',syncTeachingLibraryRoute);
 function useTeachingLibraryVideo(entry) {
   const form = $('text-form');
   if (!form.open && !$('text-dialog').open) return;
@@ -243,7 +282,8 @@ function useTeachingLibraryVideo(entry) {
 }
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
 function showAuth() {
-  $('auth').hidden = false; $('dashboard').hidden = true; $('account-actions').hidden = true;
+  $('auth').hidden = false; $('dashboard').hidden = true; $('teaching-library-page').hidden = true;
+  document.body.classList.remove('teaching-library-route'); $('account-actions').hidden = true;
   document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
   $('google-sign-in').hidden = !status?.google_configured;
   $('microsoft-sign-in').hidden = !status?.microsoft_configured;
@@ -458,7 +498,7 @@ function renderParticipatingClass(course) {
   return card;
 }
 function renderDashboard() {
-  $('auth').hidden = true; $('dashboard').hidden = false; $('account-actions').hidden = false;
+  $('auth').hidden = true; $('dashboard').hidden = !$('teaching-library-page').hidden; $('account-actions').hidden = false;
   document.body.classList.remove('landing-mode'); $('landing-nav').hidden = true;
   $('identity').textContent = `${data.user.display_name} · ${data.user.email}`; $('display-name').textContent = data.user.display_name;
   const teaching = $('teaching-classes'); teaching.replaceChildren(...orderClassesNewestFirst(data.classes_teaching).map(renderTeachingClass));
@@ -489,6 +529,7 @@ async function boot() {
   }
   if (path === '/' || path === '/login') { location.replace('/studio'); return; }
   await refresh();
+  syncTeachingLibraryRoute();
 }
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
 $('add-class').onclick = () => openText('class', '', 'Create class');
@@ -624,6 +665,7 @@ $('create-quiz').onclick = () => {
   form.requestSubmit();
 };
 $('text-dialog').addEventListener('close',()=>{
+  if (skipNextEditorClose) {skipNextEditorClose = false;return;}
   assignmentValidationToken++;
   assignmentVideoValidated = false;
   quizRedirectPending = false;

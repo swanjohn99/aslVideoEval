@@ -182,16 +182,18 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal .heading-actions { display:flex; gap:.55rem; flex-wrap:wrap; }
 .cloud-portal .assignment-video-action-row { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
 .cloud-portal #assignment-video-save-library { white-space:nowrap; }
-.cloud-portal #teaching-library-dialog {
-  width:min(1260px,98vw);height:min(940px,95dvh);max-height:95dvh;
-  box-sizing:border-box;overflow:hidden;padding:1rem;
-  border:1px solid #9aafc0;border-radius:16px;background:#fff;color:#17324d;
+.cloud-portal.teaching-library-route .cloud-main {max-width:1440px;padding-top:2rem;}
+.cloud-portal #teaching-library-page {
+  display:flex;flex-direction:column;gap:.85rem;min-height:calc(100dvh - 160px);
+  color:#17324d;
 }
-.cloud-portal #teaching-library-dialog[open] {display:flex;flex-direction:column;gap:.65rem;}
-.teaching-library-header {display:flex;justify-content:space-between;align-items:center;flex:none;}
-.teaching-library-header h2 {margin:0;font-size:1.22rem;}
+.cloud-portal #teaching-library-page[hidden] {display:none!important;}
+.teaching-library-header {display:flex;justify-content:space-between;align-items:center;gap:1rem;flex:none;}
+.teaching-library-header h1 {margin:.2rem 0 0;font-size:clamp(1.65rem,3vw,2.2rem);}
+.teaching-library-header .eyebrow {margin:0;}
+.teaching-library-header button {flex-shrink:0;}
 .teaching-library-preview-panel {
-  flex:none;max-height:56dvh;overflow-y:auto;min-height:0;
+  flex:none;overflow:visible;min-height:0;
   border:1px solid #c7d6e2;border-radius:12px;padding:.7rem;background:#f7fafd;
 }
 .teaching-library-preview-layout {
@@ -325,16 +327,16 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-list.is-grid .teaching-library-row-date {grid-column:1/-1;text-align:left;}
 .teaching-library-list.is-grid .teaching-library-item-actions {grid-column:1/-1;justify-content:flex-end;}
 @media(max-width:720px) {
-  .cloud-portal #teaching-library-dialog {padding:.65rem;width:98vw;height:95dvh;}
+  .cloud-portal #teaching-library-page {min-height:calc(100dvh - 135px);}
   .teaching-library-preview-layout {grid-template-columns:1fr;gap:.5rem;}
   #teaching-library-preview {height:140px;}
-  .teaching-library-preview-panel {max-height:57dvh;}
+  .teaching-library-header {align-items:flex-start;flex-wrap:wrap;}
+  .teaching-library-preview-panel {max-height:none;}
   .teaching-library-search-row {gap:.35rem;flex-wrap:wrap;}
   .teaching-library-search-row input[type="search"] {flex-basis:100%;}
   .teaching-library-view-toggle button {padding:.28rem;font-size:.78rem;}
 }
 @media(max-height:550px) {
-  .teaching-library-preview-panel {max-height:45dvh;}
   #teaching-library-preview {height:140px;}
 }
 

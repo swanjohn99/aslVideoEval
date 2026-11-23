@@ -8,10 +8,11 @@ const $ = id => document.getElementById(id);
 const titleFor = type => type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library';
 const validType = type => type === 'unit' || type === 'assignment';
 
-export function createTeachingLibrary({request, storage, notify, onChoose}) {
+export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose}) {
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
   let previewKey = null, selectedId = null, loadSequence = 0;
   let viewMode = 'list';
+  const page = $('teaching-library-page');
   const editQueues = new Map();
   const syncing = new Set();
   const storageKey = () => 'clipresponse-teaching-library-pending-v1:' + (storage.user?.id || '');
@@ -405,8 +406,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     } catch(error) {showTitleError(error.message);}
     finally {button.disabled=false;render();}
   }
+  function close({navigate = true} = {}) {
+    if (page.hidden) return;
+    page.hidden = true;
+    previewKey = null;
+    const video=$('teaching-library-preview');
+    video.pause();video.removeAttribute('src');video.load();
+    onClose?.({navigate});
+  }
   function choose(item) {
-    $('teaching-library-dialog').close();
+    close();
     onChoose({...item});
   }
   async function preview(item,{keepFocus=false}={}) {
@@ -425,7 +434,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if(!item.asset_id && !item.local_id)return;
     try {
       const url=await storage.cachedPlaybackUrl(item.asset_id || item.local_id);
-      if (previewKey===key && $('teaching-library-dialog').open) {
+      if (previewKey===key && !page.hidden) {
         video.src=url;video.load();
       }
     } catch(error) {notify('Video preview unavailable: ' + error.message,true);}
@@ -472,7 +481,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     $('teaching-library-validation-error').hidden=true;
     selectedId=entry.id;
     render();
-    if ($('teaching-library-dialog').open) {
+    if (!page.hidden) {
       void preview(entry);
       $('teaching-library-rows').querySelector('.is-selected')?.scrollIntoView({block:'nearest'});
       $('teaching-library-title').focus();$('teaching-library-title').select();
@@ -521,15 +530,17 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     render();
     $('teaching-library-title').focus();
   }
-  function open(type, {select = false} = {}) {
+  function open(type, {select = false, navigate = true} = {}) {
     if (!validType(type)) return;
+    if (!page.hidden && currentType === type && choosing === !!select) return;
     currentType = type; choosing = !!select;
     $('teaching-library-search').value = '';
     $('teaching-library-validation-error').hidden=true;
     descriptionEditor.select(null,[]);
     selectedId=null;previewKey=null;
     const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();
-    $('teaching-library-dialog').showModal();
+    page.hidden = false;
+    onOpen?.({type,selecting:choosing,navigate});
     render(); void refresh(); resume();
   }
   const descriptionEditor=createTeachingDescriptionEditor({
@@ -620,13 +631,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       onError:error=>notify(error.message,true)
     })
   );
-  $('teaching-library-dialog').addEventListener('close',()=>{
-    previewKey=null;
-    const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();
-  });
-  $('teaching-library-close').addEventListener('click',()=>$('teaching-library-dialog').close());
+  $('teaching-library-close').addEventListener('click',()=>close());
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
   function setUser() {pending=readPending();resume();void refresh();}
-  return {open,saveFromEditor,setUser};
+  return {open,close,saveFromEditor,setUser};
 }
