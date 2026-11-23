@@ -583,6 +583,40 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
     return entry;
   }
+  async function listFor(type) {
+    if(!validType(type))throw new Error('Choose a valid teaching Library.');
+    try {
+      const result=await request('/api/teaching-library');
+      serverEntries=result.entries||[];
+      if(!page.hidden)render();
+    }catch(error){
+      if(!entries().some(item=>item.library_type===type))throw error;
+      console.warn('Showing locally available Library entries:',error.message);
+    }
+    return entries().filter(entry=>entry.library_type===type);
+  }
+  async function saveLessonFromUnit({title,description=[],assetId=null,jobId=null,localId=null}) {
+    const cleanTitle=String(title||'').trim();
+    if(!cleanTitle||cleanTitle.length>200)throw new Error('Enter a title of at most 200 characters.');
+    if(titleTaken(cleanTitle,'unit',null))throw new Error(duplicateTitleError());
+    if(!assetId&&!jobId&&!hasTeachingDescription(description))
+      throw new Error('A Library lesson needs a video or description.');
+    const item={
+      id:crypto.randomUUID(),library_type:'unit',title:cleanTitle,
+      tags:[],description:structuredClone(description),
+      asset_id:assetId,job_id:jobId,local_id:localId,
+      added:true,created_at:Date.now(),updated_at:Date.now()
+    };
+    if(jobId){
+      pending.push(item);persist();
+      if(!page.hidden)render();
+      void synchronize(item);
+    }else{
+      await saveOnServer(item);
+      await listFor('unit');
+    }
+    return item;
+  }
   function open(type,{select=false,navigate=true}={}) {
     if(saving||!validType(type))return;
     if(!page.hidden&&currentType===type&&choosing===!!select)return;
