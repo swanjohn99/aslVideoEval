@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-teaching-page">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-explicit-save">
 <link rel="stylesheet" href="/media-sync.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -92,11 +92,15 @@
       <div class="teaching-library-preview-layout">
         <div class="teaching-library-player-area">
           <video id="teaching-library-preview" playsinline controls preload="none"></video>
-          <p id="teaching-library-empty-preview" class="form-note">This entry has no video. Add a description below, or record/upload a video.</p>
+          <p id="teaching-library-empty-preview" class="form-note">Add a description below or record/upload a video.</p>
         </div>
         <div class="teaching-library-metadata">
           <label for="teaching-library-title">Title <span aria-hidden="true">*</span></label>
-          <input id="teaching-library-title" maxlength="200" autocomplete="off" placeholder="Enter a video title">
+          <input id="teaching-library-title" maxlength="200" autocomplete="off" placeholder="Enter a unique lesson title" aria-describedby="teaching-library-title-help">
+          <div id="teaching-library-title-help" class="teaching-library-title-help" aria-live="polite" hidden>
+            <span id="teaching-library-title-warning"></span>
+            <button type="button" id="teaching-library-open-existing" class="quiet">Open existing lesson</button>
+          </div>
           <label>Existing tags (select any)</label>
           <div id="teaching-library-existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Existing tags"></div>
           <label for="teaching-library-new-tag-input">New tags (comma separated)</label>
@@ -123,10 +127,12 @@
         <p class="form-note teaching-description-note">Optional if there is a video. Supported: formatted text, lists, and up to six compressed inline images.</p>
       </div>
       <div class="teaching-library-tools">
-        <button type="button" id="teaching-library-new-entry" class="secondary">New Entry</button>
+        <span id="teaching-library-editor-mode" class="form-note">New lesson</span>
         <button type="button" id="teaching-library-record" class="secondary">Record</button>
         <button type="button" id="teaching-library-upload" class="secondary">Upload</button>
-        <button type="button" id="teaching-library-add-to-library" class="primary" hidden>Add to Library</button>
+        <button type="button" id="teaching-library-save" class="primary" disabled>Save</button>
+        <button type="button" id="teaching-library-save-new" class="secondary" disabled>Save New</button>
+        <button type="button" id="teaching-library-clear" class="secondary">Clear</button>
         <button type="button" id="teaching-library-use" class="primary" hidden>Use this video</button>
         <button type="button" id="teaching-library-delete" class="quiet danger" hidden>Delete from Library</button>
         <input id="teaching-library-file" type="file" accept="video/*" hidden>
