@@ -789,6 +789,8 @@ function updateProgressLabel(view = buildSubmissionView()) {
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
   $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
 }
+// Only follow explicit selection changes; ordinary rerenders must preserve manual scrolling.
+let lastSidebarSelectionId = null;
 function renderProgress(view = buildSubmissionView()) {
   updateTeacherUploadVisibility();
   const list = $('video-list');
@@ -800,6 +802,21 @@ function renderProgress(view = buildSubmissionView()) {
   const restoreListPosition = () => {
     list.scrollTop = moveSelectedAssignmentToTop ? 0 : scrollTop;
     if (focusedId) list.querySelector('[data-entry-id="' + CSS.escape(focusedId) + '"]')?.focus({preventScroll: true});
+    const activeTile = list.querySelector('.video-list-card.selected[data-entry-id]');
+    const activeId = activeTile?.dataset.entryId || null;
+    const selectionChanged = activeId !== lastSidebarSelectionId;
+    lastSidebarSelectionId = activeId;
+    if (!selectionChanged || !activeTile) return;
+    // Scroll the sidebar itself, not the document or the main video player.
+    // Move only when the selected tile is outside the visible viewport.
+    const tileTop = activeTile.offsetTop - list.offsetTop;
+    const tileBottom = tileTop + activeTile.offsetHeight;
+    const visibleTop = list.scrollTop;
+    const visibleBottom = visibleTop + list.clientHeight;
+    if (tileTop < visibleTop || tileBottom > visibleBottom) {
+      const target = tileTop < visibleTop ? tileTop : tileBottom - list.clientHeight;
+      list.scrollTo({top: Math.max(0, target), behavior: 'smooth'});
+    }
   };
 
   // The teacher inbox spans all assignments; student views preserve the
