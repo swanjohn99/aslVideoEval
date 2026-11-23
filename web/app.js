@@ -809,8 +809,10 @@ function renderProgress(view = buildSubmissionView()) {
     if (!selectionChanged || !activeTile) return;
     // Scroll the sidebar itself, not the document or the main video player.
     // Move only when the selected tile is outside the visible viewport.
-    const tileTop = activeTile.offsetTop - list.offsetTop;
-    const tileBottom = tileTop + activeTile.offsetHeight;
+    const listRect = list.getBoundingClientRect();
+    const tileRect = activeTile.getBoundingClientRect();
+    const tileTop = list.scrollTop + tileRect.top - listRect.top;
+    const tileBottom = tileTop + tileRect.height;
     const visibleTop = list.scrollTop;
     const visibleBottom = visibleTop + list.clientHeight;
     if (tileTop < visibleTop || tileBottom > visibleBottom) {
