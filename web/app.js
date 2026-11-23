@@ -2309,8 +2309,8 @@ function updateTransport() {
   $('seek').min = timeline?.start ?? 0; $('seek').max = end || 1; $('seek').value = current;
   $('play').textContent = paused ? '▶' : 'Ⅱ';
   $('play').setAttribute('aria-label', showingCorrection ? (paused ? 'Play correction' : 'Pause correction') : (paused ? 'Play video' : 'Pause video'));
-  const range = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : 'Choose a moment worth revisiting';
-  $('range-label').textContent = showingCorrection ? `Signed correction · ${range}` : range;
+  const range = markedIn !== null ? `Start ${clock(markedIn, true)}${markedOut !== null ? ' · End ' + clock(markedOut, true) : ' · mark an end or add a point'}` : feedback() ? `Selected ${clock(feedback().start, true)}–${clock(feedback().end, true)}` : '';
+  $('range-label').textContent = showingCorrection ? (range ? `Signed correction · ${range}` : 'Signed correction') : range;
 }
 function playPause() {
   if (!submission() || submission().cleaned_at) return;
