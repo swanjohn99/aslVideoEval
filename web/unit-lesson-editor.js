@@ -258,9 +258,9 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       $('unit-lessons-unit-title').value=result.unit.title||title||'';
       const queue=pendingUploads();
       lessons=(result.lessons||[]).map(lesson=>({
-        ...lesson,source_title:lesson.source_library_id?lesson.title:null,
-        source_description:lesson.source_library_id&&lesson.description_override===null?clone(lesson.description):null,
-        source_asset_id:lesson.source_library_id&&lesson.video_mode==='inherit'?lesson.asset_id:null,
+        ...lesson,source_title:lesson.source_title||null,
+        source_description:lesson.source_description||null,
+        source_asset_id:lesson.source_asset_id||null,
         local_id:queue.find(upload=>upload.unitId===id&&upload.lessonId===lesson.id)?.localId||null
       }));
       selectedId=lessons[0]?.id||null;
