@@ -98,7 +98,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     if (item.id===selectedId) row.classList.add('is-selected');
     row.setAttribute('aria-label','Select ' + displayTitle(item) + ' for preview');
     row.addEventListener('click',event=>{
-      if (!event.target.closest('button, input')) void preview(item);
+      if (!event.target.closest('button, input, .teaching-library-row-tags')) void preview(item);
     });
     row.addEventListener('keydown',event=>{
       if (event.target===row && (event.key==='Enter' || event.key===' ')) {
@@ -120,26 +120,69 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     title.addEventListener('keydown',event=>{if(event.key==='Enter')title.blur();});
     title.addEventListener('change',()=>void saveMetadata(item,{title:title.value}));
     details.append(title);
+    // Windows-style token input: removable chips live inside the same bordered
+    // field where users enter comma-separated tags. The + button is outside.
     const tags=document.createElement('div');
     tags.className='teaching-library-row-tags';
-    for (const label of item.tags || []) {
-      const chip=document.createElement('button');
-      chip.type='button';chip.className='teaching-library-tag-chip';
-      chip.textContent=label+' ×';
-      chip.title='Remove '+label;
-      chip.addEventListener('click',()=>void saveMetadata(item,{
-        tags:(item.tags || []).filter(t=>!sameTag(t,label))
-      }));
-      tags.append(chip);
-    }
-    const edit=document.createElement('button');
-    edit.type='button';edit.className='teaching-library-tag-edit';
-    edit.textContent='+ Add tag';edit.title='Edit tags in the preview panel';
-    edit.addEventListener('click',()=>{
-      void preview(item);
-      $('teaching-library-new-tag-input').focus();
+    const field=document.createElement('div');
+    field.className='teaching-library-row-tag-field';
+    const input=document.createElement('input');
+    input.type='text';input.className='teaching-library-row-tag-input';
+    input.placeholder='Add tags (CSV)';
+    input.setAttribute('aria-label','Add comma-separated tags to '+displayTitle(item));
+    input.addEventListener('focus',()=>{
+      // Keep focus in the token box while selecting this video in the preview.
+      void preview(item,{keepFocus:true});
     });
-    tags.append(edit);
+    for(const label of item.tags||[]) {
+      const chip=document.createElement('span');
+      chip.className='teaching-library-tag-chip';
+      const word=document.createElement('span');
+      word.textContent=label;
+      const removeTag=document.createElement('button');
+      removeTag.type='button';removeTag.className='teaching-library-tag-x';
+      removeTag.textContent='×';
+      removeTag.title='Remove tag '+label;
+      removeTag.setAttribute('aria-label','Remove tag '+label);
+      removeTag.addEventListener('click',event=>{
+        event.stopPropagation();
+        void saveMetadata(item,{
+          tags:(item.tags||[]).filter(t=>!sameTag(t,label))
+        });
+      });
+      chip.append(word,removeTag);
+      field.append(chip);
+    }
+    const commit=()=>{
+      const raw=input.value.trim();
+      if(!raw)return;
+      const values=raw.split(',').map(tag=>tag.trim()).filter(Boolean);
+      if(values.some(tag=>tag.length>60)){
+        notify('Each tag must be at most 60 characters.',true);return;
+      }
+      const next=[...(item.tags||[])];
+      for(const value of values)
+        if(!next.some(tag=>sameTag(tag,value)))next.push(value);
+      if(next.length>12){
+        notify('A video can have at most 12 tags.',true);return;
+      }
+      input.value='';
+      void saveMetadata(item,{tags:next});
+    };
+    input.addEventListener('keydown',event=>{
+      if(event.key==='Enter'){event.preventDefault();commit();}
+    });
+    field.addEventListener('click',event=>{
+      if(!event.target.closest('button'))input.focus();
+    });
+    field.append(input);
+    const addButton=document.createElement('button');
+    addButton.type='button';addButton.className='teaching-library-tag-edit';
+    addButton.textContent='+';
+    addButton.title='Add comma-separated tags';
+    addButton.setAttribute('aria-label','Add tags to '+displayTitle(item));
+    addButton.addEventListener('click',event=>{event.stopPropagation();commit();});
+    tags.append(field,addButton);
     const date=document.createElement('time');
     date.className='teaching-library-row-date';
     date.textContent=isDraft(item) ? 'Not added' :
@@ -152,12 +195,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       use.type='button';use.className='primary';use.textContent='Use';
       use.addEventListener('click',()=>choose(item));actions.append(use);
     }
-    const removeButton=document.createElement('button');
-    removeButton.type='button';removeButton.className='quiet danger';
-    removeButton.textContent='⋯';removeButton.title='Remove from Library';
-    removeButton.setAttribute('aria-label','Delete '+displayTitle(item));
-    removeButton.addEventListener('click',()=>void remove(item));
-    actions.append(removeButton);
     const image=document.createElement('img');
     image.className='teaching-library-card-thumbnail';
     image.alt='';image.loading='lazy';
@@ -201,6 +238,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     $('teaching-library-add-tag').disabled=!item;
     $('teaching-library-add-to-library').hidden=!item||!isDraft(item);
     $('teaching-library-use').hidden=!item||!choosing||isDraft(item);
+    $('teaching-library-delete').hidden=!item;
     $('teaching-library-sync-status').textContent=!item?'Select a video below':
       isDraft(item)?'Saved locally · Not yet added to Library':
       item.job_id?'Added · Syncing to R2':'Saved · Protected on R2';
@@ -464,6 +502,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   });
   $('teaching-library-title').addEventListener('change',()=>{
     const item=selectedEntry();if(item) void saveMetadata(item,{title:$('teaching-library-title').value});
+  });
+  $('teaching-library-delete').addEventListener('click',()=>{
+    const item=selectedEntry();
+    if(item)void remove(item);
   });
   $('teaching-library-add-to-library').addEventListener('click',addToLibrary);
   $('teaching-library-grid-view').addEventListener('click',()=>{viewMode='grid';render();});

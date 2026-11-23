@@ -114,6 +114,7 @@
         <button type="button" id="teaching-library-upload" class="secondary">Upload</button>
         <button type="button" id="teaching-library-add-to-library" class="primary" hidden>Add to Library</button>
         <button type="button" id="teaching-library-use" class="primary" hidden>Use this video</button>
+        <button type="button" id="teaching-library-delete" class="quiet danger" hidden>Delete from Library</button>
         <input id="teaching-library-file" type="file" accept="video/*" hidden>
         <span id="teaching-library-sync-status" class="form-note" role="status"></span>
       </div>
@@ -141,5 +142,5 @@
     </div>
   </dialog>
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-unique-titles"></script>
+  <script type="module" src="/cloud-portal.js?v=20261123-token-tags-delete"></script>
 </body></html>
