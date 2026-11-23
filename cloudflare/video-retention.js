@@ -92,6 +92,15 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
           .bind(now,candidate.id).run();
         continue;
       }
+      // A Library save or class policy extension may have arrived after scan.
+      // Recheck the shared object before irreversible deletion.
+      if (await isLibraryObject(env,candidate.object_key)) continue;
+      let extended=false;
+      for (const sibling of siblings) {
+        const current=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(sibling.id).first();
+        if (!current || !(await videoRetentionStatus(env,current,Date.now())).expired) {extended=true;break;}
+      }
+      if (extended) continue;
       // Do not remove the metadata: review_json and timestamps still reference it.
       await env.VIDEOS.delete(candidate.object_key);
       for (const sibling of siblings) {

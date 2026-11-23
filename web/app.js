@@ -1492,9 +1492,7 @@ function syncFeedbackClipPreview(clip) {
     player.dataset.asset = assetId;
     void storage.bindPlayer(player,assetId,{onError:error=>{
       if (error?.status === 410 || error?.message === 'Video no longer available.') {
-        player.dataset.expiredVideo = 'true';
-        player.pause(); player.removeAttribute('src'); player.load();
-        player.hidden = true; empty.textContent = 'Video not available.'; empty.hidden = false;
+        expireFeedbackClip(assetId);
       } else notify(error.message,true);
     }}).then(() => {
       if (player.dataset.asset !== assetId || player.dataset.expiredVideo === 'true') return;
@@ -1502,6 +1500,24 @@ function syncFeedbackClipPreview(clip) {
     });
   }
 }
+function expireFeedbackClip(assetId) {
+  const player = $('feedback-clip-video'), empty = $('feedback-clip-empty');
+  if (!cloudStorage || !assetId || player.dataset.asset !== assetId) return;
+  player.dataset.expiredVideo = 'true';
+  player.pause();
+  clearMediaPlayer(player);
+  player.removeAttribute('src'); player.load();
+  player.hidden = true;
+  empty.textContent = 'Video not available.';
+  empty.hidden = false;
+}
+$('feedback-clip-video').addEventListener('play', () => {
+  const id = $('feedback-clip-video').dataset.asset;
+  if (!cloudStorage || !id || String(id).startsWith('local:') || navigator.onLine === false) return;
+  void storage.authorizeMedia(id).catch(error => {
+    if (error?.status === 410 || error?.message === 'Video no longer available.') expireFeedbackClip(id);
+  });
+});
 function clearPublishedFeedbackUi() {
   if (!cloudStorage || (!isLmsStudent && !isLmsTeacher)) return;
   resetStudentFeedbackPanel({
