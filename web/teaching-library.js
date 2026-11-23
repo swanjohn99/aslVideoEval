@@ -596,6 +596,17 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       updateEditorState();
     }
   });
+  // Enable Save New immediately after typing; the description editor also
+  // flushes after a debounce, but button readiness must not lag behind input.
+  $('teaching-library-description').addEventListener('input',()=>{
+    if(saving)return;
+    try {
+      editor.description=descriptionEditor.get();
+      updateEditorState();
+    }catch(error){
+      showTitleError(error.message);
+    }
+  });
   $('teaching-library-save').addEventListener('click',()=>void saveEntry(false));
   $('teaching-library-save-new').addEventListener('click',()=>void saveEntry(true));
   $('teaching-library-clear').addEventListener('click',()=>clearEditor());
