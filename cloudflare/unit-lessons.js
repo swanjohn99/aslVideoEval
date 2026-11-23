@@ -45,6 +45,8 @@ function present(record,source){
     ?parse(inheritedDescription):parse(record.description_override_json);
   return {
     id:record.id,source_library_id:record.source_library_id,
+    source_title:source?.title||null,source_description:source?parse(source.description_json):null,
+    source_asset_id:source?.asset_id||null,
     source_feedback_id:record.source_feedback_id,base_title:record.base_title,
     base_description:parse(record.base_description_json),base_asset_id:record.base_asset_id,
     title_override:record.title_override,description_override:record.description_override_json===null
@@ -154,13 +156,15 @@ export async function unitLessonsRoute(req,env,user,path){
       if(sourceId&&!library&&!previous&&!pending)
         fail('The chosen Library entry is unavailable.',409);
       const sourceDescription=library?validateLessonDescription(parse(library.description_json)).json:'[]';
-      const baseDescription=previous?.base_description_json||sourceDescription;
+      const baseDescription=previous?.base_description_json||(
+        library?sourceDescription:validateLessonDescription(input.base_description||[]).json);
       const baseTitle=previous?.base_title||library?.title||legacy?.title||title(input.base_title||input.title_override||'Untitled lesson');
       const baseAsset=previous?.base_asset_id||library?.asset_id||legacy?.asset_id||null;
       const overrideTitle=input.title_override===null||input.title_override===undefined?null:title(input.title_override);
       const overrideDescription=input.description_override===null||input.description_override===undefined
         ?null:validateLessonDescription(input.description_override).json;
       const mode=['inherit','replace','remove'].includes(input.video_mode)?input.video_mode:'inherit';
+      if(mode==='remove'&&pending)fail('A removed video cannot retain a pending upload.');
       const overrideAsset=mode==='replace'?await verifiedAsset(env,user,input.asset_override_id||null):null;
       const inherited=library?.asset_id||baseAsset;
       const effectiveVideo=mode==='remove'?null:mode==='replace'?overrideAsset:inherited;
