@@ -739,5 +739,5 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
   function setUser() {pending=readPending();resume();void refresh();}
-  return {open,close,saveFromEditor,setUser};
+  return {open,close,saveFromEditor,saveLessonFromUnit,listFor,setUser};
 }
