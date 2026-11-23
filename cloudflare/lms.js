@@ -1666,6 +1666,10 @@ export async function handleLms(req, env, user, path, ctx) {
       const id = text(body.id,100), assetId = text(body.asset_id,100);
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
+      // Saving the same underlying asset again remains an idempotent operation.
+      const existingAsset=await first(env,`SELECT id FROM teaching_library_entries
+        WHERE owner_id=? AND library_type=? AND asset_id=?`,user.id,type,assetId);
+      if(existingAsset)return json({id:existingAsset.id,asset_id:assetId,library_type:type},200);
       await ensureUniqueTeachingTitle(type,title);
       const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
       if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
