@@ -138,18 +138,30 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       const latest=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if (!latest) return;
       const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId};
+      const patch=body=>request('/api/teaching-library/'+encodeURIComponent(latest.id),{
+        method:'PATCH',body:JSON.stringify(body)
+      });
       if (latest.replace) {
-        await request('/api/teaching-library/'+encodeURIComponent(latest.id),{
-          method:'PATCH',body:JSON.stringify(payload)
-        });
+        await patch(payload);
       } else {
+        // Idempotent POST can return an existing ID if an earlier job
+        // committed while a newer video was still uploading.
         await saveOnServer({...latest,asset_id:assetId});
       }
-      pending=pending.filter(item=>item.id!==latest.id);
-      persist();
-      if (selectedId===latest.id && !dirty() && editor.job_id===latest.job_id) {
-        editor.asset_id=assetId;editor.job_id=null;editor.local_id=null;
-        baseline=snapshot(editor);
+      const current=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
+      if(current) {
+        const finalPayload={title:current.title,tags:current.tags||[],
+          description:current.description||[],asset_id:assetId};
+        // Reconcile metadata saved while R2 was committing, and ensure the
+        // latest asset wins even if POST was an idempotent retry.
+        if(!latest.replace || JSON.stringify(finalPayload)!==JSON.stringify(payload))
+          await patch(finalPayload);
+        pending=pending.filter(item=>item.id!==current.id);
+        persist();
+        if (selectedId===current.id && !dirty() && editor.job_id===current.job_id) {
+          editor.asset_id=assetId;editor.job_id=null;editor.local_id=null;
+          baseline=snapshot(editor);
+        }
       }
       await refresh();
     } catch (error) {
