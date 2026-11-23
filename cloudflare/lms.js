@@ -1554,7 +1554,7 @@ export async function handleLms(req, env, user, path, ctx) {
     throw new HttpError('Unsupported quiz action.', 405);
   }
 
-  const lessons = await unitLessonsRoute(req, env, user, path);
+  const lessons = await unitLessonsRoute(req,env,user,path);
   if (lessons) return lessons;
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
@@ -1725,7 +1725,8 @@ export async function handleLms(req, env, user, path, ctx) {
       try {
         await run(env, `INSERT INTO teaching_library_entries
           (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`,
+          VALUES(?,?,?,?,?,?,?,?,?)
+          `,
           id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
@@ -1740,16 +1741,35 @@ export async function handleLms(req, env, user, path, ctx) {
       const description=teachingDescription(body.description || []);
       const current=await first(env,'SELECT library_type,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
       if(!current)throw new HttpError('Library entry not found.',404);
-      if(!current.asset_id && !description.hasContent)
+      const assetId = Object.prototype.hasOwnProperty.call(body,'asset_id')
+        ? (body.asset_id == null ? null : text(body.asset_id,100))
+        : current.asset_id;
+      if(!assetId && !description.hasContent)
         throw new HttpError('A Library entry must contain a video or a description.',400);
       await ensureUniqueTeachingTitle(current.library_type,title,entryId);
+      if(assetId && assetId!==current.asset_id) {
+        const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+        if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+          throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+        if (asset.retention_deleted_at || asset.archive_deleted_at ||
+            !(await env.VIDEOS?.head(asset.object_key)))
+          throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      }
       let changed;
       try {
         changed = await run(env,`UPDATE teaching_library_entries
-          SET title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
-          title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
+          SET asset_id=?,title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+          assetId,title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+      if(current.asset_id && assetId!==current.asset_id) {
+        // Replaced or removed library video: reclaim only after all other
+        // references (including copies made with Save New) are gone.
+        const previous=await first(env,'SELECT object_key FROM assets WHERE id=?',current.asset_id);
+        if(previous?.object_key)
+          await run(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+            previous.object_key,Date.now());
+      }
       return json({ok:true});
     }
     if (entryId && req.method === 'DELETE') {

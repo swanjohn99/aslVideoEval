@@ -24,6 +24,3 @@ CREATE INDEX unit_lessons_base_media ON unit_lessons(base_asset_id);
 CREATE INDEX unit_lessons_override_media ON unit_lessons(asset_override_id);
 CREATE UNIQUE INDEX unit_lessons_feedback ON unit_lessons(unit_id,source_feedback_id)
   WHERE source_feedback_id IS NOT NULL;
--- Multiple library records may reuse one media asset with different unique titles.
-DROP INDEX IF EXISTS teaching_library_owner_media;
-CREATE INDEX teaching_library_owner_media ON teaching_library_entries(owner_id,library_type,asset_id);
