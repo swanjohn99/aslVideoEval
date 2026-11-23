@@ -131,10 +131,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     input.placeholder='Add tags (CSV)';
     input.setAttribute('aria-label','Add comma-separated tags to '+displayTitle(item));
     input.addEventListener('focus',()=>{
-      selectedId=item.id;
-      for(const row of $('teaching-library-rows').querySelectorAll('.teaching-library-item'))
-        row.classList.toggle('is-selected',row.dataset.entryId===item.id);
-      renderEditor();
+      // Keep focus in the token box while selecting this video in the preview.
+      void preview(item,{keepFocus:true});
     });
     for(const label of item.tags||[]) {
       const chip=document.createElement('span');
