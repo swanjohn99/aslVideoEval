@@ -270,10 +270,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       kind:'reference',filename:file.name || 'library-video.webm'
     });
     const entry = {
-      id:crypto.randomUUID(),library_type:currentType,
-      title:(file.name || 'Library video').replace(/\.[^.]+$/, '').slice(0,200),
+      id:crypto.randomUUID(),library_type:destinationType,
+      title:recorded || !file.name || /^(blob|video|recording)(\.[^.]+)?$/i.test(file.name)
+        ? 'Recording — ' + new Date().toLocaleString()
+        : file.name.replace(/\.[^.]+$/, '').slice(0,200),
       tags:[],job_id:saved.job_id,local_id:saved.id,
-      created_at:Date.now()
+      created_at:Date.now(),updated_at:Date.now()
     };
     pending.push(entry); persist();
     $('teaching-library-search').value='';
@@ -340,7 +342,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
   $('teaching-library-record').addEventListener('click',()=>
     void recordStudentSubmission({
       title:'Record a reusable ' + (currentType === 'unit' ? 'unit lesson' : 'assignment') + ' video',
-      onSubmit:async file=>{await storeFile(file);},
+      onSubmit:async file=>{await storeFile(file,{recorded:true});},
       onError:error=>notify(error.message,true)
     })
   );
