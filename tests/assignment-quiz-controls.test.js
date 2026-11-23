@@ -27,10 +27,15 @@ test('Create quiz sits below Record and Upload inside assignment video actions',
   const html = await readFile(new URL('../web/cloud-portal.html', import.meta.url), 'utf8');
   const block = html.match(/<div id="assignment-video-actions"[\s\S]*?<div id="assignment-evaluation-controls"/)?.[0];
   assert.ok(block, 'assignment video controls exist');
-  const record = block.indexOf('id="assignment-video-record"');
-  const upload = block.indexOf('id="assignment-video-upload"');
-  const quiz = block.indexOf('id="create-quiz"');
-  assert.ok(record >= 0 && upload > record && quiz > upload, 'quiz follows video actions');
+  // The assignment's single-lesson preview is cloned from the Unit editor.
+  // Both Record and Upload appear in that shared source before the quiz options.
+  const source=html.match(/<section id="unit-lesson-preview"[\\s\\S]*?<\\/section>/)?.[0]||'';
+  const record=source.indexOf('id="unit-lesson-record"');
+  const upload=source.indexOf('id="unit-lesson-upload"');
+  const quiz=block.indexOf('id="create-quiz"');
+  assert.ok(record>=0&&upload>record&&quiz>=0,'shared record/upload precede assignment quiz options');
+  assert.ok(block.indexOf('id="assignment-lesson-host"') < quiz,
+    'the cloned lesson editor sits above quiz controls');
   assert.match(block, /id="create-quiz"[^>]*disabled/);
   assert.equal(html.match(/id="create-quiz"/g).length, 1);
 });
