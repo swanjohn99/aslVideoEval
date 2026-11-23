@@ -4326,7 +4326,7 @@ async function updateLocalVideoUsage() {
     const usage=await storage.localMediaUsage();
     const size=(usage.bytes / (1024*1024)).toFixed(1);
     target.textContent=size+' MB in '+usage.count+' local video records. '+usage.pending+
-      ' pending or protected. Clear storage removes eligible cloud-backed videos of any age.';
+      ' unfinished uploads protected. Completed videos can be cleared even after their R2 copies expire.';
   } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
 }
 bindClick('local-storage-settings', () => {
@@ -4355,7 +4355,7 @@ $('local-video-retention').addEventListener('change', async event => {
       $('studio-offline-ready').hidden=true;
       void studentMediaPrefetch?.policyChanged();
     }
-    $('local-storage-summary').textContent='Preference saved. Checking safe cleanup…';
+    $('local-storage-summary').textContent='Preference saved. Checking eligible completed videos…';
     const result=await storage.cleanupOldLocalVideos();
     await updateLocalVideoUsage();
     if (isLmsStudent) void refreshStudentOfflineIndicator();
@@ -4365,15 +4365,17 @@ $('local-video-retention').addEventListener('change', async event => {
 bindClick('local-storage-free-space', async () => {
   if (!cloudStorage || !storage.user?.id) return;
   const button=$('local-storage-free-space');
-  if (!storage.getNoAutoDownload() && !confirm(
-    'Automatic downloads are still enabled. Videos you clear may be downloaded again. Continue?')) return;
-  button.disabled=true; $('local-storage-summary').textContent='Checking R2 copies before removing eligible videos…';
+  const warning = 'Clear completed videos from this device? This can permanently remove videos whose R2 copies have expired. Unfinished uploads are protected.' +
+    (storage.getNoAutoDownload() ? '' :
+      ' Automatic downloads remain enabled, so available videos may download again.');
+  if (!confirm(warning)) return;
+  button.disabled=true; $('local-storage-summary').textContent='Removing completed videos. Unfinished uploads remain protected…';
   try {
     const result=await storage.cleanupOldLocalVideos({allAges:true});
     await updateLocalVideoUsage();
     if (result.deletedBytes) {
-      // Reattach the selected player to its missing local bytes. In manual
-      // mode this now shows Play instead of silently re-fetching.
+      // Reattach the selected player to its missing local bytes. Play
+      // downloads it again if R2 still has the file and access is authorized.
       selectedAsset = null;
       render();
       window.dispatchEvent(new Event('still-local-cache-cleared'));
