@@ -44,13 +44,15 @@ const libraryLesson=(id,library_entry_id,extra={})=>({
 test('Library title and rich-text description inherit dynamically but a Unit override wins',async t=>{
   const db=await fixture(t);
   let result=await route(db,teacher,'PUT',url(),{
-    expected_revision:0,lessons:[
+    expected_revision:0,title:'Renamed introduction',lessons:[
       libraryLesson('first','library-unit',{title_override:'My custom greeting'}),
       libraryLesson('second','library-assignment',{description_override:desc('Custom body')})
     ]
   });
   assert.equal(result.status,200);
   assert.equal(result.body.revision,1);
+  assert.equal((await db.prepare('SELECT title FROM units WHERE id=?').bind('unit').first()).title,
+    'Renamed introduction');
   const list=await route(db,student,'GET',url());
   assert.equal(list.status,200);
   assert.deepEqual(list.body.lessons.map(item=>item.title),['My custom greeting','Assignment practice']);
