@@ -261,7 +261,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       // was revoked. Only a definitive denial removes the cached video.
       const denied = [401, 403, 404, 410].includes(response.status);
       if (denied) await this.evictMedia(id);
-      const error = new Error(denied
+      const error = new Error(response.status===410 ? 'Video no longer available.' : denied
         ? 'This video is no longer available to this account. Refresh the assignment.'
         : 'Could not verify access to this video. Retry when connected.');
       error.status = response.status;

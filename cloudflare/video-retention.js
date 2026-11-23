@@ -1,0 +1,102 @@
+// Server-authoritative R2 video retention. Video bytes expire; review text and
+// timestamp records are intentionally never removed by this module.
+export const VIDEO_RETENTION_DAYS = Object.freeze([60, 90, 180, 365, 730]);
+export const DEFAULT_VIDEO_RETENTION_DAYS = 60;
+export const DAY_MS = 86400000;
+
+export function normalizeVideoRetentionDays(value) {
+  if (value == null || value === '') return DEFAULT_VIDEO_RETENTION_DAYS;
+  const days = Number(value);
+  if (!Number.isInteger(days) || !VIDEO_RETENTION_DAYS.includes(days))
+    throw new RangeError('Choose a video retention period of 60, 90, 180, 365, or 730 days.');
+  return days;
+}
+
+export function videoRetentionDeadline(updatedAt, days = DEFAULT_VIDEO_RETENTION_DAYS) {
+  const timestamp = Number(updatedAt);
+  return Number.isFinite(timestamp) && timestamp > 0
+    ? timestamp + normalizeVideoRetentionDays(days) * DAY_MS : 0;
+}
+
+// Any class holding this immutable asset is a legitimate consumer. Shared media
+// gets the longest class retention, so one class cannot delete another's videos.
+const CLASS_ASSET_REFERENCES = `
+ SELECT a.video_asset_id AS asset_id,u.class_id FROM assignments a JOIN units u ON u.id=a.unit_id WHERE a.video_asset_id IS NOT NULL
+ UNION ALL SELECT e.teacher_asset_id,u.class_id FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id WHERE e.teacher_asset_id IS NOT NULL
+ UNION ALL SELECT json_extract(s.timed_playback_json,'$.teacher_asset_id'),u.class_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE json_valid(s.timed_playback_json) AND json_extract(s.timed_playback_json,'$.teacher_asset_id') IS NOT NULL
+ UNION ALL SELECT s.asset_id,u.class_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
+ UNION ALL SELECT s.evaluated_asset_id,u.class_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE s.evaluated_asset_id IS NOT NULL
+ UNION ALL SELECT s.published_asset_id,u.class_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE s.published_asset_id IS NOT NULL
+ UNION ALL SELECT g.asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.asset_id IS NOT NULL
+ UNION ALL SELECT g.evaluated_asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.evaluated_asset_id IS NOT NULL
+ UNION ALL SELECT g.published_asset_id,u.class_id FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE g.published_asset_id IS NOT NULL
+ UNION ALL SELECT j.value,u.class_id FROM submissions s JOIN json_tree(s.review_json) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
+ UNION ALL SELECT j.value,u.class_id FROM assignment_inbox_reviews g JOIN json_tree(g.review_json) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
+ UNION ALL SELECT f.asset_id,u.class_id FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id WHERE f.asset_id IS NOT NULL
+ UNION ALL SELECT cm.asset_id,u.class_id FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id WHERE cm.asset_id IS NOT NULL
+ UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
+ UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN assignment_inbox_reviews g ON g.id=b.review_id AND b.review_kind='inbox' JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
+ UNION ALL SELECT i.selected_asset_id,u.class_id FROM submission_intents i JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id WHERE i.selected_asset_id IS NOT NULL
+`;
+
+const classPeriodSql = `WITH class_assets AS (${CLASS_ASSET_REFERENCES})
+ SELECT MAX(c.video_retention_days) AS days FROM class_assets ca JOIN classes c ON c.id=ca.class_id WHERE ca.asset_id=?`;
+
+export async function isLibraryObject(env, objectKey) {
+  return !!await env.DB.prepare(`SELECT 1 FROM workspace_states w
+    JOIN json_each(w.library_json) j
+    JOIN assets a ON a.id=json_extract(j.value,'$.asset_id')
+    WHERE a.object_key=? LIMIT 1`).bind(objectKey).first();
+}
+
+export async function videoRetentionStatus(env, asset, now = Date.now()) {
+  if (!asset) return {expired:true, library:false, expiresAt:0};
+  if (asset.retention_deleted_at || asset.archive_deleted_at)
+    return {expired:true, library:false, expiresAt:0};
+  if (await isLibraryObject(env, asset.object_key))
+    return {expired:false, library:true, expiresAt:null};
+  const policy = await env.DB.prepare(classPeriodSql).bind(asset.id).first();
+  const days = normalizeVideoRetentionDays(policy?.days);
+  const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);
+  return {expired:!expiresAt || now >= expiresAt, library:false, expiresAt, days};
+}
+
+export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
+  if (!env.DB || !env.VIDEOS) return {deleted:0};
+  // A single scheduled pass is bounded; pending uploads are never candidates.
+  const candidates = (await env.DB.prepare(`SELECT * FROM assets
+    WHERE retention_deleted_at IS NULL AND archive_deleted_at IS NULL
+      AND COALESCE(updated_at,created_at)<=? ORDER BY COALESCE(updated_at,created_at),id LIMIT 5000`)
+    .bind(now - DEFAULT_VIDEO_RETENTION_DAYS * DAY_MS).all()).results;
+  let deleted=0;
+  for (const candidate of candidates) {
+    if (deleted>=limit) break;
+    try {
+      if (!(await videoRetentionStatus(env,candidate,now)).expired) continue;
+      const siblings=(await env.DB.prepare('SELECT * FROM assets WHERE object_key=?').bind(candidate.object_key).all()).results;
+      const unfinished=await env.DB.prepare(`SELECT 1 FROM media_workflows w
+        JOIN assets a ON a.id=w.asset_id WHERE a.object_key=? AND
+        w.status IN ('reserved','uploading','ready') LIMIT 1`).bind(candidate.object_key).first();
+      if (unfinished) continue;
+      let stillNeeded=false;
+      for (const sibling of siblings) {
+        if (!(await videoRetentionStatus(env,sibling,now)).expired) {stillNeeded=true;break;}
+      }
+      if (stillNeeded) {
+        // Expire this ID's playback while preserving another class's R2 object.
+        await env.DB.prepare('UPDATE assets SET retention_deleted_at=? WHERE id=? AND retention_deleted_at IS NULL')
+          .bind(now,candidate.id).run();
+        continue;
+      }
+      // Do not remove the metadata: review_json and timestamps still reference it.
+      await env.VIDEOS.delete(candidate.object_key);
+      for (const sibling of siblings) {
+        await Promise.all(['small','large'].map(size=>env.VIDEOS.delete(`thumbnails/${sibling.id}/${size}.jpg`)));
+      }
+      await env.DB.prepare('UPDATE assets SET retention_deleted_at=? WHERE object_key=? AND retention_deleted_at IS NULL')
+        .bind(now,candidate.object_key).run();
+      deleted++;
+    } catch(error) {console.error('Video retention cleanup will retry:',error);}
+  }
+  return {deleted};
+}

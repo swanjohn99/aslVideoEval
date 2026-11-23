@@ -1446,6 +1446,10 @@ function syncFeedbackClipPreview(clip) {
       ? {kind:'asset',resourceId:String(assetId)} : null,
   });
   const source = assetId ? storage.mediaUrl(assetId) : '';
+  if (player.dataset.asset !== (assetId || '')) {
+    player.dataset.expiredVideo = '';
+    empty.textContent = 'No video attached.';
+  }
   // Keep the playback position when other parts of the editor re-render.
   // Clear the old clip immediately when the selected feedback changes.
   if (player.dataset.asset !== (assetId || '') || (source && player.getAttribute('src') !== source) || (!assetId && player.getAttribute('src'))) {
@@ -1465,8 +1469,14 @@ function syncFeedbackClipPreview(clip) {
   empty.hidden = !!assetId;
   if (!source && assetId && cloudStorage && player.dataset.asset !== assetId) {
     player.dataset.asset = assetId;
-    void storage.bindPlayer(player,assetId,{onError:error=>notify(error.message,true)}).then(() => {
-      if (player.dataset.asset !== assetId) return;
+    void storage.bindPlayer(player,assetId,{onError:error=>{
+      if (error?.status === 410 || error?.message === 'Video no longer available.') {
+        player.dataset.expiredVideo = 'true';
+        player.pause(); player.removeAttribute('src'); player.load();
+        player.hidden = true; empty.textContent = 'Video not available.'; empty.hidden = false;
+      } else notify(error.message,true);
+    }}).then(() => {
+      if (player.dataset.asset !== assetId || player.dataset.expiredVideo === 'true') return;
       player.hidden = false; empty.hidden = true;
     });
   }
