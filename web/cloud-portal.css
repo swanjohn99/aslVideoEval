@@ -254,3 +254,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   .teaching-library-metadata input,.teaching-library-metadata select {padding:.35rem .5rem;}
   .teaching-library-list {grid-template-columns:1fr;min-height:80px;}
 }
+
+@media (max-height:550px) {
+  .teaching-library-dialog > .form-note,.teaching-library-header {display:none;}
+  .teaching-library-preview-panel {max-height:48dvh;overflow-y:auto;}
+  .teaching-library-list {min-height:70px;}
+}
