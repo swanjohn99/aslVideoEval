@@ -11,7 +11,37 @@ const validType = type => type === 'unit' || type === 'assignment';
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose}) {
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
   let previewKey = null, selectedId = null, loadSequence = 0;
-  let viewMode = 'list';
+  let viewMode = 'list', saving = false;
+  const newEditor = () => ({
+    editorKey:crypto.randomUUID(),id:null,library_type:currentType,
+    title:'',tags:[],description:[],asset_id:null,job_id:null,local_id:null
+  });
+  let editor = newEditor();
+  const snapshot = item => JSON.stringify([
+    item.title||'', item.tags||[], item.description||[],
+    item.asset_id||null, item.job_id||null, item.local_id||null
+  ]);
+  let baseline = snapshot(editor);
+  const dirty = () => snapshot(editor)!==baseline;
+  const mediaExists = item => !!(item.asset_id || item.job_id || item.local_id);
+  const complete = item => !!String(item.title||'').trim() &&
+    (mediaExists(item) || hasTeachingDescription(item.description));
+  const duplicate = (title,exceptId=null) => entries().find(entry =>
+    entry.library_type===currentType && entry.id!==exceptId &&
+    normalizedTitle(entry.title)===normalizedTitle(title));
+  const resetEditor = item => {
+    editor=item ? {...item,editorKey:crypto.randomUUID(),
+      tags:[...(item.tags||[])],description:structuredClone(item.description||[])} : newEditor();
+    selectedId=item?.id||null;
+    baseline=snapshot(editor);
+    $('teaching-library-title').value=editor.title||'';
+    $('teaching-library-new-tag-input').value='';
+    $('teaching-library-validation-error').hidden=true;
+  };
+  const confirmDiscard = () => {
+    descriptionEditor.flush();
+    return !dirty() || window.confirm('Discard unsaved lesson changes?');
+  };
   const page = $('teaching-library-page');
   const editQueues = new Map();
   const syncing = new Set();
@@ -20,7 +50,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
       return Array.isArray(saved) ? saved.filter(item => validType(item.library_type))
-        .map(item=>({...item,added:item.added !== false})) : [];
+        .filter(item=>item.added!==false && String(item.title||'').trim() &&
+          (item.job_id || item.asset_id || hasTeachingDescription(item.description)))
+        .map(item=>({...item,added:true})) : [];
     } catch { return []; }
   };
   const persist = () => {
@@ -39,12 +71,32 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();
   const titleTaken = (title,type,excludedId) => entries().some(entry =>
     entry.id!==excludedId && entry.library_type===type &&
-    !isDraft(entry) && normalizedTitle(entry.title)===normalizedTitle(title));
-  const duplicateTitleError = () => 'An entry with this title already exists in this Library.';
+    normalizedTitle(entry.title)===normalizedTitle(title));
+  const duplicateTitleError = () => 'A lesson with this title already exists.';
   const showTitleError = message => {
     const error=$('teaching-library-validation-error');
     error.textContent=message;error.hidden=false;
     notify(message,true);
+  };
+  const updateEditorState = () => {
+    const match=duplicate(editor.title,editor.id);
+    const isValid=complete(editor) && editor.title.trim().length<=200;
+    const existingTitle=duplicate(editor.title);
+    const hint=$('teaching-library-title-help');
+    hint.hidden=!match;
+    $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
+    $('teaching-library-open-existing').hidden=!match;
+    $('teaching-library-title').setAttribute('aria-invalid',String(!!match));
+    $('teaching-library-save').disabled=saving || !selectedId || !dirty() || !isValid || !!match;
+    $('teaching-library-save-new').disabled=saving || !isValid || !!existingTitle;
+    $('teaching-library-editor-mode').textContent=selectedId ? 'Editing existing lesson' : 'New lesson';
+    $('teaching-library-sync-status').textContent=dirty()
+      ? 'Unsaved changes'
+      : !selectedId ? 'New lesson · Nothing saved'
+      : editor.job_id ? 'Saved locally · Video syncing to R2'
+      : 'Saved';
+    const row=$('teaching-library-rows').querySelector('.teaching-library-item.is-selected .teaching-library-item-title');
+    if(row && document.activeElement!==row) row.value=editor.title||'';
   };
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
@@ -70,33 +122,40 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
   }
   async function synchronize(entry) {
-    if (!entry?.job_id || entry.added===false || syncing.has(entry.id)) return;
+    if (!entry?.job_id || syncing.has(entry.id)) return;
     syncing.add(entry.id);
     try {
       await storage.mediaSession?.ready;
       const result = await storage.mediaSession.awaitSynced(entry.job_id);
       const assetId = result?.asset_id || result?.asset?.id || result?.receipt?.asset_id;
       if (!assetId) throw new Error('The upload has not committed an asset.');
-      if (!pending.some(item => item.id === entry.id)) return;
-      const snapshot=JSON.stringify({title:entry.title,tags:entry.tags||[],description:entry.description||[]});
-      await saveOnServer({...entry,asset_id:assetId});
-      const current=JSON.stringify({title:entry.title,tags:entry.tags||[],description:entry.description||[]});
-      if(snapshot!==current) {
-        await request('/api/teaching-library/'+encodeURIComponent(entry.id),{
-          method:'PATCH',body:current
+      const latest=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
+      if (!latest) return;
+      const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId};
+      if (latest.replace) {
+        await request('/api/teaching-library/'+encodeURIComponent(latest.id),{
+          method:'PATCH',body:JSON.stringify(payload)
         });
+      } else {
+        await saveOnServer({...latest,asset_id:assetId});
       }
-      pending = pending.filter(item => item.id !== entry.id);
+      pending=pending.filter(item=>item.id!==latest.id);
       persist();
+      if (selectedId===latest.id && !dirty() && editor.job_id===latest.job_id) {
+        editor.asset_id=assetId;editor.job_id=null;editor.local_id=null;
+        baseline=snapshot(editor);
+      }
       await refresh();
     } catch (error) {
-      if (/title already exists|unique constraint/i.test(error.message||'')) {
-        entry.added=false;
-        persist();
-        showTitleError(duplicateTitleError()+' Choose another title, then click Add to Library.');
-      }
-      console.warn('Teaching Library will retry after synchronization:',error.message);
-    } finally { syncing.delete(entry.id); render(); }
+      console.warn('Teaching Library will retry video synchronization:',error.message);
+      if (/title already exists|unique constraint/i.test(error.message||''))
+        showTitleError(duplicateTitleError()+' Choose a different title and press Save.');
+    } finally {
+      syncing.delete(entry.id);
+      const latest=pending.find(item=>item.id===entry.id);
+      if (latest && latest.job_id!==entry.job_id) void synchronize(latest);
+      render();
+    }
   }
   const resume = () => { for (const item of pending) void synchronize(item); };
   const rowTemplate = item => {
