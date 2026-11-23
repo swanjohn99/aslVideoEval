@@ -242,6 +242,7 @@ export async function unitLessonWorkspace(env,user,view){
     return {
       id:row.id,unit_id:row.unit_id,class_id:row.class_id,
       unit_title:row.unit_title,course_name:row.course_name,title,
+      position:row.position,pending_job_id:row.pending_job_id,
       description,lesson_entity:true,source_feedback_id:row.source_feedback_id,
       source_feedback_asset_id:row.feedback_asset_id||null,
       asset_id:assetId,created_at:row.created_at,
