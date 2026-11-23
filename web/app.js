@@ -842,11 +842,11 @@ function unitVideoCard(item, index) {
 }
 function updateProgressLabel(view = buildSubmissionView()) {
   if (isLmsStudent) {
-    $('review-progress').textContent = 'Student review · your pace';
+    $('review-progress').textContent = '';
     return;
   }
   const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
-  $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready · your pace` : 'Manual review · your pace';
+  $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready` : '';
 }
 // Only follow explicit selection changes; ordinary rerenders must preserve manual scrolling.
 let lastSidebarSelectionId = null;
@@ -1429,7 +1429,7 @@ function renderPlayer(view = buildSubmissionView()) {
   $('submission-origin-indicators').hidden = !showUploadedVideo;
   $('submission-uploaded-video').hidden = !showUploadedVideo;
   $('submission-continuity-warning').hidden = !showContinuityWarning;
-  $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.published ? 'Published' : item?.status || 'Ready when you are';
+  $('student-status').textContent = item?.cleaned_at ? 'Cleaned up · text retained' : item?.published ? 'Published' : item?.status || 'Ready';
   // Match the student viewer's published-video heading and status while
   // retaining the teacher's class browser and navigation outside the player.
   if (cloudStorage && isLmsTeacher) $('student-status').hidden = !publishedViewer;
@@ -4138,9 +4138,9 @@ async function boot() {
       $('review-kicker').hidden = false;
       $('review-kicker').textContent = 'YOUR ASSIGNMENT';
       const empty = $('empty-stage');
-      empty.querySelector('h2').textContent = 'A little space to watch closely.';
+      empty.querySelector('h2').textContent = 'No video selected';
       empty.querySelector('p').innerHTML = 'Upload your assignment video,<br>or choose an existing video from the list.';
-      $('review-progress').textContent = 'Student review · your pace';
+      $('review-progress').textContent = '';
     }
     if (cloudStorage) {
       $('server').textContent = 'Cloud storage';
