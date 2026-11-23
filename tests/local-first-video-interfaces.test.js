@@ -8,9 +8,9 @@ test('ordinary record interfaces use the shared generic recorder',()=>{
   const files=['web/app.js','web/lesson-content-editor.js','web/unit-discussion.js'];
   const portal=source('web/cloud-portal.js');
   const unit=source('web/unit-lesson-editor.js');
-  assert.match(portal,/createLessonContentEditor\\(/,
+  assert.match(portal,/createLessonContentEditor\(/,
     'assignment authoring reuses the shared lesson content editor and recorder');
-  assert.match(unit,/createLessonContentEditor\\(/,
+  assert.match(unit,/createLessonContentEditor\(/,
     'unit authoring reuses the same shared lesson content editor and recorder');
   for (const file of files) {
     const value=source(file);

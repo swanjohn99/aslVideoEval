@@ -29,7 +29,7 @@ test('Create quiz sits below Record and Upload inside assignment video actions',
   assert.ok(block, 'assignment video controls exist');
   // The assignment's single-lesson preview is cloned from the Unit editor.
   // Both Record and Upload appear in that shared source before the quiz options.
-  const source=html.match(/<section id="unit-lesson-preview"[\\s\\S]*?<\\/section>/)?.[0]||'';
+  const source=html.match(/<section id="unit-lesson-preview"[\s\S]*?<\/section>/)?.[0]||'';
   const record=source.indexOf('id="unit-lesson-record"');
   const upload=source.indexOf('id="unit-lesson-upload"');
   const quiz=block.indexOf('id="create-quiz"');
