@@ -174,3 +174,31 @@ test('hidden legacy posts remain hidden from students while preserving original 
   assert.deepEqual(projection,[]);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_feedback_videos').first()).n,1);
 });
+
+test('Studio projection preserves lesson positions, rich text, and inherited asset references',async t=>{
+  const {db,env,now}=await fixture(t);
+  await db.prepare(`INSERT INTO teaching_library_entries
+    (id,owner_id,library_type,asset_id,title,description_json,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind('source','teacher','unit','asset','Video from Library',
+      JSON.stringify(description('Inherited rich text')),now,now).run();
+  const saved=await send(env,'/api/units/unit/lessons','PUT',{
+    revision:0,title:'Greetings',lessons:[
+      {id:'text',base_title:'Text only',description_override:description('Read this first'),video_mode:'remove'},
+      {id:'linked',source_library_id:'source',video_mode:'inherit'},
+      {id:'pending',base_title:'Coming soon',description_override:description('Available now'),
+        video_mode:'replace',pending_job_id:'job'}
+    ]
+  });
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const projected=await unitLessonWorkspace(env,user,'teaching');
+  assert.deepEqual(projected.map(item=>item.id),['text','linked','pending']);
+  assert.deepEqual(projected.map(item=>item.position),[0,1,2]);
+  assert.equal(projected[0].asset_id,null);
+  assert.deepEqual(projected[0].description,description('Read this first'));
+  assert.equal(projected[1].asset_id,'asset');
+  assert.deepEqual(projected[1].description,description('Inherited rich text'));
+  assert.equal(projected[2].pending_job_id,'job');
+  assert.equal(projected[0].unit_id,'unit');
+  assert.equal(projected[0].class_id,'class');
+});
