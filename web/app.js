@@ -16,6 +16,7 @@ import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
+import {renderTeachingDescription} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
@@ -154,6 +155,19 @@ function workspaceUnitEntries(data){
     unitVideos:collection.filter(item=>!item.lesson_entity),
     unitLessons:data.unit_lessons||collection.filter(item=>item.lesson_entity)
   };
+}
+// Teacher Library entries have no per-student copies. Compose the active
+// referenced lessons with legacy discussion videos only for participating view.
+function unitVideosFromWorkspace(data) {
+  const entries=data.unit_videos || [];
+  if(!isLmsStudent)return entries;
+  // The Unit Editor projects references directly into the workspace. Do not
+  // duplicate them; simply connect unchanged legacy videos to their comments.
+  return entries.map(item=>item.lesson_entity ? {
+    ...item,is_unit_lesson:true,
+    comment_video_id:item.source_feedback_id && item.asset_id &&
+      item.asset_id===item.source_feedback_asset_id ? item.source_feedback_id : null
+  } : item);
 }
 let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
@@ -815,13 +829,14 @@ function unitVideoCard(item, index) {
   card.addEventListener('click', () => selectUnitVideo(item.id));
   const asset = assets.get(item.asset_id);
   const thumbnail = element('img'); thumbnail.alt = ''; thumbnail.loading = 'lazy';
-  void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
+  if(item.asset_id)void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
+  else thumbnail.hidden=true;
   thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
   const preview = element('span', 'video-list-preview');
-  preview.append(thumbnail, element('span', 'video-list-meta', clock(asset?.duration || item.duration)));
+  preview.append(thumbnail, element('span', 'video-list-meta', item.asset_id ? clock(asset?.duration || item.duration) : 'Text lesson'));
   const details = element('span', 'video-list-details');
   const title = element('span', 'video-list-name', item.title || 'Unit video'); title.title = item.title || 'Unit video';
-  details.append(title, element('span', 'unit-video-label', 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
+  details.append(title, element('span', 'unit-video-label', item.is_unit_lesson ? 'Unit lesson · Posted by teacher' : 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
   card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
   return card;
 }
@@ -1715,7 +1730,11 @@ function renderStudentAssignmentLanding() {
   landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
   landing.append(element('h1', '', context.assignment.title || 'Assignment'));
   landing.append(element('h2', '', 'Assignment description'));
-  landing.append(element('p', 'assignment-description', context.assignment.instructions || context.assignment.description || 'No description provided.'));
+  const assignmentDescription=element('div','assignment-description student-rich-description');
+  renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
+    fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
+  });
+  landing.append(assignmentDescription);
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
   if (context.assignment.quiz_question_count > 0) {
     const quizRoot = element('section', 'student-quiz-root');
@@ -4744,7 +4763,7 @@ async function refreshCloudWorkspace() {
     const fresh = await storage.loadWorkspace();
     if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
-    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at]));
+    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at, item.title, item.description]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);

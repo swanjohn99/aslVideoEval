@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
-import {unitLessonsRoute,validateLessonDescription,unitLessonWorkspace} from '../cloudflare/unit-lessons.js';
+import {unitLessonsRoute,unitLessonWorkspace,validateLessonDescription} from '../cloudflare/unit-lessons.js';
 
 const user={id:'teacher',email:'teacher@example.test'};
 const description=text=>[{type:'p',children:[{type:'text',text}]}];
@@ -121,6 +121,58 @@ test('rich descriptions reject scriptable or external image content',()=>{
   assert.equal(validateLessonDescription(description('An ASL lesson')).hasContent,true);
   assert.throws(()=>validateLessonDescription([{type:'img',src:'https://example.com/script.svg'}]));
   assert.throws(()=>validateLessonDescription([{type:'script',children:[]}]));
+});
+
+test('enrolled students receive resolved rich descriptions and text-only lessons without duplicate assets',async t=>{
+  const {db,env,now}=await fixture(t);
+  await db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind('student','student@example.test','Student','salt','hash',now,now).run();
+  await db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)')
+    .bind('membership','class','student@example.test','student',now).run();
+  await db.prepare('INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at) VALUES(?,?,?,?,?)')
+    .bind('original-video','unit','asset','Original recorded lesson',now).run();
+  await db.prepare(`INSERT INTO teaching_library_entries(id,owner_id,library_type,asset_id,title,description_json,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind('source','teacher','unit','asset','Shared lesson',JSON.stringify(description('Formatted teacher notes')),now,now).run();
+  const response=await send(env,'/api/units/unit/lessons','PUT',{revision:0,title:'Greetings',lessons:[
+    {id:'legacy:original-video',source_feedback_id:'original-video',video_mode:'inherit',
+      description_override:description('Words for the original video')},
+    {id:'linked-lesson',source_library_id:'source',video_mode:'inherit'},
+    {id:'text-lesson',base_title:'Reading notes',base_description:description('Read before class'),
+      title_override:'Reading notes',description_override:null,video_mode:'remove'}
+  ]});
+  assert.equal(response.status,200,JSON.stringify(response.body));
+  const projection=await unitLessonWorkspace(env,{id:'student'},'participating');
+  assert.equal(projection.length,3);
+  // Legacy linked posts are filtered by workspace() and replaced by lesson rows.
+  const original=projection.find(item=>item.id==='legacy:original-video');
+  assert.equal(original.source_feedback_id,'original-video');
+  assert.equal(original.source_feedback_asset_id,'asset');
+  assert.deepEqual(original.description,description('Words for the original video'));
+  const linked=projection.find(item=>item.id==='linked-lesson');
+  assert.equal(linked.asset_id,'asset');
+  assert.deepEqual(linked.description,description('Formatted teacher notes'));
+  const notes=projection.find(item=>item.id==='text-lesson');
+  assert.equal(notes.asset_id,null);
+  assert.deepEqual(notes.description,description('Read before class'));
+  assert.equal(notes.source_feedback_id,null);
+  assert.deepEqual(await unitLessonWorkspace(env,{id:'outsider'},'participating'),[]);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
+});
+
+test('hidden legacy posts remain hidden from students while preserving original media',async t=>{
+  const {db,env,now}=await fixture(t);
+  await db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind('student','student@example.test','Student','salt','hash',now,now).run();
+  await db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)')
+    .bind('membership','class','student@example.test','student',now).run();
+  await db.prepare('INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at) VALUES(?,?,?,?,?)')
+    .bind('original-video','unit','asset','Historical lesson',now).run();
+  assert.equal((await send(env,'/api/units/unit/lessons','PUT',
+    {revision:0,title:'Greetings',lessons:[]})).status,200);
+  const projection=await unitLessonWorkspace(env,{id:'student'},'participating');
+  assert.deepEqual(projection,[]);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_feedback_videos').first()).n,1);
 });
 
 test('Studio projection preserves lesson positions, rich text, and inherited asset references',async t=>{

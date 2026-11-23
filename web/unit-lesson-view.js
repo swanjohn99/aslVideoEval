@@ -52,7 +52,7 @@ export function mountUnitLesson(root,{lesson,entries,storage,onNavigate,onError}
   }
   if(hasTeachingDescription(lesson.description)){
     const area=make('article','unit-lesson-rich-description');
-    area.append(renderTeachingDescription(lesson.description));
+    renderTeachingDescription(area,lesson.description);
     section.append(area);
   }
   root.append(section);
