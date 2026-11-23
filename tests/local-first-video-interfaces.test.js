@@ -5,7 +5,13 @@ import {readFileSync} from 'node:fs';
 const source = path => readFileSync(new URL('../' + path,import.meta.url),'utf8');
 
 test('ordinary record interfaces use the shared generic recorder',()=>{
-  const files=['web/app.js','web/cloud-portal.js','web/unit-discussion.js'];
+  const files=['web/app.js','web/lesson-content-editor.js','web/unit-discussion.js'];
+  const portal=source('web/cloud-portal.js');
+  const unit=source('web/unit-lesson-editor.js');
+  assert.match(portal,/createLessonContentEditor\(/,
+    'assignment authoring reuses the shared lesson content editor and recorder');
+  assert.match(unit,/createLessonContentEditor\(/,
+    'unit authoring reuses the same shared lesson content editor and recorder');
   for (const file of files) {
     const value=source(file);
     assert.match(value,/recordStudentSubmission\(\{/i,`${file} opens the shared recorder`);

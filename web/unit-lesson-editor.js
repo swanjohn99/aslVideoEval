@@ -2,7 +2,7 @@
 // A lesson with neither video nor description is removed from its unit, not its Library.
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
 import {probeVideo} from './cloudflare-storage.js';
-import {recordStudentSubmission} from './student-recorder.js';
+import {createLessonContentEditor} from './lesson-content-editor.js';
 
 const $=id=>document.getElementById(id);
 const makeId=()=>crypto.randomUUID();
@@ -15,7 +15,7 @@ const plainText=nodes=>(nodes||[]).map(node=>{
 
 export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveToLibrary,onSaved}) {
   const dialog=$('unit-lessons-dialog'),rows=$('unit-lesson-rows');
-  const previewVideo=$('unit-lesson-video-preview'),previewDescription=$('unit-lesson-description');
+  const previewDescription=$('unit-lesson-description');
   const inlineDescription=document.createElement('div');
   inlineDescription.id='unit-lesson-inline-description';
   inlineDescription.className='teaching-library-description-editor unit-lesson-inline-editor';
@@ -25,7 +25,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   inlineDescription.setAttribute('data-placeholder','Write lesson description…');
   const inlineImage=document.createElement('input');
   inlineImage.type='file';inlineImage.accept='image/*';inlineImage.multiple=true;inlineImage.hidden=true;
-  let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,previewToken=0,previewUrl=null,saving=false;
+  let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,saving=false;
   const synchronizing=new Set();
   const localKey=()=> 'clipresponse-unit-lesson-uploads-v1:'+(storage.user?.id||'');
   function pendingUploads(){
@@ -58,17 +58,36 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     const other=origin==='preview'?inlineDescription:previewDescription;
     if(!other.contains(document.activeElement)){
       if(origin==='preview')inlineEditor.restore(id,value);
-      else previewEditor.restore(id,value);
+      else previewEditor.restoreDescription(id,value);
     }
     // Never replace the edited row's DOM during input; that loses the caret.
     const summary=[...rows.querySelectorAll('[data-lesson-id]')].find(row=>row.dataset.lessonId===id)
       ?.querySelector('.unit-lesson-row-summary');
     if(summary)summary.textContent=plainText(value)||'No description';
   }
-  const previewEditor=createTeachingDescriptionEditor({
-    editor:previewDescription,imageInput:$('unit-lesson-image-file'),notify,
-    onChange:(id,value)=>syncDescription(id,value,'preview')
+  const lessonContent=createLessonContentEditor({
+    root:$('unit-lesson-preview'),storage,notify,isOpen:()=>dialog.open,
+    onTitle:value=>{
+      const item=current();if(!item)return;item.title_override=value;
+      const row=[...rows.querySelectorAll('[data-lesson-id]')].find(el=>el.dataset.lessonId===item.id);
+      if(row)row.querySelector('input').value=value;
+    },
+    onDescription:(id,value)=>syncDescription(id,value,'preview'),
+    onFile:file=>saveVideo(file),
+    onRemoveVideo:()=>{
+      const item=current();if(!item)return;
+      item.video_mode='remove';item.asset_override_id=null;item.pending_job_id=null;item.local_id=null;
+      if(!removeIfEmpty(item)){renderVideo();renderRows();}
+    },
+    onRemoveDescription:()=>{
+      const item=current();if(!item)return;
+      item.description_override=[];inlineEditor.restore(item.id,[]);
+      if(!removeIfEmpty(item))renderRows();
+    },
+    onLibrary:pickLibrary,onSaveLibrary:saveSelectedToLibrary,
+    recordTitle:'Record a unit lesson video'
   });
+  const previewEditor=lessonContent;
   const inlineEditor=createTeachingDescriptionEditor({
     editor:inlineDescription,imageInput:inlineImage,notify,
     onChange:(id,value)=>syncDescription(id,value,'inline')
@@ -95,39 +114,24 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   inlineImageButton.addEventListener('click',()=>inlineImage.click());
   inlineToolbar.append(inlineImageButton,inlineImage);
 
-  function flush(){previewEditor.flush();inlineEditor.flush();}
-  function stopPreview(){
-    ++previewToken;
-    previewVideo.pause();previewVideo.removeAttribute('src');previewVideo.load();
-    if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
-  }
+  function flush(){lessonContent.flush();inlineEditor.flush();}
+  const stopPreview=()=>lessonContent.stopPreview();
   function renderVideo(){
-    const item=current(),asset=item&&(effectiveAsset(item)||item.local_id);
-    stopPreview();
-    previewVideo.hidden=!asset;
-    $('unit-lesson-no-video').hidden=!!asset;
-    $('unit-lesson-media-status').textContent=item?.pending_job_id?'Saved in local cache · R2 sync in background':
-      asset?'Video linked to existing resource':'No video attached';
-    if(!asset)return;
-    const token=previewToken;
-    void storage.cachedPlaybackUrl(asset).then(url=>{
-      if(token===previewToken&&dialog.open){previewVideo.src=url;previewVideo.load();}
-    }).catch(error=>{
-      if(token===previewToken)$('unit-lesson-media-status').textContent='Video preview unavailable: '+error.message;
-    });
+    const item=current();
+    lessonContent.refreshMedia(item?{
+      id:item.id,title:effectiveTitle(item),description:effectiveDescription(item),
+      assetId:effectiveAsset(item),localId:item.local_id,
+      pendingJobId:item.pending_job_id
+    }:null);
   }
   function renderPreview(){
-    const item=current(),enabled=!!item;
+    const item=current();
     $('unit-lesson-selection-hint').textContent=item
       ?'Lesson '+(lessons.indexOf(item)+1)+' of '+lessons.length:'Add or select a lesson below';
-    const name=$('unit-lesson-title');
-    name.disabled=!enabled;name.value=item?effectiveTitle(item):'';
-    for(const id of ['unit-lesson-record','unit-lesson-upload','unit-lesson-remove-video',
-      'unit-lesson-clear-description','unit-lesson-save-library','unit-lesson-insert-image'])
-      $(id).disabled=!enabled||(id==='unit-lesson-remove-video'&&!item&&true);
-    $('unit-lesson-remove-video').disabled=!item||!hasVideo(item);
-    previewEditor.select(item?.id||null,item?effectiveDescription(item):[]);
-    renderVideo();
+    lessonContent.select(item?{
+      id:item.id,title:effectiveTitle(item),description:effectiveDescription(item),
+      assetId:effectiveAsset(item),localId:item.local_id,pendingJobId:item.pending_job_id
+    }:null);
   }
   function renderRows(){
     rows.replaceChildren();
@@ -364,42 +368,9 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     }
   }
 
-  $('unit-lesson-title').addEventListener('input',event=>{
-    const item=current();if(!item)return;
-    item.title_override=event.target.value;
-    const row=[...rows.querySelectorAll('[data-lesson-id]')].find(el=>el.dataset.lessonId===item.id);
-    if(row)row.querySelector('input').value=event.target.value;
-  });
   $('unit-lesson-add').onclick=add;
   $('unit-lessons-cancel').onclick=close;
   $('unit-lessons-save').onclick=()=>void save();
-  $('unit-lesson-from-unit').onclick=()=>pickLibrary('unit');
-  $('unit-lesson-from-assignment').onclick=()=>pickLibrary('assignment');
-  $('unit-lesson-save-library').onclick=()=>void saveSelectedToLibrary();
-  $('unit-lesson-remove-video').onclick=()=>{
-    const item=current();if(!item)return;
-    item.video_mode='remove';item.asset_override_id=null;item.pending_job_id=null;item.local_id=null;
-    if(!removeIfEmpty(item)){renderVideo();renderRows();}
-  };
-  $('unit-lesson-clear-description').onclick=()=>{
-    const item=current();if(!item)return;
-    item.description_override=[];previewEditor.restore(item.id,[]);inlineEditor.restore(item.id,[]);
-    if(!removeIfEmpty(item))renderRows();
-  };
-  $('unit-lesson-upload').onclick=()=>$('unit-lesson-video-file').click();
-  $('unit-lesson-video-file').addEventListener('change',event=>{
-    const file=event.target.files?.[0];event.target.value='';
-    if(file)void saveVideo(file).catch(error=>showError(error.message));
-  });
-  $('unit-lesson-record').onclick=()=>void recordStudentSubmission({
-    title:'Record a unit lesson video',
-    onSubmit:async file=>saveVideo(file),
-    onError:error=>showError(error.message)
-  });
-  $('unit-lesson-insert-image').onclick=()=>$('unit-lesson-image-file').click();
-  for(const button of document.querySelectorAll('[data-unit-format]')){
-    bindFormat(button,previewDescription,button.dataset.unitFormat);
-  }
   // Cancel via Escape must also invalidate outstanding preview/load callbacks.
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   window.addEventListener('online',resume);

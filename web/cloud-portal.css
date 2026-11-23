@@ -452,3 +452,39 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   .unit-lesson-row-summary,.unit-lesson-row-expanded {margin-left:.3rem;}
   #unit-lesson-save-library {margin-left:0;}
 }
+
+/* Shared Unit/Assignment lesson editor: one preview and the same rich text controls. */
+.cloud-portal #text-dialog.lesson-authoring-dialog {
+  width:min(850px,calc(100vw - 32px));max-width:850px;max-height:90dvh;
+  overflow-y:auto;box-sizing:border-box;
+}
+.cloud-portal #assignment-lesson-host .unit-lesson-preview {padding:1rem;background:#f7fafd;}
+.cloud-portal #assignment-video-preview {display:block;width:100%;max-height:280px;object-fit:contain;background:#101820;}
+.cloud-portal #assignment-video-preview[hidden],
+.cloud-portal #assignment-lesson-no-video[hidden],
+.cloud-portal #assignment-extras[hidden],
+.cloud-portal #assignment-extra-time-label[hidden],
+.cloud-portal #evaluation-attempts[hidden] {display:none!important;}
+.cloud-portal #assignment-lesson-no-video {padding:1.2rem;color:white;}
+.cloud-portal #assignment-lesson-description {min-height:110px;max-height:320px;overflow-y:auto;}
+.cloud-portal #assignment-video-status {font-size:.82rem;}
+.cloud-portal #assignment-video-save-library {margin-left:auto;}
+.cloud-portal .assignment-extras {margin-top:.85rem;padding:1rem;border-top:1px solid #c7d6e2;}
+.cloud-portal .assignment-extras h3 {font-size:1.05rem;margin:0 0 .7rem;}
+.cloud-portal .assignment-mode {padding:.85rem;margin:.75rem 0;background:white;border:1px solid #c7d6e2;border-radius:9px;}
+.cloud-portal .assignment-mode legend {padding:0 .3rem;font-weight:700;}
+.cloud-portal .assignment-mode-buttons {display:flex;gap:.5rem;flex-wrap:wrap;}
+.cloud-portal .assignment-mode-buttons button[aria-pressed="true"] {background:#075b9d;color:white;border-color:#075b9d;}
+.cloud-portal .assignment-mode label {display:block;margin-top:.65rem;}
+.cloud-portal .assignment-mode input[type=number] {max-width:230px;}
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host .unit-lesson-preview > label,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host .unit-lesson-formatting,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-lesson-description,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-lesson-description-label,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-lesson-clear-description,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-lesson-insert-image,
+.cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-video-assignment-library {display:none!important;}
+@media(max-width:720px) {
+  .cloud-portal #text-dialog.lesson-authoring-dialog {width:calc(100vw - 18px);padding:.8rem;}
+  .cloud-portal #assignment-lesson-host .unit-lesson-preview {padding:.7rem;}
+}
