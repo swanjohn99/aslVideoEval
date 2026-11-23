@@ -362,3 +362,5 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-film-icon.is-text::after {content:' ';} 
 .teaching-library-entry-type {color:#64748b;font-size:.72rem;margin-top:.2rem;}
 @media(max-width:720px) {.teaching-library-description-editor {min-height:75px;max-height:140px;}}
+
+#teaching-library-preview[hidden],#teaching-library-empty-preview[hidden] {display:none!important;}
