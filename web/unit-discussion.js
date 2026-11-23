@@ -114,7 +114,9 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     let response;
     try {response=await request('/api/teaching-library');}
     catch(error) {say(error.message,true);return;}
-    const entries=(response.entries || []).filter(item => item.library_type==='unit');
+    // This picker posts videos to a unit. Description-only Library entries
+    // remain available in the Library editor, but have no media asset to post.
+    const entries=(response.entries || []).filter(item => item.library_type==='unit' && item.asset_id);
     const dialog=document.createElement('dialog');
     dialog.className='unit-lesson-library-picker';
     const heading=document.createElement('h2');heading.textContent='Unit Lesson Library';
