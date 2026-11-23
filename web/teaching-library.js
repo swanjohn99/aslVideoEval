@@ -511,101 +511,87 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }catch(error){showTitleError('Could not delete lesson: '+error.message);}
   }
   async function storeFile(file,{recorded=false}={}) {
-    const destinationType=currentType;
-    if (!file || !file.size || file.size > 2 * 1024 ** 3)
+    const key=editor.editorKey;
+    if(!file||!file.size||file.size>2*1024**3)
       throw new Error('Choose a video up to 2 GB.');
-    const media = await probeVideo(file);
-    if (!(media.duration > 0 && media.width > 0 && media.height > 0))
+    const media=await probeVideo(file);
+    if(!(media.duration>0&&media.width>0&&media.height>0))
       throw new Error('The video must contain usable media.');
-    const saved = await storage.saveVideo(file, {
-      kind:'reference',filename:file.name || 'library-video.webm'
+    const saved=await storage.saveVideo(file,{
+      kind:'reference',filename:file.name||'library-video.webm'
     });
-    const entry = {
-      id:crypto.randomUUID(),library_type:destinationType,
-      // Fresh media must never inherit metadata from the previously selected tile.
-      title:'',recorded,added:false,tags:[],description:[],job_id:saved.job_id,local_id:saved.id,
-      created_at:Date.now(),updated_at:Date.now()
-    };
-    pending.push(entry);persist();
-    $('teaching-library-search').value='';
-    $('teaching-library-title').value='';
-    $('teaching-library-new-tag-input').value='';
-    descriptionEditor.select(null,[]);
-    $('teaching-library-validation-error').hidden=true;
-    selectedId=entry.id;
-    render();
-    if (!page.hidden) {
-      void preview(entry);
-      $('teaching-library-rows').querySelector('.is-selected')?.scrollIntoView({block:'nearest'});
-      $('teaching-library-title').focus();$('teaching-library-title').select();
+    if(editor.editorKey!==key) {
+      notify('Video was stored locally, but the editor changed before it finished. Record/upload again in the desired lesson.',true);
+      return;
     }
-    $('teaching-library-validation-error').hidden=true;
-    notify('Video saved locally. Enter a title and click Add to Library to protect it on R2.');
-    return entry;
+    editor.asset_id=null;
+    editor.local_id=saved.id;
+    editor.job_id=saved.job_id;
+    editor.recorded=recorded;
+    previewKey=editor.id||editor.editorKey;
+    const video=$('teaching-library-preview');
+    try {
+      const url=await storage.cachedPlaybackUrl(saved.id);
+      if(editor.editorKey===key&&!page.hidden){
+        video.pause();video.src=url;video.load();
+      }
+    }catch(error){notify('Local video preview unavailable: '+error.message,true);}
+    render();
+    notify('Video attached to editor only. Press Save or Save New to add it to the Library.');
   }
   async function saveFromEditor({type,assetId,jobId,localId,title}) {
-    if (!validType(type)) throw new Error('Invalid teaching library.');
-    if (!assetId && !jobId) throw new Error('Select a video before saving to the Library.');
-    const already = entries().find(item=>item.library_type===type &&
-      (jobId ? item.job_id===jobId : item.asset_id===assetId));
-    if (already) return already;
+    if(!validType(type))throw new Error('Invalid teaching library.');
+    if(!assetId&&!jobId)throw new Error('Select a video before saving to the Library.');
+    const already=entries().find(item=>item.library_type===type &&
+      (jobId?item.job_id===jobId:item.asset_id===assetId));
+    if(already)return already;
     const cleanTitle=String(title||'').trim();
-    if (!cleanTitle) throw new Error('Enter a title before adding to the Library.');
-    if (titleTaken(cleanTitle,type,null)) throw new Error(duplicateTitleError());
-    const entry = {
-      id:crypto.randomUUID(),library_type:type,title:cleanTitle.slice(0,200),
+    if(!cleanTitle||cleanTitle.length>200)
+      throw new Error('Enter a title of at most 200 characters.');
+    if(titleTaken(cleanTitle,type,null))throw new Error(duplicateTitleError());
+    const entry={
+      id:crypto.randomUUID(),library_type:type,title:cleanTitle,
       tags:[],description:[],added:true,created_at:Date.now()
     };
-    if (jobId) {
-      Object.assign(entry,{job_id:jobId,local_id:localId || null});
-      pending.push(entry); persist(); render(); void synchronize(entry);
-    } else {
+    if(jobId){
+      Object.assign(entry,{job_id:jobId,local_id:localId||null});
+      pending.push(entry);persist();render();void synchronize(entry);
+    }else{
       Object.assign(entry,{asset_id:assetId});
       await saveOnServer(entry);
       await refresh();
     }
     return entry;
   }
-  function newEntry() {
-    descriptionEditor.select(null,[]);
+  function open(type,{select=false,navigate=true}={}) {
+    if(!validType(type))return;
+    if(!page.hidden&&currentType===type&&choosing===!!select)return;
+    if(!page.hidden&&!confirmDiscard())return;
+    currentType=type;choosing=!!select;
     $('teaching-library-search').value='';
-    $('teaching-library-title').value='';
-    $('teaching-library-new-tag-input').value='';
     $('teaching-library-validation-error').hidden=true;
-    const item={
-      id:crypto.randomUUID(),library_type:currentType,
-      title:'',tags:[],description:[],added:false,
-      created_at:Date.now(),updated_at:Date.now()
-    };
-    pending.push(item);persist();selectedId=item.id;
+    resetEditor();
+    previewKey=null;
     const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
-    render();
-    $('teaching-library-title').focus();
-  }
-  function open(type, {select = false, navigate = true} = {}) {
-    if (!validType(type)) return;
-    if (!page.hidden && currentType === type && choosing === !!select) return;
-    currentType = type; choosing = !!select;
-    $('teaching-library-search').value = '';
-    $('teaching-library-validation-error').hidden=true;
-    descriptionEditor.select(null,[]);
-    selectedId=null;previewKey=null;
-    const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();
-    page.hidden = false;
+    page.hidden=false;
     onOpen?.({type,selecting:choosing,navigate});
-    render(); void refresh(); resume();
+    render();void refresh();resume();
   }
   const descriptionEditor=createTeachingDescriptionEditor({
     editor:$('teaching-library-description'),
     imageInput:$('teaching-library-image-file'),
     notify,
     onChange:(id,description)=>{
-      const item=entries().find(entry=>entry.id===id);
-      if(item)void saveMetadata(item,{description});
+      if(id!==editor.editorKey)return;
+      editor.description=description;
+      updateEditorState();
     }
   });
-  $('teaching-library-new-entry').addEventListener('click',newEntry);
+  $('teaching-library-save').addEventListener('click',()=>void saveEntry(false));
+  $('teaching-library-save-new').addEventListener('click',()=>void saveEntry(true));
+  $('teaching-library-clear').addEventListener('click',()=>clearEditor());
+  $('teaching-library-open-existing').addEventListener('click',openExisting);
   $('teaching-library-insert-image').addEventListener('click',()=>$('teaching-library-image-file').click());
   for(const button of document.querySelectorAll('[data-teaching-format]')) {
     button.addEventListener('mousedown',event=>event.preventDefault());
@@ -653,16 +639,16 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   });
   $('teaching-library-search').addEventListener('input',render);
   $('teaching-library-title').addEventListener('keydown',event=>{
-    if(event.key==='Enter') $('teaching-library-title').blur();
+    if(event.key==='Enter')event.preventDefault();
   });
-  $('teaching-library-title').addEventListener('change',()=>{
-    const item=selectedEntry();if(item) void saveMetadata(item,{title:$('teaching-library-title').value});
+  $('teaching-library-title').addEventListener('input',event=>{
+    editor.title=event.target.value;
+    $('teaching-library-validation-error').hidden=true;
+    updateEditorState();
   });
   $('teaching-library-delete').addEventListener('click',()=>{
-    const item=selectedEntry();
-    if(item)void remove(item);
+    const item=selectedEntry();if(item)void remove(item);
   });
-  $('teaching-library-add-to-library').addEventListener('click',addToLibrary);
   $('teaching-library-grid-view').addEventListener('click',()=>{viewMode='grid';render();});
   $('teaching-library-list-view').addEventListener('click',()=>{viewMode='list';render();});
   $('teaching-library-add-tag').addEventListener('click',()=>addTag($('teaching-library-new-tag-input').value));
