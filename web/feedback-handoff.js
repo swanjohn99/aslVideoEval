@@ -30,7 +30,8 @@ export function createFeedbackHandoff({main, feedback, resolveSource, onReady = 
     } catch (error) {
       if (request !== generation) return;
       automatic = null;
-      onError('Feedback video could not play: ' + error.message);
+      onError(error?.status === 410 || error?.message === 'Video no longer available.'
+        ? 'Video not available.' : 'Feedback video could not play: ' + error.message);
       // Keep the main video paused so the student can still read the note.
     }
   }

@@ -264,3 +264,29 @@ test('action requests are durably frozen and canonical asset aliases commit toge
   assert.ok(await store.readBlob('local'));
   assert.equal((await store.getMedia('local')).pins.some(x=>x.startsWith('upload:')),false);
 });
+
+test('explicit cleanup removes completed recordings and expired downloads but protects every unfinished upload',async()=>{
+  const store=make(new FakeIndexedDB());
+  await store.saveLocal({id:'finished',blob:sample('recorded'),kind:'recording',
+    job:{id:'finished-job',status:'queued'}});
+  await store.completeJob('finished-job',{committed_receipt:{asset_id:'server-finished'}});
+  await store.addPin('finished','final-submission:historical');
+  await store.saveLocal({id:'expired-server',blob:sample('expired'),kind:'download',
+    disposable:true,pins:['offline-copy']});
+  await store.saveLocal({id:'waiting',blob:sample('waiting'),kind:'recording',
+    job:{id:'waiting-job',status:'queued'}});
+  await store.saveLocal({id:'failed',blob:sample('failed'),kind:'recording',
+    job:{id:'failed-job',status:'failed'}});
+  await store.saveLocal({id:'local-only',blob:sample('local'),kind:'recording'});
+
+  const removed=await store.evictDisposableMedia({allowCompleted:true,ids:[
+    'finished','expired-server','waiting','failed','local-only'
+  ]});
+  assert.equal(removed,'recorded'.length+'expired'.length);
+  for(const id of ['finished','expired-server'])assert.equal(await store.readBlob(id),null);
+  for(const id of ['waiting','failed','local-only'])assert.ok(await store.readBlob(id));
+  // An immutable asset alias may remain, but the playback adapter will read
+  // null and fetch the bytes from R2 when Play is pressed.
+  assert.equal((await store.getAssetAlias('server-finished')).mediaId,'finished');
+  assert.equal(await store.readBlob('finished'),null);
+});

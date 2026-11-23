@@ -4,11 +4,11 @@ import {reviewFingerprint} from './review-version.js';
 import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {createLifecycleClient} from './lifecycle-client.js?v=20261122-local-library';
-import {createMediaSession, bindMediaPlayer} from './media-session.js';
+import {createMediaSession, bindMediaPlayer, clearMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
-import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention} from './local-video-retention.js';
+import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -29,6 +29,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaSession = null;
     this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
+    this.noAutoVideoDownload = false;
     this.lastLocalCleanupAt = 0;
     // Leases obtained for legacy URLs share the versioned playback-manager
     // cache with Preview and the feedback-panel player.
@@ -66,6 +67,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaDownloads.clear();
     this.user = user;
     this.localVideoRetentionDays = readLocalVideoRetention(user?.id);
+    this.noAutoVideoDownload = readNoAutoDownload(user?.id);
     this.lastLocalCleanupAt = 0;
     this.revokedMedia.clear();
     this.mediaCacheName = `still-cloud-media-v1-${user?.id || 'signed-out'}`;
@@ -255,9 +257,12 @@ export class CloudflareStorage extends CloudCacheStorage {
     const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}${query}`, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
+      // An older backend could still use 410 for R2 retention. It must not
+      // evict or deny already-cached bytes; fresh downloads remain blocked.
+      if (response.status === 410) return {allowed:true,download_available:false};
       // Retryable server failures are not proof that an authorization grant
       // was revoked. Only a definitive denial removes the cached video.
-      const denied = [401, 403, 404, 410].includes(response.status);
+      const denied = [401, 403, 404].includes(response.status);
       if (denied) await this.evictMedia(id);
       const error = new Error(denied
         ? 'This video is no longer available to this account. Refresh the assignment.'
@@ -323,14 +328,20 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return response.blob();
   }
-  getLocalVideoRetention() { return this.localVideoRetentionDays; }
+  getLocalVideoRetention() { return readLocalVideoRetention(this.user?.id); }
+  getNoAutoDownload() { return readNoAutoDownload(this.user?.id); }
+  setNoAutoDownload(value) {
+    this.noAutoVideoDownload = saveNoAutoDownload(this.user?.id, value);
+    return this.noAutoVideoDownload;
+  }
   setLocalVideoRetention(value) {
     this.localVideoRetentionDays = saveLocalVideoRetention(this.user?.id, value);
     this.lastLocalCleanupAt = 0;
     return this.localVideoRetentionDays;
   }
   isAutomaticMediaAllowed(id) {
-    return eligibleForAutomaticDownload(this.records.get(id),this.localVideoRetentionDays);
+    return !this.getNoAutoDownload() &&
+      eligibleForAutomaticDownload(this.records.get(id),this.getLocalVideoRetention());
   }
   async hasCachedMedia(id) {
     const session=this.mediaSession;
@@ -377,44 +388,97 @@ export class CloudflareStorage extends CloudCacheStorage {
     await session?.ready;
     const media=await session?.store?.listMedia?.(this.user?.id) || [];
     return {count:media.length,bytes:media.reduce((sum,item)=>sum+(item.size||0),0),
-      pending:media.filter(item=>item.pins?.length || !['synced','downloaded'].includes(item.status)).length};
+      pending:media.filter(item=>!['synced','downloaded'].includes(item.status)).length};
   }
-  async cleanupOldLocalVideos() {
-    const session=this.mediaSession, owner=this.user?.id, days=this.localVideoRetentionDays;
+  async cleanupOldLocalVideos({allAges = false} = {}) {
+    const session=this.mediaSession, owner=this.user?.id, days=this.getLocalVideoRetention();
     await session?.ready;
-    if (!owner || days == null || !session?.store) return {deletedBytes:0,verified:0};
-    const store=session.store, media=await store.listMedia(owner);
+    if (!owner || (!allAges && days == null) || !session?.store)
+      return {deletedBytes:0,eligible:0};
+    const store=session.store;
+    const [media, aliases]=await Promise.all([
+      store.listMedia(owner),store.listAssetAliases?.(owner) || []
+    ]);
+    const aliasByMedia=new Map(aliases.map(alias=>[alias.mediaId,alias.assetId]));
+    const knownIds=new Set([...this.records.keys(),...this.mediaUrls.keys(),...this.mediaLeases.keys()]);
     const now=Date.now(), allowed=[];
-    for(const item of media) {
-      const asset=item.metadata?.assetId ? this.records.get(item.metadata.assetId) :
-        [...this.records.values()].find(entry=>item.id?.startsWith('playback:'+entry.id+':'));
-      const assetId=asset?.id;
-      if (!assetId || !eligibleForLocalCleanup(item,asset,days,now) ||
-          this.mediaLeases.has(assetId) || this.mediaUrls.has(assetId)) continue;
-      // An old D1 expiration value is not sufficient evidence: authenticate
-      // and verify that the R2 object still exists before allowing eviction.
-      let response;
-      try {response=await fetch('/media/'+encodeURIComponent(assetId),{
-        method:'HEAD',credentials:'same-origin',cache:'no-store'});} catch {continue;}
-      if (!response.ok || this.user?.id!==owner || this.localVideoRetentionDays!==days) continue;
+    for (const item of media) {
+      const assetId=item.metadata?.assetId || aliasByMedia.get(item.id) ||
+        (knownIds.has(item.id) ? item.id :
+          [...knownIds].find(id=>item.id?.startsWith('playback:'+id+':')));
+      const asset=assetId ? this.records.get(assetId) : null;
+      // A completed upload or download can be deleted even if R2 expired
+      // or this asset no longer appears in the D1 workspace listing.
+      if (!eligibleForLocalCleanup(item,asset,days,now,{allAges})) continue;
+      const players=typeof document==='undefined' ? [] : [...document.querySelectorAll('video')];
+      const url=assetId ? this.mediaUrls.get(assetId) : null;
+      const attached=assetId ? players.filter(player=>player.dataset.mediaAssetId===assetId ||
+        (url && (player.currentSrc===url || player.src===url))) : [];
+      // Do not interrupt playback; this is a temporary scheduling delay,
+      // not permanent protection of a completed file.
+      if (attached.some(player=>!player.paused)) continue;
+      if (allAges) {
+        for(const player of attached) {
+          clearMediaPlayer(player);
+          player.removeAttribute('src');
+          player.load();
+        }
+        if (assetId) {
+          const lease=this.mediaLeases.get(assetId);
+          lease?.release?.();
+          this.mediaLeases.delete(assetId);
+          if (url && !lease) URL.revokeObjectURL(url);
+          this.mediaUrls.delete(assetId);
+        }
+      } else if (attached.length || (assetId &&
+        (this.mediaLeases.has(assetId) || this.mediaUrls.has(assetId)))) continue;
       allowed.push(item.id);
     }
-    const deletedBytes=allowed.length && this.user?.id===owner && this.localVideoRetentionDays===days
-      ? await store.evictDisposableMedia({owner,ids:allowed,olderThan:0}) : 0;
-    return {deletedBytes,verified:allowed.length};
+    // The write transaction rechecks the job journal: a newly queued or
+    // failed upload is never deleted, even if another tab starts it now.
+    const deletedBytes=allowed.length && this.user?.id===owner && this.getLocalVideoRetention()===days
+      ? await store.evictDisposableMedia({owner,ids:allowed,olderThan:0,allowCompleted:true}) : 0;
+    let legacyDeleted=0;
+    // Historic versions may also hold downloaded bytes in CacheStorage.
+    // That cache contains playback copies only; unfinished uploads live in
+    // a distinct journal/cache namespace and must never be touched here.
+    if (allAges && this.user?.id===owner && 'caches' in globalThis) {
+      const cache=await caches.open(this.mediaCacheName);
+      for (const request of await cache.keys()) {
+        const path=new URL(request.url).pathname;
+        if (!path.startsWith('/media/')) continue;
+        const assetId=decodeURIComponent(path.slice('/media/'.length));
+        const players=typeof document==='undefined' ? [] : [...document.querySelectorAll('video')];
+        const url=this.mediaUrls.get(assetId);
+        const attached=players.filter(player=>player.dataset.mediaAssetId===assetId ||
+          (url && (player.currentSrc===url || player.src===url)));
+        if (attached.some(player=>!player.paused)) continue;
+        for(const player of attached) {
+          clearMediaPlayer(player);
+          player.removeAttribute('src');
+          player.load();
+        }
+        this.mediaLeases.get(assetId)?.release?.();
+        this.mediaLeases.delete(assetId);
+        if (url) URL.revokeObjectURL(url);
+        this.mediaUrls.delete(assetId);
+        if (await cache.delete(request)) legacyDeleted++;
+      }
+    }
+    return {deletedBytes,legacyDeleted,eligible:allowed.length};
   }
   async bindPlayer(element, assetId, options = {}) {
-    if(options.automatic && !await this.shouldAutoLoad(assetId)) {
-      options.onDeferred?.(assetId);
-      return null;
-    }
+    const deferred = !String(assetId).startsWith('local:') && !options.userInitiated &&
+      !(await this.shouldAutoLoad(assetId));
+    if (deferred) options.onDeferred?.(assetId);
     if(this.lifecycle && String(assetId).startsWith('local:'))
       return bindMediaPlayer(element,assetId,{fallback:id=>this.lifecycle.localUrl(id),...options});
     return bindMediaPlayer(element, assetId, {session:this.mediaSession,
-      fallback:id => this.cachedPlaybackUrl(id), ...options});
+      fallback:id => this.cachedPlaybackUrl(id), deferDownload:deferred, ...options});
   }
-  async cachedPlaybackUrl(id) {
+  async cachedPlaybackUrl(id, {automatic = false} = {}) {
     if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localUrl(id);
+    if (automatic && !await this.shouldAutoLoad(id)) return null;
     if (this.mediaUrls.has(id)) {
       await this.authorizeMedia(id);
       return this.mediaUrls.get(id);
@@ -448,7 +512,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return this.mediaDownloads.get(id);
   }
-  async cacheMediaOnDemand(id) {
+  async cacheMediaOnDemand(id, {automatic = false, signal} = {}) {
+    if (automatic && !this.isAutomaticMediaAllowed(id)) return false;
     // Pending feedback and Library entries both point at the same IndexedDB
     // media ID. Use its local URL; never ask the remote playback manager to
     // authorize/download a local: identifier or enqueue a second upload.
@@ -472,12 +537,14 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     const session = this.mediaSession;
     await session?.ready;
+    if (automatic && !this.isAutomaticMediaAllowed(id)) return false;
     if (session === this.mediaSession && session?.playbackManager) {
-      const lease = await session.acquireUrl(id);
+      const lease = await session.acquireUrl(id, {signal});
       lease.release?.();
-      return;
+      return true;
     }
-    await this.cachedPlaybackUrl(id);
+    await this.cachedPlaybackUrl(id, {automatic});
+    return true;
   }
   dispose() {
     for (const lease of this.mediaLeases.values()) lease.release?.();
@@ -492,7 +559,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         const id = pending[cursor++];
         try {
           if (automatic && !await this.shouldAutoLoad(id)) continue;
-          onCached(id, await this.cachedPlaybackUrl(id));
+          onCached(id, await this.cachedPlaybackUrl(id,{automatic}));
         } catch (error) {console.warn(error.message);}
       }
     };

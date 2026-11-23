@@ -7,6 +7,8 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
   discardStudentDraftWorkflow,projectFinalSubmissionTiles} from './student-submissions.js';
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
+import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
+import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset,validateLessonDescription} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -29,15 +31,17 @@ const changes = result => result.meta.changes;
 const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.teacher_asset_id=${alias}.id) OR
-  EXISTS(SELECT 1 FROM submissions s WHERE json_extract(s.timed_playback_json,'$.teacher_asset_id')=${alias}.id) OR
+  EXISTS(SELECT 1 FROM submissions s WHERE json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM unit_feedback_videos f WHERE f.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM unit_feedback_comments cm WHERE cm.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=${alias}.id OR s.evaluated_asset_id=${alias}.id OR s.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submission_intents i WHERE i.selected_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
-  EXISTS(SELECT 1 FROM workspace_states t,json_each(t.library_json) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
-  EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
-  EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
+  EXISTS(SELECT 1 FROM workspace_states t,json_each(CASE WHEN json_valid(t.library_json) THEN t.library_json ELSE '[]' END) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
+  EXISTS(SELECT 1 FROM teaching_library_entries l WHERE l.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.hidden=0 AND (ul.base_asset_id=${alias}.id OR ul.asset_override_id=${alias}.id)) OR
+  EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
+  EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j WHERE j.key='asset_id' AND j.value=${alias}.id) OR
   EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.asset_id=${alias}.id AND b.readiness='ready') OR
   EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=${alias}.id AND w.status='ready' AND w.expires_at>${Date.now()})`;
 export class HttpError extends Error {
@@ -65,8 +69,9 @@ function metadata(value) {
 function assetView(asset) {
   return {...parse(asset.metadata_json), id: asset.id, name: asset.filename, original: asset.filename,
     filename: asset.filename, kind: asset.kind, size: asset.size, mime: asset.mime,
-    created_at: asset.created_at, archive_expires_at: asset.archive_expires_at,
-    archive_deleted_at: asset.archive_deleted_at};
+    created_at: asset.created_at, updated_at: asset.updated_at || asset.created_at,
+    archive_expires_at: asset.archive_expires_at, archive_deleted_at: asset.archive_deleted_at,
+    retention_deleted_at: asset.retention_deleted_at};
 }
 function jsonInserts(env, table, records) {
   if (!records.length) return [];
@@ -186,18 +191,19 @@ async function teacherSubmission(env, user, id) {
 async function visibleAssets(env, user, view = 'all') {
   if (view === 'teaching') return rows(statement(env, `SELECT DISTINCT v.* FROM assets v WHERE
     (v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
+    EXISTS(SELECT 1 FROM teaching_library_entries t WHERE t.owner_id=? AND t.asset_id=v.id) OR
     EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND e.teacher_asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(s.timed_playback_json,'$.teacher_asset_id')=v.id) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
     EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
       (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
-    EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j
+    EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j
       JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
       WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
      EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id
       JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND
-      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
+      ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))`, user.id, user.id, user.id, user.id, user.id, user.id, user.id, user.id));
   if (view === 'all') {
     const teaching = await visibleAssets(env, user, 'teaching'), participating = await visibleAssets(env, user, 'participating');
     const unitVideos = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
@@ -223,8 +229,8 @@ async function visibleAssets(env, user, view = 'all') {
     }
   }
   const ordinary = await rows(statement(env, `SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))
-    AND (archive_expires_at IS NULL OR archive_expires_at>?) AND archive_deleted_at IS NULL
-    AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids]), Date.now()));
+    AND archive_deleted_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids])));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
     JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
@@ -234,21 +240,29 @@ async function visibleAsset(env, user, id) {
     ((v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.video_asset_id=v.id) OR
       EXISTS(SELECT 1 FROM assignment_inbox_reviews g JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND (g.asset_id=v.id OR g.evaluated_asset_id=v.id OR g.published_asset_id=v.id)) OR
-      EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(g.review_json) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
+      EXISTS(SELECT 1 FROM assignment_inbox_reviews g,json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND j.key='asset_id' AND j.value=v.id) OR
       EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND ((s.asset_id=v.id AND (s.published=0 OR s.published_asset_id IS NULL)) OR s.evaluated_asset_id=v.id OR s.published_asset_id=v.id))) OR
     EXISTS(SELECT 1 FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE e.teacher_asset_id=v.id AND (c.owner_id=? OR (e.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
-    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE json_extract(s.timed_playback_json,'$.teacher_asset_id')=v.id AND (c.owner_id=? OR (s.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
-    (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
-      v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL) OR
-      EXISTS(SELECT 1 FROM submissions s,json_tree(s.review_json) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND (v.archive_expires_at IS NULL OR v.archive_expires_at>?) AND v.archive_deleted_at IS NULL)) OR
+    EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE json_extract(CASE WHEN json_valid(s.timed_playback_json) THEN s.timed_playback_json ELSE '{}' END,'$.teacher_asset_id')=v.id AND (c.owner_id=? OR (s.participant_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=u.class_id AND m.user_id=?)))) OR
+    (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND v.archive_deleted_at IS NULL) OR
+      v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND v.archive_deleted_at IS NULL) OR
+      EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND v.archive_deleted_at IS NULL)) OR
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.video_asset_id=v.id) OR
     EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
     EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
   )`, id,
     user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,
-    user.id,user.id,Date.now(), user.id,user.id,Date.now(), user.id,user.id,Date.now(),
+    user.id,user.id, user.id,user.id, user.id,user.id,
     user.id,user.id,user.id,user.id,user.id);
   if(direct)return direct;
+  if(await authorizedUnitLessonAsset(env,user,id))
+    return first(env,'SELECT * FROM assets WHERE id=?',id);
+  // Permanent teacher Library references continue granting private playback
+  // even when the original assignment or unit has been deleted.
+  const libraryAsset = await first(env, `SELECT v.* FROM assets v
+    JOIN teaching_library_entries t ON t.asset_id=v.id
+    WHERE v.id=? AND t.owner_id=?`,id,user.id);
+  if(libraryAsset)return libraryAsset;
   if(Number((await policyFor(env)).active_protocol)!==2)return null;
   return (await boundAssets(env,user,'all',id))[0]||null;
 }
@@ -310,9 +324,11 @@ async function classTree(env, user, view) {
     ? statement(env, 'SELECT * FROM classes WHERE owner_id=? ORDER BY name', user.id)
     : statement(env, 'SELECT c.* FROM classes c JOIN class_memberships m ON m.class_id=c.id WHERE m.user_id=? ORDER BY c.name', user.id));
   const classIds = JSON.stringify(classes.map(course => course.id));
-  const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
+  const units = await rows(statement(env, `SELECT u.*,((SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)) +
+      (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.hidden=0)) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
+  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
@@ -373,6 +389,15 @@ export async function workspace(env, user, view) {
   const tree = await classTree(env, user, view);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
+  const lessonItems = await unitLessonWorkspace(env,user,view);
+  const extraAssetIds=[...new Set(lessonItems.map(item=>item.asset_id).filter(Boolean))];
+  if(extraAssetIds.length) {
+    const extra=await rows(statement(env,
+      'SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))',
+      JSON.stringify(extraAssetIds)));
+    const seen=new Set(records.map(item=>item.id));
+    for(const asset of extra)if(!seen.has(asset.id)){records.push(asset);seen.add(asset.id);}
+  }
   const v2=Number((await policyFor(env)).active_protocol)===2;
   if(v2)records.push(...await boundAssets(env,user,view));
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
@@ -415,10 +440,11 @@ export async function workspace(env, user, view) {
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
     FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
     WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
     asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
-  return {revision: saved?.revision || 0, unit_videos: publicUnitVideos,
+  return {revision: saved?.revision || 0, unit_videos: [...lessonItems,...publicUnitVideos],
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
@@ -1088,7 +1114,10 @@ async function attachPrivateMedia(env, user, body) {
   if (!object || object.size !== asset.size) throw new HttpError('This private video is not ready yet.', 409);
   const now = Date.now();
   if (body.kind === 'assignment') {
-    if (!['reference','assignment'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const reusable = await first(env, 'SELECT 1 FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND asset_id=?',
+      user.id,'assignment',assetId);
+    if (!['reference','assignment'].includes(asset.kind) && !reusable)
+      throw new HttpError('This video is already attached elsewhere.', 409);
     const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
     const destinationKey=replacementDestination('assignment',assignment.id);
     const expected = body.expected_asset_id || null;
@@ -1099,7 +1128,7 @@ async function attachPrivateMedia(env, user, body) {
       workflowFail('REPLACEMENT_NOT_ALLOWED','The destination is locked.');
     const batch = [
       statement(env, 'UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS ? AND '+replacementAllowedSQL('?'), assetId,assignment.id,expected,destinationKey),
-      statement(env, "UPDATE assets SET kind='assignment' WHERE id=? AND owner_id=? AND kind='reference'", assetId,user.id),
+      statement(env, "UPDATE assets SET kind='assignment',updated_at=? WHERE id=? AND owner_id=? AND kind='reference'", now,assetId,user.id),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id),
     ];
     if (expected) batch.push(statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
@@ -1112,22 +1141,40 @@ async function attachPrivateMedia(env, user, body) {
     return {asset_id:assetId,kind:'assignment',attached:true};
   }
   if (body.kind === 'unit_feedback') {
-    if (!['reference','unit_feedback'].includes(asset.kind)) throw new HttpError('This video is already attached elsewhere.', 409);
+    const reusable = await first(env, 'SELECT 1 FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND asset_id=?',
+      user.id,'unit',assetId);
+    if (!['reference','unit_feedback'].includes(asset.kind) && !reusable)
+      throw new HttpError('This video is already attached elsewhere.', 409);
     const unit = await unitFor(env, user, body.unit_id, true);
     const bindingId = text(body.client_request_id, 100);
+    // unit_feedback_videos.asset_id is UNIQUE. Reuse creates a D1 alias for
+    // the same object_key; the R2 video is never duplicated.
+    const attachedAssetId = reusable ? 'unit-library:' + bindingId : assetId;
     const prior = await first(env, 'SELECT * FROM unit_feedback_videos WHERE id=?', bindingId);
     if (prior) {
-      if (prior.unit_id !== unit.id || prior.asset_id !== assetId)
+      if (prior.unit_id !== unit.id ||
+          (prior.asset_id !== assetId && (!reusable || prior.asset_id !== attachedAssetId)))
         throw new HttpError('This attachment ID belongs to another video.', 409);
-      return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+      return {asset_id:prior.asset_id,kind:'unit_feedback',attachment_id:bindingId,attached:true};
     }
-    await env.DB.batch([
-      statement(env, `INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
-        VALUES(?,?,?,?,?)`,bindingId,unit.id,assetId,text(body.title || asset.filename),now),
-      statement(env, "UPDATE assets SET kind='unit_feedback' WHERE id=? AND owner_id=? AND kind='reference'",assetId,user.id),
-      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id),
-    ]);
-    return {asset_id:assetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
+    const actions = [];
+    if (reusable) {
+      actions.push(statement(env, `INSERT OR IGNORE INTO assets
+        (id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at,updated_at)
+        SELECT ?,owner_id,'unit_feedback',object_key,filename,mime,size,metadata_json,?,?
+        FROM assets WHERE id=? AND owner_id=?`,
+        attachedAssetId,now,now,assetId,user.id));
+    }
+    actions.push(statement(env, `INSERT INTO unit_feedback_videos(id,unit_id,asset_id,title,created_at)
+      VALUES(?,?,?,?,?)`,bindingId,unit.id,attachedAssetId,text(body.title || asset.filename),now));
+    if (!reusable) {
+      actions.push(statement(env,
+        "UPDATE assets SET kind='unit_feedback',updated_at=? WHERE id=? AND owner_id=? AND kind='reference'",
+        now,assetId,user.id));
+    }
+    actions.push(statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+    await env.DB.batch(actions);
+    return {asset_id:attachedAssetId,kind:'unit_feedback',attachment_id:bindingId,attached:true};
   }
   throw new HttpError('This video destination is unavailable.', 400);
 }
@@ -1256,7 +1303,8 @@ export async function serveMedia(req, env, user) {
   const asset = await visibleAsset(env, user, id);
   // Workflow bytes stay private until the D1 destination commit, including to the uploader.
   const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
-  if (uncommitted || !asset || (asset.archive_expires_at && asset.archive_expires_at <= Date.now())) throw new HttpError('This video is unavailable to this account.', 403);
+  if (uncommitted || !asset) throw new HttpError('This video is unavailable to this account.', 403);
+  if ((await videoRetentionStatus(env,asset)).expired) throw new HttpError('Video no longer available.', 410);
   if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError('Unsupported media action.', 405);
   let range;
   if (req.method === 'GET' && req.headers.has('Range')) {
@@ -1294,9 +1342,8 @@ export async function serveThumbnail(req, env, user, path) {
   if (!['GET', 'HEAD', 'PUT'].includes(req.method)) throw new HttpError('Unsupported thumbnail action.', 405);
   const asset = await visibleAsset(env, user, id);
   const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
-  if (!asset || uncommitted || asset.archive_deleted_at ||
-      (asset.archive_expires_at && asset.archive_expires_at <= Date.now()))
-    throw new HttpError('This video is unavailable to this account.', 403);
+  if (!asset || uncommitted) throw new HttpError('This video is unavailable to this account.', 403);
+  if ((await videoRetentionStatus(env,asset)).expired) throw new HttpError('Video no longer available.', 410);
   const key = thumbnailKey(id, size);
   if (req.method === 'PUT') {
     if (asset.owner_id !== user.id) throw new HttpError('Only the video owner may upload thumbnails.', 403);
@@ -1311,7 +1358,19 @@ export async function serveThumbnail(req, env, user, path) {
     await env.VIDEOS.put(key, bytes, {httpMetadata: {contentType:'image/jpeg'}});
     return json({asset_id:id, size}, 201);
   }
-  const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  let object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
+  // An individual unit post gets a D1 asset alias without another R2 video.
+  // Resolve its thumbnail through the protected Library's original asset.
+  if (!object && id.startsWith('unit-library:')) {
+    const source = await first(env, `SELECT t.asset_id FROM teaching_library_entries t
+      JOIN assets original ON original.id=t.asset_id
+      WHERE original.object_key=? AND t.owner_id=? LIMIT 1`,
+      asset.object_key,asset.owner_id);
+    if (source && source.asset_id !== id) {
+      const sharedKey = thumbnailKey(source.asset_id,size);
+      object = req.method === 'HEAD' ? await env.VIDEOS.head(sharedKey) : await env.VIDEOS.get(sharedKey);
+    }
+  }
   if (!object) {
     if (req.method === 'HEAD') return new Response(null, {status:204,
       headers:{'Cache-Control':'private, no-store','X-Thumbnail-Missing':'1'}});
@@ -1375,13 +1434,16 @@ export async function handleLms(req, env, user, path, ctx) {
         JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id
         WHERE s.participant_id=? AND m.user_id=? AND
           (s.asset_id=v.id OR (s.published=1 AND (s.published_asset_id=v.id
-            OR EXISTS(SELECT 1 FROM json_tree(s.review_json) j
+            OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j
               WHERE j.key='asset_id' AND j.value=v.id))))) OR
       EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id
         JOIN class_memberships m ON m.class_id=u.class_id
         WHERE f.asset_id=v.id AND m.user_id=?)
     )`,id,user.id,user.id,user.id,user.id,user.id);
     if (!asset) throw new HttpError('This video is no longer available to your account.',403);
+    // Expired R2 bytes do not revoke an authorized user's locally cached copy.
+    // Only /media/ needs to reject an expired server object.
+    const retention = await videoRetentionStatus(env,asset);
     // Only an authenticated, currently authorized media request may mint a
     // signed permission for offline playback of already downloaded bytes.
     const sourceVersion = new URL(req.url).searchParams.get('version');
@@ -1396,6 +1458,7 @@ export async function handleLms(req, env, user, path, ctx) {
       console.error('Offline media grant issuance failed:', error);
     }
     return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null,
+      download_available:!retention.expired, retention_expired:retention.expired,
       ...(grant ? {grant} : {})});
   }
   if (path === '/api/media/attachments' && req.method === 'POST')
@@ -1505,6 +1568,8 @@ export async function handleLms(req, env, user, path, ctx) {
     throw new HttpError('Unsupported quiz action.', 405);
   }
 
+  const lessons = await unitLessonsRoute(req,env,user,path);
+  if (lessons) return lessons;
   const feedback = await unitFeedbackRoute(req, env, user, path);
   if (feedback) return feedback;
   const continuityRoute = path.match(/^\/api\/student\/submissions\/([^/]+)\/continuity-analysis$/);
@@ -1540,7 +1605,7 @@ export async function handleLms(req, env, user, path, ctx) {
       await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
     } else if (kind === 'library') {
       const entry=await first(env, `SELECT 1 AS found FROM workspace_states w,
-        json_each(COALESCE(w.library_json,'[]')) j
+        json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
         WHERE w.user_id=? AND json_extract(j.value,'$.id')=? LIMIT 1`,user.id,resourceId);
       if (!entry) throw new HttpError('The Library clip is unavailable.',404);
     } else if (kind === 'asset') {
@@ -1575,6 +1640,168 @@ export async function handleLms(req, env, user, path, ctx) {
   const libraryDelete = /^\/api\/library\/([^/]+)$/.exec(path);
   if (libraryDelete && req.method === 'DELETE')
     return deleteLibraryEntry(env, user, decodeURIComponent(libraryDelete[1]), await req.json());
+  // Dedicated teaching libraries are independent of Studio feedback documents.
+  // A committed entry is an explicit, permanent R2 reference; local cache
+  // cleanup never consults this table.
+  const teachingLibraryRoute = new RegExp('^/api/teaching-library(?:/([^/]+))?$').exec(path);
+  if (teachingLibraryRoute) {
+    const entryId = teachingLibraryRoute[1] ? decodeURIComponent(teachingLibraryRoute[1]) : null;
+    const libraryType = value => {
+      if (value !== 'unit' && value !== 'assignment')
+        throw new HttpError('Select a Unit Lesson or Assignment Library.');
+      return value;
+    };
+    const libraryTags = value => {
+      if (!Array.isArray(value) || value.length > 12 ||
+          value.some(tag => typeof tag !== 'string' || tag.length > 60))
+        throw new HttpError('Choose up to 12 tags, each up to 60 characters.');
+      return [...new Set(value.map(tag => tag.trim()).filter(Boolean))];
+    };
+    // Structured rich text deliberately excludes arbitrary HTML, remote image URLs,
+    // scriptable attributes and other browser-executable payloads.
+    const teachingDescription = value => {
+      if (!Array.isArray(value)) throw new HttpError('Invalid rich-text description.');
+      const payload=JSON.stringify(value);
+      if (payload.length>300000) throw new HttpError('Description is too large.');
+      let nodes=0,images=0,hasContent=false;
+      const allowed=new Set(['p','strong','em','u','ul','ol','li']);
+      const validate=(list,depth=0)=>{
+        if(depth>12)throw new HttpError('Description nesting is too deep.');
+        for(const node of list) {
+          if(++nodes>3000 || !node || typeof node!=='object' || Array.isArray(node))
+            throw new HttpError('Invalid description content.');
+          if(node.type==='text') {
+            if(typeof node.text!=='string'||node.text.length>10000)
+              throw new HttpError('Invalid description text.');
+            if(node.text.trim())hasContent=true;
+          } else if(node.type==='img') {
+            if(++images>6 || typeof node.src!=='string'||node.src.length>100000 ||
+              !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))
+              throw new HttpError('Use up to six compressed inline JPEG images.');
+            hasContent=true;
+          } else if(node.type==='br') {
+            if(node.children!==undefined)throw new HttpError('Invalid line break.');
+          } else if(allowed.has(node.type)) {
+            if(!Array.isArray(node.children))throw new HttpError('Invalid description children.');
+            validate(node.children,depth+1);
+          } else throw new HttpError('Unsupported description formatting.');
+        }
+      };
+      validate(value);
+      return {json:payload,hasContent};
+    };
+    // D1's unique index is the final guard against simultaneous requests.
+    // Checking first also returns a clear 409 instead of leaking a SQL error.
+    const ensureUniqueTeachingTitle = async (type,title,exceptId=null) => {
+      const duplicate=await first(env,`SELECT id FROM teaching_library_entries
+        WHERE owner_id=? AND library_type=? AND lower(trim(title))=lower(trim(?))
+          AND (? IS NULL OR id<>?) LIMIT 1`,
+        user.id,type,title,exceptId,exceptId);
+      if(duplicate)throw new HttpError('A video with this title already exists in this Library.',409);
+    };
+    const translateTeachingTitleConflict = error => {
+      if(/UNIQUE constraint failed.*teaching_library|teaching_library_owner_type_title/i.test(String(error?.message||error)))
+        throw new HttpError('A video with this title already exists in this Library.',409);
+      throw error;
+    };
+    if (!entryId && req.method === 'GET') {
+      const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
+        l.description_json,l.created_at,l.updated_at,a.filename,a.mime,a.size
+        FROM teaching_library_entries l LEFT JOIN assets a ON a.id=l.asset_id
+        WHERE l.owner_id=? ORDER BY l.updated_at DESC,l.id DESC`,user.id));
+      return json({entries:list.map(({tags_json,description_json,...entry})=>({
+        ...entry,tags:parse(tags_json),description:parse(description_json)||[]
+      }))});
+    }
+    if (!entryId && req.method === 'POST') {
+      const body = await req.json();
+      const type = libraryType(body.library_type);
+      const id = text(body.id,100);
+      const assetId = body.asset_id == null ? null : text(body.asset_id,100);
+      const title = text(body.title);
+      const tags = libraryTags(body.tags || []);
+      const description=teachingDescription(body.description || []);
+      if (!assetId && !description.hasContent)
+        throw new HttpError('Add a video, a description, or both before saving.',400);
+      const existingId=await first(env,
+        'SELECT id FROM teaching_library_entries WHERE id=? AND owner_id=?',id,user.id);
+      if(existingId)return json({id:existingId.id,asset_id:assetId,library_type:type},200);
+      await ensureUniqueTeachingTitle(type,title);
+      if(assetId) {
+        const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+        if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+          throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+        if (asset.retention_deleted_at || asset.archive_deleted_at ||
+            !(await env.VIDEOS?.head(asset.object_key)))
+          throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      }
+      const now = Date.now();
+      try {
+        await run(env, `INSERT INTO teaching_library_entries
+          (id,owner_id,library_type,asset_id,title,tags_json,description_json,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?)
+          `,
+          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,now,now);
+      } catch(error) {translateTeachingTitleConflict(error);}
+      const saved = await first(env,`SELECT id FROM teaching_library_entries
+        WHERE owner_id=? AND library_type=? AND id=?`,user.id,type,id);
+      if (!saved) throw new HttpError('This Library entry could not be created.',409);
+      return json({id:saved.id,asset_id:assetId,library_type:type},201);
+    }
+    if (entryId && req.method === 'PATCH') {
+      const body = await req.json();
+      const title = text(body.title);
+      const tags = libraryTags(body.tags || []);
+      const description=teachingDescription(body.description || []);
+      const current=await first(env,'SELECT library_type,asset_id FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      if(!current)throw new HttpError('Library entry not found.',404);
+      const assetId = Object.prototype.hasOwnProperty.call(body,'asset_id')
+        ? (body.asset_id == null ? null : text(body.asset_id,100))
+        : current.asset_id;
+      if(!assetId && !description.hasContent)
+        throw new HttpError('A Library entry must contain a video or a description.',400);
+      await ensureUniqueTeachingTitle(current.library_type,title,entryId);
+      if(assetId && assetId!==current.asset_id) {
+        const asset = await first(env,'SELECT * FROM assets WHERE id=? AND owner_id=?',assetId,user.id);
+        if (!asset || !['reference','assignment','unit_feedback'].includes(asset.kind))
+          throw new HttpError('Only your reusable teaching media can be added to this Library.',403);
+        if (asset.retention_deleted_at || asset.archive_deleted_at ||
+            !(await env.VIDEOS?.head(asset.object_key)))
+          throw new HttpError('This video is no longer on R2 and cannot be saved to the Library.',409);
+      }
+      let changed;
+      try {
+        changed = await run(env,`UPDATE teaching_library_entries
+          SET asset_id=?,title=?,tags_json=?,description_json=?,updated_at=? WHERE id=? AND owner_id=?`,
+          assetId,title,JSON.stringify(tags),description.json,Date.now(),entryId,user.id);
+      } catch(error) {translateTeachingTitleConflict(error);}
+      if (!changes(changed)) throw new HttpError('Library entry not found.',404);
+      if(current.asset_id && assetId!==current.asset_id) {
+        // Replaced or removed library video: reclaim only after all other
+        // references (including copies made with Save New) are gone.
+        const previous=await first(env,'SELECT object_key FROM assets WHERE id=?',current.asset_id);
+        if(previous?.object_key)
+          await run(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+            previous.object_key,Date.now());
+      }
+      return json({ok:true});
+    }
+    if (entryId && req.method === 'DELETE') {
+      const entry = await first(env,`SELECT l.asset_id,a.object_key FROM teaching_library_entries l
+        LEFT JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.owner_id=?`,entryId,user.id);
+      if (!entry) throw new HttpError('Library entry not found.',404);
+      const operations=[
+        statement(env,'DELETE FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id)
+      ];
+      if(entry.object_key) operations.push(
+        statement(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
+          entry.object_key,Date.now()));
+      const changed = await env.DB.batch(operations);
+      if (!changes(changed[0])) throw new HttpError('Library entry not found.',404);
+      return json({ok:true});
+    }
+    throw new HttpError('Unsupported teaching Library operation.',405);
+  }
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   const inboxRoute = path.match(/^\/api\/assignments\/([^/]+)\/generic-videos$/);
   if (inboxRoute && req.method === 'GET') {
@@ -1634,9 +1861,13 @@ export async function handleLms(req, env, user, path, ctx) {
       return json({ok:true});
     }
     const body = await req.json();
+    let retentionDays;
+    try {if(kind==='classes') retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
     const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200);
     let extraTime = null, maxAttempts = 1, continuousRecordingOnly = 0;
+    const richDescription = kind === 'assignments' && body.description_rich !== undefined
+      ? validateLessonDescription(body.description_rich).json : null;
     if (kind === 'assignments') {
       maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
@@ -1650,7 +1881,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const hasQuiz = !!await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id);
       continuousRecordingOnly = extraTime === null && !hasQuiz && body.continuous_recording_only === true ? 1 : 0;
     }
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : [value, id])),
+    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, richDescription, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
@@ -1685,7 +1916,9 @@ export async function handleLms(req, env, user, path, ctx) {
   if (path === '/api/classes') {
     const id = uid();
     await teacherState(env, user.id);
-    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)', id, text(body.name), user.id, Date.now()),
+    let retentionDays;
+    try {retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
+    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days) VALUES(?,?,?,?,?)', id, text(body.name), user.id, Date.now(),retentionDays),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
@@ -1700,8 +1933,10 @@ export async function handleLms(req, env, user, path, ctx) {
     const unit = await first(env, 'SELECT u.* FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?', body.unit_id, user.id);
     if (!unit) throw new HttpError('This unit is unavailable.', 403);
     const id = uid();
-    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,target,position)
-      SELECT ?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`, id, unit.id, text(body.name), text(body.description, 10000), '', unit.id),
+    await env.DB.batch([statement(env, `INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position)
+      SELECT ?,?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM assignments WHERE unit_id=?`,
+      id,unit.id,text(body.name),text(body.description,10000),
+      body.description_rich===undefined?'[]':validateLessonDescription(body.description_rich).json,'',unit.id),
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
@@ -1809,11 +2044,9 @@ export async function scheduledCleanup(env) {
   await run(env, "DELETE FROM media_workflows WHERE status IN ('committed','discarded','superseded','expired') AND updated_at<?",now - 90 * DAY);
   }
   if (!env.VIDEOS) return;
-  const expired = await rows(statement(env, 'SELECT id,object_key FROM assets WHERE archive_expires_at<=? AND archive_deleted_at IS NULL ORDER BY archive_expires_at LIMIT 100', now));
-  for (const asset of expired) {
-    try {await env.VIDEOS.delete(asset.object_key); await removeThumbnails(env, asset.id); await run(env, 'UPDATE assets SET archive_deleted_at=? WHERE id=?', now, asset.id);}
-    catch (error) {console.error('Archive deletion will retry', error);}
-  }
+  // Universal last-update retention replaces the older 7-day archive cleanup.
+  // It keeps Library R2 media and completed feedback metadata intact.
+  await cleanupExpiredVideos(env,now,100);
   await processQueuedObjectDeletions(env, 100);
   const stale = await rows(statement(env, `SELECT * FROM uploads u WHERE u.state IN ('pending','complete','aborted')
     AND u.created_at<? AND NOT EXISTS(SELECT 1 FROM media_workflow_sessions s

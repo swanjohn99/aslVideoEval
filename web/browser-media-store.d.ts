@@ -107,8 +107,10 @@ export interface BrowserMediaStore {
   importLegacyPending(options?: {
     owner?: string; cacheStorage?: CacheStorage; origin?: string;
   }): Promise<number>;
+  listAssetAliases(owner?: string): Promise<Array<{assetId: string; mediaId: string; owner: string}>>;
   evictDisposableMedia(options?: {
-    owner?: string; targetBytes?: number; olderThan?: number;
+    owner?: string; targetBytes?: number; olderThan?: number; ids?: string[] | null;
+    allowCompleted?: boolean;
   }): Promise<number>;
   close(): Promise<void>;
 }
