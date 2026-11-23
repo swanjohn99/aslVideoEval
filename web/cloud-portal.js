@@ -681,7 +681,8 @@ $('assignment-video-save-library').onclick=()=>void (async()=>{
       assetId:selectedLibraryVideo?.asset_id || (!assignmentVideoFile && !selectedLibraryVideo ? form.dataset.videoAssetId : null),
       jobId:selectedLibraryVideo?.job_id || assignmentMediaJobId,
       localId:selectedLibraryVideo?.local_id || (assignmentMediaId ? 'local:' + assignmentMediaId : null),
-      title:selectedLibraryVideo?.title || assignmentVideoFile?.name || form.elements.name.value || 'Teaching video'
+      title:form.elements.name.value || selectedLibraryVideo?.title || assignmentVideoFile?.name || 'Teaching lesson',
+       description:type === 'assignment' ? form.elements.description.value : ''
     });
     message('Added to the ' + (type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library') +
       '. The R2 copy is protected; local cache clearing remains available.');
