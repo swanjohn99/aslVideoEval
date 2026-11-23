@@ -170,7 +170,7 @@ test('hidden legacy posts remain hidden from students while preserving original 
     .bind('original-video','unit','asset','Historical lesson',now).run();
   assert.equal((await send(env,'/api/units/unit/lessons','PUT',
     {revision:0,title:'Greetings',lessons:[]})).status,200);
-  const projection=await participatingUnitLessons(env,{id:'student'});
+  const projection=await unitLessonWorkspace(env,{id:'student'},'participating');
   assert.deepEqual(projection,[]);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_feedback_videos').first()).n,1);
 });
