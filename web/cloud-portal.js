@@ -6,6 +6,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-explicit-save';
+import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText,lessonNodeContainsImage} from './assignment-lesson.js';
 
 const $ = id => document.getElementById(id);
 const assignmentPreviewUploaderActions = createUploaderPlayerActions({
@@ -95,7 +96,7 @@ function resumePreparedAttachments() {
 }
 function updateTimedControls() {
   const savedAssetId = $('text-form').dataset.videoAssetId;
-  const hasVideo = assignmentVideoFile ? assignmentVideoValidated : Boolean(selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id || selectedLibraryVideo?.local_id || savedAssetId);
+  const hasVideo = assignmentVideoFile ? assignmentVideoValidated : lessonHasVideo({assetId:savedAssetId,library:selectedLibraryVideo});
   const toggle = $('assignment-timed-toggle');
   toggle.disabled = !hasVideo && !timedAssignmentEnabled;
   toggle.textContent = timedAssignmentEnabled ? 'Timed assignment' : 'Turn into a Timed Assignment';
@@ -272,18 +273,6 @@ function syncTeachingLibraryRoute() {
 }
 window.addEventListener('popstate',syncTeachingLibraryRoute);
 window.addEventListener('hashchange',syncTeachingLibraryRoute);
-function lessonNodeContainsImage(node) {
-  return node?.type === 'img' || Array.isArray(node?.children) && node.children.some(lessonNodeContainsImage);
-}
-function flattenLessonText(nodes) {
-  return (Array.isArray(nodes) ? nodes : []).map(node => {
-    if (node?.type === 'text') return String(node.text || '');
-    if (node?.type === 'img') return '';
-    if (node?.type === 'br') return '\n';
-    const content = flattenLessonText(node?.children);
-    return ['p','li','ul','ol'].includes(node?.type) ? content + '\n' : content;
-  }).join('').trim();
-}
 function useTeachingLibraryVideo(entry) {
   const form = $('text-form');
   if (!form.open && !$('text-dialog').open) return;
@@ -588,9 +577,10 @@ $('text-form').onsubmit = async event => {
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
-  if (values.action === 'assignment' && !values.description.trim() && !assignmentVideoFile &&
-      !selectedLibraryVideo?.asset_id && !selectedLibraryVideo?.job_id &&
-      !selectedLibraryVideo?.local_id && !form.dataset.videoAssetId) {
+  if (values.action === 'assignment' && !hasAssignmentLessonContent({
+    description:values.description,assetId:form.dataset.videoAssetId,
+    library:selectedLibraryVideo,file:assignmentVideoFile
+  })) {
     message('Add a description, a video, or both to the assignment lesson.', true); return;
   }
   if (assignmentVideoFile && !assignmentVideoValidated) {
