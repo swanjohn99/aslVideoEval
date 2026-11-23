@@ -256,3 +256,14 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .student-record-dialog button:hover:not(:disabled) { background:#dbeafe; border-color:#64748b; color:#0f172a; }
 .student-record-dialog button.primary:hover:not(:disabled) { background:#034678; border-color:#034678; color:#fff; }
 .student-record-dialog button:disabled { opacity:1; background:#e2e8f0; border-color:#94a3b8; color:#475569; cursor:not-allowed; }
+
+/* Unit discussion's lightweight picker shares the teaching-library model. */
+.unit-lesson-library-picker{width:min(700px,94vw);max-height:85vh;overflow:auto;padding:1.25rem;border:1px solid #a3b6c3;border-radius:14px;background:#fff;color:#153148}
+.unit-lesson-library-picker::backdrop{background:#102b45ae}
+.unit-lesson-library-picker h2{font-size:1.25rem;margin:0 0 .55rem}
+.unit-lesson-library-picker p{color:#456074}
+.unit-lesson-library-picker input[type="search"]{display:block;width:100%;padding:.65rem .75rem;margin:.75rem 0;border:1px solid #9aafc0;border-radius:8px;color:#17324d;background:white}
+.unit-lesson-picker-list{display:grid;gap:.55rem;margin:.75rem 0}
+.unit-lesson-picker-item{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:.7rem .8rem;border:1px solid #c9d6df;border-radius:10px;background:#f7fafd;color:#17324d}
+.unit-lesson-picker-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+.unit-lesson-library-picker button{min-height:36px}
