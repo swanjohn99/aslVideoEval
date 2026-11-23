@@ -156,7 +156,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         // latest asset wins even if POST was an idempotent retry.
         if(!latest.replace || JSON.stringify(finalPayload)!==JSON.stringify(payload))
           await patch(finalPayload);
-        pending=pending.filter(item=>item.id!==current.id);
+        pending=pending.filter(item=>item.id!==current.id || item.job_id!==current.job_id);
         persist();
         if (selectedId===current.id && !dirty() && editor.job_id===current.job_id) {
           editor.asset_id=assetId;editor.job_id=null;editor.local_id=null;
