@@ -88,6 +88,34 @@ async function listUnitLessons(env,unit){
   }
   return {items,feedback,persisted};
 }
+// Produce the same effective lesson content the teacher edited, but only for
+// classes in which this student is enrolled. Superseded/hidden legacy posts are
+// excluded from the student's sidebar without deleting their media or comments.
+export async function participatingUnitLessons(env,user){
+  const units=await rows(prepare(env,`SELECT u.*,c.owner_id,c.name AS course_name
+    FROM units u JOIN classes c ON c.id=u.class_id
+    JOIN class_memberships m ON m.class_id=c.id AND m.user_id=?`,user.id));
+  const lessons=[],suppressedLegacyVideoIds=new Set();
+  for(const unit of units){
+    const {items,persisted}=await listUnitLessons(env,unit);
+    const stored=new Set(persisted.map(item=>item.id));
+    for(const row of persisted)if(row.source_feedback_id)suppressedLegacyVideoIds.add(row.source_feedback_id);
+    for(const item of items){
+      // Unsaved legacy posts are already projected via unit_feedback_videos.
+      if(!stored.has(item.id))continue;
+      lessons.push({
+        id:'unit-lesson:'+item.id,lesson_id:item.id,unit_id:unit.id,class_id:unit.class_id,
+        unit_title:unit.title,course_name:unit.course_name,is_unit_lesson:true,
+        title:item.title,description:item.description,asset_id:item.asset_id,
+        source_feedback_id:item.source_feedback_id,
+        created_at:persisted.find(row=>row.id===item.id)?.created_at||0,
+        position:item.position
+      });
+    }
+  }
+  return {lessons,suppressedLegacyVideoIds:[...suppressedLegacyVideoIds]};
+}
+
 async function verifiedAsset(env,user,assetId){
   if(!assetId)return null;
   if(typeof assetId!=='string'||assetId.length>100)fail('Invalid video reference.');
