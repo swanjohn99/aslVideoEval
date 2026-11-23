@@ -44,7 +44,8 @@ function setAssignmentVideoLock(locked) {
   });
   // Saving an existing teacher video as a reusable Library reference does
   // not replace the locked assignment's video and must remain possible.
-  $('assignment-video-save-library').disabled = !(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId);
+  $('assignment-video-save-library').disabled = !(assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id || form.dataset.videoAssetId ||
+    (form.elements.action.value === 'assignment' && form.elements.description.value.trim()));
 }
 async function refreshAssignmentVideoLock() {
   const form = $('text-form'), assignmentId = form.dataset.editId;
@@ -94,7 +95,7 @@ function resumePreparedAttachments() {
 }
 function updateTimedControls() {
   const savedAssetId = $('text-form').dataset.videoAssetId;
-  const hasVideo = assignmentVideoFile ? assignmentVideoValidated : Boolean(selectedLibraryVideo || savedAssetId);
+  const hasVideo = assignmentVideoFile ? assignmentVideoValidated : Boolean(selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id || selectedLibraryVideo?.local_id || savedAssetId);
   const toggle = $('assignment-timed-toggle');
   toggle.disabled = !hasVideo && !timedAssignmentEnabled;
   toggle.textContent = timedAssignmentEnabled ? 'Timed assignment' : 'Turn into a Timed Assignment';
@@ -104,6 +105,7 @@ function updateTimedControls() {
   $('assignment-extra-time-label').hidden = !timedAssignmentEnabled;
   $('assignment-extra-time').disabled = !timedAssignmentEnabled;
   $('assignment-attempts-label').hidden = !timedAssignmentEnabled;
+  $('evaluation-attempts').hidden = !timedAssignmentEnabled || !$('text-form').dataset.editId;
   const continuousEligible = $('text-form').elements.action.value === 'assignment' && !timedAssignmentEnabled && !$('text-form').dataset.hasQuiz;
   $('assignment-continuous-label').hidden = !continuousEligible;
   $('assignment-continuous-note').hidden = !continuousEligible;
@@ -153,7 +155,8 @@ function showAssignmentPreview(file = null, assetId = '', filename = '') {
     }).catch(error => message('Video preview unavailable: ' + error.message, true));
   }
   $('assignment-preview-filename').textContent = file?.name || filename || (assetId ? 'Attached video' : '');
-  $('assignment-video-save-library').disabled = !(file || assetId);
+  $('assignment-video-save-library').disabled = !(file || assetId ||
+    ($('text-form').elements.action.value === 'assignment' && $('text-form').elements.description.value.trim()));
   if (!$('assignment-evaluation-controls').hidden) updateTimedControls();
 }
 
@@ -269,20 +272,52 @@ function syncTeachingLibraryRoute() {
 }
 window.addEventListener('popstate',syncTeachingLibraryRoute);
 window.addEventListener('hashchange',syncTeachingLibraryRoute);
+function lessonNodeContainsImage(node) {
+  return node?.type === 'img' || Array.isArray(node?.children) && node.children.some(lessonNodeContainsImage);
+}
+function flattenLessonText(nodes) {
+  return (Array.isArray(nodes) ? nodes : []).map(node => {
+    if (node?.type === 'text') return String(node.text || '');
+    if (node?.type === 'img') return '';
+    if (node?.type === 'br') return '\n';
+    const content = flattenLessonText(node?.children);
+    return ['p','li','ul','ol'].includes(node?.type) ? content + '\n' : content;
+  }).join('').trim();
+}
 function useTeachingLibraryVideo(entry) {
   const form = $('text-form');
   if (!form.open && !$('text-dialog').open) return;
   if (form.dataset.replacementNotAllowed === 'true') return;
-  selectedLibraryVideo = entry;
-  assignmentVideoFile = null;
-  assignmentVideoValidated = false;
-  assignmentMediaId = assignmentMediaJobId = null;
+  // A reusable Library entry may contain description only. Do not enqueue
+  // an attachment with no video, and do not duplicate an existing R2 object.
   const assetId = entry.asset_id || entry.local_id;
-  showAssignmentPreview(null, assetId, entry.title);
-  $('assignment-video-status').textContent = entry.job_id
-    ? 'Library video saved locally. Attachment will synchronize after its R2 upload.'
-    : 'Library video selected. Save to attach it.';
+  if (!assetId && !entry.job_id && form.elements.action.value !== 'assignment') {
+    message('This Library entry has no video to attach to a unit.',true); return;
+  }
+  if (entry.description?.length && form.elements.action.value === 'assignment') {
+    const plain = flattenLessonText(entry.description);
+    if (!plain && !assetId && !entry.job_id) {
+      message('This description contains only inline images; it cannot be inserted into a plain-text assignment description.',true);
+      return;
+    }
+    if (plain) form.elements.description.value = plain.slice(0,10000);
+    if (entry.description.some(lessonNodeContainsImage))
+      message('The Library lesson text was inserted. Inline images remain in the original Library entry.',true);
+  }
+  if (assetId || entry.job_id) {
+    selectedLibraryVideo = entry;
+    assignmentVideoFile = null;
+    assignmentVideoValidated = false;
+    assignmentMediaId = assignmentMediaJobId = null;
+    showAssignmentPreview(null, assetId || '', entry.title);
+    $('assignment-video-status').textContent = entry.job_id
+      ? 'Library video saved locally. Attachment will synchronize after its R2 upload.'
+      : 'Library video selected. Save to attach it.';
+  } else {
+    $('assignment-video-status').textContent = 'Library description added to this assignment lesson.';
+  }
   updateTimedControls();
+  setAssignmentVideoLock(form.dataset.replacementNotAllowed === 'true');
 }
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
 function showAuth() {
@@ -387,7 +422,7 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('class-video-retention-label').hidden = action !== 'class';
   $('class-video-retention').value = String(current?.video_retention_days || 60);
   form.elements.name.required = true;
-  form.elements.description.required = assignment;
+  form.elements.description.required = false;
   form.elements.description.value = current?.description || '';
   assignmentVideoFile = null;
   assignmentMediaId = null; assignmentMediaJobId = null;
@@ -553,6 +588,11 @@ $('text-form').onsubmit = async event => {
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
+  if (values.action === 'assignment' && !values.description.trim() && !assignmentVideoFile &&
+      !selectedLibraryVideo?.asset_id && !selectedLibraryVideo?.job_id &&
+      !selectedLibraryVideo?.local_id && !form.dataset.videoAssetId) {
+    message('Add a description, a video, or both to the assignment lesson.', true); return;
+  }
   if (assignmentVideoFile && !assignmentVideoValidated) {
     message('Finish checking the video before saving.', true); return;
   }
@@ -663,6 +703,8 @@ $('assignment-video-record').onclick=()=>void (async()=>{
 })();
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=!timedAssignmentEnabled;updateTimedControls();};
 $('assignment-regular-toggle').onclick=()=>{timedAssignmentEnabled=false;updateTimedControls();};
+$('text-form').elements.description.addEventListener('input',()=>setAssignmentVideoLock($('text-form').dataset.replacementNotAllowed === 'true'));
+
 $('assignment-continuous-recording').onchange=updateTimedControls;
 $('create-quiz').onclick = () => {
   const form = $('text-form');
