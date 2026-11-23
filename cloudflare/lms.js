@@ -8,7 +8,7 @@ import {reserveStudentDraftWorkflow,registerStudentDraftWorkflow,commitStudentDr
 import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
-import {unitLessonsRoute} from './unit-lessons.js';
+import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset} from './unit-lessons.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -255,6 +255,8 @@ async function visibleAsset(env, user, id) {
     user.id,user.id, user.id,user.id, user.id,user.id,
     user.id,user.id,user.id,user.id,user.id);
   if(direct)return direct;
+  if(await authorizedUnitLessonAsset(env,user,id))
+    return first(env,'SELECT * FROM assets WHERE id=?',id);
   // Permanent teacher Library references continue granting private playback
   // even when the original assignment or unit has been deleted.
   const libraryAsset = await first(env, `SELECT v.* FROM assets v
@@ -322,7 +324,9 @@ async function classTree(env, user, view) {
     ? statement(env, 'SELECT * FROM classes WHERE owner_id=? ORDER BY name', user.id)
     : statement(env, 'SELECT c.* FROM classes c JOIN class_memberships m ON m.class_id=c.id WHERE m.user_id=? ORDER BY c.name', user.id));
   const classIds = JSON.stringify(classes.map(course => course.id));
-  const units = await rows(statement(env, `SELECT u.*,(SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id) AS feedback_video_count
+  const units = await rows(statement(env, `SELECT u.*,((SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)) +
+      (SELECT COUNT(*) FROM unit_lessons l WHERE l.unit_id=u.id AND l.hidden=0)) AS feedback_video_count
     FROM units u WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
   const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || ''}));
   // Quiz answers are stored separately from video submissions. Expose a
@@ -385,6 +389,15 @@ export async function workspace(env, user, view) {
   const tree = await classTree(env, user, view);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
+  const lessonItems = await unitLessonWorkspace(env,user,view);
+  const extraAssetIds=[...new Set(lessonItems.map(item=>item.asset_id).filter(Boolean))];
+  if(extraAssetIds.length) {
+    const extra=await rows(statement(env,
+      'SELECT * FROM assets WHERE id IN (SELECT value FROM json_each(?))',
+      JSON.stringify(extraAssetIds)));
+    const seen=new Set(records.map(item=>item.id));
+    for(const asset of extra)if(!seen.has(asset.id)){records.push(asset);seen.add(asset.id);}
+  }
   const v2=Number((await policyFor(env)).active_protocol)===2;
   if(v2)records.push(...await boundAssets(env,user,view));
   const saved = view === 'teaching' ? await teacherState(env, user.id) : null;
@@ -427,10 +440,11 @@ export async function workspace(env, user, view) {
     (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
     FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
     WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
+      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id)
     ORDER BY f.created_at DESC,f.id`, user.id));
   const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
     asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
-  return {revision: saved?.revision || 0, unit_videos: publicUnitVideos,
+  return {revision: saved?.revision || 0, unit_videos: [...lessonItems,...publicUnitVideos],
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
       assignment_id: assignments[0]?.id || null, submission_id: submissions[0]?.id || null, feedback_id: null,
