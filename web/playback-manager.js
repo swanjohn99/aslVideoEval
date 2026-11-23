@@ -176,6 +176,9 @@ export function createPlaybackManager({
       invalidateAsset(job.info.assetId, {accountId: job.info.accountId, reason: 'revoked'});
       throw failure('Access to this video was revoked.', 'REVOKED');
     }
+    // Server retention only governs new downloads. Cached bytes remain
+    // authorized while the user retains class access.
+    job.downloadAvailable = result?.download_available !== false;
     stopExpiry(job.key); // A fresh online authorization supersedes any offline deadline.
     if (result?.grant) {
       // A failed grant write must not interfere with online playback.
@@ -193,11 +196,16 @@ export function createPlaybackManager({
     assertCurrent(job);
     if (cached) { notify(job, {phase: 'cached', loaded: cached.size, total: cached.size}); return cached; }
     if (offline || isOffline()) throw failure('This video is not saved on this device.', 'OFFLINE_NOT_CACHED');
+    if (job.downloadAvailable === false) throw failure('Video no longer available.', 'VIDEO_EXPIRED');
     notify(job, {phase: 'downloading', loaded: 0, total: job.asset.size ?? null});
     const response = await download(job.asset, {signal: job.controller.signal,
       onProgress: progress => notify(job, {phase: 'downloading', ...progress})});
     assertCurrent(job);
-    if (response instanceof Response && !response.ok) throw failure('Video download failed (' + response.status + ').', 'DOWNLOAD_FAILED');
+    if (response instanceof Response && !response.ok) {
+      if (response.status === 404 || response.status === 410)
+        throw failure('Video no longer available.', 'VIDEO_EXPIRED');
+      throw failure('Video download failed (' + response.status + ').', 'DOWNLOAD_FAILED');
+    }
     const blob = response instanceof Blob ? response : response instanceof Response ? await response.blob() : null;
     if (!blob?.size) throw failure('The downloaded video was empty or incomplete.', 'INCOMPLETE_MEDIA');
     const expected = Number(job.asset.expectedSize ?? job.asset.size);

@@ -38,19 +38,16 @@ const custom = await api(`${base}/domains/custom`);
 if ((custom.domains || []).some(domain => domain.enabled)) throw new Error(`${bucket} has an enabled public custom domain. Disable public bucket access before deploying private participant storage.`);
 
 const lifecycle = await api(`${base}/lifecycle`);
-const id = 'still-student-archive-seven-days';
-const rule = (lifecycle.rules || []).find(rule => rule.id === id);
+// The Worker enforces per-class retention using D1's last-media-update clock.
+// The previous fixed 7-day R2 rule could erase Archive/ objects before the
+// owner's 60/90/180/365/730-day policy. Retire it without changing unrelated rules.
+const obsolete = (lifecycle.rules || []).find(rule => rule.id === 'still-student-archive-seven-days');
 if (verifyOnly) {
-  if (!rule?.enabled || rule.conditions?.prefix !== 'Archive/' ||
-      rule.deleteObjectsTransition?.condition?.type !== 'Age' ||
-      rule.deleteObjectsTransition.condition.maxAge !== 7 * 86400) {
-    throw new Error(`${bucket} Archive retention is not configured. Run staging manually with configure_infrastructure enabled.`);
-  }
-  console.log(`Verified private ${bucket} bucket and seven-day Archive retention (read-only).`);
+  if (obsolete?.enabled)
+    throw new Error(`${bucket} still has early Archive/ deletion. Run staging manually with configure_infrastructure enabled before deployment.`);
+  console.log(`Verified private ${bucket} bucket with no obsolete seven-day Archive lifecycle rule (read-only).`);
 } else {
-  const rules = (lifecycle.rules || []).filter(rule => rule.id !== id);
-  rules.push({id, enabled: true, conditions: {prefix: 'Archive/'},
-    deleteObjectsTransition: {condition: {type: 'Age', maxAge: 7 * 86400}}});
+  const rules = (lifecycle.rules || []).filter(rule => rule.id !== 'still-student-archive-seven-days');
   await api(`${base}/lifecycle`, {method: 'PUT', body: JSON.stringify({rules})});
-  console.log(`Verified private ${bucket} bucket and configured seven-day Archive retention; preserved other lifecycle rules.`);
+  console.log(`Removed obsolete seven-day Archive rule; preserved all unrelated R2 lifecycle rules.`);
 }

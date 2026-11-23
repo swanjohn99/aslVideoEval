@@ -200,3 +200,30 @@ test('Play downloads a deleted local video again when its server asset remains a
   restored.release();
   f.manager.destroy();
 });
+
+test('an expired R2 asset still plays a complete cached copy without downloading', async () => {
+  const f = fixture({authorize: async () => ({allowed:true, download_available:false})});
+  const cached = new Blob(['video']);
+  f.blobs.set(f.key({assetId:'one',version:'v1',accountId:'student-a'}),cached);
+  assert.equal(await f.manager.resolveBlob(asset()), cached);
+  assert.equal(f.downloads,0);
+  f.manager.destroy();
+});
+
+test('expired R2 asset without local bytes says video no longer available and never downloads', async () => {
+  const f = fixture({authorize: async () => ({allowed:true, download_available:false})});
+  await assert.rejects(f.manager.resolveBlob(asset()),{code:'VIDEO_EXPIRED',message:'Video no longer available.'});
+  assert.equal(f.downloads,0);
+  f.manager.destroy();
+});
+
+test('actual permission revocation still denies locally cached media', async () => {
+  const f = fixture({authorize: async () => ({allowed:false, download_available:false})});
+  f.blobs.set(f.key({assetId:'one',version:'v1',accountId:'student-a'}),new Blob(['video']));
+  await assert.rejects(f.manager.resolveBlob(asset()),error =>
+    ['ABORTED','REVOKED'].includes(error.code));
+  // Once the in-flight job is cancelled, a new request must be denied.
+  await assert.rejects(f.manager.resolveBlob(asset()),{code:'REVOKED'});
+  assert.equal(f.downloads,0);
+  f.manager.destroy();
+});

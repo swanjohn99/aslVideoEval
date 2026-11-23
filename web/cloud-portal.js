@@ -291,6 +291,8 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('text-title').textContent = title;
   $('name-label').hidden = false;
   $('description-label').hidden = !assignment;
+  $('class-video-retention-label').hidden = action !== 'class';
+  $('class-video-retention').value = String(current?.video_retention_days || 60);
   form.elements.name.required = true;
   form.elements.description.required = assignment;
   form.elements.description.value = current?.description || '';
@@ -357,7 +359,7 @@ function renderTeachingClass(course) {
   const card = document.createElement('article'); card.className = 'cloud-class';
   const head = document.createElement('div'); head.className = 'class-head';
   head.innerHTML = `<div><h3>${escapeHTML(course.name)}</h3><small>${course.members.length} participant${course.members.length === 1 ? '' : 's'}</small></div><div class="class-actions"><button class="secondary add-unit">Add unit</button></div>`;
-  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name})),deleteButton('classes',course.id,course.units.some(u=>u.assignments.some(a=>a.has_submissions)))); card.append(head);
+  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days})),deleteButton('classes',course.id,course.units.some(u=>u.assignments.some(a=>a.has_submissions)))); card.append(head);
   const form = document.createElement('form'); form.className = 'member-form';
   form.innerHTML = '<label class="sr-only">Participant email addresses</label><textarea required placeholder="Add email addresses, separated by commas or new lines"></textarea><button>Add to class</button>';
   const note = document.createElement('p'); note.className = 'form-note'; note.textContent = 'No invitation email is sent. Share the ClipResponse signup link with new participants.';
@@ -444,7 +446,7 @@ $('text-form').onsubmit = async event => {
   if (form.dataset.saving === 'true') return;
   const values = fields(form), openQuiz = quizRedirectPending && values.action === 'assignment';
   let path, payload;
-  if (values.action === 'class') { path='/api/classes'; payload={name:values.name}; }
+  if (values.action === 'class') { path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60)}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked}; }
   if (values.action === 'assignment' && timedAssignmentEnabled &&

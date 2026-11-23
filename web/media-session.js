@@ -114,7 +114,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
           authorize: async asset => {
             const permission = await storage?.authorizeMedia?.(asset.assetId || asset.id,
               {version:asset.version});
-            return {allowed:true,...(permission?.grant ? {grant:permission.grant} : {})};
+            return {allowed:true,download_available:permission?.download_available !== false,
+              ...(permission?.grant ? {grant:permission.grant} : {})};
           },
           loadGrant: offlineGrants.loadGrant,
           saveGrant: offlineGrants.saveGrant,
