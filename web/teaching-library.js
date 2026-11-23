@@ -305,6 +305,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
     }
     if (!isDraft(item) && !item.asset_id && !item.job_id && !hasTeachingDescription(description)) {
       showTitleError('A Library entry must contain a video or a description.');
+      descriptionEditor.restore(item.id,item.description||[]);
       render();return;
     }
     if (tags.length > 12 || tags.some(tag=>!tag.trim() || tag.length>60)) {
@@ -329,7 +330,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose}) {
       if (normalizedTitle(item.title)===normalizedTitle(title) &&
           JSON.stringify(item.tags)===JSON.stringify(tags)) {
         item.title=previousTitle;item.tags=previousTags;item.description=previousDescription;
-        if (selectedId===item.id) $('teaching-library-title').value=previousTitle;
+        if (selectedId===item.id) {
+          $('teaching-library-title').value=previousTitle;
+          descriptionEditor.restore(item.id,previousDescription);
+        }
       }
       showTitleError('Could not save Library metadata: '+error.message);
       render();
