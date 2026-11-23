@@ -144,6 +144,7 @@ export async function unitLessonsRoute(req,env,user,path){
     if(req.method==='PUT'&&!lessonId){
       const body=await req.json();
       const lessons=body.lessons,expected=body.expected_revision;
+      const unitTitle=string(body.title??unit.title,'unit name');
       if(!Array.isArray(lessons)||lessons.length>100||!Number.isInteger(expected)||expected<0)
         fail('Invalid lesson changes.');
       if(expected!==unit.lesson_revision)fail('Unit lessons changed in another window. Reopen Edit Unit.',409);
@@ -165,8 +166,8 @@ export async function unitLessonsRoute(req,env,user,path){
       // Transactionally replace this unit's lesson rows only if this editor
       // wins the revision fence. Token guards protect all follow-up statements.
       const commands=[
-        stmt(env,'UPDATE units SET lesson_revision=lesson_revision+1,lesson_update_token=? WHERE id=? AND lesson_revision=?',
-          token,unitId,expected),
+        stmt(env,'UPDATE units SET title=?,lesson_revision=lesson_revision+1,lesson_update_token=? WHERE id=? AND lesson_revision=?',
+          unitTitle,token,unitId,expected),
         stmt(env,`DELETE FROM unit_lessons WHERE unit_id=? AND
           EXISTS(SELECT 1 FROM units WHERE id=? AND lesson_update_token=?)`,unitId,unitId,token),
         stmt(env,`INSERT INTO unit_lessons(${columns.join(',')})
