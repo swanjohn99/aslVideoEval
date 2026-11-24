@@ -97,20 +97,22 @@ export function searchableBreadcrumb(select, label) {
     // Prevent studio playback shortcuts from handling search keystrokes.
     event.stopPropagation();
   });
-  trigger.addEventListener('click', () => {
-    if (panel.matches(':popover-open')) {panel.hidePopover(); return;}
+  trigger.popoverTargetElement = panel;
+  panel.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
     input.value = '';
     render();
-    panel.showPopover();
+  });
+  panel.addEventListener('toggle', () => {
+    const open = panel.matches(':popover-open');
+    trigger.setAttribute('aria-expanded', String(open));
+    if (!open) return;
     const rect = wrapper.getBoundingClientRect();
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
     panel.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)) + 'px';
     input.focus({preventScroll:true});
-  });
-  panel.addEventListener('toggle', () => {
-    trigger.setAttribute('aria-expanded', String(panel.matches(':popover-open')));
   });
   return wrapper;
 }
