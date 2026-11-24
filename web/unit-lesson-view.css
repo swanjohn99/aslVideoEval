@@ -74,3 +74,14 @@
     overscroll-behavior-y:contain;
   }
 }
+
+/* Submission controls belong to the display header, not playback controls. */
+.student-submission-actions:not(:has(>:not([hidden]))){display:none}
+.student-assignment-heading>.student-submission-actions{
+  flex:0 0 auto;
+  margin-left:auto;
+  justify-content:flex-end;
+}
+.student-assignment-heading .student-submission-actions button{
+  min-height:34px;padding:4px 9px;font-size:.78rem;
+}
