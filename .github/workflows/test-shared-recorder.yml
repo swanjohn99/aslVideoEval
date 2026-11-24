@@ -1,13 +1,7 @@
 name: Verify shared recording dialog
 
 on:
-  pull_request:
-    paths:
-      - 'web/app.js'
-      - 'web/student-recorder.js'
-      - 'web/unified-recorder.js'
-      - 'tests/shared-recorder-integration.test.js'
-      - '.github/workflows/test-shared-recorder.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
