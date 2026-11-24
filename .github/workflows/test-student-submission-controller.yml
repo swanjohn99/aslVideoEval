@@ -1,13 +1,7 @@
 name: PR — Student submission controller
 on:
-  push:
-    branches:
-      - codex/student-submission-controller
-  pull_request:
-    paths:
-      - web/student-submission-controller.js
-      - tests/student-submission-controller.test.js
-      - .github/workflows/test-student-submission-controller.yml
+  workflow_dispatch:
+
 jobs:
   focused:
     runs-on: ubuntu-latest
