@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {uid, clone, clock, normalize, makeFeedback, feedbackTimestamp, studentPreviewTimeline, previewSectionAt, previewStudentTime, previewOutputTime, keepOneSectionClip, searchClips, canExport, hasRenderableContent, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
 import {applyVideoMode, configureVideoInterface} from './video-interface.js';
@@ -8,7 +9,7 @@ import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js?v=20261122-local-library';
 import {downloadVideo, videoDownloadButton} from './video-actions.js';
-import {createUploaderPlayerActions, updateUploaderPlayerActions, checkPlayerReplacementLock, DEFAULT_CLOSED_TOOLTIP} from './uploader-player-actions.js';
+import {DEFAULT_CLOSED_TOOLTIP} from './uploader-player-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
 import {startTimedEvaluation} from './timed-evaluation.js';
@@ -39,18 +40,6 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
-// Every shared player toolbar can query a destination-scoped lock in D1.
-const playerLockOptions = {
-  checkReplacementLock: destination => checkPlayerReplacementLock(
-    path => storage.request(path,{method:'GET'}),destination),
-  isOffline: () => !cloudStorage || studioConnectivity.isOffline()
-};
-const teacherUploadedMainActions = createUploaderPlayerActions(playerLockOptions);
-$('video-transfer-actions').after(teacherUploadedMainActions);
-const feedbackClipUploaderActions = createUploaderPlayerActions(playerLockOptions);
-$('feedback-clip-preview').append(feedbackClipUploaderActions);
-const libraryClipUploaderActions = createUploaderPlayerActions(playerLockOptions);
-$('clip-video').after(libraryClipUploaderActions);
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -1422,16 +1411,9 @@ function syncVideoDownloadControl(item) {
   const enabled = !!item?.asset_id && !item.cleaned_at;
   // The existing wired student download remains unchanged for its uploader.
   // A teacher reviewing someone else's submission is not the uploader.
-  const studentUploader = isLmsStudent && uploadedByCurrentViewer(item?.asset_id);
+  const studentUploader = (isLmsStudent || isLmsTeacher) && uploadedByCurrentViewer(item?.asset_id);
   button.hidden = !enabled || (cloudStorage && !studentUploader);
   button.disabled = !enabled;
-  updateUploaderPlayerActions(teacherUploadedMainActions, {
-    isUploader: !!(cloudStorage && isLmsTeacher && enabled && uploadedByCurrentViewer(item?.asset_id)),
-    hasVideo: enabled,
-    destination: enabled && item?.generic && item.id
-      ? {kind:'inbox',resourceId:String(item.id)}
-      : enabled && item?.asset_id ? {kind:'asset',resourceId:String(item.asset_id)} : null,
-  });
 }
 function renderPlayer(view = buildSubmissionView()) {
   const item = view.submission, asset = assets.get(item?.asset_id);
@@ -1571,12 +1553,6 @@ function syncFeedbackClipPreview(clip) {
   const player = $('feedback-clip-video');
   const empty = $('feedback-clip-empty');
   const assetId = clip?.asset_id;
-  updateUploaderPlayerActions(feedbackClipUploaderActions, {
-    isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
-    hasVideo: !!assetId,
-    destination: assetId && !String(assetId).startsWith('local:')
-      ? {kind:'asset',resourceId:String(assetId)} : null,
-  });
   const source = assetId && (!cloudStorage || String(assetId).startsWith('local:')) ? storage.mediaUrl(assetId) : '';
   if (player.dataset.asset !== (assetId || '')) {
     player.dataset.expiredVideo = '';
@@ -1765,6 +1741,7 @@ function renderStudentAssignmentLanding() {
     lessonVideo.playsInline = true;
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
     landing.append(lessonVideo);
+    attachPlaybackSpeedControls(lessonVideo);
     installMediaFreshnessGate(lessonVideo, {
       enabled: () => cloudStorage && isLmsStudent,
       identity: () => context.assignment.id + ':' + assetId,
@@ -2934,13 +2911,6 @@ function librarySubtitle(libraryId) {
 }
 function previewAsset(assetId, title, description = '', tags = []) {
   const entry = state.library.find(item => item.asset_id === assetId);
-  updateUploaderPlayerActions(libraryClipUploaderActions, {
-    isUploader: !isLmsStudent && uploadedByCurrentViewer(assetId),
-    hasVideo: !!assetId,
-    destination: entry?.id ? {kind:'library',resourceId:String(entry.id)}
-      : assetId && !String(assetId).startsWith('local:')
-        ? {kind:'asset',resourceId:String(assetId)} : null,
-  });
   previewEntry = entry?.id || null;
   $('clip-title').textContent = title || 'Signed feedback';
   if (browserStorage || cloudStorage) $('clip-video').addEventListener('loadedmetadata', () => {
@@ -4391,11 +4361,9 @@ correctionVideo.addEventListener('pause', () => updateTransport());
 correctionVideo.addEventListener('timeupdate', () => {if (showingCorrection) updateTransport();});
 correctionVideo.addEventListener('loadedmetadata', () => {if (showingCorrection) updateTransport();});
 correctionVideo.addEventListener('ended', () => hideCorrection());
-$('speed').addEventListener('change', event => {
-  const rate = Number(event.target.value);
-  video.playbackRate = rate;
-  correctionVideo.playbackRate = rate;
-});
+attachPlaybackSpeedControls(video, {container:$('speed'), relatedVideos:[correctionVideo]});
+attachPlaybackSpeedControls($('feedback-clip-video'));
+attachPlaybackSpeedControls($('clip-video'));
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback); // Kept for non-Cloudflare/local review; hidden in cloud Studio.

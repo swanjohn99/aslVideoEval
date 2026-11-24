@@ -126,7 +126,7 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 .teacher-empty-classes{flex-direction:column;gap:24px}
 .teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}
 
-#review-stage.student-assignment-active>:not(#student-assignment-landing):not(.transport){display:none!important}
+#review-stage.student-assignment-active>:not(#student-assignment-landing):not(.transport):not(.submission-media-actions){display:none!important}
 
 .timed-evaluation-dialog{width:min(1100px,96vw);max-width:none;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);padding:clamp(16px,3vw,28px)}
 .timed-evaluation-dialog::backdrop{background:#000b}
@@ -241,7 +241,7 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 #review-stage.student-assignment-active>.transport .timeline-label,
 #review-stage.student-assignment-active>.transport #seek,
 #review-stage.student-assignment-active>.transport #timeline-markers,
-#review-stage.student-assignment-active>.transport .playback-main>:not(.video-transfer-actions){display:none!important}
+#review-stage.student-assignment-active>.transport{display:none!important}
 #review-stage.student-assignment-active>.transport .playback-main{justify-content:flex-end;width:100%}
 #review-stage.student-assignment-active.student-assignment-timed>.transport{display:none!important}
 
@@ -280,3 +280,5 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .unit-discussion .unit-controls[hidden],.unit-discussion .unit-markers[hidden],
 .unit-discussion .unit-comments[hidden],.unit-discussion .unit-lesson-description[hidden]{display:none!important}
 @media(min-width:801px){.unit-discussion.no-comments{grid-template-columns:minmax(0,1fr)}}
+
+.submission-media-actions{display:flex;justify-content:flex-end;flex:0 0 auto}.submission-media-actions:not(:has(button:not([hidden]),[data-uploader-closed]:not([hidden]),#record-upload-closed:not([hidden]))){display:none}#review-stage.student-assignment-active>.submission-media-actions{order:2}#review-stage.student-assignment-timed>.submission-media-actions{display:none!important}
