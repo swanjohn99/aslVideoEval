@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Read-only mixed-media lesson stage. Text-only lessons never instantiate a video.
 import {hasTeachingDescription,renderTeachingDescription} from './teaching-description.js';
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
@@ -38,6 +39,7 @@ export function mountUnitLesson(root,{lesson,entries,storage,onNavigate,onError}
     const error=make('p','unit-lesson-media-error');
     error.hidden=true;
     section.append(player,error);
+    attachPlaybackSpeedControls(player);
     void storage.bindPlayer(player,lesson.asset_id,{
       automatic:true,
       onError:failure=>{

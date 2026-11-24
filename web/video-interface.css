@@ -22,3 +22,4 @@
 .playback-speed-options button[aria-pressed="true"]{font-weight:700;outline:1px solid currentColor;outline-offset:-2px}
 video + .playback-speed-options{margin:5px 0}
 video[hidden] + .playback-speed-options{display:none!important}
+.playback-speed-options[hidden]{display:none!important}
