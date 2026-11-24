@@ -6,8 +6,8 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261124-inline-shared-v4';
-import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-inline-shared-v4';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261124-content-lock-v1';
+import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-content-lock-v1';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 
@@ -33,6 +33,7 @@ let assignmentMediaId = null, assignmentMediaJobId = null;
 let selectedLibraryVideo = null, teachingLibraryAccount = null;
 let assignmentLessonContent = null;
 let assignmentDescriptionNodes = [];
+let assignmentOriginalContent = null;
 let timedAssignmentEnabled = false;
 let quizRedirectPending = false;
 let assignmentVideoValidated = false;
@@ -41,9 +42,10 @@ let assignmentValidationToken = 0;
 // This interface has no automatic lock setter in the present PR.
 function setAssignmentVideoLock(locked) {
   const form = $('text-form');
+  const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';
   form.dataset.replacementNotAllowed = String(!!locked);
-  for (const control of ['assignment-video-upload','assignment-video-record','assignment-video-file','assignment-video-library','assignment-video-assignment-library','assignment-video-remove'])
-    $(control).disabled = !!locked;
+  assignmentLessonContent?.setLocked(!!locked);
+  if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();
   updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
     isUploader: !!(data?.user?.id && (assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId)),
     hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,
@@ -51,22 +53,40 @@ function setAssignmentVideoLock(locked) {
   });
   // Saving an existing teacher video as a reusable Library reference does
   // not replace the locked assignment's video and must remain possible.
-  assignmentLessonContent?.setLocked(!!locked);
   $('assignment-video-save-library').disabled = !(
     assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id ||
     form.dataset.videoAssetId || hasTeachingDescription(assignmentDescriptionNodes)
   );
 }
+function restoreLockedAssignmentContent(saved = assignmentOriginalContent) {
+  if (!saved) return;
+  const form = $('text-form');
+  // Discard unaccepted changes when a permanent lock wins. Pending media already
+  // accepted by D1 can still finish under the existing media workflow fence.
+  assignmentValidationToken++;
+  assignmentVideoFile = null; selectedLibraryVideo = null;
+  assignmentMediaId = assignmentMediaJobId = null; assignmentVideoValidated = false;
+  form.elements.name.value = saved.title;
+  assignmentDescriptionNodes = structuredClone(saved.description);
+  form.elements.description.value = saved.instructions;
+  form.dataset.videoAssetId = saved.assetId || '';
+  assignmentLessonContent.select({id:form.dataset.localIdentity,title:saved.title,
+    description:assignmentDescriptionNodes,assetId:saved.assetId});
+  assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);
+  showAssignmentPreview(null,saved.assetId || '');
+}
 async function refreshAssignmentVideoLock() {
   const form = $('text-form'), assignmentId = form.dataset.editId;
   if (form.elements.action.value !== 'assignment' || !assignmentId) return false;
+  if (form.dataset.replacementNotAllowed === 'true') return true;
+  const identity = form.dataset.localIdentity;
   // Share the player's in-flight D1 lookup with the native authoring controls.
   const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});
   if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');
   if (state.status === 'stale') return false;
-  if (form.dataset.editId === assignmentId && form.elements.action.value === 'assignment')
-    setAssignmentVideoLock(!!state.locked);
-  return !!state.locked;
+  if (form.dataset.editId !== assignmentId || form.dataset.localIdentity !== identity || form.elements.action.value !== 'assignment' || (!$('text-dialog').open && !returnToLibraryEditor)) return false;
+  if (state.locked) setAssignmentVideoLock(true);
+  return form.dataset.replacementNotAllowed === 'true';
 }
 const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');
 function pendingAttachments() {
@@ -306,7 +326,7 @@ function useTeachingLibraryVideo(entry) {
   if(!form.dataset.localIdentity || (!returnToLibraryEditor && !$('text-dialog').open))return;
   const imported=libraryLessonContent(entry);
   const assetId=imported.assetId || imported.localId || '';
-  if((assetId || entry.job_id) && form.dataset.replacementNotAllowed==='true')return;
+  if(form.dataset.replacementNotAllowed==='true')return;
   if(form.elements.action.value==='assignment'&&!form.elements.name.value.trim()){
     form.elements.name.value=imported.title;
     $('assignment-lesson-title').value=form.elements.name.value;
@@ -404,6 +424,9 @@ function openText(action, parent, title, assignment = false, current = null, inl
   const unit = action === 'unit';
   const hasVideoControls = assignment;
   form.reset();
+  form.dataset.replacementNotAllowed = 'false';
+  assignmentOriginalContent = null;
+  assignmentLessonContent.setLocked(false);
   form.dataset.localIdentity = current?.id || crypto.randomUUID();
   quizRedirectPending = false;
   selectedLibraryVideo = null;
@@ -436,6 +459,9 @@ function openText(action, parent, title, assignment = false, current = null, inl
       : current?.description ? [{type:'p',children:[{type:'text',text:current.description}]}] : [])
     : [];
   form.elements.description.value = current?.description || '';
+  if (assignment) assignmentOriginalContent = {title:form.elements.name.value,
+    description:structuredClone(assignmentDescriptionNodes),instructions:form.elements.description.value,
+    assetId:current?.video_asset_id || null};
   assignmentLessonContent.select(hasVideoControls?{
     id:form.dataset.localIdentity,
     title:assignment?(current?.name??current?.value??''):'',
@@ -768,7 +794,18 @@ $('text-form').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget;
   if (form.dataset.saving === 'true' || form.dataset.deleting === 'true' || assignmentLessonContent.isMediaBusy()) return;
+  const identity = form.dataset.localIdentity;
+  const isAssignment = form.elements.action.value === 'assignment';
+  const wasLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
+  if (isAssignment && form.dataset.editId && !wasLocked) {
+    form.dataset.saving = 'true';
+    try { if (await refreshAssignmentVideoLock()) {quizRedirectPending=false;return;} }
+    catch(error) {console.warn('Could not refresh content lock:',error.message);}
+    finally {delete form.dataset.saving;}
+    if (identity !== form.dataset.localIdentity || !$('text-dialog').open) return;
+  }
   const values = fields(form), openQuiz = quizRedirectPending && values.action === 'assignment';
+  const contentLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
   let path, payload;
   if (values.action === 'class') { path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60)}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
@@ -776,15 +813,18 @@ $('text-form').onsubmit = async event => {
   // Preserve actual rich text (including safe inline images) in D1.
   // Plain instructions are a compatibility projection for legacy readers.
   if(values.action==='assignment'){
-    assignmentLessonContent.flush();
-    payload.description_rich=structuredClone(assignmentDescriptionNodes);
-    payload.description=flattenLessonText(assignmentDescriptionNodes).slice(0,10000);
+    if (contentLocked) {delete payload.name;delete payload.description;}
+    else {
+      assignmentLessonContent.flush();
+      payload.description_rich=structuredClone(assignmentDescriptionNodes);
+      payload.description=flattenLessonText(assignmentDescriptionNodes).slice(0,10000);
+    }
   }
   if (values.action === 'assignment' && timedAssignmentEnabled &&
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
-  if (values.action==='assignment' && !hasAssignmentLessonContent({
+  if (values.action==='assignment' && !contentLocked && !hasAssignmentLessonContent({
     description:payload.description,descriptionNodes:assignmentDescriptionNodes,
     assetId:form.dataset.videoAssetId,library:selectedLibraryVideo,file:assignmentVideoFile
   })){
@@ -793,10 +833,7 @@ $('text-form').onsubmit = async event => {
   if (assignmentVideoFile && !assignmentVideoValidated) {
     message('Finish checking the video before saving.', true); return;
   }
-  if (values.action === 'assignment' && (assignmentVideoFile || selectedLibraryVideo)) {
-    try {if (await refreshAssignmentVideoLock()) return;}
-    catch(error) {console.warn('Could not refresh video lock:',error.message);}
-  }
+  if (isAssignment && !contentLocked && form.dataset.replacementNotAllowed === 'true') {quizRedirectPending=false;return;}
   const saveButton = form.querySelector('.actions button:last-child');
   form.dataset.saving = 'true';
   saveButton.disabled = true;
@@ -816,7 +853,17 @@ $('text-form').onsubmit = async event => {
     }
     if (id || values.action === 'assignment') {
       const editPath = id ? path + '/' + encodeURIComponent(id) : '/api/assignments/' + encodeURIComponent(assignmentId);
-      await request(editPath, {method:'PATCH',body:JSON.stringify(payload)});
+      const edited = await request(editPath, {method:'PATCH',body:JSON.stringify(payload)});
+      if (isAssignment && edited.content_locked) {
+        const saved=edited.assignment;
+        if(saved) assignmentOriginalContent={title:saved.title,instructions:saved.instructions||'',
+          description:hasTeachingDescription(saved.description_rich)?saved.description_rich:
+            saved.instructions?[{type:'p',children:[{type:'text',text:saved.instructions}]}]:[],assetId:saved.video_asset_id};
+        setAssignmentVideoLock(true);
+        restoreLockedAssignmentContent();
+        quizRedirectPending=false;
+        return;
+      }
     }
     // Only Create quiz needs an R2 asset before continuing. Ordinary Save waits
     // for IndexedDB acceptance, not byte transfer, commit, or thumbnail upload.
@@ -866,11 +913,11 @@ const assignmentLessonController=createLessonContentEditor({
   recordTitle:'Record assignment video',
   onTitle:value=>{
     const form=$('text-form');
-    if(form.elements.action.value==='assignment')form.elements.name.value=value;
+    if(form.elements.action.value==='assignment'&&form.dataset.replacementNotAllowed!=='true')form.elements.name.value=value;
   },
   onDescription:(id,nodes)=>{
     const form=$('text-form');
-    if(id!==form.dataset.localIdentity||form.elements.action.value!=='assignment')return;
+    if(id!==form.dataset.localIdentity||form.elements.action.value!=='assignment'||form.dataset.replacementNotAllowed==='true')return;
     assignmentDescriptionNodes=structuredClone(nodes);
     form.elements.description.value=flattenLessonText(nodes).slice(0,10000);
     setAssignmentVideoLock(form.dataset.replacementNotAllowed==='true');
@@ -938,6 +985,7 @@ function resetTextEditor(){
   assignmentVideoValidated = false;
   quizRedirectPending = false;
   assignmentLessonContent.select(null);
+  assignmentOriginalContent=null;
   assignmentDescriptionNodes=[];
   showAssignmentPreview(); assignmentVideoFile = null; assignmentMediaId = null; assignmentMediaJobId = null; selectedLibraryVideo = null;
 }
