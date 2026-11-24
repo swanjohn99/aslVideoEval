@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-response-shared"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261124-teaching-classes-v1"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
 <link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="./video-interface.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -79,9 +79,14 @@
       </section>
     </section>
     <section id="dashboard" hidden>
-      <div class="heading"><div><p class="eyebrow">YOUR CLASSES</p><h1>Welcome, <span id="display-name"></span></h1></div><div class="heading-actions"><a id="slide-recorder-link" class="button secondary" href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" class="secondary" type="button">Lesson Library</button><button id="open-assignment-library" class="secondary" type="button">Assignment Library</button><button id="import-course" class="secondary">Import from LMS</button><button id="add-class" class="primary">Create class</button></div></div>
-      <section><div class="section-heading"><div><p class="eyebrow">CLASSES I TEACH</p><h2>Your teaching spaces</h2></div></div><div id="teaching-classes" class="class-grid"></div></section>
-      <section><div class="section-heading"><div><p class="eyebrow">CLASSES I’M TAKING</p><h2>Your lessons and assignments</h2></div></div><div id="participating-classes" class="class-grid"></div></section>
+      <div class="classes-toolbar">
+        <div class="classes-title"><p class="eyebrow">TEACHING</p><h1>Classes</h1></div>
+        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search active classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
+        <button id="add-class" class="primary">Create class</button>
+        <details class="teaching-menu"><summary aria-label="Teaching tools">•••</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" type="button">Lesson Library</button><button id="open-assignment-library" type="button">Assignment Library</button><button id="import-course" type="button">Import from LMS</button></nav></details>
+      </div>
+      <section class="classes-section" aria-label="Classes you teach"><div id="class-search-status" class="form-note" role="status" aria-live="polite"></div><div id="teaching-classes" class="class-grid"></div></section>
+      <section id="archived-classes-section" class="archived-classes-section" hidden><button id="toggle-archived-classes" class="quiet" type="button"></button><div id="archived-classes" class="class-grid" hidden></div></section>
     </section>
   <div id="teaching-library-host"></div>
     <p id="message" role="status" hidden></p>
@@ -138,6 +143,7 @@
     </div>
     <p id="unit-lesson-error" class="teaching-library-error" role="alert" hidden></p>
     <div class="unit-lesson-dialog-footer">
+      <button type="button" id="unit-lesson-delete" class="quiet danger" hidden>Delete</button>
       <button type="button" id="unit-lessons-save" class="primary">Save lessons</button>
     </div>
   </dialog>
@@ -187,17 +193,15 @@
                 <input id="assignment-max-attempts" name="max_attempts" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required>
               </label>
             </fieldset>
-            <section id="evaluation-attempts" hidden>
-              <h3>Student evaluation attempts</h3>
-              <div id="evaluation-attempt-list"></div>
-            </section>
           </div>
         </section>
       </div>
-      <div class="actions"><button type="button" data-close>Cancel</button><button>Save</button></div>
+      <p id="assignment-delete-error" class="teaching-library-error" role="alert" hidden></p>
+      <div class="actions"><button type="button" id="assignment-delete" class="quiet danger" hidden>Delete</button><button type="button" data-close>Cancel</button><button>Save</button></div>
     </form>
   </dialog>
 
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-response-shared"></script>
+  <dialog id="class-access-dialog" class="class-access-dialog" aria-labelledby="class-access-title"><div class="access-dialog-head"><div><p class="eyebrow">CLASS ACCESS</p><h2 id="class-access-title">View access</h2><p id="class-access-count" class="form-note"></p></div><button type="button" id="class-access-close" class="quiet" aria-label="Close">×</button></div><label class="access-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search email addresses</span><input id="class-access-search" type="search" placeholder="Search email addresses"></label><div class="access-bulk"><label><input id="class-access-select-visible" type="checkbox"> Select all shown for removal</label><button id="class-access-clear" type="button" class="quiet">Clear selection</button></div><p id="class-access-empty" class="empty-card" hidden></p><div id="class-access-list" class="access-list"></div><div class="actions"><button type="button" id="class-access-cancel" class="secondary">Cancel</button><button type="button" id="class-access-remove" class="primary danger" disabled>Remove Access</button></div><p id="class-access-error" class="teaching-library-error" role="alert" hidden></p></dialog>
+  <script type="module" src="/cloud-portal.js?v=20261124-teaching-classes-v1"></script>
 </body></html>

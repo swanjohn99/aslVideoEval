@@ -263,6 +263,8 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     $('unit-lessons-heading').textContent=addNew?'Add lesson':lessonId?'Edit lesson':'Manage lessons';
     $('unit-lessons-save').textContent=single?'Save':'Save lessons';
     $('unit-lessons-save').disabled=true;
+    $('unit-lesson-delete').hidden=!lessonId;
+    $('unit-lesson-delete').disabled=true;
     render();clearError();$('unit-lessons-unit-title').value=title||'';
     $('unit-lesson-selection-hint').textContent='Loading lessons…';
     if(!dialog.open)dialog.showModal();
@@ -281,23 +283,29 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       if(lessonId&&!lessons.some(item=>item.id===lessonId))throw new Error('This lesson is no longer available.');
       selectedId=lessons.find(item=>item.id===lessonId)?.id||lessons[0]?.id||null;
       loaded=true;$('unit-lessons-save').disabled=false;
+      $('unit-lesson-delete').disabled=!lessonId;
       if(addNew){add();return;}
       render();
     }catch(error){if(token===loadToken)showError('Could not load unit lessons: '+error.message);}
   }
-  async function save(){
+  async function save({deleteSelected=false}={}){
     if(!unitId||saving||!loaded)return;
-    flush();clearError();
+    if(deleteSelected&&(!single||creating||!current()))return;
+    const deletedId=deleteSelected?selectedId:null;
+    if(!deleteSelected)flush();
+    clearError();
     if(single&&creating&&(!current()||isEmpty(current()))){showError('Add a video or description first.');return;}
     const title=$('unit-lessons-unit-title').value.trim();
     if(!title){showError('Enter a unit title.');$('unit-lessons-unit-title').focus();return;}
     const valid=[];
     for(const item of lessons){
+      if(item.id===deletedId)continue;
       if(isEmpty(item))continue; // Deleting all content removes the lesson association.
       if(!effectiveTitle(item).trim()){select(item.id);showError('Each lesson needs a title.');return;}
       valid.push(item);
     }
-    saving=true;$('unit-lessons-save').disabled=true;
+    saving=true;$('unit-lessons-save').disabled=true;$('unit-lesson-delete').disabled=true;
+    $('unit-lessons-cancel').disabled=true;
     try{
       const id=unitId;
       const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons',{
@@ -311,11 +319,11 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       }
       storePending(all);
       close();
-      notify(single?'Lesson saved successfully.':'Unit saved successfully. Videos continue synchronizing in the background.');
+      notify(deleteSelected?'Lesson deleted.':single?'Lesson saved successfully.':'Unit saved successfully. Videos continue synchronizing in the background.');
       void onSaved?.();
       resume();
     }catch(error){showError(error.message);}
-    finally{saving=false;$('unit-lessons-save').disabled=false;}
+    finally{saving=false;$('unit-lessons-save').disabled=false;$('unit-lesson-delete').disabled=!loaded;$('unit-lessons-cancel').disabled=false;}
   }
   async function saveVideo(file){
     const item=current();
@@ -386,8 +394,12 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   $('unit-lesson-add').onclick=add;
   $('unit-lessons-cancel').onclick=close;
   $('unit-lessons-save').onclick=()=>void save();
+  $('unit-lesson-delete').onclick=()=>{
+    if(saving||!loaded||!single||creating||!current())return;
+    if(confirm('Delete this lesson from the unit? Library entries will be kept.'))void save({deleteSelected:true});
+  };
   // Cancel via Escape must also invalidate outstanding preview/load callbacks.
-  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!saving)close();});
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
   return {open,close,importLibraryEntry,resume,isOpen:()=>dialog.open};

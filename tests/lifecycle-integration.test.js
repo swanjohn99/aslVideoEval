@@ -43,6 +43,49 @@ test('archived assignments disappear from class trees and reject direct writes',
       method:'PATCH',body:{name:'Old'}})).status,404);
   }finally{await app.close();}
 });
+test('class setup supports archive, bulk access removal, partial renames, and mixed unit creation order',async()=>{
+  const app=await setupLifecycle();
+  try{
+    const {teacher,student,course,unit,assignment}=app;
+    await app.db.prepare('UPDATE classes SET video_retention_days=180 WHERE id=?').bind(course.id).run();
+    await app.ok(`/api/classes/${course.id}`,{cookie:teacher.cookie,method:'PATCH',body:{name:'Renamed class'}});
+    assert.equal((await app.db.prepare('SELECT video_retention_days FROM classes WHERE id=?').bind(course.id).first()).video_retention_days,180);
+
+    await app.ok(`/api/assignments/${assignment.id}`,{cookie:teacher.cookie,method:'PATCH',body:{extra_time_seconds:90,max_attempts:3}});
+    await app.ok(`/api/assignments/${assignment.id}`,{cookie:teacher.cookie,method:'PATCH',body:{name:'Timed practice'}});
+    const timed=await app.db.prepare('SELECT extra_time_seconds,max_attempts FROM assignments WHERE id=?').bind(assignment.id).first();
+    assert.equal(timed.extra_time_seconds,90);assert.equal(timed.max_attempts,3);
+
+    const now=Date.now();
+    await app.db.prepare(`INSERT INTO unit_lessons(id,unit_id,base_title,base_description_json,position,hidden,created_at,updated_at)
+      VALUES(?,?,?,'[]',0,0,?,?)`).bind('ordered-lesson',unit.id,'A lesson',now,now).run();
+    const later=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Later assignment',description:'A prompt'}},201);
+    const dashboard=await app.ok('/api/lms/dashboard',{cookie:teacher.cookie,method:'GET'});
+    const renderedUnit=dashboard.classes_teaching.find(item=>item.id===course.id).units.find(item=>item.id===unit.id);
+    assert.deepEqual(renderedUnit.content_items.map(item=>`${item.kind}:${item.id}`),[
+      `assignment:${assignment.id}`,'lesson:ordered-lesson',`assignment:${later.id}`
+    ]);
+    const lessonList=await app.ok(`/api/units/${unit.id}/lessons`,{cookie:teacher.cookie,method:'GET'});
+    await app.ok(`/api/units/${unit.id}/lessons/ordered-lesson`,{cookie:teacher.cookie,method:'PATCH',body:{title:'Renamed lesson',revision:lessonList.unit.revision}});
+    assert.equal((await app.db.prepare('SELECT title_override FROM unit_lessons WHERE id=?').bind('ordered-lesson').first()).title_override,'Renamed lesson');
+
+    const second=await app.account('lifecycle-student-2');
+    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[second.email]}},201);
+    const grants=(await app.db.prepare('SELECT id FROM class_memberships WHERE class_id=? ORDER BY email').bind(course.id).all()).results;
+    const removal=await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,method:'DELETE',body:{membership_ids:grants.map(row=>row.id)}});
+    assert.equal(removal.removed,2);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS count FROM class_memberships WHERE class_id=?').bind(course.id).first()).count,0);
+
+    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+    await app.ok(`/api/classes/${course.id}`,{cookie:teacher.cookie,method:'PATCH',body:{archived:true}});
+    const archived=await app.ok('/api/lms/dashboard',{cookie:teacher.cookie,method:'GET'});
+    assert.ok(archived.classes_teaching.find(item=>item.id===course.id).archived_at);
+    const studentDashboard=await app.ok('/api/lms/dashboard',{cookie:student.cookie,method:'GET'});
+    assert.ok(studentDashboard.classes_participating.some(item=>item.id===course.id),'archiving does not revoke student access');
+    await app.ok(`/api/classes/${course.id}`,{cookie:teacher.cookie,method:'PATCH',body:{archived:false}});
+    assert.equal((await app.db.prepare('SELECT archived_at FROM classes WHERE id=?').bind(course.id).first()).archived_at,null);
+  }finally{await app.close();}
+});
 async function createWorkflow(app,actor,kind,id,details={}) {
   const bytes=new Uint8Array([1,2,3,4]);
   return (await app.ok('/api/media/workflows',{cookie:actor.cookie,body:{protocol_version:2,client_request_id:id,
