@@ -1,3 +1,4 @@
+import {mountTeachingLibrary} from './teaching-library-markup.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -8,10 +9,11 @@ import {filterLibraryEntries,libraryTagCounts} from './shared-library-operations
 import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';
 
 const $ = id => document.getElementById(id);
-const titleFor = type => type === 'unit' ? 'Lesson Library' : 'Assignment Library';
-const validType = type => type === 'unit' || type === 'assignment';
+const titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];
+const validType = type => !!titleFor(type);
 
-export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose}) {
+export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
+  if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
   let previewKey = null, selectedId = null, loadSequence = 0;
   let viewMode = 'list', saving = false, favoritesOnly = false;
@@ -46,12 +48,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const confirmDiscard = () => {
     if(saving)return false;
     descriptionEditor.flush();
-    return !dirty() || window.confirm('Discard unsaved lesson changes?');
+    return !dirty() || window.confirm('Discard unsaved changes?');
   };
   const page = $('teaching-library-page');
   attachPlaybackSpeedControls($('teaching-library-preview'));
   const syncing = new Set();
-  const storageKey = () => 'clipresponse-teaching-library-pending-v1:' + (storage.user?.id || '');
+  const storageKey = () => 'clipresponse-'+pendingNamespace+'-library-pending-v1:' + (storage.user?.id || '');
   const readPending = () => {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
@@ -68,8 +70,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     } catch (error) { console.warn('Could not retain pending library metadata:', error); }
   };
   const entries = () => [...pending, ...serverEntries.filter(item =>
-    !pending.some(local => local.id === item.id || (local.library_type === item.library_type &&
-      local.asset_id && local.asset_id === item.asset_id)))];
+    !pending.some(local => local.id === item.id))];
   const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
   const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');
   const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
@@ -77,7 +78,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const titleTaken = (title,type,excludedId) => entries().some(entry =>
     entry.id!==excludedId && entry.library_type===type &&
     normalizedTitle(entry.title)===normalizedTitle(title));
-  const duplicateTitleError = () => 'A lesson with this title already exists.';
+  const duplicateTitleError = () => 'An entry with this title already exists.';
   const showTitleError = message => {
     const error=$('teaching-library-validation-error');
     error.textContent=message;error.hidden=false;
@@ -108,11 +109,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-save-new').disabled=saving || togglingFavorites.size>0 || !isValid || !!existingTitle;
     $('teaching-library-save-new').title=existingTitle
       ? 'Use a different title to create a new entry.'
-      : 'Create a separate lesson without changing the selected one.';
-    $('teaching-library-editor-mode').textContent=selectedId ? 'Editing existing lesson' : 'New lesson';
+      : 'Create a separate entry without changing the selected one.';
+    $('teaching-library-editor-mode').textContent=selectedId ? 'Editing existing entry' : 'New entry';
     $('teaching-library-sync-status').textContent=dirty()
       ? 'Unsaved changes'
-      : !selectedId ? 'New lesson · Nothing saved'
+      : !selectedId ? 'New entry · Nothing saved'
       : editor.job_id ? 'Saved locally · Video syncing to R2'
       : 'Saved';
     const row=$('teaching-library-rows').querySelector('.teaching-library-item.is-selected .teaching-library-item-title');
@@ -213,7 +214,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     title.type='text';title.className='teaching-library-item-title';
     title.value=shown.title||'';title.placeholder=displayTitle(item);title.maxLength=200;
     title.readOnly=!selected||saving;
-    title.setAttribute('aria-label','Lesson title');
+    title.setAttribute('aria-label','Entry title');
     title.addEventListener('focus',()=>{
       if(!selected)void preview(item,{keepFocus:true});
       title.readOnly=selectedId!==item.id;
@@ -285,12 +286,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const favorite=document.createElement('button');
     favorite.type='button';favorite.className='secondary teaching-library-favorite';
     favorite.textContent=item.favorite?'★':'☆';
-    favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite lesson');
+    favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite entry');
     favorite.setAttribute('aria-pressed',String(!!item.favorite));
     favorite.disabled=saving||togglingFavorites.has(item.id);
     favorite.addEventListener('click',()=>void toggleFavorite(item));
     actions.append(favorite);
-    if(choosing && (item.asset_id||item.job_id||hasTeachingDescription(item.description))){
+    if(choosing && (item.asset_id||item.job_id||hasTeachingDescription(item.description)) && canChoose(item)){
       const use=document.createElement('button');
       use.type='button';use.className='primary';use.textContent='Use';
       use.addEventListener('click',()=>choose(item));actions.append(use);
@@ -357,7 +358,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title').disabled=false;
     $('teaching-library-new-tag-input').disabled=false;
     $('teaching-library-add-tag').disabled=false;
-    $('teaching-library-use').hidden=!selectedId||!choosing||(!mediaExists(editor)&&!hasTeachingDescription(editor.description));
+    $('teaching-library-use').hidden=!selectedId||!choosing||(!mediaExists(editor)&&!hasTeachingDescription(editor.description))||!canChoose(selectedEntry()||editor);
     $('teaching-library-delete').hidden=!selectedId;
     const title=$('teaching-library-title');
     if(document.activeElement!==title)title.value=editor.title||'';
@@ -523,7 +524,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     catch(error){showTitleError(error.message);return;}
     editor.title=$('teaching-library-title').value.trim();
     if(!asNew&&!selectedId) {
-      showTitleError('Select an existing lesson before using Save. Use Save New to create one.');
+      showTitleError('Select an existing entry before using Save. Use Save New to create one.');
       return;
     }
     if(!editor.title || editor.title.length>200){
@@ -566,7 +567,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         persist();
         resetEditor(pendingEntry);
         render();
-        notify('Lesson saved locally. Its video will sync to R2 in the background.');
+        notify('Entry saved locally. Its video will sync to R2 in the background.');
         void synchronize(pendingEntry);
       } else {
         if(storedOnServer && !asNew) {
@@ -586,7 +587,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         const saved=entries().find(row=>row.id===id)||item;
         resetEditor(saved);
         render();
-        notify(asNew?'New lesson saved to Library.':'Lesson changes saved.');
+        notify(asNew?'New entry saved to Library.':'Entry changes saved.');
       }
     } catch(error){
       showTitleError(error.message);
@@ -601,7 +602,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       // Browser Back has already changed the URL; restore the Library route.
       if(!navigate)history.pushState({clipresponseTeachingLibrary:currentType},'',
         location.pathname+location.search+
-        (currentType==='unit'?'#unit-lesson-library':'#assignment-library'));
+        (currentType==='unit'?'#unit-lesson-library':currentType==='response'?'#teacher-response-library':'#assignment-library'));
       return false;
     }
     page.hidden=true;
@@ -612,7 +613,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return true;
   }
   function choose(item) {
-    if(close({selectingEntry:true}))onChoose({...item});
+    if(canChoose(item)&&close({selectingEntry:true}))onChoose({...item});
   }
   async function preview(item,{keepFocus=false}={}) {
     if(saving)return false;
@@ -642,7 +643,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   async function remove(item) {
     if(saving)return;
-    if(!window.confirm('Delete this lesson from '+titleFor(item.library_type)+
+    if(!window.confirm('Delete this entry from '+titleFor(item.library_type)+
       '? Existing class attachments will remain usable.'))return;
     const onServer=serverEntries.some(row=>row.id===item.id);
     try {
@@ -653,8 +654,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       persist();
       if(selectedId===item.id)clearEditor({confirmChanges:false});
       await refresh();
-      notify('Lesson deleted from Library.');
-    }catch(error){showTitleError('Could not delete lesson: '+error.message);}
+      notify('Entry deleted from Library.');
+    }catch(error){showTitleError('Could not delete entry: '+error.message);}
   }
   async function storeFile(file,{recorded=false}={}) {
     const key=editor.editorKey;
@@ -667,7 +668,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       kind:'reference',filename:file.name||'library-video.webm'
     });
     if(editor.editorKey!==key) {
-      notify('Video was stored locally, but the editor changed before it finished. Record/upload again in the desired lesson.',true);
+      notify('Video was stored locally, but the editor changed before it finished. Record/upload again in the desired entry.',true);
       return;
     }
     editor.asset_id=null;
@@ -706,7 +707,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
     return entry;
   }
-  function open(type,{select=false,navigate=true}={}) {
+  function open(type,{select=false,navigate=true,initial=null}={}) {
     if(saving||!validType(type))return;
     if(!page.hidden&&currentType===type&&choosing===!!select)return;
     if(!page.hidden&&!confirmDiscard())return;
@@ -722,6 +723,19 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     video.pause();video.removeAttribute('src');video.load();
     page.hidden=false;
     onOpen?.({type,selecting:choosing,navigate});
+    if(initial?.id) {
+      void preview(initial);
+    } else if(initial) {
+      editor={...editor,...initial,id:null,library_type:currentType};
+      $('teaching-library-title').value=editor.title||'';
+      const source=editor.asset_id||editor.local_id,key=editor.editorKey;
+      if(source)void storage.cachedPlaybackUrl(source).then(url=>{
+        if(editor.editorKey===key&&!page.hidden){video.src=url;video.load();}
+      }).catch(error=>notify(error.message,true));
+    }
+    $('teaching-library-close').textContent=type==='response'?'Back to Review':'Back to Classes';
+    $('teaching-library-close').setAttribute('aria-label',$('teaching-library-close').textContent);
+    $('teaching-library-use').textContent=type==='response'?'Use this response':'Use this entry';
     render();void refresh();resume();
   }
   const descriptionEditor=createTeachingDescriptionEditor({
@@ -828,7 +842,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   });
   $('teaching-library-record').addEventListener('click',()=>
     void recordStudentSubmission({
-      title:'Record a reusable ' + (currentType === 'unit' ? 'unit lesson' : 'assignment') + ' video',
+      title:'Record a reusable ' + (currentType === 'unit' ? 'unit lesson' : currentType === 'response' ? 'teacher response' : 'assignment') + ' video',
       onSubmit:async file=>{await storeFile(file,{recorded:true});},
       onError:error=>notify(error.message,true)
     })

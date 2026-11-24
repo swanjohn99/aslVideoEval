@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-library-transfer-merged">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-response-shared"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
 <link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="./video-interface.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -83,93 +83,7 @@
       <section><div class="section-heading"><div><p class="eyebrow">CLASSES I TEACH</p><h2>Your teaching spaces</h2></div></div><div id="teaching-classes" class="class-grid"></div></section>
       <section><div class="section-heading"><div><p class="eyebrow">CLASSES I’M TAKING</p><h2>Your lessons and assignments</h2></div></div><div id="participating-classes" class="class-grid"></div></section>
     </section>
-  <section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching video library" hidden>
-    <div class="teaching-library-header heading">
-      <div><p class="eyebrow">TEACHING RESOURCES</p><h1 id="teaching-library-heading">Lesson Library</h1></div>
-      <button id="teaching-library-close" type="button" class="secondary" aria-label="Back to Classes">Back to Classes</button>
-    </div>
-    <section id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Selected video and metadata">
-      <div class="teaching-library-preview-layout">
-        <div class="teaching-library-player-area">
-          <video id="teaching-library-preview" playsinline controls preload="none"></video>
-          <p id="teaching-library-empty-preview" class="form-note">Add a description below or record/upload a video.</p>
-        </div>
-        <div class="teaching-library-metadata">
-          <label for="teaching-library-title">Title <span aria-hidden="true">*</span></label>
-          <input id="teaching-library-title" maxlength="200" autocomplete="off" placeholder="Enter a unique lesson title" aria-describedby="teaching-library-title-help">
-          <div id="teaching-library-title-help" class="teaching-library-title-help" aria-live="polite" hidden>
-            <span id="teaching-library-title-warning"></span>
-            <button type="button" id="teaching-library-open-existing" class="quiet">Open existing lesson</button>
-          </div>
-          <label>Existing tags (select any)</label>
-          <div id="teaching-library-existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Existing tags"></div>
-          <label for="teaching-library-new-tag-input">New tags (comma separated)</label>
-          <div class="teaching-library-new-tag">
-            <input id="teaching-library-new-tag-input" placeholder="e.g. practice, review, lesson 3" aria-label="New tags, comma separated">
-            <button type="button" id="teaching-library-add-tag" class="secondary" aria-label="Add CSV tags">+</button>
-          </div>
-        </div>
-      </div>
-      <div class="teaching-library-description-section">
-        <label id="teaching-library-description-label" for="teaching-library-description">Description (rich text, inline images)</label>
-        <div class="teaching-library-formatting" role="toolbar" aria-label="Description formatting">
-          <button type="button" data-teaching-format="bold" class="secondary" title="Bold"><strong>B</strong></button>
-          <button type="button" data-teaching-format="italic" class="secondary" title="Italic"><em>I</em></button>
-          <button type="button" data-teaching-format="underline" class="secondary" title="Underline"><u>U</u></button>
-          <button type="button" data-teaching-format="insertUnorderedList" class="secondary" title="Bullet list">• List</button>
-          <button type="button" data-teaching-format="insertOrderedList" class="secondary" title="Numbered list">1. List</button>
-          <button type="button" id="teaching-library-insert-image" class="secondary">Insert image</button>
-          <input id="teaching-library-image-file" type="file" accept="image/*" multiple hidden>
-        </div>
-        <div id="teaching-library-description" class="teaching-library-description-editor"
-          role="textbox" aria-multiline="true" aria-labelledby="teaching-library-description-label"
-          contenteditable="false" data-placeholder="Write lesson instructions, notes, or add images…"></div>
-        <p class="form-note teaching-description-note">Optional if there is a video. Supported: formatted text, lists, and up to six compressed inline images.</p>
-      </div>
-      <div class="teaching-library-tools">
-        <span id="teaching-library-editor-mode" class="form-note">New lesson</span>
-        <button type="button" id="teaching-library-record" class="secondary">Record</button>
-        <button type="button" id="teaching-library-upload" class="secondary">Upload</button>
-        <button type="button" id="teaching-library-save" class="primary" disabled>Save</button>
-        <button type="button" id="teaching-library-save-new" class="secondary" disabled>Save New</button>
-        <button type="button" id="teaching-library-clear" class="secondary">Clear</button>
-        <button type="button" id="teaching-library-use" class="primary" hidden>Use this video</button>
-        <button type="button" id="teaching-library-delete" class="quiet danger" hidden>Delete from Library</button>
-        <input id="teaching-library-file" type="file" accept="video/*" hidden>
-        <span id="teaching-library-sync-status" class="form-note" role="status"></span>
-      </div>
-      <p id="teaching-library-validation-error" class="teaching-library-error" role="alert" hidden></p>
-    </section>
-    <div class="teaching-library-search-row">
-      <input id="teaching-library-search" type="search" placeholder="Search by title or tags…" autocomplete="off" aria-label="Search titles and tags">
-      <span id="teaching-library-count" class="teaching-library-count"></span>
-      <button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button>
-      <div class="teaching-library-view-toggle" role="group" aria-label="Library display mode">
-        <button id="teaching-library-grid-view" type="button" class="secondary" aria-pressed="false">▦ Thumbnail</button>
-        <button id="teaching-library-list-view" type="button" class="secondary" aria-pressed="true">☷ List</button>
-      </div>
-    </div>
-    <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"></div>
-    <div class="teaching-library-transfer" role="group" aria-label="Library import and export">
-      <button id="teaching-library-import" type="button" class="secondary">Import library folder</button>
-      <button id="teaching-library-export" type="button" class="secondary">Export library folder</button>
-      <input id="teaching-library-import-files" type="file" webkitdirectory directory multiple hidden>
-      <span class="form-note">Exports all saved entries and videos, with text formatting preserved. Embedded images are omitted.</span>
-      <span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
-    </div>
-    <p id="teaching-library-help" class="form-note" hidden></p>
-    <p id="teaching-library-select-hint" class="form-note" hidden></p>
-    <div class="teaching-library-scroll">
-      <div id="teaching-library-list" class="teaching-library-list is-list" aria-label="Library video list" tabindex="0">
-        <div class="teaching-library-column-headers" id="teaching-library-columns">
-          <span>Title</span>
-          <span class="teaching-library-resize" id="teaching-library-resize" role="separator" tabindex="0" aria-label="Resize title and tags columns" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="900">↔</span>
-          <span>Tags</span><span>Added</span><span></span>
-        </div>
-        <div id="teaching-library-rows"></div>
-      </div>
-    </div>
-  </section>
+  <div id="teaching-library-host"></div>
     <p id="message" role="status" hidden></p>
   </main>
   <dialog id="unit-lessons-dialog" class="unit-lessons-dialog" aria-labelledby="unit-lessons-heading">
@@ -285,5 +199,5 @@
   </dialog>
 
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-shared-player-merged"></script>
+  <script type="module" src="/cloud-portal.js?v=20261123-response-shared"></script>
 </body></html>
