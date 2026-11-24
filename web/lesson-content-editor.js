@@ -51,6 +51,17 @@ export function cloneLessonContentMarkup(source,target){
   target.replaceChildren(section);
   return section;
 }
+// Move the existing editor node so its recorder, upload and Library handlers stay intact.
+export function mountInlineLessonEditor(dialog,host){
+  if(!host?.isConnected||dialog.open)throw new Error('Cannot open the inline lesson editor.');
+  const home=document.createComment('lesson editor home');
+  dialog.before(home);host.append(dialog);host.hidden=false;
+  dialog.classList.add('inline-content-editor');
+  return {
+    show(){dialog.show();dialog.scrollIntoView({block:'nearest'});},
+    close(){dialog.close();host.hidden=true;dialog.classList.remove('inline-content-editor');home.replaceWith(dialog);}
+  };
+}
 // Both editors consume the same Library entry shape without copying its video.
 export function libraryLessonContent(entry){
   return {
@@ -73,7 +84,15 @@ export function createLessonContentEditor({
   const title=f('title'),desc=f('description'),video=f('video-preview');
   attachPlaybackSpeedControls(video);
   const imageInput=f('image-file'),status=f('media-status');
-  let selectedId=null,mediaToken=0,mediaValue=null,disabled=false;
+  let selectedId=null,mediaToken=0,mediaValue=null,disabled=false,selectionVersion=0,mediaBusy=false;
+  function report(error){const message=error?.message||String(error);status.textContent=message;notify(message,true);}
+  function active(version,id){return version===selectionVersion&&id===selectedId&&isOpen();}
+  async function acceptFile(file,version,id){
+    if(!active(version,id)||disabled||mediaBusy)return false;
+    mediaBusy=true;updateControls();
+    try{if(await onBeforeMedia()===false||!active(version,id))return false;return await onFile?.(file);}
+    finally{if(active(version,id)){mediaBusy=false;updateControls();}}
+  }
   function format(button,command){
     button.addEventListener('mousedown',event=>event.preventDefault());
     button.addEventListener('click',()=>{
@@ -97,24 +116,25 @@ export function createLessonContentEditor({
     onRemoveDescription?.();
   };
   f('remove-video').onclick=()=>{if(selectedId&&!disabled)onRemoveVideo?.();};
-  f('from-unit').onclick=()=>{if(selectedId)onLibrary?.('unit');};
-  f('from-assignment').onclick=()=>{if(selectedId)onLibrary?.('assignment');};
-  f('save-library').onclick=()=>{if(selectedId){editor.flush();void Promise.resolve(onSaveLibrary?.()).catch(e=>notify(e.message,true));}};
-  f('upload').onclick=()=>{if(selectedId&&!disabled)f('video-file').click();};
+  f('from-unit').onclick=()=>{if(selectedId&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('unit')).catch(report);};
+  f('from-assignment').onclick=()=>{if(selectedId&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('assignment')).catch(report);};
+  f('save-library').onclick=()=>{if(selectedId&&!mediaBusy){editor.flush();void Promise.resolve().then(()=>onSaveLibrary?.()).catch(report);}};
+  // Keep the file picker in the trusted click; validate after selection.
+  f('upload').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)f('video-file').click();};
   f('video-file').addEventListener('change',event=>{
     const file=event.target.files?.[0];event.target.value='';
-    if(file&&!disabled)void (async()=>{
-      if(await onBeforeMedia()===false)return;
-      await onFile?.(file);
-    })().catch(e=>notify(e.message,true));
+    if(file)void acceptFile(file,selectionVersion,selectedId).catch(report);
   });
-  f('record').onclick=()=>{if(!selectedId||disabled)return;void (async()=>{
-    if(await onBeforeMedia()===false)return;
-    await recordStudentSubmission({
-      title:recordTitle,onSubmit:async file=>onFile?.(file),
-      onError:error=>notify(error.message,true)
-    });
-  })().catch(e=>notify(e.message,true));};
+  f('record').onclick=()=>{if(!selectedId||disabled||mediaBusy)return;
+    const version=selectionVersion,id=selectedId;
+    void (async()=>{
+      if(await onBeforeMedia()===false||!active(version,id))return;
+      await recordStudentSubmission({
+        title:recordTitle,onSubmit:file=>acceptFile(file,version,id),
+        onError:report
+      });
+    })().catch(report);
+  };
   function stopPreview(){
     ++mediaToken;video.pause();video.removeAttribute('src');video.load();
   }
@@ -136,17 +156,17 @@ export function createLessonContentEditor({
     const has=!!selectedId;
     title.disabled=!has;
     for(const key of ['record','upload','video-file','from-unit','from-assignment','remove-video'])
-      f(key).disabled=!has||disabled;
-    f('remove-video').disabled=!has||disabled||!canRemoveVideo()||
+      f(key).disabled=!has||disabled||mediaBusy;
+    f('remove-video').disabled=!has||disabled||mediaBusy||!canRemoveVideo()||
       !(mediaValue?.localId||mediaValue?.assetId||mediaValue?.pendingJobId);
     for(const key of ['insert-image','clear-description','save-library'])
-      f(key).disabled=!has;
+      f(key).disabled=!has||(key==='save-library'&&mediaBusy);
     desc.contentEditable=String(has);
     for(const button of root.querySelectorAll('[data-unit-format]'))button.disabled=!has;
   }
   function select(item){
     const id=item?.id||null;
-    if(id!==selectedId){editor.select(id,item?.description||[]);selectedId=id;}
+    if(id!==selectedId){selectionVersion++;mediaBusy=false;editor.select(id,item?.description||[]);selectedId=id;}
     else if(id&&!desc.contains(document.activeElement))editor.restore(id,item.description||[]);
     title.value=item?.title||'';
     showMedia(item||null);
@@ -154,6 +174,6 @@ export function createLessonContentEditor({
   }
   function refreshMedia(item){showMedia(item||null);updateControls();}
   function setLocked(value){disabled=!!value;updateControls();}
-  return {select,refreshMedia,showMedia,stopPreview,setLocked,flush:()=>editor.flush(),
+  return {select,refreshMedia,showMedia,stopPreview,setLocked,isMediaBusy:()=>mediaBusy,flush:()=>editor.flush(),
     restoreDescription:(id,value)=>editor.restore(id,value),editor,getDescription:()=>editor.get()};
 }
