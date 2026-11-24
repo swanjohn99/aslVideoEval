@@ -1374,6 +1374,18 @@ function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
   studentReviewCheckInFlight = {assignmentId, promise};
   return promise;
 }
+function syncStudentEmptyStage() {
+  if (!isLmsStudent) return;
+  const noAssignments = !!(cloudStorage && lmsClassTree &&
+    !lmsClassTree.classes.some(course => (course.units || []).some(unit => unit.assignments?.length)));
+  const empty = $('empty-stage');
+  empty.querySelector('h2').textContent = noAssignments
+    ? 'Nothing is assigned to you yet as a student.' : 'No video selected';
+  empty.querySelector('p').innerHTML = noAssignments
+    ? 'If you are a teacher, click the <strong>Student</strong> button in the top-left corner to switch to Teacher mode and start creating assignments.'
+    : 'Upload your assignment video,<br>or choose an existing video from the list.';
+  $('empty-import').hidden = noAssignments;
+}
 function syncStudentUploadControls() {
   const uploadButton = $('student-upload'), recordButton = $('student-record');
   const closedLabel = $('record-upload-closed');
@@ -1399,6 +1411,7 @@ function syncStudentUploadControls() {
   closedLabel.hidden = !closed || timed;
   closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
+  syncStudentEmptyStage();
   $('student-video-file').disabled = disabled;
   requestStudentReviewLockFromD1(assignment?.id);
 }
@@ -4773,7 +4786,10 @@ async function refreshCloudWorkspace() {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();
-    } else renderVideoPath();
+    } else {
+      renderVideoPath();
+      syncStudentEmptyStage();
+    }
   } catch (error) {console.warn('Cloud workspace refresh:', error.message);}
   finally {refreshingCloudWorkspace = false;}
 }
