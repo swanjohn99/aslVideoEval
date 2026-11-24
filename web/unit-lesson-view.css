@@ -85,3 +85,40 @@
 .student-assignment-heading .student-submission-actions button{
   min-height:34px;padding:4px 9px;font-size:.78rem;
 }
+
+/* Keep both videos in one scrollable student display. The existing studio
+   player and its playback/feedback controls remain at the top. */
+#review-stage.student-assignment-combined>.video-fit{
+  flex:0 0 auto;
+  height:clamp(200px,52vh,560px);
+  min-height:0;
+}
+#review-stage.student-assignment-combined>.transport .playback-row,
+#review-stage.student-assignment-combined>.transport .playback-main{
+  flex-wrap:wrap;
+}
+#review-stage.student-assignment-combined>#student-assignment-landing{
+  flex:0 0 auto;
+  min-width:0;
+  margin-top:20px;
+  padding-top:16px;
+  border-top:1px solid var(--line);
+}
+#review-stage.student-assignment-combined>#student-assignment-landing>h2{
+  margin:0 0 12px;
+}
+@media(min-width:801px){
+  .workspace:has(>#review-stage.student-assignment-combined){
+    grid-template-rows:minmax(0,1fr);
+  }
+  #review-stage.student-assignment-combined{
+    overflow-y:auto;
+    overflow-x:hidden;
+    overscroll-behavior-y:contain;
+  }
+}
+@media(max-width:800px){
+  #review-stage.student-assignment-combined>.video-fit{
+    height:clamp(180px,42vh,380px);
+  }
+}
