@@ -197,7 +197,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const resume = () => { for (const item of pending) void synchronize(item); };
   const contentType = item => mediaExists(item)?(hasTeachingDescription(item.description)?'Video + text':'Video'):(hasTeachingDescription(item.description)?'Description only':'');
   function scrollToEditor(){
-    requestAnimationFrame(()=>{if(editorOpen&&!panel.hidden)panel.scrollIntoView({block:'nearest'});});
+    requestAnimationFrame(()=>{
+      if(!editorOpen||panel.hidden||page.hidden)return;
+      panel.style.scrollMarginTop=(page.querySelector('.teaching-library-toolbar').offsetHeight+12)+'px';
+      panel.scrollIntoView({block:'start'});
+    });
   }
   function editTitleForCopy(){
     const title=$('teaching-library-title');

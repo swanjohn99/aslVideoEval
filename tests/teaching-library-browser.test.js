@@ -58,6 +58,7 @@ test('shared library controls save stars, filter, export and import formatted le
     await page.evaluate(type=>window.library.open(type),type);
     const row=page.locator('[data-entry-id="'+type+'"]');
     const tag=page.locator('#teaching-library-tag-filters [data-tag="asl"]');
+    assert.equal(await page.locator('#teaching-library-tag-filters > button').first().getAttribute('id'),'teaching-library-favorites');
     assert.equal(await tag.textContent(),'ASL1');
     await tag.click();
     assert.equal(await page.locator('.teaching-library-item').count(),1,'tag filters matching entries');
@@ -138,6 +139,10 @@ test('shared library controls save stars, filter, export and import formatted le
   assert.equal(await page.locator('#teaching-library-save-new').isDisabled(),true);
   await page.locator('#teaching-library-clear').click();
   assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),false);
+  await page.locator('[data-entry-id="unit"] .teaching-library-item-title').click();
+  await page.locator('#teaching-library-title').fill('Do not save this title');
+  await page.locator('#teaching-library-clear').click();
+  assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-item-title').textContent(),'Unsaved title');
   assert.equal(await page.locator('.teaching-library-favorite').count(),4);
   await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
   await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-accordion.png'),fullPage:true});
