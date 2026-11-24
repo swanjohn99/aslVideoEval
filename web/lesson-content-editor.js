@@ -136,13 +136,12 @@ export function createLessonContentEditor({
   });
   f('record').onclick=()=>{if(!selectedId||disabled||mediaBusy)return;
     const version=selectionVersion,id=selectedId;
-    void (async()=>{
-      if(await onBeforeMedia()===false||!active(version,id))return;
-      await recordStudentSubmission({
-        title:recordTitle,onSubmit:file=>acceptFile(file,version,id),
-        onError:report
-      });
-    })().catch(report);
+    // Launch the recorder from the actual click, not after a network request.
+    // Revalidate the selection and replacement lock when its Save is pressed.
+    void recordStudentSubmission({
+      title:recordTitle,onSubmit:file=>acceptFile(file,version,id),
+      onError:report
+    }).catch(report);
   };
   function stopPreview(){
     ++mediaToken;video.pause();video.removeAttribute('src');video.load();
