@@ -1,3 +1,4 @@
+import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {parseLmsPackage} from './lms-import.js';
@@ -483,7 +484,7 @@ function makeBreadcrumbSelect(label, options, value, onChange) {
   }
   select.value = value;
   select.onchange = () => onChange(select.value);
-  return select;
+  return searchableBreadcrumb(select, label);
 }
 
 function renderStudentBreadcrumb() {
