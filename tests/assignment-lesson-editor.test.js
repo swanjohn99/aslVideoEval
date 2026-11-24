@@ -123,3 +123,19 @@ test('single lesson authoring hides unit management and uses compact shared acti
   assert.match(css,/\.cloud-portal \.unit-lesson-preview-actions > button,[\s\S]*?font-size:\.75rem/);
   assert.match(css,/\.cloud-portal #unit-lessons-dialog\.single-lesson-editor/);
 });
+
+
+test('teacher class hierarchy uses compact title buttons and deletes inside editors',()=>{
+  assert.match(portal,/actionButton\(assignment\.title,\(\)=>openText\('assignment'/);
+  assert.match(portal,/actionButton\(lesson\.title\|\|'Lesson',\(\)=>void unitLessonEditor\.open/);
+  assert.doesNotMatch(portal,/deleteButton\('assignments'/);
+  assert.match(portal,/deleteAssignment\.disabled=!!current\?\.has_submissions/);
+  assert.match(portal,/request\('\/api\/assignments\/'\+encodeURIComponent\(id\),\{method:'DELETE'\}\)/);
+  assert.match(html,/id="assignment-delete"[^>]*hidden/);
+  assert.match(html,/id="unit-lesson-delete"[^>]*hidden/);
+  assert.match(unit,/if\(item\.id===deletedId\)continue/);
+  assert.match(unit,/save\(\{deleteSelected:true\}\)/);
+  assert.match(css,/\.teaching-unit-content/);
+  assert.match(portal,/content\.append\(lessonGroup,assignmentGroup\)/);
+  assert.match(portal,/Open submission/);
+});
