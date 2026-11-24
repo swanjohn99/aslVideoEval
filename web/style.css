@@ -60,9 +60,14 @@ body.sofa .preview-controls button{min-height:32px}
 
 button.server-button{background:#278547;border-color:#45aa67;color:#fff;font-weight:600}button.server-button:hover{background:#309952;border-color:#65c685}
 
-/* Account-level mode switch in the top-left corner. */
-button.studio-view-toggle{flex:none;font-weight:600;border-color:#789682;color:var(--mint);white-space:nowrap}
-button.studio-view-toggle[aria-busy=true]{opacity:.65;cursor:wait}
+/* Explicit account-level view selector, always in the top-left corner. */
+.studio-view-toggle:not([hidden]){display:inline-flex;flex:none;align-items:center;gap:2px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:10px}
+.studio-view-toggle[hidden]{display:none}
+.topbar .studio-view-toggle button{display:inline-flex;align-items:center;gap:5px;justify-content:center;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text);font-weight:600;white-space:nowrap}
+.topbar .studio-view-toggle button:hover:not(:disabled){border-color:#789682}
+.topbar .studio-view-toggle button[aria-pressed=true]{background:var(--mint);color:var(--mint-ink);border-color:var(--mint)}
+.studio-view-toggle svg{width:16px;height:16px;flex:none}
+.studio-view-toggle[aria-busy=true] button{opacity:.65;cursor:wait}
 
 /* Keep the video list beside the player in both view modes. */
 .workspace,body.sofa .workspace{grid-template-columns:220px minmax(0,1fr)}
@@ -124,7 +129,7 @@ a.video-list-card:hover{background:#34433c;border-color:#697e70}
 
 .teacher-empty-classes[hidden]{display:none!important}
 .teacher-empty-classes{flex-direction:column;gap:24px}
-.teacher-empty-classes .studio-view-toggle{align-self:center;padding-inline:24px}
+
 
 #review-stage.student-assignment-active>:not(#student-assignment-landing):not(.transport):not(.submission-media-actions){display:none!important}
 
