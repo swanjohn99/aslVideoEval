@@ -520,11 +520,28 @@ function deleteButton(kind,id,locked) {
  try { await request('/api/'+kind+'/'+encodeURIComponent(id),{method:'DELETE'}); await refresh(); message('Deleted.'); } catch(error){message(error.message,true);} });
  button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: archived content or student submissions are preserved in this branch.'; return button;
 }
+function breadcrumbVisibilityButton(kind,item) {
+  const hidden = !!item.breadcrumb_hidden;
+  const label = kind === 'classes' ? 'class' : 'unit';
+  const button = actionButton(hidden ? 'Unhide' : 'Hide', async () => {
+    button.disabled = true;
+    try {
+      await request('/api/'+kind+'/'+encodeURIComponent(item.id), {
+        method:'PATCH', body:JSON.stringify({breadcrumb_hidden:!hidden})
+      });
+      await refresh();
+    } catch(error) { message(error.message,true); }
+    finally { button.disabled = false; }
+  });
+  button.title = (hidden ? 'Restore ' : 'Hide ') + label + (hidden ? ' in' : ' from') + ' your Studio breadcrumb';
+  button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
+  return button;
+}
 function renderTeachingClass(course) {
   const card = document.createElement('article'); card.className = 'cloud-class';
   const head = document.createElement('div'); head.className = 'class-head';
   head.innerHTML = `<div><h3>${escapeHTML(course.name)}</h3><small>${course.members.length} participant${course.members.length === 1 ? '' : 's'}</small></div><div class="class-actions"><button class="secondary add-unit">Add unit</button></div>`;
-  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days})),deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions)))); card.append(head);
+  head.querySelector('.add-unit').onclick = () => openText('unit', course.id, 'Add unit'); head.querySelector('.class-actions').append(actionButton('Edit',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days})),breadcrumbVisibilityButton('classes',course),deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions)))); card.append(head);
   const form = document.createElement('form'); form.className = 'member-form';
   form.innerHTML = '<label class="sr-only">Participant email addresses</label><textarea required placeholder="Add email addresses, separated by commas or new lines"></textarea><button>Add to class</button>';
   const note = document.createElement('p'); note.className = 'form-note'; note.textContent = 'No invitation email is sent. Share the ClipResponse signup link with new participants.';
@@ -552,6 +569,7 @@ function renderTeachingClass(course) {
       actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)),
       actionButton('Manage lessons',()=>void unitLessonEditor.open({id:unit.id,title:unit.title})),
       actionButton('Rename unit',()=>openText('unit',course.id,'Rename unit',false,{id:unit.id,name:unit.title})),
+      breadcrumbVisibilityButton('units',unit),
       deleteButton('units',unit.id,!!unit.archived_content_count||unit.assignments.some(a=>a.has_submissions)));
     title.append(actions); section.append(title);
     section.append(document.createElement('h5'));section.lastElementChild.textContent='Lessons';
