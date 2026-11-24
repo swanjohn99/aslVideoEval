@@ -21,7 +21,8 @@ const assignmentPlayerDestination = () => {
   return form.elements.action.value === 'assignment' && form.dataset.editId
     ? {kind:'assignment',resourceId:form.dataset.editId} : null;
 };
-$('assignment-video-preview').after(assignmentPreviewUploaderActions);
+// Keep the existing destination-lock adapter for the editor's authoring controls,
+// without mounting its redundant uploader buttons in the playback UI.
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fields = form => Object.fromEntries(new FormData(form).entries());
 let status, data;

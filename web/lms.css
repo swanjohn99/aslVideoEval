@@ -557,3 +557,5 @@ body.landing-mode {
 .student-record-dialog button:hover:not(:disabled) { background:#dbeafe; border-color:#64748b; color:#0f172a; }
 .student-record-dialog button.primary:hover:not(:disabled) { background:#034678; border-color:#034678; color:#fff; }
 .student-record-dialog button:disabled { opacity:1; background:#e2e8f0; border-color:#94a3b8; color:#475569; cursor:not-allowed; }
+
+.student-stage:has(#student-video[hidden]) .playback-speed-options{display:none!important}

@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
 import {probeVideo} from './cloudflare-storage.js';
@@ -48,6 +49,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return !dirty() || window.confirm('Discard unsaved lesson changes?');
   };
   const page = $('teaching-library-page');
+  attachPlaybackSpeedControls($('teaching-library-preview'));
   const syncing = new Set();
   const storageKey = () => 'clipresponse-teaching-library-pending-v1:' + (storage.user?.id || '');
   const readPending = () => {

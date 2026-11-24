@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Shared authoring controls for one lesson. Unit and Assignment editors supply
 // their own persistence and locking policies; both reuse this DOM and handlers.
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
@@ -70,6 +71,7 @@ export function createLessonContentEditor({
   }
   const f=name=>root.querySelector('[data-lesson-field="'+(fields[name]||name)+'"]');
   const title=f('title'),desc=f('description'),video=f('video-preview');
+  attachPlaybackSpeedControls(video);
   const imageInput=f('image-file'),status=f('media-status');
   let selectedId=null,mediaToken=0,mediaValue=null,disabled=false;
   function format(button,command){
