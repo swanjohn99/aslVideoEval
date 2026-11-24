@@ -1426,6 +1426,7 @@ function renderPlayer(view = buildSubmissionView()) {
   const name = isLmsStudent || publishedViewer ? currentAssignment()?.title || 'Your review studio' : item?.name || 'Your review studio';
   $('student-title').textContent = name;
   $('student-title').title = name;
+  if (isLmsStudent) $('review-kicker').textContent = item ? 'YOUR SUBMISSION' : 'YOUR ASSIGNMENT';
   const showUploadedVideo = !!(cloudStorage && isLmsTeacher && !publishedViewer && item && item.recording_source === 'uploaded');
   const showContinuityWarning = showUploadedVideo && item.continuity_analysis_status === 'possible_discontinuity';
   $('submission-origin-indicators').hidden = !showUploadedVideo;
@@ -1747,6 +1748,10 @@ function renderStudentAssignmentLanding() {
   stage.classList.toggle('student-assignment-timed', show && special);
   if (!show) return;
   const context = selectedAssignment;
+  for (const player of landing.querySelectorAll('video')) {
+    player.pause();
+    clearMediaPlayer(player);
+  }
   landing.replaceChildren();
   if (combined) {
     landing.append(element('h2', '', 'Original assignment'));
