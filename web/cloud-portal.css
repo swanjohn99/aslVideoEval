@@ -242,6 +242,10 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-library-transfer {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;flex:none;}
 .teaching-library-favorite[aria-pressed="true"] {color:#805600;background:#fff4cd;}
 #teaching-library-favorites[aria-pressed="true"] {background:#225ee3;color:white;border-color:#225ee3;}
+.teaching-library-tag-filters {display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;flex:none;}
+.teaching-library-tag-filters:empty {display:none;}
+.teaching-library-tag-filters button[aria-pressed="true"] {background:#225ee3;color:white;border-color:#225ee3;}
+.teaching-library-tag-filters .tag-count {margin-left:.3rem;opacity:.75;font-size:.78em;}
 .teaching-library-view-toggle {display:flex;gap:.25rem;white-space:nowrap;}
 .teaching-library-view-toggle button[aria-pressed="true"] {background:#225ee3;color:white;border-color:#225ee3;}
 .teaching-library-scroll {

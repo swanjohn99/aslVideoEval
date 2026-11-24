@@ -57,6 +57,15 @@ test('shared library controls save stars, filter, export and import formatted le
   for(const type of ['unit','assignment']){
     await page.evaluate(type=>window.library.open(type),type);
     const row=page.locator('[data-entry-id="'+type+'"]');
+    const tag=page.locator('#teaching-library-tag-filters [data-tag="asl"]');
+    assert.equal(await tag.textContent(),'ASL1');
+    await tag.click();
+    assert.equal(await page.locator('.teaching-library-item').count(),1,'tag filters matching entries');
+    assert.equal(await tag.getAttribute('aria-pressed'),'true');
+    await page.locator('#teaching-library-search').fill('Other');
+    assert.equal(await page.locator('.teaching-library-item').count(),0,'search combines with selected tags');
+    await page.locator('#teaching-library-search').fill('');
+    await tag.click();
     await row.locator('.teaching-library-favorite').click();
     await page.waitForFunction(type=>JSON.parse(localStorage.getItem('server')).find(row=>row.id===type).favorite,type);
     await page.locator('#teaching-library-favorites').click();
@@ -67,6 +76,8 @@ test('shared library controls save stars, filter, export and import formatted le
     assert.equal(catalog.libraryType,type);assert.equal(catalog.entries.length,2,'export ignores the Favorites filter');
     assert.equal(catalog.entries.find(entry=>entry.title===type+' lesson').favorite,true);
     assert.equal(catalog.entries[0].description[0].type,'strong');
+    assert.equal(await page.locator('#teaching-library-tag-filters').evaluate(node=>node.previousElementSibling?.querySelector('#teaching-library-export')),
+      null,'tag filters appear below search and above transfer tools');
   }
   await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===2);
   assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-favorite').getAttribute('aria-pressed'),'true');

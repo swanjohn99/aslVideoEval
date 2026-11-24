@@ -3,7 +3,7 @@
 import {probeVideo} from './cloudflare-storage.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
-import {filterLibraryEntries} from './shared-library-operations.js';
+import {filterLibraryEntries,libraryTagCounts} from './shared-library-operations.js';
 import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';
 
 const $ = id => document.getElementById(id);
@@ -14,6 +14,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
   let previewKey = null, selectedId = null, loadSequence = 0;
   let viewMode = 'list', saving = false, favoritesOnly = false;
+  const selectedTags=new Set();
   const togglingFavorites=new Set();
   const newEditor = () => ({
     editorKey:crypto.randomUUID(),id:null,library_type:currentType,
@@ -304,7 +305,28 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const term=$('teaching-library-search').value.trim().toLowerCase();
     const inLibrary=entries().filter(item=>item.library_type===currentType)
       .sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
-    const items=filterLibraryEntries(inLibrary,{query:term,favoritesOnly});
+    const counts=libraryTagCounts(inLibrary);
+    const knownTags=new Set(counts.map(item=>item.tag.toLocaleLowerCase()));
+    for(const tag of selectedTags)if(!knownTags.has(tag))selectedTags.delete(tag);
+    const tagFilters=$('teaching-library-tag-filters');
+    const focusedTag=document.activeElement?.dataset?.tag;
+    tagFilters.replaceChildren();
+    for(const {tag,count} of counts){
+      const key=tag.toLocaleLowerCase(),button=document.createElement('button');
+      button.type='button';button.className='secondary';button.dataset.tag=key;
+      button.setAttribute('aria-pressed',String(selectedTags.has(key)));
+      button.setAttribute('aria-label',tag+' ('+count+')');
+      button.append(document.createTextNode(tag));
+      const number=document.createElement('span');number.className='tag-count';number.textContent=String(count);
+      button.append(number);
+      button.addEventListener('click',()=>{
+        if(selectedTags.has(key))selectedTags.delete(key);else selectedTags.add(key);
+        render();
+      });
+      tagFilters.append(button);
+    }
+    if(focusedTag)tagFilters.querySelector('[data-tag="'+CSS.escape(focusedTag)+'"]')?.focus();
+    const items=filterLibraryEntries(inLibrary,{query:term,tags:[...selectedTags],favoritesOnly});
     const body=$('teaching-library-rows');body.replaceChildren();
     const list=$('teaching-library-list');
     list.classList.toggle('is-list',viewMode==='list');
@@ -318,7 +340,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     for(const item of items)body.append(rowTemplate(item));
     if(!items.length) {
       const blank=document.createElement('p');blank.className='form-note';
-      blank.textContent=term||favoritesOnly?'No matching entries.':
+      blank.textContent=term||favoritesOnly||selectedTags.size?'No matching entries.':
         'No saved entries yet. Enter a title and description or video above, then press Save New.';
       body.append(blank);
     }
@@ -688,6 +710,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(!page.hidden&&!confirmDiscard())return;
     currentType=type;choosing=!!select;
     favoritesOnly=false;
+    selectedTags.clear();
     $('teaching-library-transfer-status').textContent='';
     $('teaching-library-search').value='';
     $('teaching-library-validation-error').hidden=true;
