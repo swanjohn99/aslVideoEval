@@ -1155,7 +1155,8 @@ function renderTeacherClassPath() {
   const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
     || classes.find(course => course.id === lmsClassId);
   const activeUnit = active?.units.find(unit => unit.assignments.some(item => item.id === state?.session.assignment_id));
-  if (cloudStorage && isLmsStudent && activeUnit && state?.session.assignment_id) {
+  if (cloudStorage && isLmsStudent && activeUnit && state?.session.assignment_id &&
+      (isTimedStudentAssignment() || Number(currentAssignment()?.quiz_question_count || 0) > 0)) {
     const detailsButton = button(studentAssignmentDetailsOpen || !state.session.submission_id ? 'View video' : 'View assignment', () => {
       const hasVideo = state.submissions.some(item => item.assignment_id === state.session.assignment_id);
       if (studentAssignmentDetailsOpen || !state.session.submission_id) {
@@ -1692,6 +1693,18 @@ function alignSubmissionToFolder() {
     return;
   }
   const visibleSubmissions = submissions();
+  if (cloudStorage && isLmsStudent && lmsAssignmentContext(state.session.assignment_id)) {
+    // Keep the selected assignment when its local submission becomes canonical.
+    const own = visibleSubmissions.filter(item => item.assignment_id === state.session.assignment_id);
+    if (own.some(item => item.id === state.session.submission_id)) return;
+    if (own.length) {
+      state.session.submission_id = own[0].id;
+      state.session.feedback_id = null;
+      selectedAsset = null;
+      viewChanged();
+      return;
+    }
+  }
   if (visibleSubmissions.some(item => item.id === state.session.submission_id)) return;
   const next = visibleSubmissions[0]?.id || null;
   if (state.session.submission_id === next) return;
@@ -1723,21 +1736,28 @@ function renderStudentAssignmentLanding() {
     stage.append(landing);
   }
   const selectedAssignment = lmsAssignmentContext(state?.session.assignment_id);
-  const show = cloudStorage && isLmsStudent &&
-    (studentAssignmentDetailsOpen || !state?.session.submission_id || !!selectedAssignment?.assignment.quiz_question_count) && !!selectedAssignment;
+  const special = selectedAssignment?.assignment.extra_time_seconds != null ||
+    Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0;
+  const combined = !!(cloudStorage && isLmsStudent && selectedAssignment && !special && submission());
+  const show = !!(cloudStorage && isLmsStudent && selectedAssignment &&
+    (combined || studentAssignmentDetailsOpen || !submission() || Number(selectedAssignment.assignment.quiz_question_count || 0) > 0));
   landing.hidden = !show;
-  stage.classList.toggle('student-assignment-active', show);
-  stage.classList.toggle('student-assignment-timed', show && (
-    selectedAssignment?.assignment.extra_time_seconds != null || Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0));
+  stage.classList.toggle('student-assignment-combined', combined);
+  stage.classList.toggle('student-assignment-active', show && !combined);
+  stage.classList.toggle('student-assignment-timed', show && special);
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();
-  const heading = element('header', 'stage-heading student-assignment-heading');
-  const title = element('div');
-  title.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title),
-    element('h1', '', context.assignment.title || 'Assignment'));
-  heading.append(title, submissionActions);
-  landing.append(heading);
+  if (combined) {
+    landing.append(element('h2', '', 'Original assignment'));
+  } else {
+    const heading = element('header', 'stage-heading student-assignment-heading');
+    const title = element('div');
+    title.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title),
+      element('h1', '', context.assignment.title || 'Assignment'));
+    heading.append(title, submissionActions);
+    landing.append(heading);
+  }
   landing.append(element('h2', '', 'Assignment description'));
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
@@ -1940,7 +1960,9 @@ function render() {
   $('review-stage').hidden = false;
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
-  if (cloudStorage && isLmsStudent && (studentAssignmentDetailsOpen || !state?.session.submission_id) && lmsAssignmentContext(state?.session.assignment_id)) {
+  if (cloudStorage && isLmsStudent && lmsAssignmentContext(state?.session.assignment_id) &&
+      (!view.submission || (studentAssignmentDetailsOpen &&
+        (isTimedStudentAssignment() || Number(currentAssignment()?.quiz_question_count || 0) > 0)))) {
     clearPublishedFeedbackUi();
     renderProgress(view);
     renderStudentAssignmentLanding();
@@ -2736,6 +2758,31 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       return true;
     }
     if (uploadReceipt?.pending) {
+      // A normal Save pins a final take in IndexedDB before any R2 transfer.
+      // Render that exact local asset with the existing submission player now,
+      // rather than waiting for a network workspace refresh.
+      if (!evaluationAttemptId && uploadReceipt.submitted && uploadReceipt.mediaId &&
+          currentAssignment()?.id === assignmentId &&
+          !studentReviewClosed(assignmentId, state.submissions.find(item => item.assignment_id === assignmentId))) {
+        const assetId = 'local:' + uploadReceipt.mediaId;
+        const asset = {id:assetId,kind:'submission',job_id:uploadReceipt.job_id,filename:file.name || 'submission.mp4'};
+        assets.set(assetId, asset);
+        storage.records.set(assetId, asset);
+        const previous = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
+        const local = {id:previous?.id || 'local-submission:'+assignmentId,assignment_id:assignmentId,
+          asset_id:assetId,name:'Your submission',feedback:[],position:0,status:'Submitted · video synchronizing',
+          local_pending:true,read_only:true,submission_locked:false};
+        if (previous) state.submissions[state.submissions.indexOf(previous)] = local;
+        else state.submissions.push(local);
+        state.session.submission_id = local.id;
+        state.session.feedback_id = null;
+        localPositions[local.id] = 0;
+        studentAssignmentDetailsOpen = false;
+        selectedAsset = null;
+        viewChanged();
+        render();
+        $('review-stage').scrollTop = 0;
+      }
       // The IndexedDB receipt is enough to close Save. The upload and final
       // selection resume from the journal after a reload or reconnect.
       void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async () => {
@@ -2765,9 +2812,11 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     const submitted = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
     state.session.submission_id = submitted?.id || null;
     state.session.feedback_id = submitted?.feedback?.[0]?.id || null;
+    studentAssignmentDetailsOpen = false;
     if (submitted) await storage.cacheUploadedMedia(submitted.asset_id, file);
     selectedAsset = null;
     render(); viewChanged(); cacheCurrentTeacherAssignment();
+    $('review-stage').scrollTop = 0;
     notify('Video submitted and saved in this browser.');
     if (continuousOnly && source === 'uploaded' && submitted) {
       // Optional, nonblocking analysis: results are associated with this exact asset.
