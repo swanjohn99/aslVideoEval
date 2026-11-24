@@ -1726,6 +1726,16 @@ function alignSubmissionToFolder() {
 }
 function renderStudentAssignmentLanding() {
   const stage = $('review-stage');
+  // Move the existing submission controls; their IDs, handlers and lock state
+  // remain unchanged. Restore them before rebuilding the assignment landing.
+  let submissionActions = $('student-submission-actions');
+  if (!submissionActions) {
+    submissionActions = element('span', 'video-transfer-actions student-submission-actions');
+    submissionActions.id = 'student-submission-actions';
+    submissionActions.append($('student-record'), $('student-upload'), $('record-upload-closed'));
+  }
+  const reviewActions = stage.querySelector(':scope > .stage-heading > .stage-actions');
+  if (submissionActions.parentElement !== reviewActions) reviewActions.append(submissionActions);
   let landing = $('student-assignment-landing');
   if (!landing) {
     landing = element('section', 'student-assignment-landing');
@@ -1742,8 +1752,12 @@ function renderStudentAssignmentLanding() {
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();
-  landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
-  landing.append(element('h1', '', context.assignment.title || 'Assignment'));
+  const heading = element('header', 'stage-heading student-assignment-heading');
+  const title = element('div');
+  title.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title),
+    element('h1', '', context.assignment.title || 'Assignment'));
+  heading.append(title, submissionActions);
+  landing.append(heading);
   landing.append(element('h2', '', 'Assignment description'));
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
@@ -1857,7 +1871,7 @@ function renderStudentAssignmentLanding() {
     }
     landing.append(actions); return;
   }
-  // Regular assignments use the shared Download / Record / Upload toolbar below.
+  // Record/Upload live in the assignment header; Download remains below.
 
 }
 function render() {
