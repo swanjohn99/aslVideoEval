@@ -4,9 +4,9 @@ import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-unit-lessons-merged';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-shared-lesson-editor';
-import {createLessonContentEditor,cloneLessonContentMarkup} from './lesson-content-editor.js';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-compact-shared-editor';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-compact-shared-editor';
+import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent} from './lesson-content-editor.js?v=20261123-compact-shared-editor';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 
@@ -251,7 +251,7 @@ function enterTeachingLibrary({type, selecting, navigate}) {
     history.pushState({clipresponseTeachingLibrary:type}, '', location.pathname + location.search + libraryHash(type));
   window.scrollTo(0,0);
 }
-function leaveTeachingLibrary({navigate}) {
+function leaveTeachingLibrary({navigate,selectingEntry=false}) {
   document.body.classList.remove('teaching-library-route');
   if (data?.user) $('dashboard').hidden = false;
   document.title = classesPageTitle;
@@ -261,7 +261,9 @@ function leaveTeachingLibrary({navigate}) {
   }
   if (returnToUnitLessonEditor) {
     returnToUnitLessonEditor = false;
-    pickingUnitLesson = false;
+    // The Library closes before delivering the chosen entry. Keep the target
+    // until onChoose runs, but clear it on an ordinary cancel/back.
+    if(!selectingEntry)pickingUnitLesson = false;
     $('unit-lessons-dialog').showModal();
   }
   if (navigate) {
@@ -297,11 +299,16 @@ function useTeachingLibraryVideo(entry) {
   }
   const form=$('text-form');
   if(!form.dataset.localIdentity || (!returnToLibraryEditor && !$('text-dialog').open))return;
-  const assetId=entry.asset_id || entry.local_id || '';
+  const imported=libraryLessonContent(entry);
+  const assetId=imported.assetId || imported.localId || '';
   if((assetId || entry.job_id) && form.dataset.replacementNotAllowed==='true')return;
-  if(Array.isArray(entry.description)&&hasTeachingDescription(entry.description)
+  if(form.elements.action.value==='assignment'&&!form.elements.name.value.trim()){
+    form.elements.name.value=imported.title;
+    $('assignment-lesson-title').value=form.elements.name.value;
+  }
+  if(hasTeachingDescription(imported.description)
       &&form.elements.action.value==='assignment'){
-    assignmentDescriptionNodes=structuredClone(entry.description);
+    assignmentDescriptionNodes=imported.description;
     assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);
     form.elements.description.value=flattenLessonText(assignmentDescriptionNodes).slice(0,10000);
   }
@@ -444,7 +451,6 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('assignment-continuous-recording').checked = !!current?.continuous_recording_only;
   $('assignment-video-actions').hidden = !hasVideoControls;
   $('assignment-extras').hidden = !assignment;
-  $('assignment-video-save-library').textContent='Save to Assignment Library';
   $('assignment-quiz-controls').hidden = !assignment;
   $('assignment-evaluation-controls').hidden = !assignment;
   $('assignment-video-status').textContent = assignment && current?.video_asset_id
@@ -542,6 +548,7 @@ function renderTeachingClass(course) {
     const actions = document.createElement('div'); actions.className = 'unit-actions';
     actions.append(actionButton('Add lesson', () => void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true})),
       actionButton('Add assignment', () => openText('assignment', unit.id, 'Add assignment', true)),
+      actionButton('Manage lessons',()=>void unitLessonEditor.open({id:unit.id,title:unit.title})),
       actionButton('Rename unit',()=>openText('unit',course.id,'Rename unit',false,{id:unit.id,name:unit.title})),
       deleteButton('units',unit.id,!!unit.archived_content_count||unit.assignments.some(a=>a.has_submissions)));
     title.append(actions); section.append(title);
