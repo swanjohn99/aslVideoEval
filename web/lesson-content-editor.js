@@ -50,6 +50,14 @@ export function cloneLessonContentMarkup(source,target){
   target.replaceChildren(section);
   return section;
 }
+// Both editors consume the same Library entry shape without copying its video.
+export function libraryLessonContent(entry){
+  return {
+    title:String(entry.title||''),
+    description:Array.isArray(entry.description)?structuredClone(entry.description):[],
+    assetId:entry.asset_id||null,jobId:entry.job_id||null,localId:entry.local_id||null
+  };
+}
 export function createLessonContentEditor({
   root,storage,notify,onTitle,onDescription,onFile,onRemoveVideo,onRemoveDescription,
   onLibrary,onSaveLibrary,onBeforeMedia=()=>true,isOpen=()=>true,
@@ -89,7 +97,7 @@ export function createLessonContentEditor({
   f('remove-video').onclick=()=>{if(selectedId&&!disabled)onRemoveVideo?.();};
   f('from-unit').onclick=()=>{if(selectedId)onLibrary?.('unit');};
   f('from-assignment').onclick=()=>{if(selectedId)onLibrary?.('assignment');};
-  f('save-library').onclick=()=>{if(selectedId)void Promise.resolve(onSaveLibrary?.()).catch(e=>notify(e.message,true));};
+  f('save-library').onclick=()=>{if(selectedId){editor.flush();void Promise.resolve(onSaveLibrary?.()).catch(e=>notify(e.message,true));}};
   f('upload').onclick=()=>{if(selectedId&&!disabled)f('video-file').click();};
   f('video-file').addEventListener('change',event=>{
     const file=event.target.files?.[0];event.target.value='';
