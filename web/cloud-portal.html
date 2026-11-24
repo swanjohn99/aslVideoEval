@@ -79,13 +79,13 @@
       </section>
     </section>
     <section id="dashboard" hidden>
-      <div class="heading"><div><p class="eyebrow">YOUR CLASSES</p><h1>Welcome, <span id="display-name"></span></h1></div><div class="heading-actions"><a id="slide-recorder-link" class="button secondary" href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" class="secondary" type="button">Unit Lesson Library</button><button id="open-assignment-library" class="secondary" type="button">Assignment Library</button><button id="import-course" class="secondary">Import from LMS</button><button id="add-class" class="primary">Create class</button></div></div>
+      <div class="heading"><div><p class="eyebrow">YOUR CLASSES</p><h1>Welcome, <span id="display-name"></span></h1></div><div class="heading-actions"><a id="slide-recorder-link" class="button secondary" href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" class="secondary" type="button">Lesson Library</button><button id="open-assignment-library" class="secondary" type="button">Assignment Library</button><button id="import-course" class="secondary">Import from LMS</button><button id="add-class" class="primary">Create class</button></div></div>
       <section><div class="section-heading"><div><p class="eyebrow">CLASSES I TEACH</p><h2>Your teaching spaces</h2></div></div><div id="teaching-classes" class="class-grid"></div></section>
-      <section><div class="section-heading"><div><p class="eyebrow">CLASSES I’M TAKING</p><h2>Your assignments</h2></div></div><div id="participating-classes" class="class-grid"></div></section>
+      <section><div class="section-heading"><div><p class="eyebrow">CLASSES I’M TAKING</p><h2>Your lessons and assignments</h2></div></div><div id="participating-classes" class="class-grid"></div></section>
     </section>
   <section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching video library" hidden>
     <div class="teaching-library-header heading">
-      <div><p class="eyebrow">TEACHING RESOURCES</p><h1 id="teaching-library-heading">Unit Lesson Library</h1></div>
+      <div><p class="eyebrow">TEACHING RESOURCES</p><h1 id="teaching-library-heading">Lesson Library</h1></div>
       <button id="teaching-library-close" type="button" class="secondary" aria-label="Back to Classes">Back to Classes</button>
     </div>
     <section id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Selected video and metadata">
@@ -173,10 +173,10 @@
   </main>
   <dialog id="unit-lessons-dialog" class="unit-lessons-dialog" aria-labelledby="unit-lessons-heading">
     <div class="unit-lessons-heading">
-      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit unit</h2></div>
+      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit lessons</h2></div>
       <button type="button" id="unit-lessons-cancel" class="secondary">Cancel</button>
     </div>
-    <label class="unit-lessons-unit-name">Unit title <input id="unit-lessons-unit-title" maxlength="200" required></label>
+    <input id="unit-lessons-unit-title" type="hidden">
     <section id="unit-lesson-preview" class="unit-lesson-preview" aria-label="Selected lesson preview and editor">
       <div class="unit-lesson-preview-head">
         <strong>Lesson preview / editor</strong><span id="unit-lesson-selection-hint" class="form-note"></span>
@@ -208,9 +208,9 @@
         contenteditable="false" data-placeholder="Write this lesson’s description…"></div>
       <div class="unit-lesson-preview-actions">
         <button id="unit-lesson-clear-description" type="button" class="secondary">Remove description</button>
-        <button id="unit-lesson-from-unit" type="button" class="secondary">Add from Unit Library</button>
-        <button id="unit-lesson-from-assignment" type="button" class="secondary">Add from Assignment Library</button>
-        <button id="unit-lesson-save-library" type="button" class="secondary">Save to Unit Library</button>
+        <button id="unit-lesson-from-unit" type="button" hidden>Add from Lesson Library</button>
+        <button id="unit-lesson-from-assignment" type="button" hidden>Add from Assignment Library</button>
+        <button id="unit-lesson-save-library" type="button" hidden>Save to Lesson Library</button>
       </div>
     </section>
     <div class="unit-lesson-list-heading">
@@ -221,7 +221,7 @@
     <div id="unit-lesson-rows" class="unit-lesson-rows" aria-label="Lessons in unit"></div>
     <p id="unit-lesson-error" class="teaching-library-error" role="alert" hidden></p>
     <div class="unit-lesson-dialog-footer">
-      <button type="button" id="unit-lessons-save" class="primary">Save Unit</button>
+      <button type="button" id="unit-lessons-save" class="primary">Save lessons</button>
     </div>
   </dialog>
   <dialog id="text-dialog">

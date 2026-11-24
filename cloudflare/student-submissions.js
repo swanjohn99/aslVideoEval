@@ -688,7 +688,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
     'JOIN users usr ON usr.id=i.student_id',
     'LEFT JOIN submissions s ON s.id=i.id',
     'LEFT JOIN assets v ON v.id=i.selected_asset_id AND v.id=s.asset_id',
-    'WHERE '+(teacher?'c.owner_id=?':
+    'WHERE a.archived_at IS NULL AND '+(teacher?'c.owner_id=?':
       'i.student_id=? AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=i.student_id)'),
     'ORDER BY i.submitted_at DESC,i.id'
   ].join(' '),actor.id);
@@ -711,6 +711,6 @@ export async function teacherCanPlayFinalMedia(env,teacher,assetId) {
     "JOIN submissions s ON s.id=i.id AND s.asset_id=? AND i.status='ready'",
     'JOIN assets v ON v.id=s.asset_id',
     'JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id',
-    'JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? LIMIT 1'
+    'JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.archived_at IS NULL LIMIT 1'
   ].join(' '),assetId,teacher.id));
 }

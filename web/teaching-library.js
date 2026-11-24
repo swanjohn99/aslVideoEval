@@ -7,7 +7,7 @@ import {filterLibraryEntries} from './shared-library-operations.js';
 import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';
 
 const $ = id => document.getElementById(id);
-const titleFor = type => type === 'unit' ? 'Unit Lesson Library' : 'Assignment Library';
+const titleFor = type => type === 'unit' ? 'Lesson Library' : 'Assignment Library';
 const validType = type => type === 'unit' || type === 'assignment';
 
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose}) {

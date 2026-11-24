@@ -4,8 +4,8 @@ import {resolve} from 'node:path';
 import {createLifecycleServerServices} from '../../cloudflare/lifecycle-services.js';
 const root = resolve(import.meta.dirname,'../..');
 
-/** D1-only service fixture. beforeFoundation receives a database at schema 0101. */
-export async function lifecycleMiniflareFixture({beforeFoundation}={}) {
+/** D1-only service fixture. Hooks run before the named migration. */
+export async function lifecycleMiniflareFixture({beforeFoundation,beforeReset}={}) {
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules:true,script:'export default {async fetch(){return new Response("ok");}}',
     compatibilityDate:'2026-11-05',cf:false,host:'127.0.0.1',d1Databases:['DB']
@@ -15,6 +15,7 @@ export async function lifecycleMiniflareFixture({beforeFoundation}={}) {
     const migrations=(await readdir(resolve(root,'migrations-personal'))).filter(x=>x.endsWith('.sql')).sort();
     for(const file of migrations){
       if(file.startsWith('0102_') && beforeFoundation) await beforeFoundation(db);
+      if(file.startsWith('0112_') && beforeReset) await beforeReset(db);
       const sql=(await readFile(resolve(root,'migrations-personal',file),'utf8')).replace(/--[^\n]*/g,'').replace(/\n/g,' ');
       await db.exec(sql);
     }

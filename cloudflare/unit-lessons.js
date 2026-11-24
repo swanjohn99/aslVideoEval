@@ -66,7 +66,7 @@ async function ownerUnit(env,user,id,write){
   return unit;
 }
 async function listUnitLessons(env,unit){
-  const persisted=await rows(prepare(env,'SELECT * FROM unit_lessons WHERE unit_id=? ORDER BY position,id',unit.id));
+  const persisted=await rows(prepare(env,'SELECT * FROM unit_lessons WHERE unit_id=? AND archived_at IS NULL ORDER BY position,id',unit.id));
   const libraryIds=[...new Set(persisted.map(item=>item.source_library_id).filter(Boolean))];
   const sources=new Map();
   for(const id of libraryIds){
@@ -78,7 +78,7 @@ async function listUnitLessons(env,unit){
   // the editor once, without moving/duplicating their underlying media.
   const existingFeedback=new Set(persisted.map(item=>item.source_feedback_id).filter(Boolean));
   const feedback=await rows(prepare(env,`SELECT f.id,f.title,f.asset_id
-    FROM unit_feedback_videos f WHERE f.unit_id=? ORDER BY f.created_at,f.id`,unit.id));
+    FROM unit_feedback_videos f WHERE f.unit_id=? AND f.archived_at IS NULL ORDER BY f.created_at,f.id`,unit.id));
   for(const post of feedback){
     if(existingFeedback.has(post.id))continue;
     items.push(present({id:'legacy:'+post.id,source_feedback_id:post.id,source_library_id:null,
@@ -107,7 +107,7 @@ export async function unitLessonsRoute(req,env,user,path){
     }
     if(req.method==='PATCH'&&route[2]){
       const id=decodeURIComponent(route[2]),body=await req.json();
-      const row=await prepare(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0',id,unit.id).first();
+      const row=await prepare(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',id,unit.id).first();
       // A committed upload may be retried after recovery. A superseded job
       // must never overwrite a newer asset or an unlinked lesson.
       if(row&&!row.pending_job_id&&row.committed_job_id===body.job_id){
@@ -137,7 +137,7 @@ export async function unitLessonsRoute(req,env,user,path){
       fail('A unit can have up to 100 lessons.');
     if(Number(body.revision)!==Number(unit.lessons_revision||0))
       fail('This unit changed in another window. Reopen the editor before saving.',409);
-    const unitTitle=title(body.title);
+    const unitTitle=unit.title;
     const {feedback,persisted}=await listUnitLessons(env,unit);
     const old=new Map(persisted.map(item=>[item.id,item]));
     const feedbackById=new Map(feedback.map(item=>[item.id,item]));
@@ -153,9 +153,12 @@ export async function unitLessonsRoute(req,env,user,path){
         fail('Each lesson needs a unique identifier.');
       seen.add(id);
       const previous=old.get(id);
-      const external=await prepare(env,'SELECT unit_id FROM unit_lessons WHERE id=?',id).first();
+      const external=await prepare(env,'SELECT unit_id,archived_at FROM unit_lessons WHERE id=?',id).first();
+      if(external?.archived_at)fail('This lesson is archived.',409);
       if(external&&external.unit_id!==unit.id)fail('A lesson belongs to another unit.',409);
       const sourceId=previous?.source_library_id||input.source_library_id||null;
+      if(sourceId||input.source_feedback_id||previous?.source_feedback_id)
+        fail('Lessons in units must be created directly.',400);
       if(sourceId&&(typeof sourceId!=='string'||sourceId.length>100))fail('Invalid Library reference.');
       if(previous&&input.source_library_id&&input.source_library_id!==previous.source_library_id)
         fail('A saved lesson cannot change its source.',409);
@@ -253,7 +256,7 @@ export async function unitLessonWorkspace(env,user,view){
     LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
     LEFT JOIN unit_feedback_videos f ON f.id=l.source_feedback_id
     LEFT JOIN assets a ON a.id=${effectiveAssetSQL}
-    WHERE l.hidden=0 AND ${permission}
+    WHERE l.hidden=0 AND l.archived_at IS NULL AND ${permission}
     ORDER BY u.position,l.position,l.id`,user.id));
   return list.map(row=>{
     const title=row.title_override??row.library_title??row.base_title;
@@ -277,7 +280,7 @@ export async function authorizedUnitLessonAsset(env,user,assetId) {
   return !!await prepare(env,`SELECT 1 FROM unit_lessons l
     JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
     LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
-    WHERE l.hidden=0 AND ${effectiveAssetSQL}=? AND
+    WHERE l.hidden=0 AND l.archived_at IS NULL AND ${effectiveAssetSQL}=? AND
       (c.owner_id=? OR EXISTS(
         SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))
     LIMIT 1`,assetId,user.id,user.id).first();

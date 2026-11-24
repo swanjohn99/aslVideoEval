@@ -108,7 +108,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
           title:selected.title || 'Unit lesson',tags:[]
         })
       });
-      say('Lesson saved to the Unit Lesson Library. It is protected on R2, not in the local cache.');
+      say('Lesson saved to the Lesson Library. It is protected on R2, not in the local cache.');
     } catch(error) {say(error.message,true);}
   }
   async function openLessonLibraryPicker() {
@@ -121,11 +121,11 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     const entries=(response.entries || []).filter(item => item.library_type==='unit' && item.asset_id);
     const dialog=document.createElement('dialog');
     dialog.className='unit-lesson-library-picker';
-    const heading=document.createElement('h2');heading.textContent='Unit Lesson Library';
+    const heading=document.createElement('h2');heading.textContent='Lesson Library';
     const instructions=document.createElement('p');
     instructions.textContent='Reuse a saved lesson without uploading another video. R2 storage is protected; device copies can still be cleared.';
     const search=document.createElement('input');search.type='search';
-    search.placeholder='Search lesson titles and tags';search.setAttribute('aria-label','Search Unit Lesson Library');
+    search.placeholder='Search lesson titles and tags';search.setAttribute('aria-label','Search Lesson Library');
     const list=document.createElement('div');list.className='unit-lesson-picker-list';
     const preview=document.createElement('video');preview.controls=true;preview.playsInline=true;preview.preload='none';
     preview.style.cssText='display:none;width:100%;max-height:250px;background:#141c20;border-radius:8px';
