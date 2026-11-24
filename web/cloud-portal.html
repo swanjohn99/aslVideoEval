@@ -4,13 +4,19 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261124-teaching-classes-v1"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261124-compact-header-v1"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
 <link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="./video-interface.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
     <a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
     <nav id="landing-nav" class="landing-nav" aria-label="Homepage navigation" hidden><a href="#how-it-works">How it works</a><a href="#feedback-library">Feedback library</a><a class="landing-nav-signin" href="#login-card">Sign in</a></nav>
-    <nav id="account-actions" class="account-actions" hidden><a class="button secondary" href="/studio">Review</a><span id="identity"></span><button id="logout">Sign out</button></nav>
+    <div id="classes-header-controls" class="classes-toolbar" hidden>
+        <div class="classes-title"><h1>Classes</h1></div>
+        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search active classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
+        <button id="add-class" class="primary">Create class</button>
+        <details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" type="button">Lesson Library</button><button id="open-assignment-library" type="button">Assignment Library</button><button id="import-course" type="button">Import from LMS</button></nav></details>
+      </div>
+    <nav id="account-actions" class="account-actions" aria-label="Account" hidden><a class="button secondary" href="/studio">Review</a><details class="account-menu"><summary id="account-initials" aria-label="Account options"></summary><div class="account-menu-panel"><span id="identity"></span><button id="logout" type="button">Sign out</button></div></details></nav>
   </header>
   <main class="cloud-main">
     <section id="auth" class="landing-home" hidden>
@@ -79,12 +85,6 @@
       </section>
     </section>
     <section id="dashboard" hidden>
-      <div class="classes-toolbar">
-        <div class="classes-title"><p class="eyebrow">TEACHING</p><h1>Classes</h1></div>
-        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search active classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
-        <button id="add-class" class="primary">Create class</button>
-        <details class="teaching-menu"><summary aria-label="Teaching tools">•••</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" type="button">Lesson Library</button><button id="open-assignment-library" type="button">Assignment Library</button><button id="import-course" type="button">Import from LMS</button></nav></details>
-      </div>
       <section class="classes-section" aria-label="Classes you teach"><div id="class-search-status" class="form-note" role="status" aria-live="polite"></div><div id="teaching-classes" class="class-grid"></div></section>
       <section id="archived-classes-section" class="archived-classes-section" hidden><button id="toggle-archived-classes" class="quiet" type="button"></button><div id="archived-classes" class="class-grid" hidden></div></section>
     </section>
