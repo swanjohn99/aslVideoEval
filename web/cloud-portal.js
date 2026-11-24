@@ -4,7 +4,7 @@ import {orderClassesNewestFirst} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-compact-shared-editor';
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-library-transfer-merged';
 import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261123-compact-shared-editor';
 import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent} from './lesson-content-editor.js?v=20261123-compact-shared-editor';
 import {hasTeachingDescription} from './teaching-description.js';

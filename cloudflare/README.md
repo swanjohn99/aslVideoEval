@@ -42,6 +42,14 @@ Each account's reusable clip library is private. Participants see only their cla
 
 Migration `0112_unit_content_reset.sql` archives prior assignments, lessons, and unit videos while preserving submissions and discussions in their original tables. New units start with separate lesson and assignment lists. To inspect archived records, run the read-only [export query](../scripts/export-archived-unit-content.sql) with Wrangler and save the JSON output securely. Asset bytes continue to follow each class's existing video retention period; the export cannot recover expired bytes.
 
+### Teaching library favorites and portable folders
+
+Apply `migrations-personal/0113_teaching_library_favorites.sql` before deploying the favorites UI. Both Lesson and Assignment Libraries store a private favorite flag on each entry. The star saves immediately; Favorites filters the current library and combines with search. `POST /api/teaching-library` accepts an optional boolean `favorite`; `PATCH /api/teaching-library/:id` accepts `{favorite:true|false}` without replacing other fields. GET returns the boolean flag.
+
+Use **Export library folder** in desktop Chrome or Edge and select a destination. A new subfolder contains `library.json` and `media/` videos. All saved entries in the current library are exported, regardless of filters; unsaved editor changes are excluded. Bold, italic, underline, paragraph breaks, and lists are retained in the structured descriptions; embedded images are omitted. Shared videos are written once. A failed export does not publish a catalog, so an incomplete folder cannot be mistaken for a complete library.
+
+Use **Import library folder** to select that subfolder in the matching library. The preview reports skipped titles and missing media before confirmation. Existing titles are skipped, never overwritten. Available videos already owned by the signed-in account are reused; other included videos enter the durable local upload queue, survive reload, and sync to R2. Missing media is reported, and entries with no remaining text or video are skipped. Importing never trusts foreign asset IDs. Video uploads must finish syncing before they are available on another computer.
+
 Use Node.js 22 or newer and current Chrome or Edge.
 
 ```sh
