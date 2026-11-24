@@ -246,6 +246,8 @@ function enterTeachingLibrary({type, selecting, navigate}) {
     $('unit-lessons-dialog').close();
   }
   $('dashboard').hidden = true;
+  $('classes-header-controls').hidden = true;
+  document.querySelector('.teaching-menu').open = false;
   document.body.classList.add('teaching-library-route');
   document.title = (type === 'unit' ? 'Lesson Library' : 'Assignment Library') + ' · ClipResponse';
   if (navigate && location.hash !== libraryHash(type))
@@ -254,7 +256,7 @@ function enterTeachingLibrary({type, selecting, navigate}) {
 }
 function leaveTeachingLibrary({navigate,selectingEntry=false}) {
   document.body.classList.remove('teaching-library-route');
-  if (data?.user) $('dashboard').hidden = false;
+  if (data?.user) { $('dashboard').hidden = false; $('classes-header-controls').hidden = false; }
   document.title = classesPageTitle;
   if (returnToLibraryEditor) {
     returnToLibraryEditor = false;
@@ -330,7 +332,9 @@ function useTeachingLibraryVideo(entry) {
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
 function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('teaching-library-page').hidden = true;
-  document.body.classList.remove('teaching-library-route'); $('account-actions').hidden = true;
+  document.body.classList.remove('teaching-library-route', 'cloud-classes-mode'); $('account-actions').hidden = true;
+  $('classes-header-controls').hidden = true;
+  document.querySelector('.account-menu').open = false;
   document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
   $('google-sign-in').hidden = !status?.google_configured;
   $('microsoft-sign-in').hidden = !status?.microsoft_configured;
@@ -538,7 +542,7 @@ function breadcrumbVisibilityButton(kind,item) {
 const teachingUI={openClass:null,openUnit:null,showArchived:false,query:'',accessClass:null,removeIds:new Set(),accessSearch:'',classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 function goToAccordionRow(id){
   const row=document.querySelector(`[data-accordion-id="${CSS.escape(id)}"]`);if(!row)return;
-  const topbar=document.querySelector('.classes-toolbar');const offset=(topbar?.getBoundingClientRect().height||0)+12;
+  const topbar=document.querySelector('.portal-topbar');const offset=(topbar?.getBoundingClientRect().height||0)+12;
   const top=window.scrollY+row.getBoundingClientRect().top-offset;window.scrollTo({top:Math.max(0,top),behavior:'auto'});
 }
 function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCancel=()=>{},focus=false}={}){
@@ -654,7 +658,12 @@ async function submitClassAccessRemoval(){
 function renderDashboard() {
   $('auth').hidden = true; $('dashboard').hidden = !$('teaching-library-page').hidden; $('account-actions').hidden = false;
   document.body.classList.remove('landing-mode'); document.body.classList.add('cloud-classes-mode'); $('landing-nav').hidden = true;
-  $('identity').textContent = `${data.user.display_name} · ${data.user.email}`;
+  $('classes-header-controls').hidden = $('dashboard').hidden;
+  const name = String(data.user.display_name || '').trim();
+  const email = String(data.user.email || '').trim();
+  const parts = (name || email.split('@')[0]).split(/\s+/u).filter(Boolean);
+  $('account-initials').textContent = (parts.length > 1 ? Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0] : Array.from(parts[0] || '?').slice(0,2).join('')).toLocaleUpperCase();
+  $('identity').textContent = [name, email].filter(Boolean).join(' · ');
   const courses=orderClassesNewestFirst(data.classes_teaching),active=courses.filter(course=>!course.archived_at),archived=courses.filter(course=>course.archived_at);
   const query=teachingUI.query.trim().toLocaleLowerCase();const matches=(course)=>!query||[course.name,...course.units.flatMap(unit=>[unit.title,...(unit.content_items||[]).map(item=>item.title||'')])].some(value=>String(value).toLocaleLowerCase().includes(query));
   const teaching=$('teaching-classes');const filteredActive=active.filter(matches);teaching.replaceChildren(...filteredActive.map(course=>renderTeachingClass(course)));
@@ -696,7 +705,8 @@ async function boot() {
 }
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
 $('add-class').onclick = () => {teachingUI.query='';$('class-search').value='';renderDashboard();openText('class', '', 'Create class');};
-document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.teaching-menu[open],.row-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
+document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.teaching-menu[open],.row-menu[open],.account-menu[open]'))if(!menu.contains(event.target) || (menu.matches('.teaching-menu,.account-menu') && event.target.closest('a,button')))menu.open=false;});
+document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;const menu=event.target.closest('.teaching-menu[open],.account-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();}});
 $('class-search').addEventListener('input',event=>{teachingUI.query=event.target.value;renderDashboard();$('class-search').focus();$('class-search').setSelectionRange(event.target.value.length,event.target.value.length);});
 $('toggle-archived-classes').onclick=()=>{teachingUI.showArchived=!teachingUI.showArchived;renderDashboard();};
 $('class-access-search').addEventListener('input',event=>{teachingUI.accessSearch=event.target.value;renderClassAccessList();});
