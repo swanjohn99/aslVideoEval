@@ -251,7 +251,7 @@ function enterTeachingLibrary({type, selecting, navigate}) {
     history.pushState({clipresponseTeachingLibrary:type}, '', location.pathname + location.search + libraryHash(type));
   window.scrollTo(0,0);
 }
-function leaveTeachingLibrary({navigate}) {
+function leaveTeachingLibrary({navigate,selectingEntry=false}) {
   document.body.classList.remove('teaching-library-route');
   if (data?.user) $('dashboard').hidden = false;
   document.title = classesPageTitle;
@@ -261,7 +261,9 @@ function leaveTeachingLibrary({navigate}) {
   }
   if (returnToUnitLessonEditor) {
     returnToUnitLessonEditor = false;
-    pickingUnitLesson = false;
+    // The Library closes before delivering the chosen entry. Keep the target
+    // until onChoose runs, but clear it on an ordinary cancel/back.
+    if(!selectingEntry)pickingUnitLesson = false;
     $('unit-lessons-dialog').showModal();
   }
   if (navigate) {
@@ -299,6 +301,10 @@ function useTeachingLibraryVideo(entry) {
   if(!form.dataset.localIdentity || (!returnToLibraryEditor && !$('text-dialog').open))return;
   const assetId=entry.asset_id || entry.local_id || '';
   if((assetId || entry.job_id) && form.dataset.replacementNotAllowed==='true')return;
+  if(form.elements.action.value==='assignment'&&!form.elements.name.value.trim()){
+    form.elements.name.value=entry.title||'';
+    $('assignment-lesson-title').value=form.elements.name.value;
+  }
   if(Array.isArray(entry.description)&&hasTeachingDescription(entry.description)
       &&form.elements.action.value==='assignment'){
     assignmentDescriptionNodes=structuredClone(entry.description);
@@ -444,7 +450,6 @@ function openText(action, parent, title, assignment = false, current = null) {
   $('assignment-continuous-recording').checked = !!current?.continuous_recording_only;
   $('assignment-video-actions').hidden = !hasVideoControls;
   $('assignment-extras').hidden = !assignment;
-  $('assignment-video-save-library').textContent='Save to Assignment Library';
   $('assignment-quiz-controls').hidden = !assignment;
   $('assignment-evaluation-controls').hidden = !assignment;
   $('assignment-video-status').textContent = assignment && current?.video_asset_id

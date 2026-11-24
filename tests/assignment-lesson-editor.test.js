@@ -90,3 +90,23 @@ test('assignment options remain underneath one lesson editor with lock protectio
   assert.match(portal,/\$\('assignment-regular-toggle'\)\.onclick=/);
   assert.match(portal,/hasAssignmentLessonContent\(/);
 });
+
+test('both editors expose the same library actions; each saves to its own library',()=>{
+  assert.match(html,/<button id="unit-lesson-from-unit" type="button">Import from Lesson Library<\/button>/);
+  assert.match(html,/<button id="unit-lesson-from-assignment" type="button">Import from Assignment Library<\/button>/);
+  assert.match(html,/<button id="unit-lesson-save-library" type="button" title="Save to Lesson Library">Save to Library<\/button>/);
+  assert.match(shared,/#assignment-video-save-library'\)\.title='Save to Assignment Library'/);
+  assert.match(shared,/onLibrary\?\.\('unit'\)/);
+  assert.match(shared,/onLibrary\?\.\('assignment'\)/);
+  assert.match(unit,/await saveToLibrary\(\{\s*type:'unit'/);
+  assert.match(portal,/onSaveLibrary:async\(\)=>\{[\s\S]*?type=form\.elements\.action\.value==='unit'\?'unit':'assignment'/);
+});
+
+test('library selection preserves lesson routing across close and fills a blank draft',()=>{
+  assert.match(library,/if\(close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
+  assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
+  assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);
+  assert.match(portal,/pickingUnitLesson=false;unitLessonEditor\.importLibraryEntry\(entry\);return/);
+  assert.match(unit,/if\(replaceDraft\)lessons\[lessons\.indexOf\(draft\)\]=item/);
+});

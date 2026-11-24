@@ -222,16 +222,21 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   function importLibraryEntry(entry){
     if(!unitId)return;
     flush();
-    const item={id:makeId(),source_library_id:entry.id,
+    // Import into an untouched Add Lesson draft rather than leaving an empty row.
+    const draft=current();
+    const replaceDraft=draft&&isEmpty(draft)&&!effectiveTitle(draft).trim();
+    const item={id:replaceDraft?draft.id:makeId(),source_library_id:entry.id,
       source_title:entry.title,source_description:clone(entry.description),
       source_asset_id:entry.asset_id||null,base_title:entry.title,
       base_description:clone(entry.description),base_asset_id:entry.asset_id||null,
       title_override:null,description_override:null,video_mode:'inherit',asset_override_id:null,
       pending_job_id:entry.job_id||null,local_id:entry.local_id||null,
       source_feedback_id:null};
-    lessons.push(item);selectedId=item.id;
+    if(replaceDraft)lessons[lessons.indexOf(draft)]=item;
+    else lessons.push(item);
+    selectedId=item.id;
     render();
-    notify('Lesson linked from '+(entry.library_type==='assignment'?'Assignment':'Unit')+' Library. You can override its content here.');
+    notify('Lesson linked from '+(entry.library_type==='assignment'?'Assignment':'Lesson')+' Library. You can override its content here.');
   }
   function serialize(item){
     return {
