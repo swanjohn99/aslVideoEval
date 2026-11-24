@@ -249,6 +249,17 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       pending_job_id:item.pending_job_id||null
     };
   }
+  // Use the same revision-checked serializer as the full lesson editor.
+  async function renameLesson(id,lessonId,title){
+    const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons');
+    const items=result.lessons||[];
+    const item=items.find(value=>value.id===lessonId);
+    if(!item)throw new Error('This lesson is no longer available.');
+    item.title_override=title;
+    return request('/api/units/'+encodeURIComponent(id)+'/lessons',{
+      method:'PUT',body:JSON.stringify({revision:result.unit.revision||0,title:result.unit.title,lessons:items.map(serialize)})
+    });
+  }
   function close(){
     ++loadToken;stopPreview();dialog.close();
     previewEditor.select(null,[]);inlineEditor.select(null,[]);
@@ -402,5 +413,5 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   dialog.addEventListener('cancel',event=>{event.preventDefault();if(!saving)close();});
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
-  return {open,close,importLibraryEntry,resume,isOpen:()=>dialog.open};
+  return {open,close,renameLesson,importLibraryEntry,resume,isOpen:()=>dialog.open};
 }
