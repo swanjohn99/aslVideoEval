@@ -622,6 +622,8 @@ function libraryTagList() {
   return [...tags.entries()].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
 }
 function renderLibraryTagFilters() {
+  const counts=new Map();
+  for(const entry of state?.library||[])for(const tag of entry.tags||[]){const key=normalize(tag);if(key)counts.set(key,(counts.get(key)||0)+1);}
   const tags = libraryTagList();
   const known = new Set(tags.map(([key]) => key));
   for (const key of libraryTags) if (!known.has(key)) libraryTags.delete(key);
@@ -629,10 +631,12 @@ function renderLibraryTagFilters() {
   const active = document.activeElement?.dataset?.tag;
   box.replaceChildren();
   for (const [key, label] of tags) {
-    const node = element('button', '', label);
+    const node = element('button', 'secondary', label);
     node.type = 'button';
     node.dataset.tag = key;
     node.setAttribute('aria-pressed', String(libraryTags.has(key)));
+    node.setAttribute('aria-label',label+' ('+(counts.get(key)||0)+')');
+    node.append(element('span','tag-count',String(counts.get(key)||0)));
     box.append(node);
   }
   if (active) box.querySelector(`[data-tag="${CSS.escape(active)}"]`)?.focus();
@@ -1702,6 +1706,16 @@ function alignSubmissionToFolder() {
 }
 function renderStudentAssignmentLanding() {
   const stage = $('review-stage');
+  // Move the existing submission controls; their IDs, handlers and lock state
+  // remain unchanged. Restore them before rebuilding the assignment landing.
+  let submissionActions = $('student-submission-actions');
+  if (!submissionActions) {
+    submissionActions = element('span', 'video-transfer-actions student-submission-actions');
+    submissionActions.id = 'student-submission-actions';
+    submissionActions.append($('student-record'), $('student-upload'), $('record-upload-closed'));
+  }
+  const reviewActions = stage.querySelector(':scope > .stage-heading > .stage-actions');
+  if (submissionActions.parentElement !== reviewActions) reviewActions.append(submissionActions);
   let landing = $('student-assignment-landing');
   if (!landing) {
     landing = element('section', 'student-assignment-landing');
@@ -1718,8 +1732,12 @@ function renderStudentAssignmentLanding() {
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();
-  landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
-  landing.append(element('h1', '', context.assignment.title || 'Assignment'));
+  const heading = element('header', 'stage-heading student-assignment-heading');
+  const title = element('div');
+  title.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title),
+    element('h1', '', context.assignment.title || 'Assignment'));
+  heading.append(title, submissionActions);
+  landing.append(heading);
   landing.append(element('h2', '', 'Assignment description'));
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
@@ -1834,7 +1852,7 @@ function renderStudentAssignmentLanding() {
     }
     landing.append(actions); return;
   }
-  // Regular assignments use the shared Download / Record / Upload toolbar below.
+  // Record/Upload live in the assignment header; Download remains below.
 
 }
 function render() {
@@ -2866,6 +2884,9 @@ function renderLibrary() {
   applyLibraryTarget();
   renderLibraryTagFilters();
   const entries = searchClips(state.library, $('library-search').value, libraryFilter, [...libraryTags]);
+  $('library-count').textContent=entries.length+' clips';
+  $('library-favorites').setAttribute('aria-pressed',String(libraryFilter==='favorites'));
+  $('library-favorites').textContent=libraryFilter==='favorites'?'★ Favorites':'☆ Favorites';
   document.querySelectorAll('#library-tabs [data-filter]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.filter === libraryFilter)));
   document.querySelectorAll('[data-library-view]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.libraryView === libraryView)));
   const list = $('library-results'); list.dataset.view = libraryView; list.replaceChildren();
@@ -4613,10 +4634,14 @@ bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
 bindClick('library-page-link', () => openLibrary(true, 'correction'));
 $('library-search').addEventListener('input', renderLibrary);
+$('library-favorites').addEventListener('click',()=>{libraryFilter=libraryFilter==='favorites'?'recent':'favorites';renderLibrary();});
+$('library-tag-filters').addEventListener('click',event=>{
+  const tag=event.target.closest('[data-tag]');if(!tag)return;
+  const key=tag.dataset.tag;if(libraryTags.has(key))libraryTags.delete(key);else libraryTags.add(key);
+  renderLibrary();
+});
 $('library-tabs').addEventListener('click', event => {
-  const tag = event.target.closest('[data-tag]');
   const view = event.target.closest('[data-filter]');
-  if (tag && $('library-tabs').contains(tag)) {const key = tag.dataset.tag; if (libraryTags.has(key)) libraryTags.delete(key); else libraryTags.add(key); renderLibrary(); return;}
   if (view && $('library-tabs').contains(view)) {libraryFilter = view.dataset.filter; renderLibrary();}
 });
 document.querySelectorAll('[data-library-view]').forEach(node => node.addEventListener('click', () => {
