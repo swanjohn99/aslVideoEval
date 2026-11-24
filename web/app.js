@@ -1109,7 +1109,7 @@ async function renderVideoPath(item = submission()) {
   if (!browserStorage) box.append(openFolderButton());
 }
 function renderTeacherClassPath() {
-  if (cloudStorage && isLmsTeacher && !lmsDashboard?.classes_teaching?.length) {
+  if (emptyClassesMode()) {
     $('video-path').hidden = true;
     return;
   }
@@ -1911,13 +1911,24 @@ function renderStudentAssignmentLanding() {
   // Record/Upload live in the assignment header; Download remains below.
 
 }
+// Reuse the full-workspace welcome panel for either mode. Membership, not
+// assignment count, determines whether the user has any classes in this mode.
+function emptyClassesMode() {
+  if (!cloudStorage || !lmsDashboard) return null;
+  if (isLmsTeacher && lmsDashboard.classes_teaching?.length === 0) return 'teacher';
+  if (isLmsStudent && lmsDashboard.classes_participating?.length === 0) return 'student';
+  return null;
+}
 function render() {
-  const teacherWithoutClasses = !!(cloudStorage && isLmsTeacher && lmsDashboard && !lmsDashboard.classes_teaching.length);
+  const emptyMode = emptyClassesMode();
   const welcome = $('teacher-empty-classes');
-  welcome.hidden = !teacherWithoutClasses;
-  $('video-path').hidden = teacherWithoutClasses;
-  if (teacherWithoutClasses && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
-  if (teacherWithoutClasses) {
+  welcome.hidden = !emptyMode;
+  $('video-path').hidden = !!emptyMode;
+  if (emptyMode && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+  if (emptyMode) {
+    welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
+      ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Student</strong> at the top of the page to view the classes you are taking.'
+      : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Teacher</strong> at the top of the page to start creating assignments.';
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
     $('video-list-panel').hidden = true;
@@ -4930,6 +4941,9 @@ async function refreshCloudWorkspace() {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();
+    } else if ($('teacher-empty-classes').hidden !== !emptyClassesMode()) {
+      // Class membership can change even without a workspace revision change.
+      render();
     } else {
       renderVideoPath();
       syncStudentEmptyStage();

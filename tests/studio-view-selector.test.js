@@ -37,3 +37,24 @@ test('new OAuth accounts start in Student without overwriting returning users pr
     assert.doesNotMatch(sql.split('DO UPDATE SET')[1], /studio_view/);
   }
 });
+
+test('no-class welcome uses the same panel in both modes, based on membership rather than assignments', () => {
+  const helper = app.slice(app.indexOf('function emptyClassesMode()'), app.indexOf('function render() {', app.indexOf('function emptyClassesMode()')));
+  const getMode = new Function('cloudStorage', 'lmsDashboard', 'isLmsTeacher', 'isLmsStudent', helper + '\nreturn emptyClassesMode();');
+  const teaching = {classes_teaching: [{units: []}], classes_participating: []};
+  const participating = {classes_teaching: [], classes_participating: [{units: []}]};
+  assert.equal(getMode(true, teaching, false, true), 'student');
+  assert.equal(getMode(true, participating, true, false), 'teacher');
+  assert.equal(getMode(true, teaching, true, false), null);
+  assert.equal(getMode(true, participating, false, true), null);
+  assert.equal(getMode(true, null, false, true), null);
+  assert.equal(getMode(false, participating, true, false), null);
+  assert.equal(getMode(true, {classes_teaching: [], classes_participating: []}, false, true), 'student');
+  assert.equal(getMode(true, {classes_teaching: [], classes_participating: []}, true, false), 'teacher');
+  assert.equal((html.match(/id="teacher-empty-classes"/g) || []).length, 1);
+  assert.match(app, /You are currently in Teacher mode\. If you are a teacher, click on <strong>Classes<\/strong> and start creating teaching material\./);
+  assert.match(app, /You are currently in Student mode\. You are not part of any class as a student\./);
+  assert.match(app, /welcome\.hidden = !emptyMode/);
+  assert.match(app, /welcome\.querySelector\('p'\)\.innerHTML = emptyMode === 'teacher'/);
+  assert.match(app, /hidden !== !emptyClassesMode\(\)/);
+});
