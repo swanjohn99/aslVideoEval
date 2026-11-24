@@ -88,10 +88,19 @@ export function createLessonContentEditor({
   function report(error){const message=error?.message||String(error);status.textContent=message;notify(message,true);}
   function active(version,id){return version===selectionVersion&&id===selectedId&&isOpen();}
   async function acceptFile(file,version,id){
-    if(!active(version,id)||disabled||mediaBusy)return false;
-    mediaBusy=true;updateControls();
-    try{if(await onBeforeMedia()===false||!active(version,id))return false;return await onFile?.(file);}
-    finally{if(active(version,id)){mediaBusy=false;updateControls();}}
+    if(!active(version,id)||disabled||mediaBusy)return;
+    const previousStatus=status.textContent;
+    mediaBusy=true;updateControls();status.textContent='Preparing video in local cache…';
+    try{
+      if(await onBeforeMedia()===false||!active(version,id)){
+        if(active(version,id))status.textContent=previousStatus;
+        return;
+      }
+      const result=await onFile?.(file);
+      if(result===false&&active(version,id))status.textContent=previousStatus;
+      // A confirmed replacement lock or stale selection is a silent no-op.
+      // Only actual recording/storage errors should reopen the recorder.
+    }finally{if(active(version,id)){mediaBusy=false;updateControls();}}
   }
   function format(button,command){
     button.addEventListener('mousedown',event=>event.preventDefault());
