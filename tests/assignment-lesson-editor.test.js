@@ -159,7 +159,8 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
 
 test('classes header exposes compact back and account controls',()=>{
   const header=html.split('</header>')[0];
-  assert.match(header,/id="classes-back"[^>]*href="\/studio"[^>]*aria-label="Back to review"/);
+  assert.match(header,/id="classes-back"[^>]*href="\/studio"[^>]*aria-label="Close Classes and return to review"[^>]*>×<\/a>/);
+  assert.match(css,/\.cloud-classes-mode:not\(\.teaching-library-route\) \.portal-topbar>#classes-back\{display:inline-flex\}/);
   assert.match(header,/id="class-search"/);
   assert.match(header,/id="add-class"/);
   assert.match(header,/>More\.\.<\/summary>/);
