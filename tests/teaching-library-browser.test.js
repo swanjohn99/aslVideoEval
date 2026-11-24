@@ -148,3 +148,113 @@ test('shared library controls save stars, filter, export and import formatted le
   await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-accordion.png'),fullPage:true});
   assert.deepEqual(errors,[]);
 });
+
+
+test('Classes inline lesson and assignment editors wire record, upload, import and Library save',async t=>{
+  const html=await readFile(resolve(root,'cloud-portal.html'),'utf8');
+  const moduleStubs={
+    '/lifecycle-app-gate.js':'export async function runGuardedLifecycleApp({initialize}){return initialize();}',
+    '/cloudflare-storage.js':[
+      'export async function probeVideo(){return {duration:5,width:640,height:480};}',
+      'export class CloudflareStorage {',
+      'constructor(){window.mediaWrites=[];this.mediaSession={ready:Promise.resolve(),awaitSynced:()=>new Promise(()=>{})};}',
+      'setUser(user){this.user=user;}',
+      'async saveVideo(file,destination){const id=String(window.mediaWrites.length+1);window.mediaWrites.push({name:file.name,destination});return {id:"local:"+id,job_id:"job-"+id};}',
+      'async cachedPlaybackUrl(){return "data:video/webm;base64,AA==";}',
+      '}'
+    ].join('\n'),
+    '/student-recorder.js':[
+      'export async function recordStudentSubmission({title,onSubmit}){',
+      'window.recordCalls=(window.recordCalls||[]).concat(title);',
+      'return onSubmit(new File(["recorded"],"recorded.webm",{type:"video/webm"}));}'
+    ].join('\n')
+  };
+  const server=createServer(async(req,res)=>{
+    try{
+      const path=new URL(req.url,'http://localhost').pathname;
+      if(path==='/classes'){res.setHeader('content-type','text/html');res.end(html);return;}
+      if(Object.hasOwn(moduleStubs,path)){res.setHeader('content-type','text/javascript');res.end(moduleStubs[path]);return;}
+      const filename=resolve(root,'.'+path);
+      if(!filename.startsWith(root+'/')&&!filename.startsWith(root+'\\')){res.writeHead(404);res.end();return;}
+      res.setHeader('content-type',['.js','.mjs'].includes(extname(filename))?'text/javascript':extname(filename)==='.css'?'text/css':'application/octet-stream');
+      res.end(await readFile(filename));
+    }catch{res.writeHead(404);res.end();}
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1360,height:1000}});
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  page.on('dialog',dialog=>dialog.accept());
+  const description=[{type:'p',children:[{type:'text',text:'Imported instructions'}]}];
+  const assignment={id:'assignment-1',kind:'assignment',title:'Existing assignment',instructions:'Assignment instructions',extra_time_seconds:null,max_attempts:1,quiz_question_count:0,replacement_not_allowed:false,has_submissions:false};
+  const lesson={id:'lesson-1',base_title:'Existing lesson',base_description:description,title_override:null,description_override:null,video_mode:'inherit',base_asset_id:null};
+  const unit={id:'unit-1',title:'Unit A',lessons_revision:0,assignments:[assignment],content_items:[{id:lesson.id,kind:'lesson',title:lesson.base_title},assignment]};
+  const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test'};
+  const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[]}));
+  const libraryWrites=[],lessonWrites=[],assignmentWrites=[];
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
+    const json=value=>route.fulfill({json:value});
+    if(path==='/api/auth/status')return json({user});
+    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',members:[],units:[unit]}]});
+    if(path==='/api/media/replacement-lock')return route.fulfill({status:503,json:{error:'Temporary read failure'}});
+    if(path==='/api/teaching-library'&&method==='GET')return json({entries});
+    if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}
+    if(path==='/api/units/unit-1/lessons'&&method==='GET')return json({unit:{title:unit.title,revision:0},lessons:[lesson]});
+    if(path==='/api/units/unit-1/lessons'&&method==='PUT'){lessonWrites.push(request.postDataJSON());return json({revision:1});}
+    if(path==='/api/assignments/assignment-1'&&method==='PATCH'){assignmentWrites.push(request.postDataJSON());return json({id:assignment.id});}
+    return route.fulfill({status:404,json:{error:'Unexpected fixture route: '+path}});
+  });
+  await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
+  await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
+  await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
+  for(const [kind,prefix,dialogId] of [['lesson','unit-lesson','unit-lessons-dialog'],['assignment','assignment','text-dialog']]){
+    const isLesson=kind==='lesson';
+    await page.getByRole('button',{name:'Expand '+kind+': Existing '+kind,exact:true}).click();
+    const editor=page.locator('#'+dialogId);
+    await editor.waitFor({state:'visible'});
+    assert.equal(await editor.evaluate(el=>el.matches(':modal')),false,'inline editor is not modal');
+    assert.equal(await editor.evaluate(el=>el.parentElement.classList.contains('inline-assignment-host')),true);
+    const record=editor.locator('#'+prefix+(isLesson?'-record':'-video-record'));
+    const upload=editor.locator('#'+prefix+(isLesson?'-upload':'-video-upload'));
+    const fromUnit=editor.locator('#'+prefix+(isLesson?'-from-unit':'-video-library'));
+    const fromAssignment=editor.locator('#'+prefix+(isLesson?'-from-assignment':'-video-assignment-library'));
+    const saveLibrary=editor.locator('#'+prefix+(isLesson?'-save-library':'-video-save-library'));
+    const title=editor.locator(isLesson?'#unit-lesson-title':'#assignment-lesson-title');
+    const desc=editor.locator(isLesson?'#unit-lesson-description':'#assignment-lesson-description');
+    await record.waitFor({state:'visible'});
+    assert.equal(await editor.locator('#assignment-extras').count(),isLesson?0:1);
+    for(const [button,type] of [[fromUnit,'unit'],[fromAssignment,'assignment']]){
+      await button.click();
+      const row=page.locator('[data-entry-id="library-'+type+'"]');
+      await row.locator('.library-extra-menu summary').click();
+      await row.getByRole('button',{name:'Use this entry',exact:true}).click();
+      await editor.waitFor({state:'visible'});
+      assert.match(await desc.textContent(),/Imported instructions/);
+    }
+    await title.fill('Saved '+kind);
+    await saveLibrary.click();
+    await page.waitForFunction(type=>document.querySelector('#message').textContent.includes('Saved to '+(type==='unit'?'Lesson Library':'Assignment Library')),isLesson?'unit':'assignment');
+    assert.equal(libraryWrites.at(-1).library_type,isLesson?'unit':'assignment');
+    await record.click();
+    await page.waitForFunction(count=>window.mediaWrites.length===count,isLesson?1:3);
+    const chooserPromise=page.waitForEvent('filechooser');
+    await upload.click();
+    const chooser=await chooserPromise;
+    await chooser.setFiles({name:'uploaded.webm',mimeType:'video/webm',buffer:Buffer.from('uploaded')});
+    await page.waitForFunction(count=>window.mediaWrites.length===count,isLesson?2:4);
+    assert.deepEqual(await page.evaluate(()=>window.mediaWrites.slice(-2).map(item=>item.name)),['recorded.webm','uploaded.webm']);
+    await editor.getByRole('button',{name:'Save',exact:true}).click();
+    await editor.waitFor({state:'hidden'});
+  }
+  assert.equal(lessonWrites[0].lessons[0].title_override,'Saved lesson');
+  assert.equal(lessonWrites[0].lessons[0].pending_job_id,'job-2');
+  assert.equal(assignmentWrites[0].name,'Saved assignment');
+  assert.equal(await page.evaluate(()=>window.recordCalls.length),2);
+  // New lessons use the same inline editor as existing lessons.
+  await page.getByRole('button',{name:'Add lesson',exact:true}).click();
+  await page.locator('#unit-lessons-dialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('#unit-lessons-dialog').evaluate(el=>el.matches(':modal')),false);
+  assert.deepEqual(errors,[]);
+});
