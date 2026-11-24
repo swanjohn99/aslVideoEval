@@ -154,5 +154,33 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
   assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);
   assert.match(server,/UPDATE classes SET archived_at=\?/);
   assert.match(server,/DELETE FROM class_memberships WHERE class_id=\? AND id IN/);
-  assert.match(css,/\.classes-toolbar\{position:sticky/);
+  assert.match(css,/\.cloud-classes-mode:not\(\.teaching-library-route\) \.portal-topbar\{position:sticky/);
+});
+
+test('classes header exposes compact back and account controls',()=>{
+  const header=html.split('</header>')[0];
+  assert.match(header,/id="classes-back"[^>]*href="\/studio"[^>]*aria-label="Close Classes and return to review"[^>]*>×<\/a>/);
+  assert.match(css,/\.cloud-classes-mode:not\(\.teaching-library-route\) \.portal-topbar>#classes-back\{display:inline-flex\}/);
+  assert.match(header,/id="class-search"/);
+  assert.match(header,/id="add-class"/);
+  assert.match(header,/>More\.\.<\/summary>/);
+  assert.match(header,/class="account-menu"[\s\S]*?id="logout"/);
+});
+test('expanded class, unit, and lesson names are direct editable fields',()=>{
+  assert.match(portal,/if\(expanded\)\{const value=teachingUI\.classNameDrafts/);
+  assert.match(portal,/if\(unitOpen\)unitTitle\.append\(unitRenameEditor\(unit\)\)/);
+  assert.match(portal,/beginInlineRename\('Lesson',/);
+  assert.doesNotMatch(portal,/actionButton\('Edit name'|add\('Edit unit name'/);
+  assert.match(portal,/submit\.hidden=cancel\.hidden=!changed/);
+  assert.match(unit,/async function renameLesson\(/);
+  assert.match(unit,/item\.title_override=title/);
+  assert.match(unit,/revision:result\.unit\.revision\|\|0,title:result\.unit\.title,lessons:items\.map\(serialize\)/);
+});
+test('assignment editor is reused non-modally in an inline host',()=>{
+  assert.match(portal,/inlineHost\.append\(dialog\)/);
+  assert.match(portal,/if \(inlineAssignmentHost\) \{\s*dialog\.show\(\)/);
+  assert.match(portal,/if\(inlineAssignmentHost\)return;\s*const courses=/);
+  assert.match(portal,/if \(selecting && \$\('text-dialog'\)\.open && !inlineAssignmentHost\)/);
+  assert.match(portal,/document\.body\.insertBefore\(dialog,\$\('import-dialog'\)\)/);
+  assert.match(css,/#text-dialog\.inline-assignment-editor\[open\]\{position:static/);
 });
