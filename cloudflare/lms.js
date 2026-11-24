@@ -1864,6 +1864,14 @@ export async function handleLms(req, env, user, path, ctx) {
       return json({ok:true});
     }
     const body = await req.json();
+    // Change navigation visibility independently of rename, retention and lesson content.
+    if (kind !== 'assignments' && Object.hasOwn(body, 'breadcrumb_hidden')) {
+      if (typeof body.breadcrumb_hidden !== 'boolean' || Object.keys(body).length !== 1)
+        throw new HttpError('Send breadcrumb_hidden as a boolean by itself.');
+      await env.DB.batch([statement(env, `UPDATE ${table} SET breadcrumb_hidden=? WHERE id=?`, Number(body.breadcrumb_hidden), id),
+        statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
+      return json({ok:true});
+    }
     let retentionDays;
     try {if(kind==='classes') retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
     const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';

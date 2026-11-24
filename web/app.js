@@ -1,4 +1,5 @@
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
+import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -1120,19 +1121,31 @@ function renderTeacherClassPath() {
   }
   box.hidden = false;
   box.replaceChildren();
-  const classes = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
+  const allClasses = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
+  const classes = visibleBreadcrumbClasses(allClasses);
+  // A direct link or sidebar tile may still open hidden content. Do not insert it
+  // into the breadcrumb options or silently select a different active item.
+  const prepareChoice = (control,label,choices,selected) => {
+    if (['Class','Unit'].includes(label) && !choices.some(([id])=>id===selected)) {
+      const placeholder=element('option','',choices.length ? 'Select '+label.toLowerCase() : 'No visible '+(label==='Class'?'classes':'units'));
+      placeholder.value=''; placeholder.disabled=true; control.prepend(placeholder);
+      control.disabled=!choices.length;
+    }
+    control.value=selected && choices.some(([id])=>id===selected) ? selected : '';
+  };
   if (unitDiscussionContext) {
-    const course = classes.find(item => item.id === unitDiscussionContext.course.id) || unitDiscussionContext.course;
+    const course = allClasses.find(item => item.id === unitDiscussionContext.course.id) || unitDiscussionContext.course;
     const unit = course.units.find(item => item.id === unitDiscussionContext.unit.id) || unitDiscussionContext.unit;
     const select = (label, choices, selected, onChange) => {
       const control = element('select', 'path-choice'); control.setAttribute('aria-label', label);
       for (const [id, title] of choices) {const option = element('option', '', title); option.value = id; control.append(option);}
-      control.value = selected || ''; control.addEventListener('change', () => void onChange(control.value)); box.append(control);
+      prepareChoice(control,label,choices,selected); control.addEventListener('change', () => {if(control.value) void onChange(control.value);}); box.append(control);
     };
     select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.id, id => {
-      const next = classes.find(item => item.id === id); if (next?.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
+      const next = classes.find(item => item.id === id); if (!next) return; if (next.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
       lmsClassId = next.id;
-      const firstUnit = next.units.find(item => item.id === unit.id) || next.units[0];
+      const nextUnits=visibleBreadcrumbUnits(next);
+      const firstUnit = nextUnits.find(item => item.id === unit.id) || nextUnits[0];
       if (firstUnit) selectUnitContext(next, firstUnit);
       else {
         unitDiscussionContext = null; selectedUnitVideo = null; studentAssignmentDetailsOpen = false;
@@ -1141,8 +1154,11 @@ function renderTeacherClassPath() {
         historyReplace(`/studio?view=${storage.view}&class=${encodeURIComponent(next.id)}`); render();
       }
     });
+    if (!classes.some(item=>item.id===course.id)) {updateTeacherUploadVisibility();return;}
+    const visibleUnits=visibleBreadcrumbUnits(course);
     box.append(element('span', 'path-separator', '›'));
-    select('Unit', course.units.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, course.units.find(item => item.id === id)));
+    select('Unit', visibleUnits.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, visibleUnits.find(item => item.id === id)));
+    if (!visibleUnits.some(item=>item.id===unit.id)) {updateTeacherUploadVisibility();return;}
     const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos})
       .filter(entry=>entry.item.unit_id===unit.id);
     if(unitEntries.length){
@@ -1155,8 +1171,8 @@ function renderTeacherClassPath() {
     updateTeacherUploadVisibility();
     return;
   }
-  const active = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
-    || classes.find(course => course.id === lmsClassId);
+  const active = allClasses.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
+    || allClasses.find(course => course.id === lmsClassId);
   const activeUnit = active?.units.find(unit => unit.assignments.some(item => item.id === state?.session.assignment_id));
   if (cloudStorage && isLmsStudent && activeUnit && state?.session.assignment_id &&
       (isTimedStudentAssignment() || Number(currentAssignment()?.quiz_question_count || 0) > 0)) {
@@ -1185,8 +1201,8 @@ function renderTeacherClassPath() {
       option.value = id;
       control.append(option);
     }
-    control.value = selected || '';
-    control.addEventListener('change', () => void onChange(control.value));
+    prepareChoice(control,label,choices,selected);
+    control.addEventListener('change', () => {if(control.value) void onChange(control.value);});
     box.append(control);
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
@@ -1207,7 +1223,7 @@ function renderTeacherClassPath() {
     }
   };
   if (!classes.length) {
-    box.append(element('span', 'muted', 'No classes yet'));
+    box.append(element('span', 'muted', allClasses.length ? 'No visible classes' : 'No classes yet'));
     updateTeacherUploadVisibility();
     return;
   }
@@ -1216,7 +1232,7 @@ function renderTeacherClassPath() {
   select('Class', courseChoices, fallbackCourse.id, async classId => {
     const course = classes.find(item => item.id === classId);
     if (!course) return;
-    const unit = course?.units.find(item => item.assignments.length);
+    const unit = visibleBreadcrumbUnits(course).find(item => item.assignments.length);
     const assignmentId = unit?.assignments[0]?.id || null;
     if (course.relationship !== storage.view) {
       if (isLmsTeacher) {
@@ -1247,12 +1263,14 @@ function renderTeacherClassPath() {
     $('library-page-link').hidden = !isLmsTeacher;
     // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
-  join();
   const course = active || fallbackCourse;
-  const units = course.units.filter(unit => unit.assignments.length);
+  if (!classes.some(item=>item.id===course.id)) {updateTeacherUploadVisibility();return;}
+  join();
+  const visibleUnits=visibleBreadcrumbUnits(course);
+  const units = visibleUnits.filter(unit => unit.assignments.length);
   const fallbackUnit = units[0];
   if (!fallbackUnit) {
-    box.append(element('span', 'muted', course.units.length ? 'No assignments yet' : 'No units yet'));
+    box.append(element('span', 'muted', !visibleUnits.length && course.units.length ? 'No visible units' : course.units.length ? 'No assignments yet' : 'No units yet'));
     updateTeacherUploadVisibility();
     return;
   }
@@ -1260,6 +1278,7 @@ function renderTeacherClassPath() {
     const unit = units.find(item => item.id === unitId);
     if (unit?.assignments[0]) changeAssignment(unit.assignments[0].id);
   });
+  if (activeUnit && !units.some(item=>item.id===activeUnit.id)) {updateTeacherUploadVisibility();return;}
   join();
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];

@@ -307,3 +307,20 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   .cloud-portal .unit-lesson-preview {padding:.7rem;}
   .cloud-portal #unit-lessons-dialog.single-lesson-editor {width:calc(100vw - 18px);padding:.8rem;}
 }
+
+/* Compact teaching hierarchy; student cards retain their existing layout. */
+.cloud-portal .teaching-unit-content,
+.cloud-portal .teaching-content-group,
+.cloud-portal .teaching-content-buttons {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .65rem;min-width:0;
+}
+.cloud-portal .teaching-unit-content {margin-top:.65rem;gap:.65rem 1.25rem;}
+.cloud-portal .teaching-content-group h5 {margin:0;white-space:nowrap;}
+.cloud-portal .teaching-content-buttons {flex:1 1 auto;}
+.cloud-portal .teaching-content-item {display:inline-flex;flex-direction:column;align-items:flex-start;max-width:100%;}
+.cloud-portal .teaching-content-button {padding:.35rem .65rem;min-height:32px;font-size:.86rem;white-space:normal;overflow-wrap:anywhere;max-width:100%;}
+.cloud-portal .teaching-content-buttons .empty-card {margin:0;padding:0;font-size:.85rem;}
+.cloud-portal .teaching-content-item .assignment-upload-status:empty {display:none;}
+.cloud-portal #assignment-delete[hidden],.cloud-portal #unit-lesson-delete[hidden],.cloud-portal #assignment-delete-error[hidden] {display:none!important;}
+.cloud-portal #assignment-delete {margin-right:auto;}
+.cloud-portal #unit-lessons-save {margin-left:auto;}
