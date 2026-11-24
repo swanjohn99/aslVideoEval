@@ -4,7 +4,7 @@ import {exportLibraryEntries,prepareLibraryImport} from './shared-library-operat
 // video in memory. Publish the catalog only after all media writes succeed.
 export async function exportTeachingLibraryFolder(entries,{libraryType,directory,videoBlob,onProgress=()=>{}}){
   const folder=await directory.getDirectoryHandle(
-    'clipresponse-'+(libraryType==='unit'?'lessons':'assignments')+'-'+crypto.randomUUID(),{create:true});
+    'clipresponse-'+(libraryType==='unit'?'lessons':libraryType==='response'?'responses':'assignments')+'-'+crypto.randomUUID(),{create:true});
   const media=await folder.getDirectoryHandle('media',{create:true});
   const sources=new Map(),records=[];
   const write=async(handle,data)=>{

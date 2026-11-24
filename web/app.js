@@ -1,3 +1,6 @@
+import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
+import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
+import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {uid, clone, clock, normalize, makeFeedback, feedbackTimestamp, studentPreviewTimeline, previewSectionAt, previewStudentTime, previewOutputTime, keepOneSectionClip, searchClips, canExport, hasRenderableContent, visibleInSelectedFolder, isEvaluatedFolder, pathUnderVideo, DEFAULT_PAD, DEFAULT_KEYS} from './core.js';
@@ -2916,8 +2919,70 @@ async function importLibraryFolder(files) {
   else await work('Importing library folder…', importFiles);
 }
 
+let sharedResponseLibrary=null,sharedResponseAccount=null;
+function openSharedResponseLibrary({select=false,initial=null}={}) {
+  if(!state||!cloudStorage||!isLmsTeacher)return;
+  const dialog=$('shared-response-library-dialog');
+  if(!sharedResponseLibrary) {
+    const responseRequest=createResponseLibraryRequest({
+      read:()=>state.library,
+      write:async library=>{
+        const previous=state.library;
+        state.library=library;dirty();
+        try {await saveNow();}
+        catch(error){state.library=previous;dirty();throw error;}
+      },
+      remove:async entry=>{
+        // The existing deletion endpoint retains assets referenced by reviews.
+        await saveNow();
+        const result=await storage.request('/api/library/'+encodeURIComponent(entry.id),{
+          method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
+        revision=result.revision;
+        state.library=state.library.filter(row=>row.id!==entry.id);
+        if(lastServerWorkspace)lastServerWorkspace.library=clone(state.library);
+      }
+    });
+    sharedResponseLibrary=createTeachingLibrary({
+      request:responseRequest,storage,pendingNamespace:'response',
+      notify:(message,error=false)=>{
+        const status=$('response-library-status');status.textContent=message;
+        status.classList.toggle('error',error);notify(message,error);
+      },
+      canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
+      onOpen:()=>{openDialog('shared-response-library-dialog');},
+      onClose:()=>closeDialog(dialog),
+      onChoose:entry=>{
+        if(reviewLocked()||!feedback()||!submission())return;
+        const text=flattenLessonText(entry.description).trim();
+        const assetId=entry.asset_id||entry.local_id;
+        const saved=state.library.find(row=>row.id===entry.id&&row.asset_id===assetId);
+        if(assetId) {
+          // Pending uploads remain reusable via their local asset/job. Do not
+          // reference an entry ID until its metadata is acknowledged in D1.
+          if(!attachLibraryEntry(assetId,entry.title,saved&&!entry.job_id?saved.id:null))return;
+        }
+        if(text&&feedback()) {
+          remember();feedback().note=text;
+          if(feedbackDraft?.item!==feedback()){touch();dirty();}
+          persistLifecycleTeacherDraft();render();showFeedback();
+        }
+      }
+    });
+    dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
+  }
+  if(sharedResponseAccount!==storage.user?.id) {
+    sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
+  }
+  $('response-library-status').textContent='';
+  sharedResponseLibrary.open('response',{select,navigate:false,initial});
+}
+
 function openLibrary(search = true, target = 'section') {
   libraryTarget = target;
+  if(cloudStorage&&isLmsTeacher) {
+    openSharedResponseLibrary({select:target==='section'&&!!submission()&&!reviewLocked()});
+    return;
+  }
   if (!submission() && !$('library-dialog').open) notify('You can organize the shelf before selecting a student.');
   renderLibrary(); openDialog('library-dialog', search ? 'library-search' : null);
   if (!search) requestAnimationFrame(() => $('library-tabs').querySelector('button')?.focus());
@@ -3952,7 +4017,8 @@ function padDispatch(command, argument) {
   if (isLmsStudent && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (evaluatedFolderSelected() && !['confirm', 'back', 'navigate', 'seek'].includes(command)) return;
   if (command === 'back') {
-    if (currentDialog()) closeDialog(); else hideFeedback(); return;
+    if (currentDialog()?.id==='shared-response-library-dialog') sharedResponseLibrary?.close();
+    else if (currentDialog()) closeDialog(); else hideFeedback(); return;
   }
   if (command === 'menu') {openServer(); return;}
   const modal = currentDialog();
@@ -4682,6 +4748,16 @@ $('feedback-clip-import').addEventListener('change', async event => {
 bindClick('feedback-save-library', () => {
   const clip = feedback()?.clips?.[0]; if (!clip || reviewLocked()) return;
   const saved = clip.library_id && state.library.some(entry => entry.id === clip.library_id);
+  if(cloudStorage&&isLmsTeacher) {
+    const existing=saved?state.library.find(entry=>entry.id===clip.library_id):null;
+    const local=String(clip.asset_id).startsWith('local:');
+    const jobId=assets.get(clip.asset_id)?.job_id||storage.records?.get(clip.asset_id)?.job_id;
+    if(local&&!jobId&&!existing){notify('The local recording is missing its upload job.',true);return;}
+    openSharedResponseLibrary({initial:existing?responseLibraryEntry(existing):{
+      title:'',asset_id:local?null:clip.asset_id,local_id:local?clip.asset_id:null,job_id:local?jobId:null,
+      description:feedback().note?[{type:'p',children:[{type:'text',text:feedback().note}]}]:[]
+    }});return;
+  }
   editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id);
 });
 bindClick('editor-record', () => openRecorder('section'));

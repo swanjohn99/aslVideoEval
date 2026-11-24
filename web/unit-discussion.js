@@ -123,7 +123,8 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     search.placeholder='Search lesson titles and tags';search.setAttribute('aria-label','Search Lesson Library');
     const list=document.createElement('div');list.className='unit-lesson-picker-list';
     const preview=document.createElement('video');preview.controls=true;preview.playsInline=true;preview.preload='none';
-    preview.style.cssText='display:none;width:100%;max-height:250px;background:#141c20;border-radius:8px';
+    preview.hidden=true;
+    preview.style.cssText='width:100%;max-height:250px;background:#141c20;border-radius:8px';
     const close=document.createElement('button');close.type='button';close.className='quiet small';close.textContent='Close';
     close.onclick=()=>dialog.close();
     const render=()=>{
@@ -136,7 +137,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
         const actions=document.createElement('div');actions.className='unit-lesson-picker-actions';
         const inspect=document.createElement('button');inspect.type='button';inspect.className='quiet small';inspect.textContent='Preview';
         inspect.onclick=()=>void storage.cachedPlaybackUrl(entry.asset_id).then(url=>{
-          if(dialog.open){preview.src=url;preview.style.display='block';}
+          if(dialog.open){preview.src=url;preview.hidden=false;previewSpeeds.hidden=false;}
         }).catch(error=>say(error.message,true));
         const attach=document.createElement('button');attach.type='button';attach.className='primary small';attach.textContent='Post to this unit';
         attach.onclick=()=>void (async()=>{
@@ -163,6 +164,8 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     search.addEventListener('input',render);
     dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');dialog.remove();});
     dialog.append(heading,instructions,search,list,preview,close);
+    const previewSpeeds=attachPlaybackSpeedControls(preview);
+    previewSpeeds.hidden=true;
     document.body.append(dialog);render();dialog.showModal();
   }
   async function choose(next) {

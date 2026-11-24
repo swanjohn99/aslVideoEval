@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {clearMediaPlayer} from './media-session.js';
 import {nextUnansweredQuestion, clampQuizSeek} from './quiz-core.js';
 
@@ -37,7 +38,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
           <div class="student-quiz-time"><span data-time>00:00</span><span data-duration>00:00</span></div>
           <input class="student-quiz-slider" type="range" min="0" max="1" step=".05" value="0" aria-label="Video progress, limited to the next question">
           <div class="student-quiz-markers" aria-label="Video question checkpoints"></div>
-          <div class="student-quiz-actions"><button type="button" data-play>▶ Play</button><span class="student-quiz-status" data-status>Answer each checkpoint to continue.</span></div>
+          <div class="student-quiz-actions"><button type="button" data-play>▶ Play</button><span data-speed></span><span class="student-quiz-status" data-status>Answer each checkpoint to continue.</span></div>
         </div>
       </section>
       <aside class="student-quiz-panel" aria-label="Video quiz questions">
@@ -45,6 +46,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
       </aside>
     </div>`;
   const player = root.querySelector('video');
+  attachPlaybackSpeedControls(player,{container:root.querySelector('[data-speed]')});
   const seek = root.querySelector('input[type=range]');
   const play = root.querySelector('[data-play]');
   const time = root.querySelector('[data-time]');

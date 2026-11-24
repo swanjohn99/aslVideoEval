@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {createCameraRecorder} from './camera-recorder.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {createRecordingCountdown} from './recorder-countdown.js';
@@ -32,6 +33,8 @@ export async function recordCameraVideo({
   counter.setAttribute('aria-label','Recording countdown');
   counter.style.cssText = 'position:absolute;inset:0;display:none;justify-content:center;align-items:center;font-size:clamp(72px,15vw,160px);font-weight:800;color:white;text-shadow:0 3px 14px #000;background:#0007;border-radius:8px';
   stage.append(preview,counter);
+  const previewSpeeds = attachPlaybackSpeedControls(preview);
+  previewSpeeds.hidden = true;
   const settings = document.createElement('div');
   settings.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:12px 0';
   const audioLabel = document.createElement('label');
@@ -67,6 +70,7 @@ export async function recordCameraVideo({
   const render = () => {
     const recording = phase === 'recording' || phase === 'paused';
     const saving = phase === 'saving', ready = phase === 'preview';
+    previewSpeeds.hidden = !ready && !saving;
     start.hidden = phase !== 'camera' && !recording;
     start.disabled = phase === 'camera' && !stream;
     start.textContent = recording ? 'Stop' : 'Record';
@@ -215,7 +219,8 @@ export async function recordCameraVideo({
       if (closed || token!==cameraGeneration) {
         next.getTracks().forEach(track=>track.stop());return;
       }
-      stream=next;preview.controls=false;preview.muted=true;preview.srcObject=stream;
+      stream=next;preview.controls=false;preview.muted=true;
+      preview.defaultPlaybackRate=1;preview.playbackRate=1;preview.srcObject=stream;
       await preview.play().catch(()=>{});
       if (closed || token!==cameraGeneration) return;
       phase='camera';
