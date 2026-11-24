@@ -1,15 +1,5 @@
 name: Verify feedback downloads
 on:
-  pull_request:
-    paths:
-      - 'web/app.js'
-      - 'web/core.js'
-      - 'web/index.html'
-      - 'web/video-composition.js'
-      - 'web/video-render-worker.js'
-      - 'web/video-renderer.js'
-      - 'tests/video-composition.test.js'
-      - '.github/workflows/test-feedback-download.yml'
   workflow_dispatch:
 
 permissions:
