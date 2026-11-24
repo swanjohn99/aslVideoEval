@@ -1926,9 +1926,18 @@ export async function handleLms(req, env, user, path, ctx) {
       await env.DB.batch([statement(env,'UPDATE units SET title=? WHERE id=?',text(body.title,200,true),id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else {
       const current = await first(env,'SELECT * FROM assignments WHERE id=?',id);
-      const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : current.title;
-      const description = Object.hasOwn(body,'description') ? text(body.description,10000,false) : current.instructions;
+      const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : null;
+      const description = Object.hasOwn(body,'description') ? text(body.description,10000,false) : null;
       const richDescription = body.description_rich !== undefined ? validateLessonDescription(body.description_rich).json : null;
+      const contentRequested = Object.hasOwn(body,'name') || Object.hasOwn(body,'description') || Object.hasOwn(body,'description_rich');
+      const destinationKey = replacementDestination('assignment',id);
+      // The existing permanent destination lock also protects instructional text.
+      // A locked content-bearing PATCH is a silent no-op; settings-only PATCHes remain permitted.
+      const lockedResponse = async () => {
+        const saved = await first(env,'SELECT title,instructions,description_json,video_asset_id FROM assignments WHERE id=?',id);
+        return json({ok:true,content_locked:true,assignment:{title:saved.title,instructions:saved.instructions,description_rich:parse(saved.description_json||'[]'),video_asset_id:saved.video_asset_id}});
+      };
+      if (contentRequested && await replacementNotAllowed(env,destinationKey)) return lockedResponse();
       let maxAttempts = body.max_attempts === undefined ? (current.max_attempts || 1) : Number(body.max_attempts);
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
       let extraTime = Object.hasOwn(body,'extra_time_seconds') ? (body.extra_time_seconds === null || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds)) : current.extra_time_seconds;
@@ -1937,7 +1946,14 @@ export async function handleLms(req, env, user, path, ctx) {
       if (extraTime !== null && await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id)) throw new HttpError('A video quiz cannot also be a timed evaluation.',409);
       const hasQuiz = !!await first(env,'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1',id);
       const continuous = Object.hasOwn(body,'continuous_recording_only') ? (!!body.continuous_recording_only && extraTime===null && !hasQuiz ? 1 : 0) : current.continuous_recording_only;
-      await env.DB.batch([statement(env,'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?',title,description,richDescription,extraTime,extraTime===null?1:maxAttempts,continuous,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      // Check inside the D1 write, not only in the preliminary read: a lock can win while Save is in flight.
+      const guard = '(?=0 OR '+replacementAllowedSQL('?')+')';
+      const guardArgs = [Number(contentRequested),destinationKey];
+      const result = await env.DB.batch([
+        statement(env,'UPDATE assignments SET title=COALESCE(?,title),instructions=COALESCE(?,instructions),description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=? AND '+guard,title,description,richDescription,extraTime,extraTime===null?1:maxAttempts,continuous,id,...guardArgs),
+        statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND '+guard,user.id,...guardArgs)
+      ]);
+      if (!changes(result[0]) && contentRequested && await replacementNotAllowed(env,destinationKey)) return lockedResponse();
     }
     return json({ok:true});
   }
