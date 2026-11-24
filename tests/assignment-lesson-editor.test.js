@@ -169,7 +169,8 @@ test('classes header exposes compact back and account controls',()=>{
 test('expanded class, unit, and lesson names are direct editable fields',()=>{
   assert.match(portal,/if\(expanded\)\{const value=teachingUI\.classNameDrafts/);
   assert.match(portal,/if\(unitOpen\)unitTitle\.append\(unitRenameEditor\(unit\)\)/);
-  assert.match(portal,/beginInlineRename\('Lesson',/);
+  assert.match(portal,/openInlineLesson\(unit,host,item\.id\)/);
+  assert.match(unit,/onTitle:value=>/);
   assert.doesNotMatch(portal,/actionButton\('Edit name'|add\('Edit unit name'/);
   assert.match(portal,/submit\.hidden=cancel\.hidden=!changed/);
   assert.match(unit,/async function renameLesson\(/);
@@ -177,10 +178,13 @@ test('expanded class, unit, and lesson names are direct editable fields',()=>{
   assert.match(unit,/revision:result\.unit\.revision\|\|0,title:result\.unit\.title,lessons:items\.map\(serialize\)/);
 });
 test('assignment editor is reused non-modally in an inline host',()=>{
-  assert.match(portal,/inlineHost\.append\(dialog\)/);
-  assert.match(portal,/if \(inlineAssignmentHost\) \{\s*dialog\.show\(\)/);
-  assert.match(portal,/if\(inlineAssignmentHost\)return;\s*const courses=/);
+  assert.match(shared,/host\.append\(dialog\)/);
+  assert.match(shared,/show\(\)\{dialog\.show\(\)/);
+  assert.match(shared,/home\.replaceWith\(dialog\)/);
+  assert.match(portal,/inlineAssignmentMount = mountInlineLessonEditor\(dialog,inlineHost\)/);
+  assert.match(unit,/inlineMount=mountInlineLessonEditor\(dialog,inlineHost\)/);
+  assert.match(portal,/if\(inlineAssignmentHost\|\|unitLessonEditor\.isInline\(\)\)return;\s*const courses=/);
   assert.match(portal,/if \(selecting && \$\('text-dialog'\)\.open && !inlineAssignmentHost\)/);
-  assert.match(portal,/document\.body\.insertBefore\(dialog,\$\('import-dialog'\)\)/);
-  assert.match(css,/#text-dialog\.inline-assignment-editor\[open\]\{position:static/);
+  assert.match(portal,/if \(selecting && \$\('unit-lessons-dialog'\)\.open && !unitLessonEditor\.isInline\(\)\)/);
+  assert.match(css,/:is\(#text-dialog,#unit-lessons-dialog\)\.inline-content-editor\[open\]\{position:static/);
 });
