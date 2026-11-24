@@ -23,3 +23,8 @@
 video + .playback-speed-options{margin:5px 0}
 video[hidden] + .playback-speed-options{display:none!important}
 .playback-speed-options[hidden]{display:none!important}
+
+/* Hide the native fullscreen affordance where browser media controls support it. */
+video[data-shared-fullscreen]::-webkit-media-controls-fullscreen-button{display:none!important}
+video[data-shared-fullscreen]:fullscreen{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000}
+.quiz-stage[data-fullscreen-target]:fullscreen,.student-quiz-layout[data-fullscreen-target]:fullscreen{width:100vw;height:100vh;overflow:auto;margin:0;padding:16px;background:var(--bg,#142334)}

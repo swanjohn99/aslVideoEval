@@ -12,6 +12,11 @@
 video + .playback-speed-options{margin:5px 0}
 video[hidden] + .playback-speed-options{display:none!important}
 .playback-speed-options[hidden]{display:none!important}
+
+/* Hide the native fullscreen affordance where browser media controls support it. */
+video[data-shared-fullscreen]::-webkit-media-controls-fullscreen-button{display:none!important}
+video[data-shared-fullscreen]:fullscreen{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000}
+.quiz-stage[data-fullscreen-target]:fullscreen,.student-quiz-layout[data-fullscreen-target]:fullscreen{width:100vw;height:100vh;overflow:auto;margin:0;padding:16px;background:var(--bg,#142334)}
 /* END GENERATED PLAYBACK SPEED CSS */
 </style><link rel="stylesheet" href="/media-sync.css"></head><body><header><small>STILL · YOUR ASL FEEDBACK</small><h1 id="student"></h1><div id="assignment"></div></header><main class="layout"><section><h2>Your submission</h2><div id="player" class="player"><video id="original" controls controlslist="nofullscreen" playsinline preload="metadata"></video></div><div class="player-tools"><span id="original-speed"></span><button id="fullscreen">Full screen</button><button id="reset-overlays">Reset teacher positions</button></div><div id="response-controls" class="response-controls" aria-label="Teacher video controls"></div><p class="player-help">Teacher responses start at the marked time. A newer response takes priority. Drag the teacher video to move it away from the student’s hands. Use the controls below the player to resize or move it. Focus the teacher video and use arrow keys for precise positioning. Teacher audio starts muted.</p><div class="items" id="items" aria-label="Feedback moments"></div><button id="replay">Replay selected section</button></section><section class="feedback" id="feedback" aria-live="polite"></section></main><script id="feedback-data" type="application/json">__FEEDBACK_DATA__</script><script>
 /* BEGIN GENERATED PLAYBACK SPEED JS */
@@ -20,12 +25,14 @@ const PLAYBACK_SPEEDS = Object.freeze([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]
 
 function attachPlaybackSpeedControls(video, {
   container = null, relatedVideos = [], initialRate = 1, onChange = () => {},
+  fullscreenButton = null, fullscreenTarget = video,
+  onFullscreenError = error => video.ownerDocument.defaultView?.alert(error.message),
 } = {}) {
   const doc = video.ownerDocument;
   const controls = container || doc.createElement('span');
   controls.classList.add('playback-speed-options');
   controls.setAttribute('role', 'group');
-  controls.setAttribute('aria-label', 'Playback speed');
+  controls.setAttribute('aria-label', 'Playback controls');
   const buttons = PLAYBACK_SPEEDS.map(rate => {
     const button = doc.createElement('button');
     button.type = 'button';
@@ -35,7 +42,31 @@ function attachPlaybackSpeedControls(video, {
     button.addEventListener('click', () => setRate(rate));
     return button;
   });
-  controls.replaceChildren(...buttons);
+  const fullscreen = fullscreenButton || doc.createElement('button');
+  fullscreen.type = 'button';
+  if (!fullscreenButton) fullscreen.className = 'quiet small';
+  fullscreen.textContent = 'Full screen';
+  // Keep native play/seek/volume, but use the shared fullscreen action.
+  const restrictions = new Set((video.getAttribute?.('controlslist') || '').split(/\s+/).filter(Boolean));
+  restrictions.add('nofullscreen');
+  video.setAttribute('controlslist', [...restrictions].join(' '));
+  video.setAttribute('data-shared-fullscreen', '');
+  fullscreenTarget.setAttribute('data-fullscreen-target', '');
+  fullscreen.addEventListener('click', async () => {
+    try {
+      if (doc.fullscreenElement === fullscreenTarget) await doc.exitFullscreen();
+      else if (fullscreenTarget.requestFullscreen && doc.fullscreenEnabled !== false) {
+        await fullscreenTarget.requestFullscreen();
+      } else if (fullscreenTarget === video && video.controls && video.webkitEnterFullscreen) {
+        // iPhone native video fallback is only for ordinary native playback.
+        video.webkitEnterFullscreen();
+      } else throw new Error('Full screen is not supported in this browser.');
+    } catch (error) { onFullscreenError(error); }
+  });
+  fullscreenTarget.addEventListener('fullscreenchange', () => {
+    fullscreen.textContent = doc.fullscreenElement === fullscreenTarget ? 'Exit full screen' : 'Full screen';
+  });
+  controls.replaceChildren(...buttons, ...(fullscreenButton ? [] : [fullscreen]));
   if (!container) video.after(controls);
   function sync() {
     for (const [index, button] of buttons.entries()) {
@@ -64,7 +95,7 @@ const time = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' +
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 function node(tag, text, className='') {const item=document.createElement(tag);if(text!==undefined)item.textContent=text;item.className=className;return item;}
 get('student').textContent=data.student;get('assignment').textContent=data.assignment;original.src=data.original;
-attachPlaybackSpeedControls(original,{container:get('original-speed')});
+attachPlaybackSpeedControls(original,{container:get('original-speed'),fullscreenButton:get('fullscreen'),fullscreenTarget:player});
 function showNotes(item,index) {
   selected=item;get('feedback').replaceChildren();
   get('feedback').append(node('span',item.purpose+' · '+item.category,'badge'),node('h2',item.label||'A moment to revisit'),node('small',time(item.start)+(item.end>item.start?'–'+time(item.end):'')),node('p',item.note));
@@ -168,6 +199,6 @@ original.addEventListener('timeupdate',()=>{if(stopAt!==null&&original.currentTi
 function tick(){sync();requestAnimationFrame(tick);}requestAnimationFrame(tick);
 new ResizeObserver(()=>overlays.forEach(entry=>positionOverlay(entry))).observe(player);
 get('reset-overlays').addEventListener('click',()=>{overlays.forEach((entry,index)=>{const layout=entry.clip.overlay||{x:.65-(index%2)*.34,y:.04+(index%3)*.22,size:.32};Object.assign(entry,layout);resizeOverlay(entry,0,false);});layoutChanged();});
-get('fullscreen').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else player.requestFullscreen?.().catch(()=>{});});
+
 if(data.feedback.length)choose(data.feedback[0],0);else{get('feedback').append(node('h2','Your review is complete'),node('p','Your instructor has not added any section comments.','no-feedback'));get('replay').disabled=true;}
 </script></body></html>

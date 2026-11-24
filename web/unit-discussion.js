@@ -265,11 +265,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   };
   $("[data-back]").onclick = () => seek((player.currentTime || 0) - 0.1);
   $("[data-forward]").onclick = () => seek((player.currentTime || 0) + 0.1);
-  $("[data-fullscreen]").onclick = () => {const target = $(".unit-player"); if (document.fullscreenElement) void document.exitFullscreen(); else void target.requestFullscreen().catch(error => say(error.message, true));};
   $("[data-feedback]").onclick = () => {const panel = $(".unit-comments"); panel.scrollIntoView({behavior: "smooth", block: "nearest"}); $("#unit-comment-body").focus({preventScroll: true});};
   player.ondblclick = () => $("[data-fullscreen]").click();
   range.oninput = () => seek(Number(range.value));
-  attachPlaybackSpeedControls(player,{container:$('[data-speed]'),initialRate:playbackSpeed,onChange:rate=>{playbackSpeed=rate;}});
+  attachPlaybackSpeedControls(player,{container:$('[data-speed]'),initialRate:playbackSpeed,onChange:rate=>{playbackSpeed=rate;},fullscreenButton:$('[data-fullscreen]'),fullscreenTarget:$('.unit-player'),onFullscreenError:error=>say(error.message,true)});
   $('[data-refresh]').onclick = () => void loadComments();
   $('[data-filter]').value = commentFilter; $('[data-filter]').onchange = event => {commentFilter = event.target.value; renderComments();};
   $('[data-capture]').onclick = () => {const entryDraft = draft(); if (!entryDraft) return; if (!entryDraft.captured) entryDraft.resume = !player.paused; entryDraft.timestamp = Math.min(player.currentTime || 0, Number(selected.duration) || player.currentTime || 0); entryDraft.captured = true; player.pause(); updateTimeline();};
