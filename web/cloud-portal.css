@@ -407,10 +407,10 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   min-height:110px;display:grid;place-items:center;border-radius:9px;background:#101820;
   color:#f6f9fc;overflow:hidden;
 }
-#unit-lesson-video-preview {width:100%;max-height:230px;object-fit:contain;background:#101820;}
-#unit-lesson-video-preview[hidden] {display:none!important;}
-#unit-lesson-no-video {padding:1.2rem;color:#fff;}
-#unit-lesson-no-video[hidden] {display:none!important;}
+.unit-lesson-preview [data-lesson-field="video-preview"] {display:block;width:100%;max-height:280px;object-fit:contain;background:#101820;}
+.unit-lesson-preview [data-lesson-field="video-preview"][hidden] {display:none!important;}
+.unit-lesson-preview [data-lesson-field="no-video"] {padding:1.2rem;color:#fff;}
+.unit-lesson-preview [data-lesson-field="no-video"][hidden] {display:none!important;}
 .unit-lesson-video-actions,.unit-lesson-preview-actions {
   display:flex;gap:.45rem;flex-wrap:wrap;align-items:center;
 }
@@ -422,7 +422,24 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .unit-lesson-formatting,.unit-lesson-inline-toolbar {display:flex;flex-wrap:wrap;gap:.3rem;}
 .unit-lesson-formatting button,.unit-lesson-inline-toolbar button {padding:.25rem .55rem;min-height:32px;}
 .unit-lesson-preview-actions {margin-top:.45rem;}
-#unit-lesson-save-library {margin-left:auto;}
+.cloud-portal .unit-lesson-preview-actions,
+.cloud-portal .unit-lesson-video-actions {gap:.3rem;}
+.cloud-portal .unit-lesson-preview-actions > button,
+.cloud-portal .unit-lesson-video-actions > button {
+  font-size:.75rem;line-height:1.25;padding:.35rem .5rem;min-height:32px;
+  min-width:0;width:auto;flex:0 0 auto;white-space:nowrap;
+}
+.cloud-portal .unit-lesson-preview-actions [data-lesson-field="save-library"] {margin-left:auto;}
+.cloud-portal .unit-lesson-preview [data-lesson-field="description"] {
+  min-height:110px;max-height:320px;overflow-y:auto;
+}
+.cloud-portal #unit-lessons-dialog.single-lesson-editor {
+  width:min(850px,calc(100vw - 32px));max-width:850px;max-height:90dvh;
+}
+#unit-lesson-management[hidden] {display:none!important;}
+@media(max-width:600px) {
+  .cloud-portal .unit-lesson-preview-actions [data-lesson-field="save-library"] {margin-left:0;}
+}
 .unit-lesson-list-heading {margin-top:1.1rem;}
 .unit-lesson-list-heading h3 {margin:.4rem 0;}
 .unit-lesson-list-heading h3 span {font-size:.85rem;color:#52677b;}
@@ -457,7 +474,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   .unit-lesson-row-controls {margin-left:auto;}
   .unit-lesson-video-indicator {margin-left:2rem;}
   .unit-lesson-row-summary,.unit-lesson-row-expanded {margin-left:.3rem;}
-  #unit-lesson-save-library {margin-left:0;}
 }
 
 /* Shared Unit/Assignment lesson editor: one preview and the same rich text controls. */
@@ -465,17 +481,13 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   width:min(850px,calc(100vw - 32px));max-width:850px;max-height:90dvh;
   overflow-y:auto;box-sizing:border-box;
 }
-.cloud-portal #assignment-lesson-host .unit-lesson-preview {padding:1rem;background:#f7fafd;}
-.cloud-portal #assignment-video-preview {display:block;width:100%;max-height:280px;object-fit:contain;background:#101820;}
+.cloud-portal .unit-lesson-preview {padding:1rem;background:#f7fafd;}
 .cloud-portal #assignment-video-preview[hidden],
 .cloud-portal #assignment-lesson-no-video[hidden],
 .cloud-portal #assignment-extras[hidden],
 .cloud-portal #assignment-extra-time-label[hidden],
 .cloud-portal #evaluation-attempts[hidden] {display:none!important;}
-.cloud-portal #assignment-lesson-no-video {padding:1.2rem;color:white;}
-.cloud-portal #assignment-lesson-description {min-height:110px;max-height:320px;overflow-y:auto;}
-.cloud-portal #assignment-video-status {font-size:.82rem;}
-.cloud-portal #assignment-video-save-library {margin-left:auto;}
+.cloud-portal .unit-lesson-preview [data-lesson-field="media-status"] {font-size:.82rem;}
 .cloud-portal .assignment-extras {margin-top:.85rem;padding:1rem;border-top:1px solid #c7d6e2;}
 .cloud-portal .assignment-extras h3 {font-size:1.05rem;margin:0 0 .7rem;}
 .cloud-portal .assignment-mode {padding:.85rem;margin:.75rem 0;background:white;border:1px solid #c7d6e2;border-radius:9px;}
@@ -493,5 +505,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal #text-form.unit-video-mode #assignment-lesson-host #assignment-video-assignment-library {display:none!important;}
 @media(max-width:720px) {
   .cloud-portal #text-dialog.lesson-authoring-dialog {width:calc(100vw - 18px);padding:.8rem;}
-  .cloud-portal #assignment-lesson-host .unit-lesson-preview {padding:.7rem;}
+  .cloud-portal .unit-lesson-preview {padding:.7rem;}
+  .cloud-portal #unit-lessons-dialog.single-lesson-editor {width:calc(100vw - 18px);padding:.8rem;}
 }

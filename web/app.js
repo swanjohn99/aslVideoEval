@@ -1333,8 +1333,10 @@ function isTimedStudentAssignment() {
   return !!(isLmsStudent && assignment && assignment.extra_time_seconds != null);
 }
 function studentReviewClosed(assignmentId, original) {
+  // No selected assignment means there is no replacement destination to lock.
+  if (!assignmentId) return false;
   // Submission intent/finalization is not the teacher's Done lock.
-  if (checkedStudentReview?.assignmentId === assignmentId)
+  if (checkedStudentReview && checkedStudentReview.assignmentId === assignmentId)
     return checkedStudentReview.replacementNotAllowed;
   return !!(original?.in_progress_locked || original?.published);
 }
@@ -1378,6 +1380,18 @@ function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
   studentReviewCheckInFlight = {assignmentId, promise};
   return promise;
 }
+function syncStudentEmptyStage() {
+  if (!isLmsStudent) return;
+  const noAssignments = !!(cloudStorage && lmsClassTree &&
+    !lmsClassTree.classes.some(course => (course.units || []).some(unit => unit.assignments?.length)));
+  const empty = $('empty-stage');
+  empty.querySelector('h2').textContent = noAssignments
+    ? 'Nothing is assigned to you yet as a student.' : 'No video selected';
+  empty.querySelector('p').innerHTML = noAssignments
+    ? 'If you are a teacher, click the <strong>Student</strong> button in the top-left corner to switch to Teacher mode and start creating assignments.'
+    : 'Upload your assignment video,<br>or choose an existing video from the list.';
+  $('empty-import').hidden = noAssignments;
+}
 function syncStudentUploadControls() {
   const uploadButton = $('student-upload'), recordButton = $('student-record');
   const closedLabel = $('record-upload-closed');
@@ -1403,6 +1417,7 @@ function syncStudentUploadControls() {
   closedLabel.hidden = !closed || timed;
   closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
+  syncStudentEmptyStage();
   $('student-video-file').disabled = disabled;
   requestStudentReviewLockFromD1(assignment?.id);
 }
@@ -1715,6 +1730,16 @@ function alignSubmissionToFolder() {
 }
 function renderStudentAssignmentLanding() {
   const stage = $('review-stage');
+  // Move the existing submission controls; their IDs, handlers and lock state
+  // remain unchanged. Restore them before rebuilding the assignment landing.
+  let submissionActions = $('student-submission-actions');
+  if (!submissionActions) {
+    submissionActions = element('span', 'video-transfer-actions student-submission-actions');
+    submissionActions.id = 'student-submission-actions';
+    submissionActions.append($('student-record'), $('student-upload'), $('record-upload-closed'));
+  }
+  const reviewActions = stage.querySelector(':scope > .stage-heading > .stage-actions');
+  if (submissionActions.parentElement !== reviewActions) reviewActions.append(submissionActions);
   let landing = $('student-assignment-landing');
   if (!landing) {
     landing = element('section', 'student-assignment-landing');
@@ -1731,8 +1756,12 @@ function renderStudentAssignmentLanding() {
   if (!show) return;
   const context = selectedAssignment;
   landing.replaceChildren();
-  landing.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title));
-  landing.append(element('h1', '', context.assignment.title || 'Assignment'));
+  const heading = element('header', 'stage-heading student-assignment-heading');
+  const title = element('div');
+  title.append(element('p', 'eyebrow', context.course.name + ' / ' + context.unit.title),
+    element('h1', '', context.assignment.title || 'Assignment'));
+  heading.append(title, submissionActions);
+  landing.append(heading);
   landing.append(element('h2', '', 'Assignment description'));
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
@@ -1846,7 +1875,7 @@ function renderStudentAssignmentLanding() {
     }
     landing.append(actions); return;
   }
-  // Regular assignments use the shared Download / Record / Upload toolbar below.
+  // Record/Upload live in the assignment header; Download remains below.
 
 }
 function render() {
@@ -4784,7 +4813,10 @@ async function refreshCloudWorkspace() {
       pausePreview();
       applyWorkspace(fresh);
       cacheCurrentTeacherAssignment();
-    } else renderVideoPath();
+    } else {
+      renderVideoPath();
+      syncStudentEmptyStage();
+    }
   } catch (error) {console.warn('Cloud workspace refresh:', error.message);}
   finally {refreshingCloudWorkspace = false;}
 }

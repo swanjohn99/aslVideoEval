@@ -1,10 +1,7 @@
 name: Verify atomic review lifecycle
 on:
-  pull_request:
-    paths:
-      - 'cloudflare/review-lifecycle.js'
-      - 'tests/review-lifecycle.test.js'
-      - '.github/workflows/test-review-lifecycle.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

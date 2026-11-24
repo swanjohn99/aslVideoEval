@@ -2,7 +2,7 @@
 // A lesson with neither video nor description is removed from its unit, not its Library.
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
 import {probeVideo} from './cloudflare-storage.js';
-import {createLessonContentEditor} from './lesson-content-editor.js';
+import {createLessonContentEditor,libraryLessonContent} from './lesson-content-editor.js?v=20261123-compact-shared-editor';
 
 const $=id=>document.getElementById(id);
 const makeId=()=>crypto.randomUUID();
@@ -25,7 +25,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   inlineDescription.setAttribute('data-placeholder','Write lesson description…');
   const inlineImage=document.createElement('input');
   inlineImage.type='file';inlineImage.accept='image/*';inlineImage.multiple=true;inlineImage.hidden=true;
-  let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,saving=false;
+  let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,saving=false,single=false,creating=false,loaded=false;
   const synchronizing=new Set();
   const localKey=()=> 'clipresponse-unit-lesson-uploads-v1:'+(storage.user?.id||'');
   function pendingUploads(){
@@ -135,6 +135,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   }
   function renderRows(){
     rows.replaceChildren();
+    if(single){inlineEditor.select(null,[]);return;}
     $('unit-lesson-count').textContent='('+lessons.length+')';
     if(!lessons.length){
       const empty=document.createElement('p');empty.className='form-note';
@@ -208,7 +209,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     render();
   }
   function removeIfEmpty(item){
-    if(isEmpty(item)){remove(item);notify('Lesson removed because it has no video or description.');return true;}
+    if(!single&&isEmpty(item)){remove(item);notify('Lesson removed because it has no video or description.');return true;}
     return false;
   }
   function add(){
@@ -220,18 +221,22 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     $('unit-lesson-title').focus();
   }
   function importLibraryEntry(entry){
-    if(!unitId)return;
+    if(!unitId||!loaded)return;
     flush();
-    const item={id:makeId(),source_library_id:entry.id,
-      source_title:entry.title,source_description:clone(entry.description),
-      source_asset_id:entry.asset_id||null,base_title:entry.title,
-      base_description:clone(entry.description),base_asset_id:entry.asset_id||null,
-      title_override:null,description_override:null,video_mode:'inherit',asset_override_id:null,
-      pending_job_id:entry.job_id||null,local_id:entry.local_id||null,
-      source_feedback_id:null};
-    lessons.push(item);selectedId=item.id;
+    const imported=libraryLessonContent(entry);
+    if(!single&&!current())add();
+    let item=current();
+    if(!item)return;
+    // Direct lesson content, just like assignments: preserve the existing R2
+    // asset or queued upload, not a source_library_id (rejected by the API).
+    if(!effectiveTitle(item).trim())item.title_override=imported.title;
+    if(hasTeachingDescription(imported.description))item.description_override=imported.description;
+    if(imported.assetId||imported.jobId||imported.localId){
+      item.video_mode='replace';item.asset_override_id=imported.assetId;
+      item.pending_job_id=imported.jobId;item.local_id=imported.localId;
+    }
     render();
-    notify('Lesson linked from '+(entry.library_type==='assignment'?'Assignment':'Unit')+' Library. You can override its content here.');
+    notify('Imported from '+(entry.library_type==='assignment'?'Assignment':'Lesson')+' Library.');
   }
   function serialize(item){
     return {
@@ -247,12 +252,18 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   function close(){
     ++loadToken;stopPreview();dialog.close();
     previewEditor.select(null,[]);inlineEditor.select(null,[]);
-    unitId=null;lessons=[];selectedId=null;
+    unitId=null;lessons=[];selectedId=null;loaded=false;
   }
   async function open({id,title,lessonId=null,addNew=false}){
     if(!id)return;
-    const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;
-    clearError();$('unit-lessons-unit-title').value=title||'';
+    const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;loaded=false;
+    single=!!(addNew||lessonId);creating=addNew;
+    dialog.classList.toggle('single-lesson-editor',single);
+    $('unit-lesson-management').hidden=single;
+    $('unit-lessons-heading').textContent=addNew?'Add lesson':lessonId?'Edit lesson':'Manage lessons';
+    $('unit-lessons-save').textContent=single?'Save':'Save lessons';
+    $('unit-lessons-save').disabled=true;
+    render();clearError();$('unit-lessons-unit-title').value=title||'';
     $('unit-lesson-selection-hint').textContent='Loading lessons…';
     if(!dialog.open)dialog.showModal();
     try{
@@ -267,14 +278,17 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
         source_asset_id:lesson.source_asset_id||null,
         local_id:queue.find(upload=>upload.unitId===id&&upload.lessonId===lesson.id)?.localId||null
       }));
+      if(lessonId&&!lessons.some(item=>item.id===lessonId))throw new Error('This lesson is no longer available.');
       selectedId=lessons.find(item=>item.id===lessonId)?.id||lessons[0]?.id||null;
+      loaded=true;$('unit-lessons-save').disabled=false;
       if(addNew){add();return;}
       render();
     }catch(error){if(token===loadToken)showError('Could not load unit lessons: '+error.message);}
   }
   async function save(){
-    if(!unitId||saving)return;
+    if(!unitId||saving||!loaded)return;
     flush();clearError();
+    if(single&&creating&&(!current()||isEmpty(current()))){showError('Add a video or description first.');return;}
     const title=$('unit-lessons-unit-title').value.trim();
     if(!title){showError('Enter a unit title.');$('unit-lessons-unit-title').focus();return;}
     const valid=[];
@@ -297,7 +311,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       }
       storePending(all);
       close();
-      notify('Unit saved successfully. Videos continue synchronizing in the background.');
+      notify(single?'Lesson saved successfully.':'Unit saved successfully. Videos continue synchronizing in the background.');
       void onSaved?.();
       resume();
     }catch(error){showError(error.message);}

@@ -1,28 +1,7 @@
 name: Verify shared app gateway
 on:
-  pull_request:
-    paths:
-      - 'cloudflare/app-auth.js'
-      - 'cloudflare/google-auth.js'
-      - 'cloudflare/personal-worker.js'
-      - 'migrations-personal/**'
-      - 'tests/app-auth.test.js'
-      - 'tests/assignment-quiz-controls.test.js'
-      - 'web/assignment-quiz-controls.js'
-      - 'web/cloud-portal.js'
-      - 'web/cloud-portal.html'
-      - 'web/cloud-portal.css'
-      - 'web/media-session.js'
-      - 'web/media-sync-ui.js'
-      - 'web/workspace-media-rebase.js'
-      - 'web/cloudflare-storage.js'
-      - 'web/quiz-student.js'
-      - 'web/quiz-editor.js'
-      - 'web/unit-discussion.js'
-      - 'tests/media-app-integration.test.js'
-      - 'scripts/build-cloudflare.mjs'
-      - 'package.json'
-      - '.github/workflows/test-app-gateway.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

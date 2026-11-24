@@ -13,6 +13,7 @@ const unit=read('web/unit-lesson-editor.js');
 const server=read('cloudflare/lms.js');
 const shared=read('web/lesson-content-editor.js');
 const library=read('web/teaching-library.js');
+const css=read('web/cloud-portal.css');
 
 test('description-only, video-only and linked pending media are valid assignment lessons',()=>{
   assert.equal(hasAssignmentLessonContent(),false);
@@ -56,7 +57,7 @@ test('structured inline images are stored intact, and plain text remains a fallb
   assert.equal(flattenLessonText(nodes),'Practice <b>ASL</b>\nAgain');
   assert.equal(lessonNodeContainsImage(nodes[1]),true);
   assert.equal(lessonNodeContainsImage(nodes[0]),false);
-  assert.match(portal,/structuredClone\(entry\.description\)/);
+  assert.match(shared,/structuredClone\(entry\.description\)/);
   assert.match(portal,/restoreDescription\(form\.dataset\.localIdentity,assignmentDescriptionNodes\)/);
   assert.doesNotMatch(portal,/innerHTML\s*=\s*entry\.description/);
 });
@@ -89,4 +90,36 @@ test('assignment options remain underneath one lesson editor with lock protectio
   assert.match(portal,/\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
   assert.match(portal,/\$\('assignment-regular-toggle'\)\.onclick=/);
   assert.match(portal,/hasAssignmentLessonContent\(/);
+});
+
+test('both editors expose the same library actions; each saves to its own library',()=>{
+  assert.match(html,/<button id="unit-lesson-from-unit" type="button">Import from Lesson Library<\/button>/);
+  assert.match(html,/<button id="unit-lesson-from-assignment" type="button">Import from Assignment Library<\/button>/);
+  assert.match(html,/<button id="unit-lesson-save-library" type="button" title="Save to Lesson Library">Save to Library<\/button>/);
+  assert.match(shared,/#assignment-video-save-library'\)\.title='Save to Assignment Library'/);
+  assert.match(shared,/onLibrary\?\.\('unit'\)/);
+  assert.match(shared,/onLibrary\?\.\('assignment'\)/);
+  assert.match(unit,/await saveToLibrary\(\{\s*type:'unit'/);
+  assert.match(portal,/onSaveLibrary:async\(\)=>\{[\s\S]*?type=form\.elements\.action\.value==='unit'\?'unit':'assignment'/);
+});
+
+test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
+  assert.match(library,/if\(close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
+  assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
+  assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);
+  assert.match(portal,/pickingUnitLesson=false;unitLessonEditor\.importLibraryEntry\(entry\);return/);
+  assert.match(unit,/const imported=libraryLessonContent\(entry\)/);
+  assert.match(portal,/const imported=libraryLessonContent\(entry\)/);
+  assert.match(unit,/item\.asset_override_id=imported\.assetId/);
+  assert.doesNotMatch(unit,/source_library_id:entry\.id/);
+});
+
+test('single lesson authoring hides unit management and uses compact shared action styles',()=>{
+  assert.match(unit,/single=!!\(addNew\|\|lessonId\)/);
+  assert.match(unit,/\$\('unit-lesson-management'\)\.hidden=single/);
+  assert.match(html,/id="unit-lesson-management"/);
+  assert.match(portal,/actionButton\('Manage lessons'/);
+  assert.match(css,/\.cloud-portal \.unit-lesson-preview-actions > button,[\s\S]*?font-size:\.75rem/);
+  assert.match(css,/\.cloud-portal #unit-lessons-dialog\.single-lesson-editor/);
 });

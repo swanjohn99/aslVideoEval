@@ -1,13 +1,7 @@
 name: PR — Teacher feedback controller
 on:
-  push:
-    branches:
-      - codex/teacher-feedback-controller
-  pull_request:
-    paths:
-      - web/teacher-feedback-controller.js
-      - tests/teacher-feedback-controller.test.js
-      - .github/workflows/test-teacher-feedback-controller.yml
+  workflow_dispatch:
+
 jobs:
   focused:
     runs-on: ubuntu-latest

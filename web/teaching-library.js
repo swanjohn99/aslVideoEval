@@ -593,7 +593,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       render();
     }
   }
-  function close({navigate = true} = {}) {
+  function close({navigate = true, selectingEntry = false} = {}) {
     if(page.hidden)return true;
     if(!confirmDiscard()) {
       // Browser Back has already changed the URL; restore the Library route.
@@ -606,11 +606,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     previewKey=null;
     const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
-    onClose?.({navigate});
+    onClose?.({navigate,selectingEntry});
     return true;
   }
   function choose(item) {
-    if(close())onChoose({...item});
+    if(close({selectingEntry:true}))onChoose({...item});
   }
   async function preview(item,{keepFocus=false}={}) {
     if(saving)return false;

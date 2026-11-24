@@ -46,11 +46,17 @@ export function cloneLessonContentMarkup(source,target){
   }
   section.setAttribute('aria-label','Assignment lesson preview and editor');
   section.querySelector('#assignment-lesson-selection-hint').textContent='One lesson per assignment';
-  for(const id of ['assignment-video-library','assignment-video-assignment-library','assignment-video-save-library'])
-    section.querySelector('#'+id).hidden=false;
-  section.querySelector('#assignment-video-save-library').textContent='Save to Assignment Library';
+  section.querySelector('#assignment-video-save-library').title='Save to Assignment Library';
   target.replaceChildren(section);
   return section;
+}
+// Both editors consume the same Library entry shape without copying its video.
+export function libraryLessonContent(entry){
+  return {
+    title:String(entry.title||''),
+    description:Array.isArray(entry.description)?structuredClone(entry.description):[],
+    assetId:entry.asset_id||null,jobId:entry.job_id||null,localId:entry.local_id||null
+  };
 }
 export function createLessonContentEditor({
   root,storage,notify,onTitle,onDescription,onFile,onRemoveVideo,onRemoveDescription,
@@ -91,7 +97,7 @@ export function createLessonContentEditor({
   f('remove-video').onclick=()=>{if(selectedId&&!disabled)onRemoveVideo?.();};
   f('from-unit').onclick=()=>{if(selectedId)onLibrary?.('unit');};
   f('from-assignment').onclick=()=>{if(selectedId)onLibrary?.('assignment');};
-  f('save-library').onclick=()=>{if(selectedId)void Promise.resolve(onSaveLibrary?.()).catch(e=>notify(e.message,true));};
+  f('save-library').onclick=()=>{if(selectedId){editor.flush();void Promise.resolve(onSaveLibrary?.()).catch(e=>notify(e.message,true));}};
   f('upload').onclick=()=>{if(selectedId&&!disabled)f('video-file').click();};
   f('video-file').addEventListener('change',event=>{
     const file=event.target.files?.[0];event.target.value='';

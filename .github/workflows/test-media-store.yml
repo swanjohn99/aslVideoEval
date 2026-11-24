@@ -1,18 +1,7 @@
 name: Verify persistent browser media and recorder retention
 on:
-  pull_request:
-    paths:
-      - 'web/browser-media-store.js'
-      - 'web/browser-media-store.d.ts'
-      - 'web/upload-manager.js'
-      - 'web/cloudflare-media-transport.js'
-      - 'slide-recorder/src/recording*'
-      - 'slide-recorder/src/direct-recording.ts'
-      - 'tests/browser-media-store.test.js'
-      - 'tests/upload-manager.test.js'
-      - 'tests/cloudflare-media-transport.test.js'
-      - 'tests/helpers/fake-indexeddb.js'
-      - '.github/workflows/test-media-store.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

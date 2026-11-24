@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-library-transfer">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261123-library-transfer-merged">
 <link rel="stylesheet" href="/media-sync.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -209,17 +209,19 @@
         contenteditable="false" data-placeholder="Write this lesson’s description…"></div>
       <div class="unit-lesson-preview-actions">
         <button id="unit-lesson-clear-description" type="button" class="secondary">Remove description</button>
-        <button id="unit-lesson-from-unit" type="button" hidden>Add from Lesson Library</button>
-        <button id="unit-lesson-from-assignment" type="button" hidden>Add from Assignment Library</button>
-        <button id="unit-lesson-save-library" type="button" hidden>Save to Lesson Library</button>
+        <button id="unit-lesson-from-unit" type="button">Import from Lesson Library</button>
+        <button id="unit-lesson-from-assignment" type="button">Import from Assignment Library</button>
+        <button id="unit-lesson-save-library" type="button" title="Save to Lesson Library">Save to Library</button>
       </div>
     </section>
+    <div id="unit-lesson-management">
     <div class="unit-lesson-list-heading">
       <h3>Lessons in this unit <span id="unit-lesson-count"></span></h3>
       <button type="button" id="unit-lesson-add" class="secondary">Add lesson</button>
     </div>
     <p class="form-note">Select a row to edit its rich-text description. Only the selected row loads an active editor.</p>
     <div id="unit-lesson-rows" class="unit-lesson-rows" aria-label="Lessons in unit"></div>
+    </div>
     <p id="unit-lesson-error" class="teaching-library-error" role="alert" hidden></p>
     <div class="unit-lesson-dialog-footer">
       <button type="button" id="unit-lessons-save" class="primary">Save lessons</button>
@@ -283,5 +285,5 @@
   </dialog>
 
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261123-library-transfer"></script>
+  <script type="module" src="/cloud-portal.js?v=20261123-library-transfer-merged"></script>
 </body></html>

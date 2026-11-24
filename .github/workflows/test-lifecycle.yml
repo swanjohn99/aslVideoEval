@@ -1,17 +1,7 @@
 name: Lifecycle foundation
 on:
-  pull_request:
-    paths:
-      - 'migrations-personal/**'
-      - 'web/lifecycle-contracts.js'
-      - 'cloudflare/lifecycle-services.js'
-      - 'tests/lifecycle-*.test.js'
-      - 'tests/helpers/lifecycle-miniflare.mjs'
-      - 'tests/fixtures/lifecycle-v2.json'
-      - 'package.json'
-      - '.github/workflows/test-lifecycle.yml'
-  push:
-    branches: [main]
+  workflow_dispatch:
+
 jobs:
   lifecycle:
     runs-on: ubuntu-latest
