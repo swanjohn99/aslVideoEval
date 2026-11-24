@@ -44,3 +44,29 @@ test('all speed buttons set the correct rate and selected state',()=>{
       PLAYBACK_SPEEDS.map(value=>String(value===rate)));
   }
 });
+
+test('standalone feedback embeds the exact shared implementation and style',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const read=name=>readFileSync(new URL('../web/'+name,import.meta.url),'utf8');
+  const html=read('student.html');
+  const moduleSource=read('playback-speed.js').replace(/^export /gm,'').trimEnd();
+  assert.equal(html.split('/* BEGIN GENERATED PLAYBACK SPEED JS */\n')[1].split('\n/* END GENERATED PLAYBACK SPEED JS */')[0],moduleSource);
+  const stylesheet=read('video-interface.css');
+  const css=stylesheet.slice(stylesheet.indexOf('/* Shared playback-only')).trimEnd();
+  assert.equal(html.split('/* BEGIN GENERATED PLAYBACK SPEED CSS */\n')[1].split('\n/* END GENERATED PLAYBACK SPEED CSS */')[0],css);
+  assert.match(html,/attachPlaybackSpeedControls\(original,/);
+  assert.match(html,/attachPlaybackSpeedControls\(video\)/);
+});
+test('all ordinary player entry points use shared speed controls',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const read=name=>readFileSync(new URL('../web/'+name,import.meta.url),'utf8');
+  for(const name of ['app.js','teaching-library.js','lesson-content-editor.js','unit-discussion.js','lms.js','unit-lesson-view.js','cloud-portal.js','student-recorder.js','unified-recorder.js','quiz-editor.js','quiz-student.js']){
+    assert.match(read(name),/import \{attachPlaybackSpeedControls\} from '\.\/playback-speed\.js';/,name);
+    assert.match(read(name),/attachPlaybackSpeedControls\(/,name);
+  }
+  assert.doesNotMatch(read('student-recorder.js'),/createUploaderPlayerActions/);
+  assert.match(read('unified-recorder.js'),/previewSpeeds\.hidden = !ready && !saving/);
+  assert.match(read('quiz-student.js'),/player\.addEventListener\('seeking',enforceCheckpoint\)/);
+  assert.doesNotMatch(read('quiz-student.js'),/player\.controls\s*=\s*true/);
+  assert.doesNotMatch(read('timed-evaluation.js'),/attachPlaybackSpeedControls/);
+});

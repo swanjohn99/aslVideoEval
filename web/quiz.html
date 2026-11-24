@@ -5,7 +5,7 @@
 <title>ClipResponse · Video quiz editor</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/quiz.css">
-<link rel="stylesheet" href="/media-sync.css"></head>
+<link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="/video-interface.css"></head>
 <body>
 <header class="quiz-topbar">
   <a href="/classes" class="back-link">← Classes</a>
@@ -21,8 +21,9 @@
       <div class="quiz-times"><span id="quiz-time">00:00</span><span id="quiz-duration">00:00</span></div>
       <input id="quiz-seek" aria-label="Video position" type="range" min="0" max="1" value="0" step=".05">
       <div id="quiz-markers" class="quiz-markers" aria-label="Question timestamps"></div>
-      <div class="quiz-actions"><button id="quiz-play" type="button">▶ Play</button><button id="add-quiz" class="primary" type="button">+ Add quiz</button><label class="secondary file-button">Upload / replace video <input id="quiz-upload" type="file" accept="video/*" hidden></label></div>
+      <div class="quiz-actions"><button id="quiz-play" type="button">▶ Play</button><span id="quiz-speed"></span></div>
     </div>
+    <div class="quiz-actions quiz-authoring-actions"><button id="add-quiz" class="primary" type="button">+ Add quiz</button><label class="secondary file-button">Upload / replace video <input id="quiz-upload" type="file" accept="video/*" hidden></label></div>
     <p class="hint">Pause at a moment, then select Add quiz. The original video is never modified.</p>
   </section>
   <aside class="quiz-side-panel" aria-label="Quiz questions">

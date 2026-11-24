@@ -3,7 +3,59 @@
 :root{font:16px/1.5 system-ui,sans-serif;color:#24382c;background:#f5f6ee}*{box-sizing:border-box}body{max-width:1150px;margin:auto;padding:30px 25px}header{margin-bottom:24px}h1{font:400 32px Georgia,serif;margin:6px 0}h2{font-size:20px;font-weight:500}p{white-space:pre-wrap}small{color:#607165}video{width:100%;max-height:65vh;background:#0e1711;object-fit:contain;border-radius:12px}button{font:inherit;padding:10px 14px;color:#24382c;background:#e4ebdb;border:1px solid #aabdab;border-radius:8px;cursor:pointer}button:focus-visible{outline:3px solid #805920;outline-offset:3px}.layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:25px}.items{display:flex;flex-wrap:wrap;gap:8px;margin:15px 0}.item.active{background:#254b36;color:#fff}.feedback{background:#fff;border:1px solid #d6dfd0;border-radius:12px;padding:22px}.correction{margin:18px 0}.badge{font-size:13px;color:#526d56}.no-feedback{color:#627167}a{color:#254b36}@media(max-width:750px){body{padding:20px 14px}.layout{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){:root{color:#edf1e7;background:#171f1b}small,.badge,.no-feedback{color:#b3c4b6}.feedback{background:#223027;border-color:#455347}button{background:#304739;color:#edf1e7;border-color:#637968}a{color:#bcdac0}}
 
 [hidden]{display:none!important}.player{position:relative;background:#0e1711;border-radius:12px;overflow:hidden;isolation:isolate}.player>video{display:block;max-height:65vh;border-radius:0}.player:fullscreen{width:100vw;height:100vh;display:grid;place-items:center}.player:fullscreen>video{height:100%;max-height:100vh}.teacher-overlay{position:absolute;width:32%;z-index:2;border:1px solid #d5e6ce;overflow:hidden;cursor:move;touch-action:none}.teacher-overlay video{display:block;width:100%;max-height:none;border-radius:0;pointer-events:none}.teacher-overlay:focus-visible{outline:2px solid #805920;outline-offset:-2px}.overlay-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}.overlay-tools button{font-size:13px;padding:5px 9px}.response-title{font-size:13px;margin-right:auto}.response-controls{margin:10px 0}.player-tools{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.player-help{font-size:13px;color:#607165}.teacher-overlay:focus-within{z-index:3}@media(prefers-color-scheme:dark){.player-help{color:#b3c4b6}}
-</style><link rel="stylesheet" href="/media-sync.css"></head><body><header><small>STILL · YOUR ASL FEEDBACK</small><h1 id="student"></h1><div id="assignment"></div></header><main class="layout"><section><h2>Your submission</h2><div id="player" class="player"><video id="original" controls controlslist="nofullscreen" playsinline preload="metadata"></video></div><div class="player-tools"><button id="fullscreen">Full screen</button><button id="reset-overlays">Reset teacher positions</button></div><div id="response-controls" class="response-controls" aria-label="Teacher video controls"></div><p class="player-help">Teacher responses start at the marked time. A newer response takes priority. Drag the teacher video to move it away from the student’s hands. Use the controls below the player to resize or move it. Focus the teacher video and use arrow keys for precise positioning. Teacher audio starts muted.</p><div class="items" id="items" aria-label="Feedback moments"></div><button id="replay">Replay selected section</button></section><section class="feedback" id="feedback" aria-live="polite"></section></main><script id="feedback-data" type="application/json">__FEEDBACK_DATA__</script><script>
+
+/* BEGIN GENERATED PLAYBACK SPEED CSS */
+/* Shared playback-only speed buttons. Native preview players use the same controls. */
+.playback-speed-options{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:100%}
+.playback-speed-options button{font-size:.72rem;min-width:0;padding:4px 7px;line-height:1.3;white-space:nowrap}
+.playback-speed-options button[aria-pressed="true"]{font-weight:700;outline:1px solid currentColor;outline-offset:-2px}
+video + .playback-speed-options{margin:5px 0}
+video[hidden] + .playback-speed-options{display:none!important}
+.playback-speed-options[hidden]{display:none!important}
+/* END GENERATED PLAYBACK SPEED CSS */
+</style><link rel="stylesheet" href="/media-sync.css"></head><body><header><small>STILL · YOUR ASL FEEDBACK</small><h1 id="student"></h1><div id="assignment"></div></header><main class="layout"><section><h2>Your submission</h2><div id="player" class="player"><video id="original" controls controlslist="nofullscreen" playsinline preload="metadata"></video></div><div class="player-tools"><span id="original-speed"></span><button id="fullscreen">Full screen</button><button id="reset-overlays">Reset teacher positions</button></div><div id="response-controls" class="response-controls" aria-label="Teacher video controls"></div><p class="player-help">Teacher responses start at the marked time. A newer response takes priority. Drag the teacher video to move it away from the student’s hands. Use the controls below the player to resize or move it. Focus the teacher video and use arrow keys for precise positioning. Teacher audio starts muted.</p><div class="items" id="items" aria-label="Feedback moments"></div><button id="replay">Replay selected section</button></section><section class="feedback" id="feedback" aria-live="polite"></section></main><script id="feedback-data" type="application/json">__FEEDBACK_DATA__</script><script>
+/* BEGIN GENERATED PLAYBACK SPEED JS */
+// Playback-only controls, shared by studio, lesson, assignment and library previews.
+const PLAYBACK_SPEEDS = Object.freeze([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]);
+
+function attachPlaybackSpeedControls(video, {
+  container = null, relatedVideos = [], initialRate = 1, onChange = () => {},
+} = {}) {
+  const doc = video.ownerDocument;
+  const controls = container || doc.createElement('span');
+  controls.classList.add('playback-speed-options');
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Playback speed');
+  const buttons = PLAYBACK_SPEEDS.map(rate => {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'quiet small';
+    button.textContent = rate + 'x';
+    button.setAttribute('aria-label', rate + 'x playback speed');
+    button.addEventListener('click', () => setRate(rate));
+    return button;
+  });
+  controls.replaceChildren(...buttons);
+  if (!container) video.after(controls);
+  function sync() {
+    for (const [index, button] of buttons.entries()) {
+      button.setAttribute('aria-pressed', String(video.playbackRate === PLAYBACK_SPEEDS[index]));
+    }
+  }
+  function setRate(rate) {
+    // Preserve the selected speed when the cache installs a new media source.
+    for (const target of [video, ...relatedVideos]) {
+      target.defaultPlaybackRate = rate;
+      target.playbackRate = rate;
+    }
+    sync();
+    onChange(rate);
+  }
+  video.addEventListener('ratechange', sync);
+  setRate(PLAYBACK_SPEEDS.includes(initialRate) ? initialRate : 1);
+  return controls;
+}
+/* END GENERATED PLAYBACK SPEED JS */
 const data = JSON.parse(document.getElementById('feedback-data').textContent);
 const get = id => document.getElementById(id), original = get('original'), player = get('player');
 let selected = null, stopAt = null, waiting = false;
@@ -12,10 +64,11 @@ const time = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' +
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 function node(tag, text, className='') {const item=document.createElement(tag);if(text!==undefined)item.textContent=text;item.className=className;return item;}
 get('student').textContent=data.student;get('assignment').textContent=data.assignment;original.src=data.original;
+attachPlaybackSpeedControls(original,{container:get('original-speed')});
 function showNotes(item,index) {
   selected=item;get('feedback').replaceChildren();
   get('feedback').append(node('span',item.purpose+' · '+item.category,'badge'),node('h2',item.label||'A moment to revisit'),node('small',time(item.start)+(item.end>item.start?'–'+time(item.end):'')),node('p',item.note));
-  for(const clip of item.clips.slice(-1)){const section=node('div',undefined,'correction');section.append(node('h3',clip.title));const video=node('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=clip.url;video.addEventListener('play',()=>original.pause());section.append(video);get('feedback').append(section);}
+  for(const clip of item.clips.slice(-1)){const section=node('div',undefined,'correction');section.append(node('h3',clip.title));const video=node('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=clip.url;video.addEventListener('play',()=>original.pause());section.append(video);attachPlaybackSpeedControls(video);get('feedback').append(section);}
   [...get('items').children].forEach((button,i)=>{button.classList.toggle('active',i===index);button.setAttribute('aria-pressed',String(i===index));});
 }
 function choose(item,index){stopAt=null;original.pause();showNotes(item,index);original.currentTime=item.start;sync(true);}
