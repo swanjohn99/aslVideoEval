@@ -1329,8 +1329,10 @@ function isTimedStudentAssignment() {
   return !!(isLmsStudent && assignment && assignment.extra_time_seconds != null);
 }
 function studentReviewClosed(assignmentId, original) {
+  // No selected assignment means there is no replacement destination to lock.
+  if (!assignmentId) return false;
   // Submission intent/finalization is not the teacher's Done lock.
-  if (checkedStudentReview?.assignmentId === assignmentId)
+  if (checkedStudentReview && checkedStudentReview.assignmentId === assignmentId)
     return checkedStudentReview.replacementNotAllowed;
   return !!(original?.in_progress_locked || original?.published);
 }
