@@ -46,7 +46,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
       </aside>
     </div>`;
   const player = root.querySelector('video');
-  attachPlaybackSpeedControls(player,{container:root.querySelector('[data-speed]')});
+  attachPlaybackSpeedControls(player,{container:root.querySelector('[data-speed]'),fullscreenTarget:root.querySelector('.student-quiz-layout'),onFullscreenError:error=>message(error.message,true)});
   const seek = root.querySelector('input[type=range]');
   const play = root.querySelector('[data-play]');
   const time = root.querySelector('[data-time]');

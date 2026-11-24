@@ -4525,14 +4525,13 @@ $('clip-video').addEventListener('timeupdate', () => {
   const end = Number(assets.get($('clip-video').dataset.asset)?.trim_end);
   if (end && $('clip-video').currentTime >= end) $('clip-video').pause();
 });
-bindClick('fullscreen', () => {if (document.fullscreenElement) document.exitFullscreen(); else $('video-shell').requestFullscreen().catch(error => notify(error.message, true));});
 correctionVideo.addEventListener('error', () => {if (showingCorrection && correctionVideo.getAttribute('src')) notify('This correction could not play.', true);});
 correctionVideo.addEventListener('play', () => updateTransport());
 correctionVideo.addEventListener('pause', () => updateTransport());
 correctionVideo.addEventListener('timeupdate', () => {if (showingCorrection) updateTransport();});
 correctionVideo.addEventListener('loadedmetadata', () => {if (showingCorrection) updateTransport();});
 correctionVideo.addEventListener('ended', () => hideCorrection());
-attachPlaybackSpeedControls(video, {container:$('speed'), relatedVideos:[correctionVideo]});
+attachPlaybackSpeedControls(video, {container:$('speed'), relatedVideos:[correctionVideo], fullscreenButton:$('fullscreen'), fullscreenTarget:$('video-shell'), onFullscreenError:error=>notify(error.message,true)});
 attachPlaybackSpeedControls($('feedback-clip-video'));
 attachPlaybackSpeedControls($('clip-video'));
 // Mark range buttons temporarily disabled.

@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const assetStorage = new CloudflareStorage();
 const assignmentId = new URLSearchParams(location.search).get('assignment');
 const video = $('quiz-video');
-attachPlaybackSpeedControls(video,{container:$('quiz-speed')});
+attachPlaybackSpeedControls(video,{container:$('quiz-speed'),fullscreenTarget:document.querySelector('.quiz-stage'),onFullscreenError:error=>status(error.message,true)});
 let assignment = null, questions = [], editing = null, duration = 0, pendingVideoId = null, pendingVideoJobId = null;
 
 async function api(path, options = {}) {

@@ -13,7 +13,7 @@ test('shared playback controls expose all nine requested speeds, default to 1x a
   const correction={}, changes=[];
   const controls=attachPlaybackSpeedControls(video,{relatedVideos:[correction],onChange:rate=>changes.push(rate)});
   assert.deepEqual(PLAYBACK_SPEEDS,[0.25,0.5,0.75,1,1.25,1.5,2,2.5,3]);
-  assert.deepEqual(controls.children.map(button=>button.textContent),['0.25x','0.5x','0.75x','1x','1.25x','1.5x','2x','2.5x','3x']);
+  assert.deepEqual(controls.children.map(button=>button.textContent),['0.25x','0.5x','0.75x','1x','1.25x','1.5x','2x','2.5x','3x','Full screen']);
   assert.equal(video.controls,controls);
   assert.equal(video.playbackRate,1);
   assert.equal(controls.children[3].attributes['aria-pressed'],'true');
@@ -40,7 +40,7 @@ test('all speed buttons set the correct rate and selected state',()=>{
     controls.children[index].click();
     assert.equal(video.playbackRate,rate);
     assert.equal(video.defaultPlaybackRate,rate);
-    assert.deepEqual(controls.children.map(button=>button.attributes['aria-pressed']),
+    assert.deepEqual(controls.children.slice(0,9).map(button=>button.attributes['aria-pressed']),
       PLAYBACK_SPEEDS.map(value=>String(value===rate)));
   }
 });
@@ -69,4 +69,20 @@ test('all ordinary player entry points use shared speed controls',async()=>{
   assert.match(read('quiz-student.js'),/player\.addEventListener\('seeking',enforceCheckpoint\)/);
   assert.doesNotMatch(read('quiz-student.js'),/player\.controls\s*=\s*true/);
   assert.doesNotMatch(read('timed-evaluation.js'),/attachPlaybackSpeedControls/);
+});
+
+test('shared fullscreen suppresses the native icon and toggles the correct target',async()=>{
+  const doc={createElement:element,fullscreenElement:null,async exitFullscreen(){this.fullscreenElement=null;}};
+  const video={...element(),ownerDocument:doc,after(){}};
+  const target={...element(),async requestFullscreen(){doc.fullscreenElement=this;}};
+  const existing=element();
+  const controls=attachPlaybackSpeedControls(video,{fullscreenTarget:target,fullscreenButton:existing});
+  assert.equal(controls.children.length,9);
+  assert.equal(video.attributes.controlslist,'nofullscreen');
+  await existing.click();
+  assert.equal(doc.fullscreenElement,target);
+  await existing.click();
+  assert.equal(doc.fullscreenElement,null);
+  const preview=attachPlaybackSpeedControls(video);
+  assert.equal(preview.children[9].textContent,'Full screen');
 });
