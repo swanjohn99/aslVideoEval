@@ -86,7 +86,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);
   function flush() {
-    if(!currentId || uploadInProgress)return;
+    if(!currentId || uploadInProgress || editor.contentEditable==='false')return;
     try {onChange(currentId,value());}
     catch(error){notify(error.message,true);}
   }
@@ -121,7 +121,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   function get() {return value();}
   const schedule=()=>{
-    if(!currentId||uploadInProgress)return;
+    if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
     clearTimeout(saved);
     saved=setTimeout(flush,650);
   };
@@ -132,6 +132,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       .filter(part=>part.kind==='file'&&part.type.startsWith('image/'))
       .map(part=>part.getAsFile()).filter(Boolean);
     event.preventDefault();
+    if(editor.contentEditable==='false')return;
     if(files.length)void insertImages(files);
     else document.execCommand('insertText',false,event.clipboardData?.getData('text/plain')||'');
   });
@@ -139,7 +140,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     const files=[...event.dataTransfer?.files||[]].filter(file=>file.type.startsWith('image/'));
     if(!files.length)return;
     event.preventDefault();
-    void insertImages(files);
+    if(editor.contentEditable!=='false')void insertImages(files);
   });
   editor.addEventListener('dragover',event=>{
     if([...event.dataTransfer?.types||[]].includes('Files'))event.preventDefault();
@@ -162,7 +163,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     } finally {image.close();}
   }
   async function insertImages(files) {
-    if(!currentId||uploadInProgress)return;
+    if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
     uploadInProgress=true;
     const originallySelected=currentId;
     try {
@@ -170,7 +171,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       if(existing+files.length>MAX_IMAGES)throw new Error('Use no more than six inline images.');
       for(const file of files) {
         const src=await imageData(file);
-        if(currentId!==originallySelected)return;
+        if(currentId!==originallySelected||editor.contentEditable==='false')return;
         const img=document.createElement('img');
         img.src=src;img.alt='Inline illustration';img.className='teaching-description-image';
         const selection=window.getSelection();

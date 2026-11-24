@@ -114,19 +114,19 @@ export function createLessonContentEditor({
     format(button,button.dataset.unitFormat);
   const editor=createTeachingDescriptionEditor({
     editor:desc,imageInput,notify,
-    onChange:(id,value)=>{if(id===selectedId)onDescription?.(id,value);}
+    onChange:(id,value)=>{if(id===selectedId&&!disabled)onDescription?.(id,value);}
   });
-  title.addEventListener('input',()=>{if(selectedId)onTitle?.(title.value);});
-  f('insert-image').onclick=()=>imageInput.click();
+  title.addEventListener('input',()=>{if(selectedId&&!disabled)onTitle?.(title.value);});
+  f('insert-image').onclick=()=>{if(selectedId&&!disabled)imageInput.click();};
   f('clear-description').onclick=()=>{
-    if(!selectedId)return;
+    if(!selectedId||disabled)return;
     editor.restore(selectedId,[]);
     onDescription?.(selectedId,[]);
     onRemoveDescription?.();
   };
   f('remove-video').onclick=()=>{if(selectedId&&!disabled)onRemoveVideo?.();};
-  f('from-unit').onclick=()=>{if(selectedId&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('unit')).catch(report);};
-  f('from-assignment').onclick=()=>{if(selectedId&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('assignment')).catch(report);};
+  f('from-unit').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('unit')).catch(report);};
+  f('from-assignment').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('assignment')).catch(report);};
   f('save-library').onclick=()=>{if(selectedId&&!mediaBusy){editor.flush();void Promise.resolve().then(()=>onSaveLibrary?.()).catch(report);}};
   // Keep the file picker in the trusted click; validate after selection.
   f('upload').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)f('video-file').click();};
@@ -163,14 +163,18 @@ export function createLessonContentEditor({
   function updateControls(){
     const has=!!selectedId;
     title.disabled=!has;
+    title.readOnly=disabled;
+    title.setAttribute('aria-readonly',String(disabled));
     for(const key of ['record','upload','video-file','from-unit','from-assignment','remove-video'])
       f(key).disabled=!has||disabled||mediaBusy;
     f('remove-video').disabled=!has||disabled||mediaBusy||!canRemoveVideo()||
       !(mediaValue?.localId||mediaValue?.assetId||mediaValue?.pendingJobId);
-    for(const key of ['insert-image','clear-description','save-library'])
-      f(key).disabled=!has||(key==='save-library'&&mediaBusy);
-    desc.contentEditable=String(has);
-    for(const button of root.querySelectorAll('[data-unit-format]'))button.disabled=!has;
+    for(const key of ['insert-image','clear-description','image-file'])
+      f(key).disabled=!has||disabled;
+    f('save-library').disabled=!has||mediaBusy;
+    desc.contentEditable=String(has&&!disabled);
+    desc.setAttribute('aria-readonly',String(disabled));
+    for(const button of root.querySelectorAll('[data-unit-format]'))button.disabled=!has||disabled;
   }
   function select(item){
     const id=item?.id||null;

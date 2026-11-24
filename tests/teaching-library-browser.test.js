@@ -193,17 +193,22 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test'};
   const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[]}));
   const libraryWrites=[],lessonWrites=[],assignmentWrites=[];
+  let lockRead=null,lockOnPatch=false;
   await page.route('**/api/**',async route=>{
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
     if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',members:[],units:[unit]}]});
-    if(path==='/api/media/replacement-lock')return route.fulfill({status:503,json:{error:'Temporary read failure'}});
+    if(path==='/api/media/replacement-lock')return lockRead===null?route.fulfill({status:503,json:{error:'Temporary read failure'}}):json({replacement_not_allowed:lockRead});
     if(path==='/api/teaching-library'&&method==='GET')return json({entries});
     if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}
     if(path==='/api/units/unit-1/lessons'&&method==='GET')return json({unit:{title:unit.title,revision:0},lessons:[lesson]});
     if(path==='/api/units/unit-1/lessons'&&method==='PUT'){lessonWrites.push(request.postDataJSON());return json({revision:1});}
-    if(path==='/api/assignments/assignment-1'&&method==='PATCH'){assignmentWrites.push(request.postDataJSON());return json({id:assignment.id});}
+    if(path==='/api/assignments/assignment-1'&&method==='PATCH'){
+      if(lockOnPatch){lockOnPatch=false;lockRead=true;assignment.replacement_not_allowed=true;
+        return json({ok:true,content_locked:true,assignment:{title:assignment.title,instructions:assignment.instructions,description_rich:[],video_asset_id:null}});}
+      assignmentWrites.push(request.postDataJSON());return json({id:assignment.id});
+    }
     return route.fulfill({status:404,json:{error:'Unexpected fixture route: '+path}});
   });
   await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
@@ -252,9 +257,33 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   assert.equal(lessonWrites[0].lessons[0].pending_job_id,'job-2');
   assert.equal(assignmentWrites[0].name,'Saved assignment');
   assert.equal(await page.evaluate(()=>window.recordCalls.length),2);
+  // A lock may win between the client check and the server's content PATCH.
+  lockRead=false;lockOnPatch=true;
+  await page.getByRole('button',{name:'Expand assignment: Existing assignment',exact:true}).click();
+  const lockedEditor=page.locator('#text-dialog');
+  await lockedEditor.locator('#assignment-lesson-title').fill('Unsaved title');
+  await lockedEditor.locator('#assignment-lesson-description').fill('Unsaved instructions');
+  await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#assignment-lesson-title').readOnly);
+  assert.equal(await lockedEditor.locator('#assignment-lesson-title').inputValue(),assignment.title);
+  assert.equal(await lockedEditor.locator('#assignment-lesson-description').textContent(),assignment.instructions);
+  assert.equal(await lockedEditor.locator('#assignment-lesson-description').getAttribute('contenteditable'),'false');
+  for(const id of ['assignment-video-record','assignment-video-upload','assignment-video-library','assignment-video-assignment-library','assignment-lesson-insert-image','assignment-lesson-clear-description'])
+    assert.equal(await lockedEditor.locator('#'+id).isDisabled(),true,id);
+  assert.equal(await lockedEditor.locator('#assignment-video-save-library').isEnabled(),true);
+  assert.equal(assignmentWrites.length,1,'racing content was not saved');
+  await lockedEditor.getByRole('button',{name:'Cancel',exact:true}).click();
+  await lockedEditor.waitFor({state:'hidden'});
+  // Open an assignment already locked; settings-only saves omit immutable content.
+  await page.getByRole('button',{name:'Expand assignment: Existing assignment',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#assignment-lesson-title').readOnly);
+  await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
+  await lockedEditor.waitFor({state:'hidden'});
+  for(const field of ['name','description','description_rich'])assert.equal(Object.hasOwn(assignmentWrites.at(-1),field),false);
   // New lessons use the same inline editor as existing lessons.
   await page.getByRole('button',{name:'Add lesson',exact:true}).click();
   await page.locator('#unit-lessons-dialog').waitFor({state:'visible'});
   assert.equal(await page.locator('#unit-lessons-dialog').evaluate(el=>el.matches(':modal')),false);
+  assert.equal(await page.locator('#unit-lesson-title').evaluate(el=>el.readOnly),false);
   assert.deepEqual(errors,[]);
 });
