@@ -27,8 +27,8 @@ export function libraryDescriptionWithoutImages(description = []) {
   return visit(description);
 }
 
-const descriptionText = value => Array.isArray(value)
-  ? value.map(node=>node?.type==='text'?node.text:descriptionText(node?.children)).join(' ')
+export const libraryDescriptionText = value => Array.isArray(value)
+  ? value.map(node=>node?.type==='text'?node.text:libraryDescriptionText(node?.children)).join(' ')
   : typeof value==='string'?value:'';
 
 export function normalizedTags(entry) {
@@ -37,18 +37,23 @@ export function normalizedTags(entry) {
     .map(tag => String(tag).trim()).filter(Boolean))];
 }
 
-export function filterLibraryEntries(entries, {query = '', tags = [], favoritesOnly = false} = {}) {
-  const needle = String(query).trim().toLocaleLowerCase();
-  const selected = new Set(tags.map(tag => String(tag).toLocaleLowerCase()));
-  return entries.filter(entry => {
-    if (favoritesOnly && !entry.favorite) return false;
-    const entryTags = normalizedTags(entry).map(tag => tag.toLocaleLowerCase());
-    if (selected.size && !entryTags.some(tag => selected.has(tag))) return false;
-    if (!needle) return true;
-    const searchable = [entry.title, descriptionText(entry.description), ...entryTags].join(' ')
-      .replace(/<[^>]*>/g, ' ').toLocaleLowerCase();
-    return searchable.includes(needle);
-  });
+export function rankLibraryEntries(entries, {query = '', tags = [], favoritesOnly = false} = {}) {
+  const needle=String(query).trim().toLocaleLowerCase(),selected=new Set(tags.map(tag=>String(tag).toLocaleLowerCase()));
+  const exact=[],partial=[],descriptionMatches=[];
+  for(const entry of entries){
+    if(favoritesOnly&&!entry.favorite)continue;
+    const entryTags=normalizedTags(entry).map(tag=>tag.toLocaleLowerCase());
+    if(selected.size&&!entryTags.some(tag=>selected.has(tag)))continue;
+    const title=String(entry.title??'').trim().toLocaleLowerCase();
+    if(!needle||title===needle)exact.push(entry);
+    else if(title.includes(needle))partial.push(entry);
+    else if(libraryDescriptionText(entry.description).toLocaleLowerCase().includes(needle))descriptionMatches.push(entry);
+  }
+  return {titleMatches:[...exact,...partial],descriptionMatches};
+}
+export function filterLibraryEntries(entries,options={}){
+  const {titleMatches,descriptionMatches}=rankLibraryEntries(entries,options);
+  return [...titleMatches,...descriptionMatches];
 }
 
 export function libraryTagCounts(entries) {
@@ -125,7 +130,7 @@ export function prepareLibraryImport(json, existingEntries, {
     const media_file=typeof raw.media_file==='string' && /^media\/[a-zA-Z0-9_.-]+$/.test(raw.media_file)
       && !raw.media_file.includes('..') && resolveMedia(raw.media_file) ? raw.media_file : null;
     if ((raw.asset_id || raw.media_file) && !asset_id && !media_file) warnings.push({title, reason: 'Media reference unavailable'});
-    if (!descriptionText(description).trim() && !asset_id && !media_file) {
+    if (!libraryDescriptionText(description).trim() && !asset_id && !media_file) {
       skipped.push({title, reason: 'Entry requires description or available video'});
       continue;
     }

@@ -49,7 +49,9 @@ test('lesson editing requires explicit Save or Save New and offers duplicate-tit
   for(const id of ['teaching-library-save','teaching-library-save-new',
     'teaching-library-clear','teaching-library-open-existing','teaching-library-title-help'])
     assert.ok(markup.includes(id),`library markup contains ${id}`);
-  assert.doesNotMatch(markup,/teaching-library-new-entry/);
+  assert.match(markup,/teaching-library-new-entry/);
+  assert.match(markup,/Extra Options/);
+  assert.doesNotMatch(markup,/teaching-library-grid-view/);
   assert.doesNotMatch(markup,/teaching-library-add-to-library/);
   assert.match(editor,/const dirty = \(\) => snapshot\(editor\)!==baseline/);
   assert.match(editor,/function clearEditor\(/);

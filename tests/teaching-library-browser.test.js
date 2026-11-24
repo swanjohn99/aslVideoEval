@@ -70,13 +70,14 @@ test('shared library controls save stars, filter, export and import formatted le
     await page.waitForFunction(type=>JSON.parse(localStorage.getItem('server')).find(row=>row.id===type).favorite,type);
     await page.locator('#teaching-library-favorites').click();
     assert.equal(await page.locator('.teaching-library-item').count(),1);
+    await page.locator('.teaching-library-header .library-extra-menu summary').click();
     await page.locator('#teaching-library-export').click();
     await page.waitForFunction(()=>document.querySelector('#teaching-library-transfer-status').textContent.startsWith('Exported 2 entries'));
     const catalog=await page.evaluate(()=>JSON.parse([...window.exported].filter(([path])=>path.endsWith('library.json')).at(-1)[1]));
     assert.equal(catalog.libraryType,type);assert.equal(catalog.entries.length,2,'export ignores the Favorites filter');
     assert.equal(catalog.entries.find(entry=>entry.title===type+' lesson').favorite,true);
     assert.equal(catalog.entries[0].description[0].type,'strong');
-    assert.equal(await page.locator('#teaching-library-tag-filters').evaluate(node=>node.previousElementSibling.classList.contains('teaching-library-search-row')),
+    assert.equal(await page.locator('#teaching-library-tag-filters').evaluate(node=>node.previousElementSibling.classList.contains('teaching-library-header')),
       true,'tag filters appear directly below search controls');
   }
   await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===2);
@@ -118,19 +119,27 @@ test('shared library controls save stars, filter, export and import formatted le
   assert.doesNotMatch(JSON.stringify(result.saved.description),/base64|"img"/);
   assert.equal(result.pending[0].title,'Imported video');assert.ok(result.pending[0].job_id);
   assert.equal(result.pending[0].asset_id,null);assert.equal(result.pending[0].favorite,true);
-  await page.locator('[data-entry-id="unit"] .teaching-library-item-title').focus();
+  assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),false);
+  await page.locator('[data-entry-id="unit"] .teaching-library-item-title').click();
+  assert.equal(await page.locator('[data-entry-id="unit"] #teaching-library-title').count(),1);
+  assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-item-title').count(),0);
   await page.locator('#teaching-library-title').fill('Unsaved title');
   await page.locator('[data-entry-id="unit"] .teaching-library-favorite').click();
   assert.equal(await page.locator('#teaching-library-title').inputValue(),'Unsaved title');
   await page.locator('#teaching-library-save').click();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('server')).find(row=>row.id==='unit').title==='Unsaved title');
+  await page.waitForFunction(()=>document.querySelector('#teaching-library-preview-panel').hidden);
   const updated=await page.evaluate(()=>JSON.parse(localStorage.getItem('server')).find(row=>row.id==='unit'));
   assert.equal(updated.favorite,false);assert.equal(updated.description[0].type,'strong');
   await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===4);
   assert.equal(await page.locator('.teaching-library-item').filter({hasText:'Uploading'}).count(),1,'pending imported video survives reload');
-  await page.locator('#teaching-library-grid-view').click();
+  await page.locator('#teaching-library-new-entry').click();
+  assert.equal(await page.locator('#teaching-library-title').inputValue(),'');
+  assert.equal(await page.locator('#teaching-library-save-new').isDisabled(),true);
+  await page.locator('#teaching-library-clear').click();
+  assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),false);
   assert.equal(await page.locator('.teaching-library-favorite').count(),4);
   await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
-  await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-grid.png'),fullPage:true});
+  await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-accordion.png'),fullPage:true});
   assert.deepEqual(errors,[]);
 });

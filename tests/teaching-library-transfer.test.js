@@ -105,3 +105,18 @@ test('pending local videos export from local storage and retain usable media pat
   assert.deepEqual(sources,['local:video']);
   assert.equal([...files.keys()].filter(name=>name.includes('/media/')).length,1);
 });
+
+
+test('library ranks exact titles, partial titles and description-only matches; tags are separate filters',()=>{
+  const text=value=>[{type:'text',text:value}];
+  const entries=[
+    {id:'description',title:'Review',description:text('The alphabet'),tags:['ASL'],favorite:true},
+    {id:'partial',title:'Meet the alphabet',description:text('alphabet'),tags:['ASL'],favorite:true},
+    {id:'tag',title:'Tag only',tags:['alphabet'],favorite:true},
+    {id:'exact',title:'Alphabet',description:text('alphabet'),tags:['ASL'],favorite:true},
+    {id:'unstarred',title:'Alphabet review',tags:['ASL'],favorite:false}
+  ];
+  assert.deepEqual(filterLibraryEntries(entries,{query:' ALPHABET '}).map(e=>e.id),['exact','partial','unstarred','description']);
+  assert.deepEqual(filterLibraryEntries(entries,{query:'alphabet',tags:['asl','practice'],favoritesOnly:true}).map(e=>e.id),['exact','partial','description']);
+  assert.deepEqual(filterLibraryEntries(entries,{tags:['alphabet']}).map(e=>e.id),['tag']);
+});
