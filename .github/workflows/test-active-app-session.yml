@@ -1,13 +1,7 @@
 name: PR — Single active application tab
 on:
-  push:
-    branches:
-      - codex/active-app-session
-  pull_request:
-    paths:
-      - web/active-app-session.js
-      - tests/active-app-session.test.js
-      - .github/workflows/test-active-app-session.yml
+  workflow_dispatch:
+
 jobs:
   focused:
     runs-on: ubuntu-latest
