@@ -432,6 +432,11 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .ordered-content-group>.ordered-content-row{border:0}
 .ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{display:none}
 .inline-assignment-host{min-width:0;padding:.35rem 0 .6rem}
-.cloud-portal #text-dialog.inline-assignment-editor[open]{position:static;display:block;width:100%;max-width:none;height:auto;max-height:none;overflow:visible;margin:0;padding:.75rem;border:1px solid #c7d6e2;border-radius:10px;background:#fff;color:#17324d;box-shadow:none}
-.cloud-portal #text-dialog.inline-assignment-editor #text-form{gap:.6rem}
-@media(max-width:700px){.classes-title{gap:.25rem}.classes-title h1{font-size:.95rem}.cloud-portal #classes-back{order:1}.inline-rename{flex-wrap:wrap}.cloud-portal .inline-rename input{flex:1 1 100%}.cloud-portal #text-dialog.inline-assignment-editor[open]{padding:.45rem}}
+.cloud-portal :is(#text-dialog,#unit-lessons-dialog).inline-content-editor[open]{position:static;display:block;width:100%;max-width:none;height:auto;max-height:none;overflow:visible;margin:0;padding:.75rem;border:1px solid #c7d6e2;border-radius:10px;background:#fff;color:#17324d;box-shadow:none}
+.cloud-portal .inline-content-editor #text-form{gap:.6rem}
+.cloud-portal #unit-lessons-dialog.inline-content-editor .unit-lessons-heading{display:none}
+.cloud-portal #unit-lessons-dialog.inline-content-editor .unit-lesson-dialog-footer{position:static;margin-top:.6rem;padding:.6rem 0 0;justify-content:flex-end}
+.cloud-portal #unit-lessons-dialog.inline-content-editor .unit-lesson-dialog-footer #unit-lesson-delete{margin-right:auto}
+.cloud-portal #unit-lessons-dialog.inline-content-editor .unit-lesson-dialog-footer #unit-lessons-save{margin-left:0}
+.cloud-portal .inline-content-editor .unit-lesson-preview-head{display:none}
+@media(max-width:700px){.classes-title{gap:.25rem}.classes-title h1{font-size:.95rem}.cloud-portal #classes-back{order:1}.inline-rename{flex-wrap:wrap}.cloud-portal .inline-rename input{flex:1 1 100%}.cloud-portal :is(#text-dialog,#unit-lessons-dialog).inline-content-editor[open]{padding:.45rem}}
