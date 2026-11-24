@@ -735,6 +735,8 @@ async function boot() {
 }
 $('logout').onclick = async () => { await request('/api/auth/logout', {method:'POST',body:'{}'}); location.assign('/login'); };
 $('add-class').onclick = () => {if(!dismissInlineAssignment(false))return;teachingUI.query='';$('class-search').value='';renderDashboard();openText('class', '', 'Create class');};
+// Close the active inline editor before a class/unit row action can change its parent.
+document.addEventListener('click',event=>{if(inlineAssignmentHost&&event.target.closest('.row-menu')&&!dismissInlineAssignment(false)){event.preventDefault();event.stopImmediatePropagation();}},true);
 document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.teaching-menu[open],.row-menu[open],.account-menu[open]'))if(!menu.contains(event.target) || (menu.matches('.teaching-menu,.account-menu') && event.target.closest('a,button')))menu.open=false;});
 document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;const menu=event.target.closest('.teaching-menu[open],.account-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();}});
 $('class-search').addEventListener('input',event=>{if(!dismissInlineAssignment(false)){event.target.value=teachingUI.query;return;}teachingUI.query=event.target.value;renderDashboard();$('class-search').focus();});
