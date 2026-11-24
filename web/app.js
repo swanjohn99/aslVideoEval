@@ -1,3 +1,4 @@
+import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
@@ -1127,7 +1128,7 @@ function renderTeacherClassPath() {
     const select = (label, choices, selected, onChange) => {
       const control = element('select', 'path-choice'); control.setAttribute('aria-label', label);
       for (const [id, title] of choices) {const option = element('option', '', title); option.value = id; control.append(option);}
-      control.value = selected || ''; control.addEventListener('change', () => void onChange(control.value)); box.append(control);
+      control.value = selected || ''; control.addEventListener('change', () => void onChange(control.value)); box.append(searchableBreadcrumb(control, label));
     };
     select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.id, id => {
       const next = classes.find(item => item.id === id); if (next?.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
@@ -1187,7 +1188,7 @@ function renderTeacherClassPath() {
     }
     control.value = selected || '';
     control.addEventListener('change', () => void onChange(control.value));
-    box.append(control);
+    box.append(searchableBreadcrumb(control, label));
   };
   const join = () => box.append(element('span', 'path-separator', '›'));
   const changeAssignment = id => {
