@@ -1409,10 +1409,10 @@ function syncStudentUploadControls() {
 function syncVideoDownloadControl(item) {
   const button = $('download-current-video');
   const enabled = !!item?.asset_id && !item.cleaned_at;
-  // The existing wired student download remains unchanged for its uploader.
+  // Keep the wired download in the separate media actions for its uploader.
   // A teacher reviewing someone else's submission is not the uploader.
-  const studentUploader = (isLmsStudent || isLmsTeacher) && uploadedByCurrentViewer(item?.asset_id);
-  button.hidden = !enabled || (cloudStorage && !studentUploader);
+  const uploader = (isLmsStudent || isLmsTeacher) && uploadedByCurrentViewer(item?.asset_id);
+  button.hidden = !enabled || (cloudStorage && !uploader);
   button.disabled = !enabled;
 }
 function renderPlayer(view = buildSubmissionView()) {

@@ -10,7 +10,9 @@ import {mode} from './runtime-config.js';
 const cloudStorage = mode === 'cloudflare' ? new CloudflareStorage() : null;
 
 const $ = id => document.getElementById(id);
-attachPlaybackSpeedControls($('student-video'));
+const legacyPlaybackSpeeds = document.createElement('span');
+document.querySelector('.student-transport').append(legacyPlaybackSpeeds);
+attachPlaybackSpeedControls($('student-video'),{container:legacyPlaybackSpeeds});
 let status, user, data, selectedAssignmentId = null, selectedStudentVideoKey = null, pendingUploads = [];
 let studentVideoUrl = null, studentVideoLoadToken = 0;
 const observingStudentJobs = new Set();
