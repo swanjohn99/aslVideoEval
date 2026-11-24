@@ -1122,7 +1122,7 @@ function renderTeacherClassPath() {
   }
   box.hidden = false;
   box.replaceChildren();
-  const allClasses = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
+  const allClasses = cloudStorage ? lmsClassTree?.classes || [] : allLmsClasses();
   const currentClassId = unitDiscussionContext?.course?.id
     || allClasses.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))?.id
     || lmsClassId;
@@ -1148,7 +1148,7 @@ function renderTeacherClassPath() {
       for (const [id, title] of choices) {const option = element('option', '', title); option.value = id; control.append(option);}
       prepareChoice(control,label,choices,selected); control.addEventListener('change', () => {if(control.value) void onChange(control.value);}); box.append(searchableBreadcrumb(control, label));
     };
-    select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.archived_at?'':course.id, id => {
+    select('Class', classes.map(item => [item.id, `${item.name}`]), course.archived_at?'':course.id, id => {
       const next = classes.find(item => item.id === id); if (!next) return; if (next.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
       lmsClassId = next.id;
       const nextUnits=visibleBreadcrumbUnits(next);
@@ -1235,7 +1235,7 @@ function renderTeacherClassPath() {
     updateTeacherUploadVisibility();
     return;
   }
-  const courseChoices = classes.map(course => [course.id, `${course.name} — ${course.relationship === 'teaching' ? 'Teacher' : 'Student'}`]);
+  const courseChoices = classes.map(course => [course.id, `${course.name}`]);
   const fallbackCourse = active || classes.find(course => course.relationship === 'teaching') || classes[0];
   select('Class', courseChoices, fallbackCourse.id, async classId => {
     const course = classes.find(item => item.id === classId);
@@ -1409,7 +1409,7 @@ function syncStudentEmptyStage() {
   empty.querySelector('h2').textContent = noAssignments
     ? 'Nothing is assigned to you yet as a student.' : 'No video selected';
   empty.querySelector('p').innerHTML = noAssignments
-    ? 'If you are a teacher, click the <strong>Student</strong> button in the top-left corner to switch to Teacher mode and start creating assignments.'
+    ? 'If you are a teacher, select <strong>Teacher</strong> at the top of the page to start creating assignments.'
     : 'Upload your assignment video,<br>or choose an existing video from the list.';
   $('empty-import').hidden = noAssignments;
 }
@@ -1913,20 +1913,10 @@ function renderStudentAssignmentLanding() {
 }
 function render() {
   const teacherWithoutClasses = !!(cloudStorage && isLmsTeacher && lmsDashboard && !lmsDashboard.classes_teaching.length);
-  const viewToggle = $('studio-view-toggle');
   const welcome = $('teacher-empty-classes');
   welcome.hidden = !teacherWithoutClasses;
   $('video-path').hidden = teacherWithoutClasses;
-  if (teacherWithoutClasses) {
-    if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
-    welcome.append(viewToggle);
-    viewToggle.textContent = 'Switch to student mode';
-    viewToggle.setAttribute('aria-label', 'Switch to student mode');
-  } else if (viewToggle.parentElement !== document.querySelector('.topbar')) {
-    document.querySelector('.topbar').insertBefore(viewToggle, $('classes-link'));
-    viewToggle.textContent = isLmsStudent ? 'Student' : 'Teacher';
-    viewToggle.setAttribute('aria-label', `Switch to ${isLmsStudent ? 'Teacher' : 'Student'} view`);
-  }
+  if (teacherWithoutClasses && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   if (teacherWithoutClasses) {
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
@@ -4192,10 +4182,9 @@ async function loadLmsContext() {
           if (lmsRequestedAssignment) params.set('assignment', lmsRequestedAssignment);
           window.history.replaceState(null, '', `${location.pathname}?${params}`);
         }
-        const toggle = $('studio-view-toggle');
-        toggle.hidden = false;
-        toggle.textContent = storage.view === 'participating' ? 'Student' : 'Teacher';
-        toggle.setAttribute('aria-label', `Switch to ${storage.view === 'teaching' ? 'Student' : 'Teacher'} view`);
+        $('studio-view-student').setAttribute('aria-pressed', String(storage.view === 'participating'));
+        $('studio-view-teacher').setAttribute('aria-pressed', String(storage.view === 'teaching'));
+        $('studio-view-toggle').hidden = false;
       } else lmsClassTree = lmsDashboard;
     }
     isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
@@ -4387,23 +4376,25 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); updateHint();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
-bindClick('studio-view-toggle', async () => {
-  if (!cloudStorage || !lmsUser) return;
+async function switchStudioView(next) {
+  if (!cloudStorage || !lmsUser || next === storage.view) return;
   const toggle = $('studio-view-toggle');
-  if (toggle.disabled) return;
-  const next = storage.view === 'teaching' ? 'participating' : 'teaching';
-  toggle.disabled = true;
+  if (toggle.getAttribute('aria-busy') === 'true') return;
+  const controls = [$('studio-view-student'), $('studio-view-teacher')];
+  controls.forEach(control => {control.disabled = true;});
   toggle.setAttribute('aria-busy', 'true');
   try {
     if (isLmsTeacher && savedCount < editCount) await saveNow();
     await storage.request('/api/lms/studio-view', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({view: next})});
     location.assign('/studio');
   } catch (error) {
-    toggle.disabled = false;
+    controls.forEach(control => {control.disabled = false;});
     toggle.removeAttribute('aria-busy');
     notify('Could not switch views: ' + error.message, true);
   }
-});
+}
+bindClick('studio-view-student', () => switchStudioView('participating'));
+bindClick('studio-view-teacher', () => switchStudioView('teaching'));
 bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
