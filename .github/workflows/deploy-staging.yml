@@ -1,8 +1,6 @@
 name: Deploy Still to staging
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       lifecycle_mode:
