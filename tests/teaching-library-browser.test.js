@@ -76,8 +76,8 @@ test('shared library controls save stars, filter, export and import formatted le
     assert.equal(catalog.libraryType,type);assert.equal(catalog.entries.length,2,'export ignores the Favorites filter');
     assert.equal(catalog.entries.find(entry=>entry.title===type+' lesson').favorite,true);
     assert.equal(catalog.entries[0].description[0].type,'strong');
-    assert.equal(await page.locator('#teaching-library-tag-filters').evaluate(node=>node.previousElementSibling?.querySelector('#teaching-library-export')),
-      null,'tag filters appear below search and above transfer tools');
+    assert.equal(await page.locator('#teaching-library-tag-filters').evaluate(node=>node.previousElementSibling.classList.contains('teaching-library-search-row')),
+      true,'tag filters appear directly below search controls');
   }
   await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===2);
   assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-favorite').getAttribute('aria-pressed'),'true');
