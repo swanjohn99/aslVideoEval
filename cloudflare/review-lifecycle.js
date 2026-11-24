@@ -1,3 +1,4 @@
+import {validateLibraryDescription} from './library-description.js';
 // Opt-in review lifecycle service. Routes are wired by the integration PR.
 // Requires the review_done_receipts, review_media_bindings and review_publications
 // tables from the lifecycle foundation contract. All mutation authority is server-side.
@@ -552,6 +553,9 @@ export async function saveWorkspaceMetadata(env, user, body) {
   for (const entry of state.library) {
     requireId(entry.id, 'library entry');
     string(entry.title, 200); string(entry.description ?? '');
+    const rich=entry.rich_description===undefined?null:
+      validateLibraryDescription(entry.rich_description,message=>{reject('BAD_REQUEST',message,400);});
+    if(!entry.asset_id&&rich?.hasContent)continue;
     const valid = await one(env, "SELECT 1 FROM assets a WHERE a.id=? AND a.owner_id=? AND a.kind IN ('correction','reference') " +
       'AND a.archived_at IS NULL AND a.archive_deleted_at IS NULL ' +
       "AND NOT EXISTS (SELECT 1 FROM media_workflows w WHERE w.asset_id=a.id AND w.status<>'committed')",

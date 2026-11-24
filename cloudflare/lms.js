@@ -1,3 +1,4 @@
+import {validateLibraryDescription} from './library-description.js';
 import {reviewFingerprint} from '../web/review-version.js';
 import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
 import {hasRenderableContent, isReviewComplete} from '../web/core.js';
@@ -484,7 +485,7 @@ async function deleteLibraryEntry(env, user, id, body) {
   const index = library.findIndex(entry => entry?.id === id);
   if (index < 0) throw new HttpError('This Library clip no longer exists.', 404);
   const asset = await first(env, 'SELECT id,owner_id,kind FROM assets WHERE id=?', library[index].asset_id);
-  if (!asset || asset.owner_id !== user.id || !['reference', 'correction'].includes(asset.kind))
+  if (library[index].asset_id && (!asset || asset.owner_id !== user.id || !['reference', 'correction'].includes(asset.kind)))
     throw new HttpError('You cannot delete this Library clip.', 403);
 
   // Library removal does not mutate review documents. Published feedback and
@@ -498,7 +499,7 @@ async function deleteLibraryEntry(env, user, id, body) {
     statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
       SELECT object_key,? FROM assets WHERE id=? AND owner_id=?
       AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-      Date.now(), asset.id, user.id, user.id, token)
+      Date.now(), asset?.id||null, user.id, user.id, token)
   ]);
   if (!changes(result[0])) throw new HttpError('This Library changed in another window. Reload before deleting.', 409);
   return json({ok: true, revision});
@@ -1681,37 +1682,7 @@ export async function handleLms(req, env, user, path, ctx) {
     };
     // Structured rich text deliberately excludes arbitrary HTML, remote image URLs,
     // scriptable attributes and other browser-executable payloads.
-    const teachingDescription = value => {
-      if (!Array.isArray(value)) throw new HttpError('Invalid rich-text description.');
-      const payload=JSON.stringify(value);
-      if (payload.length>300000) throw new HttpError('Description is too large.');
-      let nodes=0,images=0,hasContent=false;
-      const allowed=new Set(['p','strong','em','u','ul','ol','li']);
-      const validate=(list,depth=0)=>{
-        if(depth>12)throw new HttpError('Description nesting is too deep.');
-        for(const node of list) {
-          if(++nodes>3000 || !node || typeof node!=='object' || Array.isArray(node))
-            throw new HttpError('Invalid description content.');
-          if(node.type==='text') {
-            if(typeof node.text!=='string'||node.text.length>10000)
-              throw new HttpError('Invalid description text.');
-            if(node.text.trim())hasContent=true;
-          } else if(node.type==='img') {
-            if(++images>6 || typeof node.src!=='string'||node.src.length>100000 ||
-              !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))
-              throw new HttpError('Use up to six compressed inline JPEG images.');
-            hasContent=true;
-          } else if(node.type==='br') {
-            if(node.children!==undefined)throw new HttpError('Invalid line break.');
-          } else if(allowed.has(node.type)) {
-            if(!Array.isArray(node.children))throw new HttpError('Invalid description children.');
-            validate(node.children,depth+1);
-          } else throw new HttpError('Unsupported description formatting.');
-        }
-      };
-      validate(value);
-      return {json:payload,hasContent};
-    };
+    const teachingDescription = value => validateLibraryDescription(value,message=>new HttpError(message));
     // D1's unique index is the final guard against simultaneous requests.
     // Checking first also returns a clear 409 instead of leaking a SQL error.
     const ensureUniqueTeachingTitle = async (type,title,exceptId=null) => {
