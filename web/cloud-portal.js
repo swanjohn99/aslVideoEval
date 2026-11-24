@@ -418,7 +418,6 @@ function openText(action, parent, title, assignment = false, current = null, inl
   deleteAssignment.title=deleteAssignment.disabled?'Cannot delete an assignment that has student submissions.':'';
   $('assignment-delete-error').hidden=true;
   $('assignment-delete-error').textContent='';
-  setAssignmentVideoLock(!!(assignment && current?.replacement_not_allowed));
   form.elements.name.value = current?.name ?? current?.value ?? '';
   $('text-title').textContent = title;
   $('text-title').hidden = !!inlineAssignmentHost;
@@ -550,7 +549,7 @@ function breadcrumbVisibilityButton(kind,item) {
   button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
   return button;
 }
-const teachingUI={openClass:null,openUnit:null,showArchived:false,query:'',accessClass:null,removeIds:new Set(),accessSearch:'',classNameDrafts:new Map(),unitNameDrafts:new Map(),lessonNameDrafts:new Map(),memberEmailDrafts:new Map()};
+const teachingUI={openClass:null,openUnit:null,showArchived:false,query:'',accessClass:null,removeIds:new Set(),accessSearch:'',classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 function goToAccordionRow(id){
   const row=document.querySelector(`[data-accordion-id="${CSS.escape(id)}"]`);if(!row)return;
   const topbar=document.querySelector('.portal-topbar');const offset=(topbar?.getBoundingClientRect().height||0)+12;
@@ -966,7 +965,7 @@ $('text-dialog').addEventListener('close',()=>{
 });
 document.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => {
   if(button.closest('dialog')===$('text-dialog')){
-    if($('text-form').dataset.saving==='true'||$('text-form').dataset.deleting==='true')return;
+    if($('text-form').dataset.saving==='true'||$('text-form').dataset.deleting==='true'||assignmentLessonContent.isMediaBusy())return;
     closeTextEditor();
   }else button.closest('dialog').close();
 }; });
