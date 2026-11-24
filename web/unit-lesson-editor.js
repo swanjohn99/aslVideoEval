@@ -2,7 +2,7 @@
 // A lesson with neither video nor description is removed from its unit, not its Library.
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
 import {probeVideo} from './cloudflare-storage.js';
-import {createLessonContentEditor,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-inline-shared-v4';
+import {createLessonContentEditor,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-content-lock-v1';
 
 const $=id=>document.getElementById(id);
 const makeId=()=>crypto.randomUUID();
