@@ -46,3 +46,17 @@ test('missing timestamps and equal positions keep a stable order', () => {
   assert.deepEqual(sorted[0].units.map(unit => unit.id), ['first', 'second']);
   assert.deepEqual(sorted[0].units[0].assignments.map(assignment => assignment.id), ['a', 'b']);
 });
+
+test('the teacher mixed lesson and assignment sequence is preserved', () => {
+  const sequence = [
+    {kind:'lesson', id:'lesson-first', creation_order:1},
+    {kind:'assignment', id:'assignment-second', creation_order:2},
+    {kind:'lesson', id:'lesson-third', creation_order:3},
+  ];
+  const result=orderClassesNewestFirst([{id:'class',created_at:5,units:[{
+    id:'unit',position:0,lessons:[{id:'lesson-third',position:3},{id:'lesson-first',position:1}],
+    assignments:[{id:'assignment-second',position:2}],content_items:sequence
+  }]}]);
+  assert.deepEqual(result[0].units[0].content_items,sequence);
+  assert.deepEqual(sequence.map(item=>item.id),['lesson-first','assignment-second','lesson-third']);
+});

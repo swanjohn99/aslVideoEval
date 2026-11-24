@@ -24,8 +24,8 @@ test('description-only, video-only and linked pending media are valid assignment
   assert.equal(hasAssignmentLessonContent({file:{size:42}}),true);
   assert.equal(hasAssignmentLessonContent({library:{job_id:'queued-r2'}}),true);
   assert.equal(lessonHasVideo({library:{description:[{type:'text',text:'Only text'}]}}),false);
-  assert.match(server,/kind !== 'assignments'\)/);
-  assert.match(server,/text\(body\.description \?\? '',10000,false\)/);
+  assert.match(server,/Object\.hasOwn\(body,'description'\) \? text\(body\.description,10000,false\)/,
+    'name-only assignment patches preserve existing instructions');
 });
 
 test('one shared content editor drives both the Unit and single-lesson Assignment forms',()=>{
@@ -77,7 +77,7 @@ test('assignment options remain underneath one lesson editor with lock protectio
   const positions=['id="assignment-lesson-host"','id="assignment-extras"',
     'id="assignment-continuous-recording"','id="create-quiz"',
     'id="assignment-regular-toggle"','id="assignment-timed-toggle"',
-    'id="assignment-extra-time"','id="assignment-max-attempts"','id="evaluation-attempts"'];
+    'id="assignment-extra-time"','id="assignment-max-attempts"'];
   let prior=-1;
   for(const marker of positions){
     const pos=html.indexOf(marker);
@@ -104,7 +104,7 @@ test('both editors expose the same library actions; each saves to its own librar
 });
 
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
-  assert.match(library,/if\(close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/if\(canChoose\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
   assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);
@@ -119,13 +119,13 @@ test('single lesson authoring hides unit management and uses compact shared acti
   assert.match(unit,/single=!!\(addNew\|\|lessonId\)/);
   assert.match(unit,/\$\('unit-lesson-management'\)\.hidden=single/);
   assert.match(html,/id="unit-lesson-management"/);
-  assert.match(portal,/actionButton\('Manage lessons'/);
+  assert.match(portal,/add\('Manage lessons'/);
   assert.match(css,/\.cloud-portal \.unit-lesson-preview-actions > button,[\s\S]*?font-size:\.75rem/);
   assert.match(css,/\.cloud-portal #unit-lessons-dialog\.single-lesson-editor/);
 });
 
 
-test('teacher class hierarchy uses compact title buttons and deletes inside editors',()=>{
+test('teacher class hierarchy uses mixed ordered content rows and deletes inside editors',()=>{
   assert.match(portal,/actionButton\(assignment\.title,\(\)=>openText\('assignment'/);
   assert.match(portal,/actionButton\(lesson\.title\|\|'Lesson',\(\)=>void unitLessonEditor\.open/);
   assert.doesNotMatch(portal,/deleteButton\('assignments'/);
@@ -136,6 +136,23 @@ test('teacher class hierarchy uses compact title buttons and deletes inside edit
   assert.match(unit,/if\(item\.id===deletedId\)continue/);
   assert.match(unit,/save\(\{deleteSelected:true\}\)/);
   assert.match(css,/\.teaching-unit-content/);
-  assert.match(portal,/content\.append\(lessonGroup,assignmentGroup\)/);
+  assert.match(portal,/function renderOrderedTeachingContent\(course,unit\)/);
+  assert.match(portal,/for\(const item of unit\.content_items\|\|\[\]\)/);
   assert.match(portal,/Open submission/);
+});
+
+test('teacher Classes page is setup-only, searchable, compact and archives without hiding access',()=>{
+  assert.match(html,/id="class-search"/);
+  assert.match(html,/id="add-class"/);
+  assert.match(html,/class="teaching-menu"/);
+  assert.match(html,/id="toggle-archived-classes"/);
+  assert.doesNotMatch(html,/CLASSES I’M TAKING|id="participating-classes"/);
+  assert.doesNotMatch(html,/id="evaluation-attempts"/);
+  assert.match(portal,/actionButton\('View access'/);
+  assert.match(html,/id="class-access-remove"[^>]*>Remove Access/);
+  assert.match(portal,/membership_ids:\[\.\.\.teachingUI\.removeIds\]/);
+  assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);
+  assert.match(server,/UPDATE classes SET archived_at=\?/);
+  assert.match(server,/DELETE FROM class_memberships WHERE class_id=\? AND id IN/);
+  assert.match(css,/\.classes-toolbar\{position:sticky/);
 });

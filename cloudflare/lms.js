@@ -332,7 +332,7 @@ async function classTree(env, user, view) {
     FROM units u
     WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
   const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.archived_at IS NULL AND a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
-  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position FROM unit_lessons l
+  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position,l.created_at FROM unit_lessons l
     WHERE l.archived_at IS NULL AND l.hidden=0 AND l.unit_id IN (SELECT value FROM json_each(?))
     ORDER BY l.position,l.id`, JSON.stringify(units.map(unit => unit.id))));
   // Quiz answers are stored separately from video submissions. Expose a
@@ -356,6 +356,13 @@ async function classTree(env, user, view) {
   const attempts = view === 'participating' ? await rows(statement(env,
     'SELECT id,assignment_id,status,started_at,submitted_at,attempt_count FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
   const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
+  const teachingOrderRows = view === 'teaching' && units.length ? await rows(statement(env, `SELECT unit_id,item_kind,item_id,ordinal FROM unit_content_order
+    WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal`, JSON.stringify(units.map(unit => unit.id)))) : [];
+  const teachingOrderByUnit = new Map();
+  for (const item of teachingOrderRows) {
+    if (!teachingOrderByUnit.has(item.unit_id)) teachingOrderByUnit.set(item.unit_id,[]);
+    teachingOrderByUnit.get(item.unit_id).push(item);
+  }
   for (const course of classes) {
     delete course.owner_id;
     course.relationship = view;
@@ -381,7 +388,22 @@ async function classTree(env, user, view) {
           evaluated_asset_id: source.published ? source.published_asset_id : null,
           published: !!source.published, locked: !!source.submission_locked,
           status: source.published ? 'Published' : 'Submitted', filename: source.published_asset_id ? source.evaluated_filename : source.original_filename} : null};
-      })}));
+      }), content_items: []}));
+    if (view === 'teaching' && course.units.length) {
+      for (const unit of course.units) {
+        const lessonById = new Map(unit.lessons.map(item => [item.id,item]));
+        const assignmentById = new Map(unit.assignments.map(item => [item.id,item]));
+        unit.content_items = (teachingOrderByUnit.get(unit.id)||[]).flatMap(item => {
+          const content = item.item_kind === 'lesson' ? lessonById.get(item.item_id) : assignmentById.get(item.item_id);
+          return content ? [{kind:item.item_kind,...content,creation_order:item.ordinal}] : [];
+        });
+        // Defensive fallback for rows created before trigger installation or
+        // partially imported legacy content.
+        const seen = new Set(unit.content_items.map(item => `${item.kind}:${item.id}`));
+        for (const lesson of unit.lessons) if (!seen.has(`lesson:${lesson.id}`)) unit.content_items.push({kind:'lesson',...lesson});
+        for (const assignment of unit.assignments) if (!seen.has(`assignment:${assignment.id}`)) unit.content_items.push({kind:'assignment',...assignment});
+      }
+    }
   }
   return classes;
 }
@@ -1837,6 +1859,21 @@ export async function handleLms(req, env, user, path, ctx) {
     await run(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id);
     return json({ok: true});
   }
+  const bulkMemberships = path.match(/^\/api\/classes\/([^/]+)\/members$/);
+  if (bulkMemberships && req.method === 'DELETE') {
+    const body = await req.json();
+    const classId = bulkMemberships[1];
+    if (!await first(env, 'SELECT 1 FROM classes WHERE id=? AND owner_id=?', classId, user.id)) throw new HttpError('This class is unavailable.', 403);
+    if (!Array.isArray(body.membership_ids) || !body.membership_ids.length || body.membership_ids.length > 500 || body.membership_ids.some(id => typeof id !== 'string' || !id))
+      throw new HttpError('Select between 1 and 500 students to remove.');
+    const ids = [...new Set(body.membership_ids)];
+    const results = await env.DB.batch([
+      statement(env, `DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))`, classId, JSON.stringify(ids)),
+      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)
+    ]);
+    const count = changes(results[0]);
+    return json({removed:count});
+  }
   const edit = path.match(/^\/api\/(classes|units|assignments)\/([^/]+)$/);
   if (edit && ['PATCH', 'DELETE'].includes(req.method)) {
     const [, kind, id] = edit;
@@ -1872,28 +1909,36 @@ export async function handleLms(req, env, user, path, ctx) {
         statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
       return json({ok:true});
     }
-    let retentionDays;
-    try {if(kind==='classes') retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
-    const column = kind === 'classes' ? 'name' : kind === 'units' ? 'title' : 'instructions';
-    const value = text(kind === 'classes' ? body.name : kind === 'units' ? body.title : body.description, kind === 'assignments' ? 10000 : 200, kind !== 'assignments');
-    let extraTime = null, maxAttempts = 1, continuousRecordingOnly = 0;
-    const richDescription = kind === 'assignments' && body.description_rich !== undefined
-      ? validateLessonDescription(body.description_rich).json : null;
-    if (kind === 'assignments') {
-      maxAttempts = body.max_attempts === undefined || Number(body.max_attempts) === 0 ? 1 : Number(body.max_attempts);
-      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
-        throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
-      extraTime = body.extra_time_seconds === null || body.extra_time_seconds === undefined || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds);
+    if (kind === 'classes') {
+      const current = await first(env, 'SELECT name,video_retention_days,archived_at FROM classes WHERE id=?', id);
+      if (body.archived !== undefined) {
+        if (typeof body.archived !== 'boolean' || Object.keys(body).length !== 1) throw new HttpError('Send archived as a boolean by itself.');
+        const archivedAt = body.archived ? (current.archived_at || Date.now()) : null;
+        await env.DB.batch([statement(env, 'UPDATE classes SET archived_at=? WHERE id=?', archivedAt,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+        return json({ok:true,archived_at:archivedAt});
+      }
+      const name = Object.hasOwn(body,'name') ? text(body.name,200,true) : current.name;
+      let retention = current.video_retention_days || 60;
+      if (Object.hasOwn(body,'video_retention_days')) { try { retention=normalizeVideoRetentionDays(body.video_retention_days); } catch(error) { throw new HttpError(error.message); } }
+      await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=? WHERE id=?',name,retention,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+    } else if (kind === 'units') {
+      if (!Object.hasOwn(body,'title')) throw new HttpError('A unit title is required.');
+      await env.DB.batch([statement(env,'UPDATE units SET title=? WHERE id=?',text(body.title,200,true),id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+    } else {
+      const current = await first(env,'SELECT * FROM assignments WHERE id=?',id);
+      const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : current.title;
+      const description = Object.hasOwn(body,'description') ? text(body.description,10000,false) : current.instructions;
+      const richDescription = body.description_rich !== undefined ? validateLessonDescription(body.description_rich).json : null;
+      let maxAttempts = body.max_attempts === undefined ? (current.max_attempts || 1) : Number(body.max_attempts);
+      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw new HttpError('Number of attempts must be a whole number from 1 to 100.');
+      let extraTime = Object.hasOwn(body,'extra_time_seconds') ? (body.extra_time_seconds === null || body.extra_time_seconds === '' ? null : Number(body.extra_time_seconds)) : current.extra_time_seconds;
       if (extraTime !== null && (!Number.isInteger(extraTime) || extraTime < 0 || extraTime > 3600)) throw new HttpError('Extra time must be a whole number from 0 to 3600 seconds.');
       if (extraTime !== null && body.youtube_video_id) throw new HttpError('Remove the YouTube resource before enabling a timed evaluation.');
-      if (extraTime !== null && await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id)) throw new HttpError('A video quiz cannot also be a timed evaluation.', 409);
-      // Timed settings may be saved before the teacher video finishes its durable
-      // background upload. Student attempt creation still requires video_asset_id.
-      const hasQuiz = !!await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id);
-      continuousRecordingOnly = extraTime === null && !hasQuiz && body.continuous_recording_only === true ? 1 : 0;
+      if (extraTime !== null && await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id)) throw new HttpError('A video quiz cannot also be a timed evaluation.',409);
+      const hasQuiz = !!await first(env,'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1',id);
+      const continuous = Object.hasOwn(body,'continuous_recording_only') ? (!!body.continuous_recording_only && extraTime===null && !hasQuiz ? 1 : 0) : current.continuous_recording_only;
+      await env.DB.batch([statement(env,'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?',title,description,richDescription,extraTime,extraTime===null?1:maxAttempts,continuous,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     }
-    await env.DB.batch([statement(env, kind === 'assignments' ? 'UPDATE assignments SET title=?,instructions=?,description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=?' : kind === 'classes' ? 'UPDATE classes SET name=?,video_retention_days=? WHERE id=?' : `UPDATE ${table} SET ${column}=? WHERE id=?`, ...(kind === 'assignments' ? [text(body.name), value, richDescription, extraTime, extraTime === null ? 1 : maxAttempts, continuousRecordingOnly, id] : kind === 'classes' ? [value,retentionDays,id] : [value, id])),
-      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({ok:true});
   }
   if (req.method !== 'POST') throw new HttpError('Unknown endpoint.', 404);
@@ -1971,8 +2016,8 @@ export async function handleLms(req, env, user, path, ctx) {
     const batch = records.map(record => statement(env, `INSERT OR IGNORE INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)`,
       record.id, record.class_id, record.email, record.user_id, record.created_at));
     batch.push(statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id));
-    await env.DB.batch(batch);
-    return json({added: emails.length}, 201);
+    const results = await env.DB.batch(batch);
+    return json({added: results.slice(0,-1).reduce((total,result)=>total+changes(result),0)}, 201);
   }
   if (path === '/api/trim') {
     const original = await first(env, "SELECT * FROM assets WHERE id=? AND owner_id=? AND kind IN ('correction','reference')", body.asset_id, user.id);

@@ -96,7 +96,7 @@ async function verifiedAsset(env,user,assetId){
   return asset.id;
 }
 export async function unitLessonsRoute(req,env,user,path){
-  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)\/media)?$/.exec(path);
+  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media))?)?$/.exec(path);
   if(!route)return null;
   try{
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
@@ -105,7 +105,25 @@ export async function unitLessonsRoute(req,env,user,path){
       return json({unit:{id:unit.id,title:unit.title,revision:unit.lessons_revision||0},
         lessons:items});
     }
-    if(req.method==='PATCH'&&route[2]){
+    if(req.method==='PATCH'&&route[2]&&route[3]!=='media'){
+      const id=decodeURIComponent(route[2]),body=await req.json();
+      if(typeof body.title!=='string'||!body.title.trim()||body.title.trim().length>200)fail('Enter a lesson name up to 200 characters.');
+      if(Number(body.revision)!==Number(unit.lessons_revision||0))fail('This unit changed in another window. Reopen the editor before saving.',409);
+      const nextRevision=Number(unit.lessons_revision||0)+1,now=Date.now();
+      const updated=await env.DB.batch([
+        prepare(env,`UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=? AND lessons_revision=?
+          AND EXISTS(SELECT 1 FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL)`,unit.id,Number(body.revision),id,unit.id),
+        prepare(env,`UPDATE unit_lessons SET title_override=?,updated_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL
+          AND EXISTS(SELECT 1 FROM units WHERE id=? AND lessons_revision=?)`,body.title.trim(),now,id,unit.id,unit.id,nextRevision),
+        prepare(env,`UPDATE workspace_states SET revision=revision+1 WHERE user_id=?
+          AND EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id
+            WHERE l.id=? AND l.unit_id=? AND l.hidden=0 AND l.archived_at IS NULL AND u.lessons_revision=?)`,
+          user.id,id,unit.id,nextRevision)
+      ]);
+      if(!updated[0]?.meta?.changes||!updated[1]?.meta?.changes)fail('This lesson changed or is no longer available. Refresh and try again.',409);
+      return json({ok:true,revision:nextRevision});
+    }
+    if(req.method==='PATCH'&&route[2]&&route[3]==='media'){
       const id=decodeURIComponent(route[2]),body=await req.json();
       const row=await prepare(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',id,unit.id).first();
       // A committed upload may be retried after recovery. A superseded job

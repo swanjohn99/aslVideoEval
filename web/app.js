@@ -1122,7 +1122,13 @@ function renderTeacherClassPath() {
   box.hidden = false;
   box.replaceChildren();
   const allClasses = allParticipating ? lmsClassTree?.classes || [] : allLmsClasses();
-  const classes = visibleBreadcrumbClasses(allClasses);
+  const currentClassId = unitDiscussionContext?.course?.id
+    || allClasses.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))?.id
+    || lmsClassId;
+  // Archived classes stay available to direct links and the current workspace,
+  // but never appear as choices for switching to another class.
+  const currentArchivedClass=allClasses.find(course=>course.id===currentClassId&&course.archived_at);
+  const classes = visibleBreadcrumbClasses(allClasses.filter(course => !course.archived_at));
   // A direct link or sidebar tile may still open hidden content. Do not insert it
   // into the breadcrumb options or silently select a different active item.
   const prepareChoice = (control,label,choices,selected) => {
@@ -1141,7 +1147,7 @@ function renderTeacherClassPath() {
       for (const [id, title] of choices) {const option = element('option', '', title); option.value = id; control.append(option);}
       prepareChoice(control,label,choices,selected); control.addEventListener('change', () => {if(control.value) void onChange(control.value);}); box.append(control);
     };
-    select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.id, id => {
+    select('Class', classes.map(item => [item.id, `${item.name} — ${item.relationship === 'teaching' ? 'Teacher' : 'Student'}`]), course.archived_at?'':course.id, id => {
       const next = classes.find(item => item.id === id); if (!next) return; if (next.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
       lmsClassId = next.id;
       const nextUnits=visibleBreadcrumbUnits(next);
@@ -1154,7 +1160,8 @@ function renderTeacherClassPath() {
         historyReplace(`/studio?view=${storage.view}&class=${encodeURIComponent(next.id)}`); render();
       }
     });
-    if (!classes.some(item=>item.id===course.id)) {updateTeacherUploadVisibility();return;}
+    if(course.archived_at)box.append(element('span','archived-class-breadcrumb',`${course.name} · Archived`));
+    if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
     const visibleUnits=visibleBreadcrumbUnits(course);
     box.append(element('span', 'path-separator', '›'));
     select('Unit', visibleUnits.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, visibleUnits.find(item => item.id === id)));
@@ -1222,7 +1229,7 @@ function renderTeacherClassPath() {
       }
     }
   };
-  if (!classes.length) {
+  if (!classes.length && !currentArchivedClass) {
     box.append(element('span', 'muted', allClasses.length ? 'No visible classes' : 'No classes yet'));
     updateTeacherUploadVisibility();
     return;
@@ -1255,6 +1262,7 @@ function renderTeacherClassPath() {
       render();
     }
   });
+  if(currentArchivedClass)box.append(element('span','archived-class-breadcrumb',`${currentArchivedClass.name} · Archived`));
   if (cloudStorage) {
     $('classes-link').textContent = 'Classes';
     $('classes-link').classList.add('path-open', 'path-action');
@@ -1264,7 +1272,7 @@ function renderTeacherClassPath() {
     // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
   const course = active || fallbackCourse;
-  if (!classes.some(item=>item.id===course.id)) {updateTeacherUploadVisibility();return;}
+  if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
   join();
   const visibleUnits=visibleBreadcrumbUnits(course);
   const units = visibleUnits.filter(unit => unit.assignments.length);

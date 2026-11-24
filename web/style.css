@@ -282,3 +282,4 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 @media(min-width:801px){.unit-discussion.no-comments{grid-template-columns:minmax(0,1fr)}}
 
 .submission-media-actions{display:flex;justify-content:flex-end;flex:0 0 auto}.submission-media-actions:not(:has(button:not([hidden]),[data-uploader-closed]:not([hidden]),#record-upload-closed:not([hidden]))){display:none}#review-stage.student-assignment-active>.submission-media-actions{order:2}#review-stage.student-assignment-timed>.submission-media-actions{display:none!important}
+.archived-class-breadcrumb{padding:.2rem .5rem;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:.76rem}
