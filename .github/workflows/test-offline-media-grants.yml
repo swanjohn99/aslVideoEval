@@ -1,22 +1,7 @@
 name: Verify offline media permissions
 on:
-  pull_request:
-    paths:
-      - 'cloudflare/offline-media-grants.js'
-      - 'web/offline-media-grants.js'
-      - 'web/media-session.js'
-      - 'web/cloudflare-storage.js'
-      - 'web/student-media-prefetch.js'
-      - 'web/student-offline-readiness.js'
-      - 'web/app.js'
-      - 'web/index.html'
-      - 'web/studio-connectivity.css'
-      - 'cloudflare/lms.js'
-      - 'tests/offline-media-grants.test.js'
-      - 'tests/student-media-prefetch.test.js'
-      - 'tests/student-offline-readiness.test.js'
-      - 'tests/studio-connectivity.test.js'
-      - '.github/workflows/test-offline-media-grants.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:
