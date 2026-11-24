@@ -43,3 +43,34 @@
   .unit-lesson-navigation{width:100%}
   .unit-lesson-rich-description{padding:12px}
 }
+
+/* Desktop studio locks document scrolling. Bound the display area to the
+   available grid row and let the lesson itself scroll, not the sidebar. */
+@media(min-width:801px){
+  .workspace.unit-discussion-active,
+  .workspace:has(>#review-stage.student-assignment-active){
+    grid-template-rows:minmax(0,1fr);
+  }
+  .unit-discussion:has(>.unit-lesson-stage){
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:minmax(0,1fr);
+  }
+  .unit-discussion>.unit-watch.review-stage{
+    min-height:0;
+    overflow-y:auto;
+    overflow-x:hidden;
+    overscroll-behavior-y:contain;
+  }
+  .unit-lesson-stage>*{
+    flex-shrink:0;
+  }
+  .unit-discussion>.unit-watch:has(>.unit-lesson-description:not([hidden]))>.unit-player.video-shell{
+    min-height:min(220px,40vh);
+  }
+  .unit-discussion>.unit-watch>.unit-lesson-description{
+    flex-shrink:0;
+  }
+  #review-stage.student-assignment-active>#student-assignment-landing{
+    overscroll-behavior-y:contain;
+  }
+}
