@@ -1,3 +1,4 @@
+import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
@@ -126,6 +127,7 @@ const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-tea
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
+function studioReleaseFilter(dashboard){for(const course of dashboard?.classes_teaching||[])for(const unit of course.units||[])unit.assignments=unit.assignments.filter(item=>item.released!==false&&item.release_at!==null);return dashboard;}
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 // Do not infer ownership from visibility: teachers also watch students' media.
 function uploadedByCurrentViewer(assetId) {
@@ -1362,7 +1364,7 @@ function studentReviewClosed(assignmentId, original) {
   return !!(original?.in_progress_locked || original?.published);
 }
 function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
-  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline()) return Promise.resolve(null);
+  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline() || lmsAssignmentContext(assignmentId)?.assignment?.scheduled) return Promise.resolve(null);
   // Coalesce the initial-render check with a simultaneous tile or Play check,
   // but always recheck D1 on a later explicit action even for the same tile.
   if (studentReviewCheckInFlight?.assignmentId === assignmentId) return studentReviewCheckInFlight.promise;
@@ -1424,8 +1426,9 @@ function syncStudentUploadControls() {
   const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
   const closed = studentReviewClosed(assignment?.id, original);
   const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
-  const disabled = !assignment || closed || timed;
-  const reason = timed ? 'Timed evaluations and quizzes use their own submission flow.'
+  const scheduled=!!lmsAssignmentContext(assignment?.id)?.assignment?.scheduled;
+  const disabled = !assignment || closed || timed || scheduled;
+  const reason = scheduled ? 'This assignment is not available yet.' : timed ? 'Timed evaluations and quizzes use their own submission flow.'
     : closed ? ''
     : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
   for (const button of [uploadButton, recordButton, $('empty-import')]) {
@@ -1434,8 +1437,8 @@ function syncStudentUploadControls() {
     button.setAttribute('aria-disabled', String(disabled));
   }
   // Hide both controls entirely when review is closed. Download stays.
-  uploadButton.hidden = recordButton.hidden = closed || timed;
-  closedLabel.hidden = !closed || timed;
+  uploadButton.hidden = recordButton.hidden = closed || timed || scheduled;
+  closedLabel.hidden = !closed || timed || scheduled;
   closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   syncStudentEmptyStage();
@@ -1759,6 +1762,7 @@ function renderStudentAssignmentLanding() {
     submissionActions.id = 'student-submission-actions';
     submissionActions.append($('student-record'), $('student-upload'), $('record-upload-closed'));
   }
+  submissionActions.hidden=false;
   const reviewActions = stage.querySelector(':scope > .stage-heading > .stage-actions');
   if (submissionActions.parentElement !== reviewActions) reviewActions.append(submissionActions);
   let landing = $('student-assignment-landing');
@@ -1794,6 +1798,12 @@ function renderStudentAssignmentLanding() {
     heading.append(title, submissionActions);
     landing.append(heading);
   }
+  if(context.assignment.scheduled){
+    submissionActions.hidden=true;
+    landing.append(element('p','muted','Available starting '+displayScheduleDate(context.assignment.release_at,context.course.schedule_timezone||'UTC')+'.'));
+    return;
+  }
+  submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
     fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
@@ -2837,7 +2847,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       try {
         const response = await fetch('/api/lms/dashboard', {credentials:'same-origin',cache:'no-store'});
         if (response.ok) {
-          lmsDashboard = await response.json();
+          lmsDashboard = studioReleaseFilter(await response.json());
           lmsClassTree = {classes:lmsDashboard.classes_participating};
         }
       } catch (error) {console.warn('Could not refresh attempt count:', error.message);}
@@ -4152,7 +4162,7 @@ async function loadLmsContext() {
     }
     const response = await fetch('/api/lms/dashboard');
     if (response.ok) {
-      lmsDashboard = await response.json();
+      lmsDashboard = studioReleaseFilter(await response.json());
       if (cloudStorage) {
         const params = new URLSearchParams(location.search);
         const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
@@ -4912,7 +4922,7 @@ async function refreshLmsNavigation() {
   if (!cloudStorage) return;
   const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});
   if (!response.ok) throw new Error('Class navigation could not be refreshed.');
-  lmsDashboard = await response.json();
+  lmsDashboard = studioReleaseFilter(await response.json());
   lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
   if (isLmsStudent && state) cacheCurrentTeacherAssignment();
   if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
@@ -4933,7 +4943,8 @@ async function refreshCloudWorkspace() {
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
-    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
+    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich]));
+    if (assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
         unitVideoShape(freshUnitEntries.unitVideos) !== unitVideoShape(unitVideos) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();

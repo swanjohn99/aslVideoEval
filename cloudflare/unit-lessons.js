@@ -1,3 +1,4 @@
+import {scheduleTimestamp} from '../web/schedule-dates.js';
 // Unit lessons are metadata references. No unit/library operation copies R2 objects.
 // A null override inherits; [] and video_mode='remove' deliberately suppress content.
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -58,7 +59,7 @@ function present(record,source){
   };
 }
 async function ownerUnit(env,user,id,write){
-  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
+  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,c.schedule_timezone FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
   if(!unit)fail('Unit not found.',404);
   if(unit.owner_id!==user.id&&(write||!(await prepare(env,
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',unit.class_id,user.id).first())))
@@ -96,7 +97,7 @@ async function verifiedAsset(env,user,assetId){
   return asset.id;
 }
 export async function unitLessonsRoute(req,env,user,path){
-  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media))?)?$/.exec(path);
+  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media|schedule))?)?$/.exec(path);
   if(!route)return null;
   try{
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
@@ -109,6 +110,18 @@ export async function unitLessonsRoute(req,env,user,path){
       });
       return json({unit:{id:unit.id,title:unit.title,revision:unit.lessons_revision||0},
         lessons:items});
+    }
+    if(req.method==='PATCH'&&route[2]&&route[3]==='schedule'){
+      const id=decodeURIComponent(route[2]),body=await req.json();
+      let start;try{start=scheduleTimestamp(body.starts_at,unit.schedule_timezone);}catch(error){fail(error.message);}
+      const parent=Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0);
+      if(start!==null&&(!Number.isSafeInteger(start)||start<parent||(unit.class_ends_at!=null&&start>=unit.class_ends_at)))fail('Choose a start date within the parent schedule.',409);
+      const result=await env.DB.batch([
+        prepare(env,'UPDATE unit_lessons SET starts_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',start,id,unit.id),
+        prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
+      ]);
+      if(!result[0]?.meta?.changes)fail('Lesson not found.',404);
+      return json({ok:true});
     }
     if(req.method==='PATCH'&&route[2]&&route[3]!=='media'){
       const id=decodeURIComponent(route[2]),body=await req.json();
@@ -213,9 +226,9 @@ export async function unitLessonsRoute(req,env,user,path){
         :validateLessonDescription(parse(overrideDescription));
       if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
         fail('Every lesson requires a video or a description.');
-      const lessonStart=input.starts_at===undefined?(previous?.starts_at||null):
-        input.starts_at===null?null:Number(input.starts_at);
-      if(lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<0))fail('Choose a valid lesson start date.');
+      // Scheduling is exclusively handled by the shared date-only schedule route.
+      const lessonStart=previous?.starts_at??null;
+      if(input.starts_at!==undefined)fail('Use the lesson schedule control to change availability.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
         overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
       statements.push(prepare(env,`INSERT INTO unit_lessons
@@ -226,8 +239,7 @@ export async function unitLessonsRoute(req,env,user,path){
         ON CONFLICT(id) DO UPDATE SET
         title_override=excluded.title_override,description_override_json=excluded.description_override_json,
         video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
-        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at,
-        starts_at=excluded.starts_at`,
+        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
         ...fields,unit.id,token));
     }
     for(const item of persisted){
