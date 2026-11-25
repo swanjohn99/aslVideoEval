@@ -649,7 +649,10 @@ function scheduleControls(kind,course,unit=null,item=null){
   }
   const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
-  const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('custom-schedule',!!(startLabel||endLabel));
+  const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');
+  const fullyScheduled=range&&!!startLabel&&!!endLabel;
+  button.classList.toggle('primary',fullyScheduled);button.classList.toggle('secondary',!fullyScheduled);
+  button.classList.toggle('custom-schedule',!range&&!!startLabel);
   wrap.append(button);
   if(kind==='assignment'){
     const released=!!entity.released,release=actionButton(released?'Released':'Release',()=>openScheduleDialog(spec,true));
