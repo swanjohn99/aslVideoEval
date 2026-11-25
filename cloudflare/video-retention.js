@@ -34,6 +34,7 @@ const CLASS_ASSET_REFERENCES = `
  UNION ALL SELECT j.value,u.class_id FROM assignment_inbox_reviews g JOIN json_tree(CASE WHEN json_valid(g.review_json) THEN g.review_json ELSE '{}' END) j JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE j.key='asset_id' AND j.type='text'
  UNION ALL SELECT f.asset_id,u.class_id FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id WHERE f.asset_id IS NOT NULL
  UNION ALL SELECT cm.asset_id,u.class_id FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id WHERE cm.asset_id IS NOT NULL
+ UNION ALL SELECT cm.asset_id,u.class_id FROM unit_lesson_comments cm JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id WHERE cm.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN assignment_inbox_reviews g ON g.id=b.review_id AND b.review_kind='inbox' JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT i.selected_asset_id,u.class_id FROM submission_intents i JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id WHERE i.selected_asset_id IS NOT NULL

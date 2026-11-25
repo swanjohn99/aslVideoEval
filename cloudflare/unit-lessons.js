@@ -54,6 +54,7 @@ function present(record,source){
       ?null:parse(record.description_override_json),
     video_mode:record.video_mode,asset_override_id:record.asset_override_id,
     pending_job_id:record.pending_job_id,position:record.position,starts_at:record.starts_at||null,
+    comments_private:!!record.comments_private,
     title:record.title_override ?? inheritedTitle,description,
     asset_id:video,has_video:!!(video||record.pending_job_id)
   };
@@ -229,17 +230,21 @@ export async function unitLessonsRoute(req,env,user,path){
       // Scheduling is exclusively handled by the shared date-only schedule route.
       const lessonStart=previous?.starts_at??null;
       if(input.starts_at!==undefined)fail('Use the lesson schedule control to change availability.');
+      if(input.comments_private!==undefined && typeof input.comments_private!=='boolean')
+        fail('Make comments private must be a boolean.');
+      const commentsPrivate=input.comments_private===undefined?Number(previous?.comments_private||0):Number(input.comments_private);
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
-        overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
+        overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart,commentsPrivate];
       statements.push(prepare(env,`INSERT INTO unit_lessons
         (id,unit_id,source_library_id,source_feedback_id,base_title,base_description_json,
         base_asset_id,title_override,description_override_json,video_mode,asset_override_id,
-        pending_job_id,position,hidden,created_at,updated_at,starts_at)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
+        pending_job_id,position,hidden,created_at,updated_at,starts_at,comments_private)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
         ON CONFLICT(id) DO UPDATE SET
         title_override=excluded.title_override,description_override_json=excluded.description_override_json,
         video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
-        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
+        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at,
+        comments_private=excluded.comments_private`,
         ...fields,unit.id,token));
     }
     for(const item of persisted){
@@ -309,6 +314,7 @@ export async function unitLessonWorkspace(env,user,view){
       position:row.position,pending_job_id:row.pending_job_id,
       description,lesson_entity:true,source_feedback_id:row.source_feedback_id,
       source_feedback_asset_id:row.feedback_asset_id||null,starts_at:row.starts_at||null,
+      comments_private:!!row.comments_private,
       asset_id:assetId,created_at:row.created_at,
       pending_media:!!row.pending_job_id&&!assetId,
       ...details,
