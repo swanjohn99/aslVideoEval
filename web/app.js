@@ -126,6 +126,7 @@ const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-tea
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
+function studioReleaseFilter(dashboard){for(const course of dashboard?.classes_teaching||[])for(const unit of course.units||[])unit.assignments=unit.assignments.filter(item=>item.released!==false&&item.release_at!==null);return dashboard;}
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 // Do not infer ownership from visibility: teachers also watch students' media.
 function uploadedByCurrentViewer(assetId) {
@@ -2837,7 +2838,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       try {
         const response = await fetch('/api/lms/dashboard', {credentials:'same-origin',cache:'no-store'});
         if (response.ok) {
-          lmsDashboard = await response.json();
+          lmsDashboard = studioReleaseFilter(await response.json());
           lmsClassTree = {classes:lmsDashboard.classes_participating};
         }
       } catch (error) {console.warn('Could not refresh attempt count:', error.message);}
@@ -4152,7 +4153,7 @@ async function loadLmsContext() {
     }
     const response = await fetch('/api/lms/dashboard');
     if (response.ok) {
-      lmsDashboard = await response.json();
+      lmsDashboard = studioReleaseFilter(await response.json());
       if (cloudStorage) {
         const params = new URLSearchParams(location.search);
         const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
@@ -4912,7 +4913,7 @@ async function refreshLmsNavigation() {
   if (!cloudStorage) return;
   const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});
   if (!response.ok) throw new Error('Class navigation could not be refreshed.');
-  lmsDashboard = await response.json();
+  lmsDashboard = studioReleaseFilter(await response.json());
   lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
   if (isLmsStudent && state) cacheCurrentTeacherAssignment();
   if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {

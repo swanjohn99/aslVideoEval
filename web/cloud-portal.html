@@ -102,7 +102,6 @@
         <strong>Lesson preview / editor</strong><span id="unit-lesson-selection-hint" class="form-note"></span>
       </div>
       <label>Lesson title <input id="unit-lesson-title" maxlength="200" placeholder="Lesson title"></label>
-      <label>Available from (optional; inherits unit/class when blank) <input id="unit-lesson-starts-at" type="datetime-local"></label>
       <div class="unit-lesson-video-frame">
         <video id="unit-lesson-video-preview" controls playsinline preload="none"></video>
         <p id="unit-lesson-no-video" class="form-note">No video attached</p>
@@ -166,7 +165,7 @@
       </label>
       <fieldset id="class-period-fields" hidden><legend>Teaching period</legend>
         <div class="assignment-mode-buttons"><button type="button" id="class-ongoing" aria-pressed="true">Ongoing</button><button type="button" id="class-scheduled" class="secondary" aria-pressed="false">Scheduled</button></div>
-        <div id="class-schedule-dates" hidden><label>Starts <input id="class-starts-at" name="starts_at" type="datetime-local"></label><label>Ends <input id="class-ends-at" name="ends_at" type="datetime-local"></label></div>
+        <div id="class-schedule-dates" hidden><label>Starts <input id="class-starts-at" name="starts_at" type="date"></label><label>Ends <input id="class-ends-at" name="ends_at" type="date"></label></div>
         <p class="form-note">Ongoing classes stay under Current. Dates organize navigation and provide assignment deadline guidance.</p>
       </fieldset>
       <div id="assignment-video-actions" hidden>
@@ -176,12 +175,6 @@
         <div id="assignment-lesson-host"></div>
         <section id="assignment-extras" class="assignment-extras" hidden>
           <h3>Assignment options</h3>
-          <fieldset id="assignment-availability"><legend>Student availability</legend>
-            <label>Release on (leave blank to release now) <input id="assignment-release-at" type="datetime-local"></label>
-            <label>Submissions close <input id="assignment-closes-at" type="datetime-local"></label>
-            <p id="assignment-availability-note" class="form-note">Until you release this assignment, students cannot see it.</p>
-            <button id="assignment-release" type="button" class="primary">Release</button>
-          </fieldset>
           <label id="assignment-continuous-label" class="assignment-continuous-option">
             <input id="assignment-continuous-recording" type="checkbox">
             <span>Continuous recording only</span>

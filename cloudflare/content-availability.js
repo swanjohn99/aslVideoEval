@@ -19,11 +19,13 @@ export function effectiveLessonStart(course, unit, lesson) {
 }
 
 export function effectiveAssignmentClose(course, assignment) {
-  return finite(assignment?.closes_at) ?? finite(course?.ends_at);
+  return finite(assignment?.closes_at) ?? finite(course?.ends_at ?? assignment?.class_ends_at);
 }
 
 export function assignmentVisibility(course, assignment, now = Date.now()) {
-  const releaseAt = finite(assignment?.release_at);
+  const marker = finite(assignment?.release_at);
+  const parent = effectiveUnitStart({starts_at:course?.starts_at ?? assignment?.class_starts_at},{starts_at:assignment?.unit_starts_at});
+  const releaseAt = marker === null ? null : Math.max(marker,parent ?? 0);
   return {released: releaseAt !== null, visible: releaseAt !== null && now >= releaseAt,
     release_at: releaseAt, scheduled: releaseAt !== null && now < releaseAt};
 }

@@ -96,7 +96,7 @@ async function verifiedAsset(env,user,assetId){
   return asset.id;
 }
 export async function unitLessonsRoute(req,env,user,path){
-  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media))?)?$/.exec(path);
+  const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media|schedule))?)?$/.exec(path);
   if(!route)return null;
   try{
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
@@ -109,6 +109,18 @@ export async function unitLessonsRoute(req,env,user,path){
       });
       return json({unit:{id:unit.id,title:unit.title,revision:unit.lessons_revision||0},
         lessons:items});
+    }
+    if(req.method==='PATCH'&&route[2]&&route[3]==='schedule'){
+      const id=decodeURIComponent(route[2]),body=await req.json(),start=body.starts_at===null?null:Number(body.starts_at);
+      const parent=Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0);
+      if(start!==null&&(!Number.isSafeInteger(start)||start<parent||(unit.class_ends_at!=null&&start>=unit.class_ends_at)))fail('Choose a start date within the parent schedule.',409);
+      const result=await env.DB.batch([
+        prepare(env,'UPDATE unit_lessons SET starts_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',start,id,unit.id),
+        prepare(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=? AND changes()=1',unit.id),
+        prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
+      ]);
+      if(!result[0]?.meta?.changes)fail('Lesson not found.',404);
+      return json({ok:true});
     }
     if(req.method==='PATCH'&&route[2]&&route[3]!=='media'){
       const id=decodeURIComponent(route[2]),body=await req.json();
@@ -215,7 +227,7 @@ export async function unitLessonsRoute(req,env,user,path){
         fail('Every lesson requires a video or a description.');
       const lessonStart=input.starts_at===undefined?(previous?.starts_at||null):
         input.starts_at===null?null:Number(input.starts_at);
-      if(lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<0))fail('Choose a valid lesson start date.');
+      if(lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)||(unit.class_ends_at!=null&&lessonStart>=unit.class_ends_at)))fail('Choose a lesson start date within the parent schedule.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
         overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
       statements.push(prepare(env,`INSERT INTO unit_lessons

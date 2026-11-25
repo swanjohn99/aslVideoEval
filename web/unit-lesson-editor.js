@@ -27,7 +27,6 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   const inlineImage=document.createElement('input');
   inlineImage.type='file';inlineImage.accept='image/*';inlineImage.multiple=true;inlineImage.hidden=true;
   let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,saving=false,single=false,creating=false,loaded=false;
-  $('unit-lesson-starts-at').addEventListener('change',()=>{const item=current();if(item)item.starts_at=$('unit-lesson-starts-at').value?new Date($('unit-lesson-starts-at').value).getTime():null;});
   const synchronizing=new Set();
   const localKey=()=> 'clipresponse-unit-lesson-uploads-v1:'+(storage.user?.id||'');
   function pendingUploads(){
@@ -128,7 +127,6 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   }
   function renderPreview(){
     const item=current();
-    $('unit-lesson-starts-at').value=item?.starts_at?new Date(Number(item.starts_at)-new Date(Number(item.starts_at)).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
     $('unit-lesson-selection-hint').textContent=item
       ?'Lesson '+(lessons.indexOf(item)+1)+' of '+lessons.length:'Add or select a lesson below';
     lessonContent.select(item?{
@@ -249,7 +247,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       description_override:item.description_override,
       video_mode:item.video_mode,
       asset_override_id:item.video_mode==='replace'?item.asset_override_id:null,
-      pending_job_id:item.pending_job_id||null,starts_at:item.starts_at||null
+      pending_job_id:item.pending_job_id||null
     };
   }
   // Use the same revision-checked serializer as the full lesson editor.
