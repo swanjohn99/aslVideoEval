@@ -10,6 +10,8 @@ import {reconcileReviewPublications} from './review-lifecycle.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {normalizeVideoRetentionDays,videoRetentionStatus,cleanupExpiredVideos} from './video-retention.js';
 import {unitLessonsRoute,unitLessonWorkspace,authorizedUnitLessonAsset,validateLessonDescription} from './unit-lessons.js';
+import {classCategory,effectiveUnitStart,effectiveLessonStart,effectiveAssignmentClose,
+  assignmentVisibility,studentResponsePolicy,timingAdvisories} from './content-availability.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -57,6 +59,23 @@ function text(value, maximum = 200, required = true) {
   if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) throw new HttpError('A required field is missing or too long.');
   return value.trim();
 }
+function optionalTimestamp(value, label) {
+  if (value === null || value === undefined || value === '') return null;
+  const number=Number(value);
+  if (!Number.isSafeInteger(number) || number < 0) throw new HttpError(`Choose a valid ${label}.`);
+  return number;
+}
+function outlineText(nodes) {
+  if (!Array.isArray(nodes)) return '';
+  const walk=list=>list.map(node=>{
+    if(node?.type==='text')return node.text||'';
+    if(node?.type==='img')return '[Image]';
+    if(node?.type==='br')return '\n';
+    const value=walk(node?.children||[]);
+    return ['li'].includes(node?.type)?'- '+value+'\n':value+(node?.type==='p'?'\n':'');
+  }).join('');
+  return walk(nodes).replace(/\n{3,}/g,'\n\n').trim();
+}
 const filename = value => text(value, 255).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^\.+/, '_');
 function metadata(value) {
   const result = {};
@@ -92,22 +111,26 @@ async function teacherState(env, userId) {
   return first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
 }
 async function assignmentFor(env, user, id, access = 'either') {
-  const assignment = await first(env, `SELECT a.*,u.class_id,u.id AS unit_id,c.owner_id FROM assignments a
+  const assignment = await first(env, `SELECT a.*,u.class_id,u.id AS unit_id,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at FROM assignments a
     JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.id=? AND a.archived_at IS NULL`, id);
   const owner = assignment?.owner_id === user.id;
   const member = assignment && !!await first(env, 'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?', assignment.class_id, user.id);
   if (!assignment || (access === 'owner' ? !owner : access === 'member' ? !member : !owner && !member)) {
     throw new HttpError('You do not have access to this assignment.', 403);
   }
+  if (!owner && !assignmentVisibility(assignment,assignment).visible)
+    throw new HttpError('This assignment has not been released.', 404);
   return assignment;
 }
 async function unitFor(env, user, id, ownerOnly = false) {
-  const unit = await first(env, `SELECT u.*,c.owner_id,c.name AS class_name FROM units u
+  const unit = await first(env, `SELECT u.*,c.owner_id,c.name AS class_name,c.starts_at AS class_starts_at FROM units u
     JOIN classes c ON c.id=u.class_id WHERE u.id=?`, id || '');
   if (!unit || (unit.owner_id !== user.id && (ownerOnly || !await first(env,
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?', unit.class_id, user.id)))) {
     throw new HttpError('This unit is unavailable to this account.', 403);
   }
+  if(unit.owner_id!==user.id&&Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)>Date.now())
+    throw new HttpError('This unit is not available yet.',404);
   return unit;
 }
 async function feedbackVideoFor(env, user, id, ownerOnly = false) {
@@ -217,7 +240,7 @@ async function visibleAssets(env, user, view = 'all') {
   }
   const submissions = await rows(statement(env, `SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL
     JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=?`, user.id, user.id));
-  const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.video_asset_id IS NOT NULL`, user.id))).map(row=>row.video_asset_id));
+  const ids = new Set((await rows(statement(env, `SELECT a.video_asset_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.release_at IS NOT NULL AND a.release_at<=? AND a.video_asset_id IS NOT NULL`, user.id,Date.now()))).map(row=>row.video_asset_id));
   for (const prompt of await rows(statement(env, 'SELECT e.teacher_asset_id FROM evaluation_attempts e JOIN assignments a ON a.id=e.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE e.participant_id=? AND m.user_id=?', user.id, user.id))) ids.add(prompt.teacher_asset_id);
   for (const source of submissions) {
     if (source.timed_playback_json) ids.add(parse(source.timed_playback_json).teacher_asset_id);
@@ -233,7 +256,7 @@ async function visibleAssets(env, user, view = 'all') {
     AND archive_deleted_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')`, JSON.stringify([...ids])));
   const unitVideoAssets = await rows(statement(env, `SELECT a.* FROM assets a JOIN unit_feedback_videos f ON f.asset_id=a.id
-    JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}`, user.id));
+    JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?) AND MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<='+Date.now()}`, user.id));
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
@@ -248,8 +271,8 @@ async function visibleAsset(env, user, id) {
     (v.id IN (SELECT s.asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND v.archive_deleted_at IS NULL) OR
       v.id IN (SELECT s.published_asset_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND s.published_asset_id IS NOT NULL AND v.archive_deleted_at IS NULL) OR
       EXISTS(SELECT 1 FROM submissions s,json_tree(CASE WHEN json_valid(s.review_json) THEN s.review_json ELSE '{}' END) j JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE s.participant_id=? AND m.user_id=? AND s.published=1 AND j.key='asset_id' AND j.value=v.id AND v.archive_deleted_at IS NULL)) OR
-    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.video_asset_id=v.id) OR
-    EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND f.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))) OR
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id WHERE m.user_id=? AND a.archived_at IS NULL AND a.release_at IS NOT NULL AND a.release_at<=${Date.now()} AND a.video_asset_id=v.id) OR
+    EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND f.asset_id=v.id AND (c.owner_id=? OR (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=${Date.now()} AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))) OR
     EXISTS(SELECT 1 FROM unit_feedback_comments cm JOIN unit_feedback_videos f ON f.id=cm.video_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id WHERE f.archived_at IS NULL AND cm.asset_id=v.id AND (c.owner_id=? OR EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))
   )`, id,
     user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,user.id,
@@ -332,7 +355,7 @@ async function classTree(env, user, view) {
     FROM units u
     WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
   const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.archived_at IS NULL AND a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
-  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position,l.created_at FROM unit_lessons l
+  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position,l.created_at,l.starts_at FROM unit_lessons l
     WHERE l.archived_at IS NULL AND l.hidden=0 AND l.unit_id IN (SELECT value FROM json_each(?))
     ORDER BY l.position,l.id`, JSON.stringify(units.map(unit => unit.id))));
   // Quiz answers are stored separately from video submissions. Expose a
@@ -366,6 +389,7 @@ async function classTree(env, user, view) {
   for (const course of classes) {
     delete course.owner_id;
     course.relationship = view;
+    course.status = classCategory(course);
     if (view === 'teaching') course.members = memberships.filter(row => row.class_id === course.id).map(row => ({
       id: row.id, email: row.email, user_id: row.user_id, display_name: row.display_name, status: row.user_id ? 'active' : 'pending',
     }));
@@ -373,22 +397,33 @@ async function classTree(env, user, view) {
       archived_content_count:view==='teaching'?unit.archived_content_count:undefined,
       lessons: lessons.filter(lesson => lesson.unit_id === unit.id),
       assignments: assignments.filter(assignment => assignment.unit_id === unit.id).map(assignment => {
+        const availability=studentResponsePolicy(course,assignment);
         if (view === 'teaching') {
           const stats = quizStatsByAssignment.get(assignment.id);
           return {...assignment, quiz_latest_activity_at: Number(stats?.latest_answer_at) || 0,
-            quiz_respondent_count: Number(stats?.respondent_count) || 0};
+            quiz_respondent_count: Number(stats?.respondent_count) || 0,...availability,
+            timing_warnings:timingAdvisories(course,assignment)};
         }
         const source = byAssignment.get(assignment.id);
         const final=finalTiles.find(x=>x.assignment_id===assignment.id);
-        if(final) return {...assignment,evaluation_attempt:attemptByAssignment.get(assignment.id)||null,
+        if(final) return {...assignment,...availability,evaluation_attempt:attemptByAssignment.get(assignment.id)||null,
           submission:{...final,final_intent:{id:final.id,workflow_id:final.workflow_id},
              locked:assignment.extra_time_seconds != null || !!(final.in_progress_locked || final.published)}};
-        return {...assignment, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
+        return {...assignment,...availability, evaluation_attempt: attemptByAssignment.get(assignment.id) || null, submission: source ? {id: source.id, asset_id: source.published_asset_id || source.asset_id,
           original_asset_id: source.published_asset_id ? null : source.asset_id,
           evaluated_asset_id: source.published ? source.published_asset_id : null,
           published: !!source.published, locked: !!source.submission_locked,
           status: source.published ? 'Published' : 'Submitted', filename: source.published_asset_id ? source.evaluated_filename : source.original_filename} : null};
       }), content_items: []}));
+    for(const unit of course.units){
+      unit.effective_starts_at=effectiveUnitStart(course,unit);
+      for(const lesson of unit.lessons)lesson.effective_starts_at=effectiveLessonStart(course,unit,lesson);
+      if(view==='participating'){
+        unit.assignments=unit.assignments.filter(item=>item.visible);
+        unit.lessons=unit.lessons.filter(item=>item.effective_starts_at===null||Date.now()>=item.effective_starts_at);
+      }
+    }
+    if(view==='participating')course.units=course.units.filter(unit=>unit.lessons.length||unit.assignments.length);
     if (view === 'teaching' && course.units.length) {
       for (const unit of course.units) {
         const lessonById = new Map(unit.lessons.map(item => [item.id,item]));
@@ -493,10 +528,12 @@ async function checkStudentReplace(env, user, assignmentId) {
   // A final submission intent is not a teacher review lock.
   const inProgress = !!source?.in_progress_locked;
   const published = !!source?.published;
-  const replacement_not_allowed = inProgress || published ||
+  const temporal=studentResponsePolicy({ends_at:assignment.class_ends_at},assignment);
+  const replacement_not_allowed = !temporal.can_submit || inProgress || published ||
     await replacementNotAllowed(env,replacementDestination('submission',assignment.id,user.id));
   return json({in_progress: inProgress, in_progress_locked: inProgress, published,
-    replacement_not_allowed, closed: replacement_not_allowed});
+    replacement_not_allowed, closed: replacement_not_allowed,temporally_closed:temporal.closed,
+    can_submit:temporal.can_submit,closes_at:temporal.closes_at});
 }
 async function deleteLibraryEntry(env, user, id, body) {
   const current = await teacherState(env, user.id);
@@ -1458,6 +1495,96 @@ export async function handleLms(req, env, user, path, ctx) {
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
+  const outlineRoute=path.match(/^\/api\/classes\/([^/]+)\/outline$/);
+  if(outlineRoute&&req.method==='GET'){
+    const course=await first(env,'SELECT * FROM classes WHERE id=? AND owner_id=?',outlineRoute[1],user.id);
+    if(!course)throw new HttpError('This class is unavailable.',404);
+    const units=await rows(statement(env,'SELECT * FROM units WHERE class_id=? ORDER BY position DESC,title,id',course.id));
+    const lines=[course.name,'='.repeat(Math.min(80,Math.max(3,course.name.length))),''];
+    for(const [unitIndex,unit] of units.entries()){
+      lines.push(`${unitIndex+1}. ${unit.title}`);
+      const order=await rows(statement(env,'SELECT item_kind,item_id FROM unit_content_order WHERE unit_id=? ORDER BY ordinal',unit.id));
+      let itemIndex=0;
+      for(const item of order){
+        if(item.item_kind==='assignment'){
+          const row=await first(env,"SELECT title,instructions,description_json,video_asset_id FROM assignments WHERE id=? AND archived_at IS NULL",item.item_id);
+          if(!row)continue; itemIndex++;
+          lines.push(`  ${unitIndex+1}.${itemIndex} Assignment: ${row.title}`);
+          const description=outlineText(parse(row.description_json||'[]'))||row.instructions||'';
+          if(description)lines.push(...description.split('\n').map(value=>'    '+value));
+          if(row.video_asset_id)lines.push('    [Video]');
+        }else{
+          const row=await first(env,`SELECT l.*,COALESCE(l.title_override,t.title,l.base_title) AS title,
+            COALESCE(l.description_override_json,t.description_json,l.base_description_json) AS description_json,
+            CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END AS asset_id
+            FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=?
+            WHERE l.id=? AND l.hidden=0 AND l.archived_at IS NULL`,user.id,item.item_id);
+          if(!row)continue; itemIndex++;
+          lines.push(`  ${unitIndex+1}.${itemIndex} Lesson: ${row.title}`);
+          const description=outlineText(parse(row.description_json||'[]'));
+          if(description)lines.push(...description.split('\n').map(value=>'    '+value));
+          if(row.asset_id)lines.push('    [Video]');
+        }
+      }
+      lines.push('');
+    }
+    const safe=(course.name||'class').replace(/[^a-z0-9 _.-]+/gi,'_').trim().slice(0,100)||'class';
+    return new Response(lines.join('\n'),{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':`attachment; filename="${safe} outline.txt"`,'Cache-Control':'private, no-store'}});
+  }
+  const releaseRoute=path.match(/^\/api\/assignments\/([^/]+)\/release$/);
+  if(releaseRoute&&req.method==='POST'){
+    const assignment=await assignmentFor(env,user,releaseRoute[1],'owner'),body=await req.json();
+    const expected=Number(body.expected_timing_revision);
+    if(!Number.isSafeInteger(expected))throw new HttpError('Refresh the assignment before changing release dates.',409);
+    if(Object.hasOwn(body,'expected_video_asset_id')&&(body.expected_video_asset_id||null)!==(assignment.video_asset_id||null))
+      throw new HttpError('The selected video is still synchronizing. Save it, then release the assignment.',409);
+    const releaseAt=body.release_at==='now'?Date.now():optionalTimestamp(body.release_at,'release date');
+    if(releaseAt===null)throw new HttpError('Choose when this assignment should be released.');
+    const closesAt=Object.hasOwn(body,'closes_at')?optionalTimestamp(body.closes_at,'submission close date'):assignment.closes_at;
+    if(closesAt!==null&&closesAt<=releaseAt)throw new HttpError('The submission close date must be after the release date.');
+    const result=await env.DB.batch([
+      statement(env,'UPDATE assignments SET release_at=?,closes_at=?,timing_revision=timing_revision+1 WHERE id=? AND timing_revision=?',releaseAt,closesAt,assignment.id,expected),
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
+    ]);
+    if(!changes(result[0]))throw new HttpError('Release dates changed in another window. Refresh and try again.',409);
+    const course=await first(env,'SELECT c.* FROM classes c JOIN units u ON u.class_id=c.id WHERE u.id=?',assignment.unit_id);
+    return json({ok:true,release_at:releaseAt,closes_at:closesAt,timing_revision:expected+1,
+      warnings:timingAdvisories(course,{...assignment,release_at:releaseAt,closes_at:closesAt})});
+  }
+  const copyRoute=path.match(/^\/api\/classes\/([^/]+)\/copy$/);
+  if(copyRoute&&req.method==='POST'){
+    const source=await first(env,'SELECT * FROM classes WHERE id=? AND owner_id=?',copyRoute[1],user.id);
+    if(!source)throw new HttpError('This class is unavailable.',404);
+    const body=await req.json(),requestId=text(body.client_request_id,100,true),name=text(body.name||`${source.name} copy`,200,true);
+    const fingerprint=JSON.stringify({source:source.id,name});
+    const prior=await first(env,'SELECT * FROM class_copy_requests WHERE owner_id=? AND client_request_id=?',user.id,requestId);
+    if(prior){if(prior.request_fingerprint!==fingerprint)throw new HttpError('This copy request ID was already used.',409);return json({id:prior.result_class_id,reused:true});}
+    const newClass=uid(),now=Date.now(),ops=[statement(env,'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days) VALUES(?,?,?,?,?)',newClass,name,user.id,now,source.video_retention_days||60)];
+    const units=await rows(statement(env,'SELECT * FROM units WHERE class_id=? ORDER BY position,id',source.id));
+    for(const unit of units){
+      const newUnit=uid();ops.push(statement(env,'INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)',newUnit,newClass,unit.title,unit.position));
+      const order=await rows(statement(env,'SELECT item_kind,item_id FROM unit_content_order WHERE unit_id=? ORDER BY ordinal',unit.id));
+      for(const item of order){
+        if(item.item_kind==='assignment'){
+          const a=await first(env,'SELECT * FROM assignments WHERE id=? AND archived_at IS NULL',item.item_id);if(!a)continue;
+          const newAssignment=uid();ops.push(statement(env,`INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position,video_asset_id,extra_time_seconds,max_attempts,continuous_recording_only)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)`,newAssignment,newUnit,a.title,a.instructions,a.description_json||'[]',a.target||'',a.position,a.video_asset_id,a.extra_time_seconds,a.max_attempts||1,a.continuous_recording_only||0));
+          const questions=await rows(statement(env,'SELECT * FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id',a.id));
+          for(const q of questions)ops.push(statement(env,'INSERT INTO quiz_questions(id,assignment_id,at_seconds,question_type,prompt,options_json,correct_option,created_at) VALUES(?,?,?,?,?,?,?,?)',uid(),newAssignment,q.at_seconds,q.question_type,q.prompt,q.options_json,q.correct_option,now));
+        }else{
+          const l=await first(env,`SELECT l.*,COALESCE(l.title_override,t.title,l.base_title) AS title,
+            COALESCE(l.description_override_json,t.description_json,l.base_description_json) AS description_json,
+            CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END AS asset_id
+            FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=? WHERE l.id=? AND l.hidden=0 AND l.archived_at IS NULL`,user.id,item.item_id);if(!l)continue;
+          ops.push(statement(env,`INSERT INTO unit_lessons(id,unit_id,base_title,base_description_json,base_asset_id,position,hidden,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,0,?,?)`,uid(),newUnit,l.title,l.description_json||'[]',l.asset_id,l.position,now,now));
+        }
+      }
+    }
+    ops.push(statement(env,'INSERT INTO class_copy_requests(owner_id,client_request_id,source_class_id,request_fingerprint,result_class_id,created_at) VALUES(?,?,?,?,?,?)',user.id,requestId,source.id,fingerprint,newClass,now));
+    ops.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+    await env.DB.batch(ops);return json({id:newClass},201);
+  }
   const cachedMediaPrefix='/api/media/cache-permission/';
   const cachePermission=path.startsWith(cachedMediaPrefix) ? [null,path.slice(cachedMediaPrefix.length)] : null;
   if (cachePermission && req.method === 'GET') {
@@ -1470,7 +1597,7 @@ export async function handleLms(req, env, user, path, ctx) {
       v.owner_id=? OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id
         JOIN class_memberships m ON m.class_id=u.class_id
-        WHERE a.archived_at IS NULL AND a.video_asset_id=v.id AND m.user_id=?) OR
+        WHERE a.archived_at IS NULL AND a.release_at IS NOT NULL AND a.release_at<=${Date.now()} AND a.video_asset_id=v.id AND m.user_id=?) OR
       EXISTS(SELECT 1 FROM submissions s JOIN assignments a ON a.id=s.assignment_id AND a.archived_at IS NULL
         JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id
         WHERE s.participant_id=? AND m.user_id=? AND
@@ -1479,7 +1606,7 @@ export async function handleLms(req, env, user, path, ctx) {
               WHERE j.key='asset_id' AND j.value=v.id))))) OR
       EXISTS(SELECT 1 FROM unit_feedback_videos f JOIN units u ON u.id=f.unit_id
         JOIN class_memberships m ON m.class_id=u.class_id
-        WHERE f.archived_at IS NULL AND f.asset_id=v.id AND m.user_id=?)
+        WHERE f.archived_at IS NULL AND MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=${Date.now()} AND f.asset_id=v.id AND m.user_id=?)
     )`,id,user.id,user.id,user.id,user.id,user.id);
     if (!asset) throw new HttpError('This video is no longer available to your account.',403);
     // Expired R2 bytes do not revoke an authorized user's locally cached copy.
@@ -1590,6 +1717,8 @@ export async function handleLms(req, env, user, path, ctx) {
     }
     if (section === 'answers' && !questionId && req.method === 'POST') {
       if (owner) throw new HttpError('Open student mode to answer this quiz.', 403);
+      const availability=studentResponsePolicy({ends_at:assignment.class_ends_at},assignment);
+      if(!availability.can_submit)throw new HttpError(availability.closed?'Submissions are closed for this assignment.':'This assignment has not been released.',409);
       const body = await req.json();
       const next = await first(env, 'SELECT q.* FROM quiz_questions q WHERE q.assignment_id=? AND NOT EXISTS(SELECT 1 FROM quiz_answers a WHERE a.question_id=q.id AND a.participant_id=?) ORDER BY q.at_seconds,q.created_at,q.id LIMIT 1', assignment.id, user.id);
       if (!next || next.id !== body.question_id) throw new HttpError('Answer the next unanswered question before continuing.', 409);
@@ -1602,7 +1731,10 @@ export async function handleLms(req, env, user, path, ctx) {
       } else {
         answer = text(body.answer, 3000);
       }
-      const result = await run(env, 'INSERT OR IGNORE INTO quiz_answers(question_id,participant_id,answer,answered_at) VALUES(?,?,?,?)', next.id, user.id, answer, Date.now());
+      const now=Date.now();
+      const result = await run(env, `INSERT OR IGNORE INTO quiz_answers(question_id,participant_id,answer,answered_at)
+        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+          WHERE a.id=? AND a.release_at IS NOT NULL AND a.release_at<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?))`, next.id, user.id, answer, now,assignment.id,now,now);
       if (!changes(result)) throw new HttpError('This question was already answered.', 409);
       return json({ok: true, question_id: next.id}, 201);
     }
@@ -1642,8 +1774,10 @@ export async function handleLms(req, env, user, path, ctx) {
     // Authorize every namespace before revealing any D1 lock. Browsers never
     // submit an unrestricted destination_key. A missing lock is allowed only
     // for a resource this account can actually access.
+    let temporalClosed=false;
     if (kind === 'assignment' || kind === 'submission') {
-      await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
+      const assignment=await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
+      if(kind==='submission')temporalClosed=!studentResponsePolicy({ends_at:assignment.class_ends_at},assignment).can_submit;
     } else if (kind === 'library') {
       const entry=await first(env, `SELECT 1 AS found FROM workspace_states w,
         json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
@@ -1661,7 +1795,7 @@ export async function handleLms(req, env, user, path, ctx) {
       await feedbackVideoFor(env,user,resourceId,true);
     }
     const destinationKey=replacementDestination(kind,resourceId,kind==='submission'?user.id:null);
-    return json({replacement_not_allowed:await replacementNotAllowed(env,destinationKey)});
+    return json({replacement_not_allowed:temporalClosed||await replacementNotAllowed(env,destinationKey),temporally_closed:temporalClosed});
   }
   if (path === '/api/student/replace-check' && req.method === 'POST')
     return checkStudentReplace(env, user, (await req.json()).assignment_id);
@@ -1910,7 +2044,7 @@ export async function handleLms(req, env, user, path, ctx) {
       return json({ok:true});
     }
     if (kind === 'classes') {
-      const current = await first(env, 'SELECT name,video_retention_days,archived_at FROM classes WHERE id=?', id);
+      const current = await first(env, 'SELECT name,video_retention_days,archived_at,starts_at,ends_at,timing_revision FROM classes WHERE id=?', id);
       if (body.archived !== undefined) {
         if (typeof body.archived !== 'boolean' || Object.keys(body).length !== 1) throw new HttpError('Send archived as a boolean by itself.');
         const archivedAt = body.archived ? (current.archived_at || Date.now()) : null;
@@ -1920,10 +2054,18 @@ export async function handleLms(req, env, user, path, ctx) {
       const name = Object.hasOwn(body,'name') ? text(body.name,200,true) : current.name;
       let retention = current.video_retention_days || 60;
       if (Object.hasOwn(body,'video_retention_days')) { try { retention=normalizeVideoRetentionDays(body.video_retention_days); } catch(error) { throw new HttpError(error.message); } }
-      await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=? WHERE id=?',name,retention,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      const timingRequested=Object.hasOwn(body,'starts_at')||Object.hasOwn(body,'ends_at');
+      const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'class start date'):current.starts_at;
+      const endsAt=Object.hasOwn(body,'ends_at')?optionalTimestamp(body.ends_at,'class end date'):current.ends_at;
+      if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
+      if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
+      if(timingRequested&&Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
+      await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=?,ends_at=?,timing_revision=timing_revision+? WHERE id=?',name,retention,startsAt,endsAt,Number(timingRequested),id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else if (kind === 'units') {
-      if (!Object.hasOwn(body,'title')) throw new HttpError('A unit title is required.');
-      await env.DB.batch([statement(env,'UPDATE units SET title=? WHERE id=?',text(body.title,200,true),id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      const current=await first(env,'SELECT title,starts_at FROM units WHERE id=?',id);
+      const titleValue=Object.hasOwn(body,'title')?text(body.title,200,true):current.title;
+      const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'unit start date'):current.starts_at;
+      await env.DB.batch([statement(env,'UPDATE units SET title=?,starts_at=? WHERE id=?',titleValue,startsAt,id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else {
       const current = await first(env,'SELECT * FROM assignments WHERE id=?',id);
       const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : null;
@@ -1990,7 +2132,10 @@ export async function handleLms(req, env, user, path, ctx) {
     await teacherState(env, user.id);
     let retentionDays;
     try {retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
-    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days) VALUES(?,?,?,?,?)', id, text(body.name), user.id, Date.now(),retentionDays),
+    const startsAt=optionalTimestamp(body.starts_at,'class start date'),endsAt=optionalTimestamp(body.ends_at,'class end date');
+    if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
+    if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
+    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days,starts_at,ends_at) VALUES(?,?,?,?,?,?,?)', id, text(body.name), user.id, Date.now(),retentionDays,startsAt,endsAt),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }

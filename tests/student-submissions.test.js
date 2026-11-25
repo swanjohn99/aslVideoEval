@@ -14,10 +14,10 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
   sqlite.exec([
     'PRAGMA foreign_keys=ON;',
     'CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);',
-    'CREATE TABLE classes(id TEXT PRIMARY KEY,owner_id TEXT);',
+    'CREATE TABLE classes(id TEXT PRIMARY KEY,owner_id TEXT,starts_at INTEGER,ends_at INTEGER);',
     'CREATE TABLE class_memberships(class_id TEXT,user_id TEXT);',
     'CREATE TABLE units(id TEXT PRIMARY KEY,class_id TEXT);',
-    'CREATE TABLE assignments(id TEXT PRIMARY KEY,unit_id TEXT,title TEXT,extra_time_seconds INTEGER,video_asset_id TEXT,max_attempts INTEGER,has_submissions INTEGER DEFAULT 0);',
+    'CREATE TABLE assignments(id TEXT PRIMARY KEY,unit_id TEXT,title TEXT,extra_time_seconds INTEGER,video_asset_id TEXT,max_attempts INTEGER,has_submissions INTEGER DEFAULT 0,release_at INTEGER,closes_at INTEGER,archived_at INTEGER);',
     'CREATE TABLE assets(id TEXT PRIMARY KEY,metadata_json TEXT,object_key TEXT);',
     'CREATE TABLE media_destination_heads(destination_key TEXT PRIMARY KEY,generation INTEGER,latest_workflow_id TEXT,committed_workflow_id TEXT,committed_asset_id TEXT,updated_at INTEGER);',
     'CREATE TABLE media_workflows(id TEXT PRIMARY KEY,owner_id TEXT,client_request_id TEXT,assignment_id TEXT,kind TEXT,destination_key TEXT,generation INTEGER,status TEXT,request_json TEXT,request_fingerprint TEXT,expected_asset_id TEXT,expires_at INTEGER,created_at INTEGER,current_upload_id TEXT,asset_id TEXT,updated_at INTEGER,protocol_version INTEGER DEFAULT 2,content_manifest_json TEXT,UNIQUE(owner_id,client_request_id));',
@@ -79,11 +79,11 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
   }};
   const teacher = {id:'teacher'}, student = {id:'student'}, outsider = {id:'outsider'};
   sql("INSERT INTO users VALUES ('teacher','Teacher'),('student','Student'),('outsider','Outsider')");
-  sql("INSERT INTO classes VALUES('class','teacher')");
+  sql("INSERT INTO classes(id,owner_id) VALUES('class','teacher')");
   sql("INSERT INTO class_memberships VALUES('class','student')");
   sql("INSERT INTO units VALUES('unit','class')");
-  sql('INSERT INTO assignments(id,unit_id,title,extra_time_seconds,video_asset_id,max_attempts) VALUES(?,?,?,?,?,?)',
-    'assignment','unit','ASL submission',timed ? 10 : null,timed ? 'prompt' : null,maxAttempts);
+  sql('INSERT INTO assignments(id,unit_id,title,extra_time_seconds,video_asset_id,max_attempts,release_at) VALUES(?,?,?,?,?,?,?)',
+    'assignment','unit','ASL submission',timed ? 10 : null,timed ? 'prompt' : null,maxAttempts,Date.now()-1000);
   sql("INSERT INTO workspace_states VALUES('teacher',0)");
   sql("INSERT INTO workspace_states VALUES('student',0)");
   if (timed) sql("INSERT INTO assets(id,metadata_json) VALUES('prompt',?)",JSON.stringify({duration:60}));
@@ -390,4 +390,30 @@ test('only assignment owner may reset or play another student draft', async () =
       {assignment_id:'assignment',attempt_id:attempt.id}),{code:'FORBIDDEN'});
     assert.equal(await teacherCanPlayFinalMedia(f.env,f.teacher,w.assetId),false);
   } finally {f.sqlite.close();}
+});
+
+test('closing time blocks new recording and final acceptance', async () => {
+  const f=fixture();
+  try{
+    f.sql('UPDATE assignments SET closes_at=? WHERE id=?',Date.now()-1,'assignment');
+    const w=f.workflow();
+    await assert.rejects(()=>f.submit(w),{code:'ASSIGNMENT_CLOSED'});
+    await assert.rejects(()=>reserveStudentDraftWorkflow(f.env,f.student,{
+      protocol_version:2,client_request_id:'closed-recording',assignment_id:'assignment',
+      request:{size:1,filename:'x.webm',mime:'video/webm'},content_manifest:{version:1,part_size:10485760,total_size:1,sha256_parts:['0'.repeat(64)]}
+    }),{code:'ASSIGNMENT_CLOSED'});
+  }finally{f.sqlite.close();}
+});
+
+test('an accepted final intent can finish its frozen upload after close', async () => {
+  const f=fixture();
+  try{
+    const w=f.workflow();
+    const accepted=await f.submit(w,'accepted-before-close');
+    assert.equal(accepted.ready,false);
+    f.sql('UPDATE assignments SET closes_at=? WHERE id=?',Date.now()-1,'assignment');
+    w.bytesReady();
+    const finished=await f.finish(w);
+    assert.equal(finished.attached,true);
+  }finally{f.sqlite.close();}
 });

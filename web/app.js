@@ -4907,7 +4907,7 @@ document.addEventListener('keydown', event => {
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
-window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}});
+window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace();});
 let refreshingCloudWorkspace = false;
 async function refreshLmsNavigation() {
   if (!cloudStorage) return;
@@ -4967,6 +4967,7 @@ window.addEventListener('still-media-cache-changed', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && isLmsStudent) void refreshStudentOfflineIndicator();
+  if(!document.hidden)void refreshCloudWorkspace();
 });
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));

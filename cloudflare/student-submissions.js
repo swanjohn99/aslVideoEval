@@ -55,7 +55,7 @@ const protocol = body => {
 };
 async function assignmentFor(env, actor, assignmentId, role) {
   const row = await first(env, [
-    'SELECT a.*,c.owner_id AS teacher_id FROM assignments a',
+    'SELECT a.*,c.owner_id AS teacher_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at FROM assignments a',
     'JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id',
     'WHERE a.id=? AND (c.owner_id=? OR EXISTS(',
     'SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))'
@@ -63,7 +63,14 @@ async function assignmentFor(env, actor, assignmentId, role) {
   if (!row || (role === 'teacher' && row.teacher_id !== actor.id) ||
       (role === 'student' && row.teacher_id === actor.id))
     fail('FORBIDDEN', 'Assignment access is unavailable.', 403);
+  if(role==='student'&&(row.release_at===null||Date.now()<Number(row.release_at)))
+    fail('NOT_RELEASED','This assignment has not been released.',404);
   return row;
+}
+function ensureAccepting(assignment,now=Date.now()){
+  const close=assignment.closes_at===null?assignment.class_ends_at:assignment.closes_at;
+  if(close!==null&&close!==undefined&&now>=Number(close))
+    fail('ASSIGNMENT_CLOSED','Submissions are closed for this assignment.',409);
 }
 const intentFor = (env, assignmentId, studentId) =>
   first(env, 'SELECT * FROM submission_intents WHERE assignment_id=? AND student_id=?',
@@ -236,6 +243,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
     if (!await canReplaceRegularIntent(env,assignment,prior))
       fail('SUBMISSION_LOCKED', 'The teacher has started reviewing or the timed attempt is final.');
   }
+  ensureAccepting(assignment);
   const head = await first(env,
     'SELECT * FROM media_destination_heads WHERE destination_key=?',
     keyFor(assignmentId, student.id));
@@ -273,9 +281,10 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
       'FROM media_workflows w JOIN media_destination_heads h ON h.destination_key=w.destination_key',
       'AND h.latest_workflow_id=w.id AND h.generation=w.generation',
       'JOIN assignments a ON a.id=w.assignment_id',
-      'JOIN units u ON u.id=a.unit_id JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=w.owner_id',
+      'JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=w.owner_id',
       "WHERE w.id=? AND w.owner_id=? AND w.kind='submission' AND w.protocol_version=2",
       "AND w.status IN ('reserved','uploading','ready','committed')",
+      'AND a.release_at IS NOT NULL AND a.release_at<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?)',
       'AND NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=w.assignment_id AND i.student_id=w.owner_id)',
       'AND ((a.extra_time_seconds IS NULL AND ? IS NULL) OR',
       '(a.extra_time_seconds IS NOT NULL AND EXISTS(',
@@ -284,7 +293,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
       'AND t.id=? AND t.attempt_number=e.attempt_count AND t.workflow_id=w.id',
       "AND t.workflow_generation=w.generation AND t.status IN ('recording','completed'))))"
     ].join(' '), intentId,body.client_request_id,attemptId,source,stamp,stamp,stamp,
-    wf.id,student.id,attemptId,attemptId,takeId),
+    wf.id,student.id,stamp,stamp,attemptId,attemptId,takeId),
     // UPLOAD_STARTED describes the accepted pending submission intent.
     createVideoLifecycleService(env).startStatement({
       eventType:VIDEO_LIFECYCLE_EVENTS.UPLOAD_STARTED,
@@ -360,6 +369,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
       fail('IDEMPOTENCY_KEY_REUSED','This recording request ID belongs to different media.');
     return {workflow:prior,created:false};
   }
+  ensureAccepting(assignment);
   const attemptId = request.evaluation_attempt_id || null, takeId = request.timed_take_id || null;
   if ((assignment.extra_time_seconds !== null) !== Boolean(attemptId && takeId))
     fail('STALE_DESTINATION','The recording has no current timed take.');
@@ -383,15 +393,16 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
       'status,generation,expected_asset_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)',
       "SELECT ?,?,?,'submission',?,?,?,?,'reserved',0,NULL,?,?,?,2,?",
       'WHERE '+noIntent,
-      'AND EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id',
-      'JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=? WHERE a.id=?)',
+      'AND EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id',
+      'JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=? WHERE a.id=?',
+      'AND a.release_at IS NOT NULL AND a.release_at<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?))',
       'AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts e JOIN timed_attempt_takes t',
       'ON t.evaluation_attempt_id=e.id WHERE e.id=? AND e.assignment_id=? AND e.participant_id=?',
       "AND e.status='started' AND t.id=? AND t.attempt_number=e.attempt_count",
       "AND t.status='recording' AND t.workflow_id IS NULL))"
     ].join(' '),wfId,student.id,body.client_request_id,assignmentId,key,requestJson,fingerprint,
     stamp+30*86400000,stamp,stamp,canonicalLifecycleJson(manifest),
-    ...noIntentArgs,student.id,assignmentId,attemptId,attemptId,assignmentId,student.id,takeId),
+    ...noIntentArgs,student.id,assignmentId,stamp,stamp,attemptId,attemptId,assignmentId,student.id,takeId),
     st(env,[
       'INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at)',
       'SELECT destination_key,1,id,? FROM media_workflows WHERE id=? AND generation=0 AND '+noIntent,
@@ -457,6 +468,7 @@ export async function registerStudentDraftWorkflow(env, student, body) {
     if(!await canReplaceRegularIntent(env,assignment,intent))
       fail('SUBMISSION_LOCKED','The teacher has locked this review or the timed attempt is final.');
   }
+  ensureAccepting(assignment);
   await workflowFor(env,student,assignment.id,wf.id,wf.generation);
   // Defense in depth for workflows migrated from legacy grants.
   await run(env, "DELETE FROM media_workflow_grants WHERE workflow_id=? AND relationship='teacher'",wf.id);
@@ -560,6 +572,7 @@ export async function startStudentTimedAttempt(env,student,body) {
   protocol(body);
   const assignmentId=requireId(body.assignment_id,'assignment_id');
   const assignment=await assignmentFor(env,student,assignmentId,'student');
+  ensureAccepting(assignment);
   if(assignment.extra_time_seconds===null || !assignment.video_asset_id)
     fail('NOT_TIMED','This assignment is not a timed evaluation.');
   const asset=await first(env,'SELECT metadata_json FROM assets WHERE id=?',assignment.video_asset_id);

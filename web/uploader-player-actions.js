@@ -52,7 +52,7 @@ export async function refreshUploaderPlayerLock(actions, {force = false} = {}) {
   const promise = Promise.resolve().then(() => state.checkReplacementLock(state.destination))
     .then(result => {
       if (state.key !== key || state.version !== version) return {status:'stale'};
-      if (result === true || result?.replacement_not_allowed === true) state.remoteLocked = true;
+      state.remoteLocked = result === true || result?.replacement_not_allowed === true;
       renderActions(actions,state);
       return {status:'checked',locked:state.remoteLocked};
     }).catch(error => {

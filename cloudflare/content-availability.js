@@ -1,0 +1,56 @@
+const finite = value => value === null || value === undefined || value === '' ? null :
+  Number.isFinite(Number(value)) ? Number(value) : null;
+
+export function classCategory(course, now = Date.now()) {
+  const start = finite(course?.starts_at), end = finite(course?.ends_at);
+  if (start !== null && now < start) return 'future';
+  if (end !== null && now >= end) return 'past';
+  return 'current';
+}
+
+export function effectiveUnitStart(course, unit) {
+  const values = [finite(course?.starts_at), finite(unit?.starts_at)].filter(value => value !== null);
+  return values.length ? Math.max(...values) : null;
+}
+
+export function effectiveLessonStart(course, unit, lesson) {
+  const values = [effectiveUnitStart(course, unit), finite(lesson?.starts_at)].filter(value => value !== null);
+  return values.length ? Math.max(...values) : null;
+}
+
+export function effectiveAssignmentClose(course, assignment) {
+  return finite(assignment?.closes_at) ?? finite(course?.ends_at);
+}
+
+export function assignmentVisibility(course, assignment, now = Date.now()) {
+  const releaseAt = finite(assignment?.release_at);
+  return {released: releaseAt !== null, visible: releaseAt !== null && now >= releaseAt,
+    release_at: releaseAt, scheduled: releaseAt !== null && now < releaseAt};
+}
+
+export function studentResponsePolicy(course, assignment, now = Date.now()) {
+  const visibility = assignmentVisibility(course, assignment, now);
+  const closesAt = effectiveAssignmentClose(course, assignment);
+  const closed = closesAt !== null && now >= closesAt;
+  return {...visibility, closes_at: closesAt, closes_at_inherited: finite(assignment?.closes_at) === null,
+    closed, can_submit: visibility.visible && !closed,
+    reason: !visibility.visible ? (visibility.released ? 'not_released_yet' : 'unreleased') : closed ? 'closed' : null};
+}
+
+export function timingAdvisories(course, assignment) {
+  const start = finite(course?.starts_at), end = finite(course?.ends_at);
+  const release = finite(assignment?.release_at), close = finite(assignment?.closes_at);
+  const warnings = [];
+  if (release !== null && start !== null && release < start)
+    warnings.push({code:'RELEASE_BEFORE_CLASS',message:'The assignment is available before the class starts.'});
+  if (release !== null && end !== null && release >= end)
+    warnings.push({code:'RELEASE_AFTER_CLASS',message:'The assignment becomes available after the class ends.'});
+  if (close !== null && end !== null && close > end)
+    warnings.push({code:'CLOSE_AFTER_CLASS',message:'The assignment closes after the class ends.'});
+  if (close !== null && start !== null && close <= start)
+    warnings.push({code:'CLOSE_BEFORE_CLASS',message:'The assignment closes before the class starts.'});
+  return warnings;
+}
+
+export const assignmentVisibleSQL = (assignmentAlias='a') =>
+  `${assignmentAlias}.release_at IS NOT NULL AND ${assignmentAlias}.release_at<=?`;

@@ -51,13 +51,24 @@ export async function isLibraryObject(env, objectKey) {
   ) LIMIT 1`).bind(objectKey).first();
 }
 
+export async function isInstructionalObject(env, objectKey) {
+  return !!await env.DB.prepare(`SELECT 1 FROM assets source WHERE source.object_key=? AND (
+    EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=source.id) OR
+    EXISTS(SELECT 1 FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id
+      WHERE l.hidden=0 AND l.archived_at IS NULL AND
+      (CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END)=source.id)
+  ) LIMIT 1`).bind(objectKey).first();
+}
+
 export async function videoRetentionStatus(env, asset, now = Date.now()) {
   if (!asset) return {expired:true, library:false, expiresAt:0};
   if (asset.retention_deleted_at || asset.archive_deleted_at)
     return {expired:true, library:false, expiresAt:0};
   try {
     if (await isLibraryObject(env, asset.object_key))
-      return {expired:false, library:true, expiresAt:null};
+      return {expired:false, library:true, instructional:false, expiresAt:null};
+    if (await isInstructionalObject(env, asset.object_key))
+      return {expired:false, library:false, instructional:true, expiresAt:null};
     const policy = await env.DB.prepare(classPeriodSql).bind(asset.id).first();
     const days = normalizeVideoRetentionDays(policy?.days);
     const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);

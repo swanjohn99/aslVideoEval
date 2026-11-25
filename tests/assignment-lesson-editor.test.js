@@ -183,7 +183,7 @@ test('assignment editor is reused non-modally in an inline host',()=>{
   assert.match(shared,/home\.replaceWith\(dialog\)/);
   assert.match(portal,/inlineAssignmentMount = mountInlineLessonEditor\(dialog,inlineHost\)/);
   assert.match(unit,/inlineMount=mountInlineLessonEditor\(dialog,inlineHost\)/);
-  assert.match(portal,/if\(inlineAssignmentHost\|\|unitLessonEditor\.isInline\(\)\)return;\s*const courses=/);
+  assert.match(portal,/if\(inlineAssignmentHost\|\|unitLessonEditor\.isInline\(\)\)return;[\s\S]{0,1200}const courses=/);
   assert.match(portal,/if \(selecting && \$\('text-dialog'\)\.open && !inlineAssignmentHost\)/);
   assert.match(portal,/if \(selecting && \$\('unit-lessons-dialog'\)\.open && !unitLessonEditor\.isInline\(\)\)/);
   assert.match(css,/:is\(#text-dialog,#unit-lessons-dialog\)\.inline-content-editor\[open\]\{position:static/);

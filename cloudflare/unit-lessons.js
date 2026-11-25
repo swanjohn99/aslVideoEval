@@ -52,13 +52,13 @@ function present(record,source){
     title_override:record.title_override,description_override:record.description_override_json===null
       ?null:parse(record.description_override_json),
     video_mode:record.video_mode,asset_override_id:record.asset_override_id,
-    pending_job_id:record.pending_job_id,position:record.position,
+    pending_job_id:record.pending_job_id,position:record.position,starts_at:record.starts_at||null,
     title:record.title_override ?? inheritedTitle,description,
     asset_id:video,has_video:!!(video||record.pending_job_id)
   };
 }
 async function ownerUnit(env,user,id,write){
-  const unit=await prepare(env,`SELECT u.*,c.owner_id FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
+  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
   if(!unit)fail('Unit not found.',404);
   if(unit.owner_id!==user.id&&(write||!(await prepare(env,
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',unit.class_id,user.id).first())))
@@ -101,7 +101,12 @@ export async function unitLessonsRoute(req,env,user,path){
   try{
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
     if(req.method==='GET'&&!route[2]){
-      const {items}=await listUnitLessons(env,unit);
+      const {items:allItems}=await listUnitLessons(env,unit);
+      const gate=Math.max(...[unit.class_starts_at,unit.starts_at].filter(Number.isFinite),0);
+      const items=unit.owner_id===user.id?allItems:allItems.filter(item=>{
+        const start=Math.max(gate,Number(item.starts_at)||0);
+        return !start||Date.now()>=start;
+      });
       return json({unit:{id:unit.id,title:unit.title,revision:unit.lessons_revision||0},
         lessons:items});
     }
@@ -208,17 +213,21 @@ export async function unitLessonsRoute(req,env,user,path){
         :validateLessonDescription(parse(overrideDescription));
       if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
         fail('Every lesson requires a video or a description.');
+      const lessonStart=input.starts_at===undefined?(previous?.starts_at||null):
+        input.starts_at===null?null:Number(input.starts_at);
+      if(lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<0))fail('Choose a valid lesson start date.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
-        overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now];
+        overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
       statements.push(prepare(env,`INSERT INTO unit_lessons
         (id,unit_id,source_library_id,source_feedback_id,base_title,base_description_json,
         base_asset_id,title_override,description_override_json,video_mode,asset_override_id,
-        pending_job_id,position,hidden,created_at,updated_at)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
+        pending_job_id,position,hidden,created_at,updated_at,starts_at)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${winner}
         ON CONFLICT(id) DO UPDATE SET
         title_override=excluded.title_override,description_override_json=excluded.description_override_json,
         video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
-        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
+        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at,
+        starts_at=excluded.starts_at`,
         ...fields,unit.id,token));
     }
     for(const item of persisted){
@@ -275,7 +284,8 @@ export async function unitLessonWorkspace(env,user,view){
     LEFT JOIN unit_feedback_videos f ON f.id=l.source_feedback_id
     LEFT JOIN assets a ON a.id=${effectiveAssetSQL}
     WHERE l.hidden=0 AND l.archived_at IS NULL AND ${permission}
-    ORDER BY u.position,l.position,l.id`,user.id));
+    ${view==='participating'?'AND (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))=0 OR MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?)':''}
+    ORDER BY u.position,l.position,l.id`,user.id,...(view==='participating'?[Date.now()]:[])));
   return list.map(row=>{
     const title=row.title_override??row.library_title??row.base_title;
     const description=parse(row.description_override_json??row.library_description_json??row.base_description_json);
@@ -286,7 +296,7 @@ export async function unitLessonWorkspace(env,user,view){
       unit_title:row.unit_title,course_name:row.course_name,title,
       position:row.position,pending_job_id:row.pending_job_id,
       description,lesson_entity:true,source_feedback_id:row.source_feedback_id,
-      source_feedback_asset_id:row.feedback_asset_id||null,
+      source_feedback_asset_id:row.feedback_asset_id||null,starts_at:row.starts_at||null,
       asset_id:assetId,created_at:row.created_at,
       pending_media:!!row.pending_job_id&&!assetId,
       ...details,
@@ -299,7 +309,7 @@ export async function authorizedUnitLessonAsset(env,user,assetId) {
     JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
     LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
     WHERE l.hidden=0 AND l.archived_at IS NULL AND ${effectiveAssetSQL}=? AND
-      (c.owner_id=? OR EXISTS(
+      (c.owner_id=? OR (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=? AND EXISTS(
         SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))
-    LIMIT 1`,assetId,user.id,user.id).first();
+      ) LIMIT 1`,assetId,user.id,Date.now(),user.id).first();
 }
