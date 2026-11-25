@@ -287,6 +287,11 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal #assignment-extra-time-label[hidden],
 .cloud-portal #evaluation-attempts[hidden] {display:none!important;}
 .cloud-portal .unit-lesson-preview [data-lesson-field="media-status"] {font-size:.82rem;}
+.cloud-portal .assignment-lock-notice {
+  margin:0 0 .75rem;padding:.65rem .85rem;border:1px solid #b8944c;
+  border-radius:8px;background:#fff6df;color:#664300;font-size:.9rem;font-weight:600;
+}
+.cloud-portal .assignment-lock-notice[hidden] {display:none!important;}
 .cloud-portal .assignment-extras {margin-top:.85rem;padding:1rem;border-top:1px solid #c7d6e2;}
 .cloud-portal .assignment-extras h3 {font-size:1.05rem;margin:0 0 .7rem;}
 .cloud-portal .assignment-mode {padding:.85rem;margin:.75rem 0;background:white;border:1px solid #c7d6e2;border-radius:9px;}

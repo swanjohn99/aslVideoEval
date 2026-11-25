@@ -48,6 +48,7 @@ function setAssignmentVideoLock(locked) {
   const form = $('text-form');
   const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';
   form.dataset.replacementNotAllowed = String(!!locked);
+  $('assignment-lock-notice').hidden = !locked;
   assignmentLessonContent?.setLocked(!!locked);
   if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();
   updateUploaderPlayerActions(assignmentPreviewUploaderActions, {
@@ -429,6 +430,7 @@ function openText(action, parent, title, assignment = false, current = null, inl
   const hasVideoControls = assignment;
   form.reset();
   form.dataset.replacementNotAllowed = 'false';
+  $('assignment-lock-notice').hidden = true;
   assignmentOriginalContent = null;
   assignmentLessonContent.setLocked(false);
   form.dataset.localIdentity = current?.id || crypto.randomUUID();

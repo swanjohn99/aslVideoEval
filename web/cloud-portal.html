@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261124-content-lock-v1"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
+  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261124-content-lock-notice-v1"><link rel="stylesheet" href="/teaching-library.css?v=20261123-response-shared">
 <link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="./video-interface.css"></head>
 <body class="cloud-portal">
   <header class="portal-topbar">
@@ -170,6 +170,7 @@
         <p class="form-note">Ongoing classes stay under Current. Dates organize navigation and provide assignment deadline guidance.</p>
       </fieldset>
       <div id="assignment-video-actions" hidden>
+        <p id="assignment-lock-notice" class="assignment-lock-notice" role="status" hidden>Student submission already started. Modification no longer possible</p>
         <!-- The same Lesson Content markup used by the Unit editor is cloned here.
              No second authoring component, preview, or rich text renderer. -->
         <div id="assignment-lesson-host"></div>
@@ -216,5 +217,5 @@
 
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
   <dialog id="class-access-dialog" class="class-access-dialog" aria-labelledby="class-access-title"><div class="access-dialog-head"><div><p class="eyebrow">CLASS ACCESS</p><h2 id="class-access-title">View access</h2><p id="class-access-count" class="form-note"></p></div><button type="button" id="class-access-close" class="quiet" aria-label="Close">×</button></div><label class="access-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search email addresses</span><input id="class-access-search" type="search" placeholder="Search email addresses"></label><div class="access-bulk"><label><input id="class-access-select-visible" type="checkbox"> Select all shown for removal</label><button id="class-access-clear" type="button" class="quiet">Clear selection</button></div><p id="class-access-empty" class="empty-card" hidden></p><div id="class-access-list" class="access-list"></div><div class="actions"><button type="button" id="class-access-cancel" class="secondary">Cancel</button><button type="button" id="class-access-remove" class="primary danger" disabled>Remove Access</button></div><p id="class-access-error" class="teaching-library-error" role="alert" hidden></p></dialog>
-  <script type="module" src="/cloud-portal.js?v=20261124-availability-v1"></script>
+  <script type="module" src="/cloud-portal.js?v=20261124-availability-and-lock-notice-v1"></script>
 </body></html>
