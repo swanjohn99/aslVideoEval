@@ -19,8 +19,8 @@ test('unit and lesson starts inherit their parent hard gate',()=>{
 test('released assignment cannot open before its class or unit',()=>{
   const course={starts_at:10000,ends_at:20000};
   assert.equal(assignmentVisibility(course,{release_at:9000},9000).visible,false);
-  assert.equal(assignmentVisibility(course,{release_at:1,unit_starts_at:12000},11999).visible,false);
-  assert.equal(assignmentVisibility(course,{release_at:1,unit_starts_at:12000},12000).visible,true);
+  assert.equal(assignmentVisibility(course,{release_at:-1,unit_starts_at:12000},11999).visible,false);
+  assert.equal(assignmentVisibility(course,{release_at:-1,unit_starts_at:12000},12000).visible,true);
   assert.equal(assignmentVisibility(course,{release_at:null,schedule_starts_at:12000},13000).released,false);
   assert.equal(studentResponsePolicy(course,{release_at:9000},20000).can_submit,false);
   assert.equal(studentResponsePolicy(course,{release_at:9000},20000).reason,'closed');

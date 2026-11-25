@@ -42,7 +42,7 @@ export function studentResponsePolicy(course, assignment, now = Date.now()) {
 
 export function timingAdvisories(course, assignment) {
   const start = finite(course?.starts_at), end = finite(course?.ends_at);
-  const release = finite(assignment?.schedule_starts_at ?? (assignment?.release_at===1?null:assignment?.release_at)), close = finite(assignment?.closes_at);
+  const release = finite(assignment?.schedule_starts_at ?? (assignment?.release_at===-1?null:assignment?.release_at)), close = finite(assignment?.closes_at);
   const warnings = [];
   if (release !== null && start !== null && release < start)
     warnings.push({code:'RELEASE_BEFORE_CLASS',message:'The assignment is available before the class starts.'});

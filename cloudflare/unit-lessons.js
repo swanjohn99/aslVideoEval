@@ -116,7 +116,6 @@ export async function unitLessonsRoute(req,env,user,path){
       if(start!==null&&(!Number.isSafeInteger(start)||start<parent||(unit.class_ends_at!=null&&start>=unit.class_ends_at)))fail('Choose a start date within the parent schedule.',409);
       const result=await env.DB.batch([
         prepare(env,'UPDATE unit_lessons SET starts_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',start,id,unit.id),
-        prepare(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=? AND changes()=1',unit.id),
         prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
       ]);
       if(!result[0]?.meta?.changes)fail('Lesson not found.',404);
@@ -225,8 +224,7 @@ export async function unitLessonsRoute(req,env,user,path){
         :validateLessonDescription(parse(overrideDescription));
       if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
         fail('Every lesson requires a video or a description.');
-      const lessonStart=input.starts_at===undefined?(previous?.starts_at||null):
-        input.starts_at===null?null:Number(input.starts_at);
+      const lessonStart=previous?.starts_at??(input.starts_at==null?null:Number(input.starts_at));
       if(input.starts_at!==undefined&&lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)||(unit.class_ends_at!=null&&lessonStart>=unit.class_ends_at)))fail('Choose a lesson start date within the parent schedule.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
         overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
@@ -238,8 +236,7 @@ export async function unitLessonsRoute(req,env,user,path){
         ON CONFLICT(id) DO UPDATE SET
         title_override=excluded.title_override,description_override_json=excluded.description_override_json,
         video_mode=excluded.video_mode,asset_override_id=excluded.asset_override_id,
-        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at,
-        starts_at=excluded.starts_at`,
+        pending_job_id=excluded.pending_job_id,position=excluded.position,hidden=0,updated_at=excluded.updated_at`,
         ...fields,unit.id,token));
     }
     for(const item of persisted){

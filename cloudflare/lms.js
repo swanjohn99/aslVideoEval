@@ -130,7 +130,7 @@ async function validateDescendantSchedules(env,classId,classStart,classEnd,unitI
       validateScheduleBounds(assignment.schedule_starts_at,assignment.closes_at,parent,classEnd);
       const a=assignment.schedule_starts_at??parent,b=assignment.closes_at??classEnd;
       if(a!=null&&b!=null&&b<=a)throw new HttpError('A child assignment would have an invalid schedule.',409);
-      if((assignment.release_at===1||(assignment.release_at!==null&&assignment.schedule_starts_at!==null))&&(a==null||b==null))throw new HttpError('A released assignment needs both availability dates. Set custom dates first.',409);
+      if((assignment.release_at===-1||(assignment.release_at!==null&&assignment.schedule_starts_at!==null))&&(a==null||b==null))throw new HttpError('A released assignment needs both availability dates. Set custom dates first.',409);
     }
   }
 }
@@ -1562,6 +1562,7 @@ export async function handleLms(req, env, user, path, ctx) {
   if(releaseRoute&&req.method==='POST'){
     const assignment=await assignmentFor(env,user,releaseRoute[1],'owner'),body=await req.json();
     const expected=Number(body.expected_timing_revision);
+    if(releaseRoute[2]==='release'&&await first(env,"SELECT 1 FROM media_workflows WHERE assignment_id=? AND owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>? LIMIT 1",assignment.id,user.id,Date.now()))throw new HttpError('The assignment video is still synchronizing. Release after it is saved.',409);
     if(!Number.isSafeInteger(expected))throw new HttpError('Refresh the assignment before changing dates.',409);
     if(Object.hasOwn(body,'expected_video_asset_id')&&(body.expected_video_asset_id||null)!==(assignment.video_asset_id||null))
       throw new HttpError('The selected video is still synchronizing. Save it, then release the assignment.',409);
@@ -1574,7 +1575,7 @@ export async function handleLms(req, env, user, path, ctx) {
     const released=releaseRoute[2]==='release'||assignment.release_at!==null;
     if(released&&(effectiveStart===null||effectiveEnd===null))throw new HttpError('Choose both start and end dates before releasing.');
     if(effectiveStart!==null&&effectiveEnd!==null&&effectiveEnd<=effectiveStart)throw new HttpError('End date must follow the start date.');
-    const marker=released?(start??1):null;
+    const marker=released?(start??-1):null;
     const result=await env.DB.batch([
       statement(env,'UPDATE assignments SET schedule_starts_at=?,release_at=?,closes_at=?,timing_revision=timing_revision+1 WHERE id=? AND timing_revision=?',start,marker,end,assignment.id,expected),
       statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
@@ -2099,7 +2100,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const titleValue=Object.hasOwn(body,'title')?text(body.title,200,true):current.title;
       const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'unit start date'):current.starts_at;
       if(Object.hasOwn(body,'starts_at'))await validateDescendantSchedules(env,current.class_id,current.class_start,current.class_end,id,startsAt);
-      await env.DB.batch([statement(env,'UPDATE units SET title=?,starts_at=CASE WHEN ? THEN ? ELSE starts_at END WHERE id=?',titleValue,Number(Object.hasOwn(body,'starts_at')),startsAt,id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      await env.DB.batch([statement(env,'UPDATE units SET title=CASE WHEN ? THEN ? ELSE title END,starts_at=CASE WHEN ? THEN ? ELSE starts_at END,lessons_revision=lessons_revision+? WHERE id=?',Number(Object.hasOwn(body,'title')),titleValue,Number(Object.hasOwn(body,'starts_at')),startsAt,Number(Object.hasOwn(body,'title')),id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else {
       const current = await first(env,'SELECT * FROM assignments WHERE id=?',id);
       const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : null;

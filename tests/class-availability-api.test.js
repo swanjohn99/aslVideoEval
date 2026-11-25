@@ -35,6 +35,9 @@ test('release, projection, outline and class copy preserve availability rules',a
   assert.equal(moved.ok,true);
   participating=await (await send(student,'GET','/api/lms/dashboard')).json();
   assert.equal(participating.classes_participating[0].units[0].assignments[0].release_at,now+3*86400000);
+  await assert.rejects(()=>send(teacher,'POST','/api/assignments/assignment/schedule',{schedule_starts_at:now+2*86400000,closes_at:null,expected_timing_revision:2}),/cannot start before its parent/);
+  await run('UPDATE assignments SET schedule_starts_at=?,release_at=? WHERE id=?',now+4*86400000,now+4*86400000,'assignment');
+  await assert.rejects(()=>run('UPDATE units SET starts_at=? WHERE id=?',now+5*86400000,'unit'),/schedule conflicts/);
 
   const outline=await send(teacher,'GET','/api/classes/class/outline');
   const outlineBody=await outline.text();

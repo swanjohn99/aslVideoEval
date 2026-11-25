@@ -4942,7 +4942,8 @@ async function refreshCloudWorkspace() {
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
-    if (fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
+    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich]));
+    if (assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
         unitVideoShape(freshUnitEntries.unitVideos) !== unitVideoShape(unitVideos) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();
