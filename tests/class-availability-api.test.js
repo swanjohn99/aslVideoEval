@@ -47,9 +47,14 @@ test('release, projection, outline and class copy preserve availability rules',a
   assert.match(outline.headers.get('content-disposition'),/ASL 1 outline\.txt/);
   assert.match(outlineBody,/Assignment: Hello video/);assert.match(outlineBody,/Record a greeting/);
 
-  const copied=await (await send(teacher,'POST','/api/classes/class/copy',{client_request_id:'copy-1',name:'ASL 1 next year'})).json();
-  const copy=await db.prepare('SELECT starts_at,ends_at FROM classes WHERE id=?').bind(copied.id).first();
-  assert.equal(copy.starts_at,null);assert.equal(copy.ends_at,null);
+  const copied=await (await send(teacher,'POST','/api/classes/class/copy',{client_request_id:'copy-1',name:'ASL 1 next year',schedule_timezone:'America/New_York'})).json();
+  const copy=await db.prepare('SELECT starts_at,ends_at,schedule_timezone FROM classes WHERE id=?').bind(copied.id).first();
+  assert.equal(copy.starts_at,null);assert.equal(copy.ends_at,null);assert.equal(copy.schedule_timezone,'America/New_York');
+  await assert.rejects(()=>send(teacher,'PATCH','/api/classes/'+copied.id,{schedule_timezone:'Asia/Kolkata'}),/fixed at creation/);
+  await assert.rejects(()=>run('UPDATE classes SET schedule_timezone=? WHERE id=?','Asia/Kolkata',copied.id),/fixed at creation/);
+  const created=await (await send(teacher,'POST','/api/classes',{name:'New York class',schedule_timezone:'America/New_York',starts_at:'2027-01-11',ends_at:'2027-05-21'})).json();
+  const fixed=await db.prepare('SELECT schedule_timezone,starts_at,ends_at FROM classes WHERE id=?').bind(created.id).first();
+  assert.deepEqual(fixed,{schedule_timezone:'America/New_York',starts_at:Date.UTC(2027,0,11,6),ends_at:Date.UTC(2027,4,22,4)});
   const copiedAssignment=await db.prepare('SELECT release_at,closes_at FROM assignments a JOIN units u ON u.id=a.unit_id WHERE u.class_id=?').bind(copied.id).first();
   assert.equal(copiedAssignment.release_at,null);assert.equal(copiedAssignment.closes_at,null);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM class_memberships WHERE class_id=?').bind(copied.id).first()).n,0);

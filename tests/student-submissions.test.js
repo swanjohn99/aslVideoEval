@@ -81,7 +81,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
   sql("INSERT INTO users VALUES ('teacher','Teacher'),('student','Student'),('outsider','Outsider')");
   sql("INSERT INTO classes(id,owner_id) VALUES('class','teacher')");
   sql("INSERT INTO class_memberships VALUES('class','student')");
-  sql("INSERT INTO units VALUES('unit','class')");
+  sql("INSERT INTO units(id,class_id) VALUES('unit','class')");
   sql('INSERT INTO assignments(id,unit_id,title,extra_time_seconds,video_asset_id,max_attempts,release_at) VALUES(?,?,?,?,?,?,?)',
     'assignment','unit','ASL submission',timed ? 10 : null,timed ? 'prompt' : null,maxAttempts,Date.now()-1000);
   sql("INSERT INTO workspace_states VALUES('teacher',0)");

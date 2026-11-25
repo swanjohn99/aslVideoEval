@@ -461,7 +461,10 @@ function openText(action, parent, title, assignment = false, current = null, inl
   $('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));
   $('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);
   form.dataset.scheduleTimezone=current?.schedule_timezone||deviceScheduleTimezone();
-  $('class-schedule-dates').hidden=!scheduled;$('class-starts-at').value=scheduleDate(current?.starts_at,form.dataset.scheduleTimezone);$('class-ends-at').value=scheduleDate(current?.ends_at,form.dataset.scheduleTimezone,true);
+  const creationFields=$('class-schedule-dates');creationFields.replaceChildren();classCreationSchedule=null;
+  if(action==='class'&&!current?.id){classCreationSchedule=makeScheduleFields({kind:'class',range:true,start:null,end:null,parentStart:null,parentEnd:null,timezone:form.dataset.scheduleTimezone});creationFields.append(classCreationSchedule.group);}
+  $('class-creation-timezone').textContent='Class timezone: '+form.dataset.scheduleTimezone;
+  creationFields.hidden=!scheduled;
   $('class-video-retention').value = String(current?.video_retention_days || 60);
   form.elements.name.required = true;
   form.elements.description.required = false;
@@ -620,7 +623,7 @@ function scheduleSpec(kind,course,unit,item){
 }
 function scheduleControls(kind,course,unit=null,item=null){
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
-  wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
+  wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
   const {entity,range,effectiveStart,effectiveEnd,start,end,parentStart,parentEnd}=spec;
   const inherited=kind!=='class'&&((start==null&&parentStart!=null)||(range&&end==null&&parentEnd!=null));
@@ -632,12 +635,12 @@ function scheduleControls(kind,course,unit=null,item=null){
   }
   const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
-  const button=actionButton(label,()=>openScheduleDialog(spec,false));button.classList.toggle('inherited-schedule',inherited);button.classList.toggle('custom-schedule',!inherited&&!!(startLabel||endLabel));
+  const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('inherited-schedule',inherited);button.classList.toggle('custom-schedule',!inherited&&!!(startLabel||endLabel));
   if(inherited){const note=document.createElement('small');note.textContent='Inherited';button.append(note);}
   wrap.append(button);
   if(kind==='assignment'){
     const released=!!entity.released,release=actionButton(released?'Released':'Release',()=>openScheduleDialog(spec,true));
-    release.className=released?'secondary released-schedule':'primary';release.disabled=released;wrap.append(release);
+    release.className=(released?'secondary released-schedule':'primary')+' schedule-release-button';release.disabled=released;wrap.append(release);
   }
   return wrap;
 }
@@ -651,40 +654,98 @@ function refreshVisibleScheduleControls(){
     if(kind==='class'||(kind==='unit'&&unit)||item)existing.replaceWith(scheduleControls(kind,course,unit,item));
   }
 }
-function openScheduleDialog(spec,releasing){
+function makeScheduleDateField({label,raw,parent,parentStart,parentEnd,timezone,isEnd=false,inheritAllowed=false,onChange=()=>{}}){
+  const group=document.createElement('div');group.className='schedule-field';
+  const field=document.createElement('label');field.className='schedule-date-label';field.textContent=label;
+  const control=document.createElement('div');control.className='schedule-date-control';
+  const input=document.createElement('input');input.type='text';input.inputMode='numeric';input.placeholder='YYYY-MM-DD';input.pattern='[0-9]{4}-[0-9]{2}-[0-9]{2}';input.setAttribute('aria-label',label+' (YYYY-MM-DD)');input.value=scheduleDate(raw??parent,timezone,isEnd);
+  const min=scheduleDate(parentStart,timezone),max=scheduleDate(parentEnd,timezone,true);
+  const picker=actionButton('Calendar',()=>{if(calendar.hidden){showCalendar();}else hideCalendar();});picker.className='secondary schedule-calendar-trigger';picker.setAttribute('aria-label','Open '+label.toLowerCase()+' calendar');picker.setAttribute('aria-expanded','false');
+  control.append(input,picker);field.append(control);group.append(field);
+  const calendar=document.createElement('div');calendar.className='schedule-calendar';calendar.hidden=true;group.append(calendar);
+  let month=null,inherit=null;
+  function selectedDate(){const value=input.value;return /^\d{4}-\d{2}-\d{2}$/.test(value)?value:'';}
+  function validDate(value){
+    if(!value)return true;
+    try{scheduleTimestamp(value,timezone,isEnd);}catch{return false;}
+    return (!min||value>=min)&&(!max||value<=max);
+  }
+  function hideCalendar(){calendar.hidden=true;picker.setAttribute('aria-expanded','false');}
+  function showCalendar(){
+    let date=selectedDate()||min||scheduleDate(Date.now(),timezone);
+    if(min&&date<min)date=min;if(max&&date>max)date=max;
+    month=date.slice(0,7);
+    renderCalendar();calendar.hidden=false;picker.setAttribute('aria-expanded','true');
+  }
+  function shiftMonth(n){
+    const [y,m]=month.split('-').map(Number),date=new Date(Date.UTC(y,m-1+n,1));
+    return String(date.getUTCFullYear()).padStart(4,'0')+'-'+String(date.getUTCMonth()+1).padStart(2,'0');
+  }
+  function renderCalendar(){
+    calendar.replaceChildren();
+    const [y,m]=month.split('-').map(Number);
+    const header=document.createElement('div');header.className='schedule-calendar-header';
+    const prev=actionButton('‹',()=>{month=shiftMonth(-1);renderCalendar();});prev.setAttribute('aria-label','Previous month');prev.disabled=!!min&&shiftMonth(-1)<min.slice(0,7);
+    const next=actionButton('›',()=>{month=shiftMonth(1);renderCalendar();});next.setAttribute('aria-label','Next month');next.disabled=!!max&&shiftMonth(1)>max.slice(0,7);
+    const title=document.createElement('strong');title.textContent=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',month:'long',year:'numeric'}).format(new Date(Date.UTC(y,m-1,1)));
+    header.append(prev,title,next);calendar.append(header);
+    const days=document.createElement('div');days.className='schedule-calendar-days';
+    for(const weekday of ['Su','Mo','Tu','We','Th','Fr','Sa']){const cell=document.createElement('span');cell.textContent=weekday;days.append(cell);}
+    for(let blank=0;blank<new Date(Date.UTC(y,m-1,1)).getUTCDay();blank++)days.append(document.createElement('span'));
+    const count=new Date(Date.UTC(y,m,0)).getUTCDate();
+    for(let day=1;day<=count;day++){
+      const value=month+'-'+String(day).padStart(2,'0');
+      const button=actionButton(String(day),()=>{input.value=value;hideCalendar();onChange();picker.focus();});
+      button.disabled=!validDate(value);button.setAttribute('aria-label',value);button.setAttribute('aria-pressed',String(value===selectedDate()));
+      if(value===selectedDate())button.classList.add('selected-date');
+      days.append(button);
+    }
+    calendar.append(days);
+  }
+  if(inheritAllowed){
+    const checkbox=document.createElement('label');checkbox.className='schedule-inherit';inherit=document.createElement('input');inherit.type='checkbox';inherit.checked=raw==null&&parent!=null;
+    checkbox.append(inherit,document.createTextNode(' Inherit '+label.toLowerCase()));group.append(checkbox);
+    inherit.disabled=parent==null;input.disabled=picker.disabled=inherit.checked;
+    inherit.onchange=()=>{input.disabled=picker.disabled=inherit.checked;if(inherit.checked){input.value=scheduleDate(parent,timezone,isEnd);hideCalendar();}onChange();};
+  }
+  input.oninput=()=>{hideCalendar();onChange();};calendar.onkeydown=event=>{if(event.key==='Escape'){hideCalendar();picker.focus();event.stopPropagation();}};
+  return {group,input,inherit,raw:()=>inherit?.checked?null:(input.value||null),effective:()=>inherit?.checked?parent:scheduleTimestamp(input.value||null,timezone,isEnd),valid:()=>inherit?.checked||validDate(input.value)};
+}
+let classCreationSchedule=null;
+function makeScheduleFields(spec,onChange=()=>{}){
+  const {kind,range,start,end,parentStart,parentEnd,timezone}=spec;
+  const group=document.createElement('div');group.className='shared-schedule-fields';
+  const begin=makeScheduleDateField({label:'Start date',raw:start,parent:parentStart,parentStart,parentEnd,timezone,inheritAllowed:kind!=='class',onChange});
+  group.append(begin.group);
+  const finish=range?makeScheduleDateField({label:'End date',raw:end,parent:parentEnd,parentStart,parentEnd,timezone,isEnd:true,inheritAllowed:kind!=='class',onChange}):null;
+  if(finish)group.append(finish.group);
+  return {group,begin,finish};
+}
+
+function openScheduleDialog(spec,releasing,anchor){
   if(releasing&&inlineAssignmentHost&&$('text-form').dataset.editId===spec.entity.id){message('Save and close the assignment content editor before releasing.',true);return;}
   const {kind,entity,course,unit,range,parentStart,parentEnd,start,end,effectiveStart,effectiveEnd,timezone}=spec;
-  const dialog=document.createElement('dialog');dialog.className='shared-schedule-dialog';
+  const row=anchor?.closest('.accordion-row,.ordered-content-row');
+  const existing=document.querySelector('.shared-schedule-inline');
+  if(!releasing&&existing?.previousElementSibling===row){existing.remove();return;}
+  existing?.remove();
+  const dialog=document.createElement(releasing?'dialog':'section');dialog.className=releasing?'shared-schedule-dialog':'shared-schedule-inline';
+  const close=()=>releasing?dialog.close():dialog.remove();
   const form=document.createElement('form');form.className='shared-schedule-form';
   const heading=document.createElement('h2');heading.textContent=releasing?'Release assignment':kind[0].toUpperCase()+kind.slice(1)+' schedule';form.append(heading);
   const name=document.createElement('strong');name.textContent=entity.name||entity.title;form.append(name);
   const help=document.createElement('p');help.className='form-note';help.textContent=releasing?(effectiveStart!=null&&effectiveEnd!=null?'Double-check the assignment availability before releasing.':'Set both availability dates before releasing.'):'Choose dates within the parent schedule.';form.append(help);
   const zoneNote=document.createElement('p');zoneNote.className='form-note';zoneNote.textContent='Class timezone: '+timezone;form.append(zoneNote);
-  function dateField(label,raw,parent,isEnd){
-    const group=document.createElement('div'),field=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=scheduleDate(raw??parent,timezone,isEnd);
-    field.textContent=label;field.append(input);group.append(field);
-    if(parentStart!=null)input.min=scheduleDate(parentStart,timezone);
-    if(parentEnd!=null)input.max=scheduleDate(parentEnd,timezone,true);
-    let inherit=null;
-    if(kind!=='class'){
-      const checkbox=document.createElement('label');checkbox.className='schedule-inherit';inherit=document.createElement('input');inherit.type='checkbox';inherit.checked=raw==null&&parent!=null;
-      checkbox.append(inherit,document.createTextNode(' Inherit '+label.toLowerCase()));group.append(checkbox);
-      inherit.disabled=parent==null;input.disabled=inherit.checked;
-      inherit.onchange=()=>{input.disabled=inherit.checked;if(inherit.checked)input.value=scheduleDate(parent,timezone,isEnd);sync();};
-    }
-    input.oninput=()=>sync();form.append(group);
-    return {input,inherit,raw:()=>inherit?.checked?null:(input.value||null),effective:()=>inherit?.checked?parent:scheduleTimestamp(input.value||null,timezone,isEnd)};
-  }
-  const begin=dateField('Start date',start,parentStart,false),finish=range?dateField('End date',end,parentEnd,true):null;
+  const {group:fields,begin,finish}=makeScheduleFields(spec,()=>sync());form.append(fields);
   const note=document.createElement('p');note.className='form-note';note.setAttribute('role','alert');form.append(note);
   const actions=document.createElement('div');actions.className='actions';
-  const cancel=actionButton('Cancel',()=>dialog.close()),save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=releasing?'Confirm release':'Save schedule';actions.append(cancel,save);form.append(actions);dialog.append(form);document.body.append(dialog);
+  const cancel=actionButton('Cancel',close),save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=releasing?'Confirm release':'Save schedule';actions.append(cancel,save);form.append(actions);dialog.append(form);if(releasing)document.body.append(dialog);else if(row)row.after(dialog);else return;
   function sync(){
     let a,b;try{a=begin.effective();b=finish?.effective()??null;}catch(e){note.textContent=e.message;save.disabled=true;return;}
     const required=releasing||kind==='class'||(kind==='assignment'&&entity.released);
     let error='';if(required&&(a==null||b==null))error='Both dates are required.';
     else if(a!=null&&b!=null&&b<=a)error='End date must follow the start date.';
-    else if(!begin.input.checkValidity()||(finish&&!finish.input.checkValidity()))error='Choose dates within the parent schedule.';
+    else if(!begin.valid()||(finish&&!finish.valid()))error='Choose dates within the parent schedule.';
     note.textContent=error;save.disabled=!!error;
   }
   form.onsubmit=async event=>{event.preventDefault();sync();if(save.disabled)return;save.disabled=cancel.disabled=true;
@@ -694,10 +755,11 @@ function openScheduleDialog(spec,releasing){
       else if(kind==='unit')path='/api/units/'+unit.id;
       else if(kind==='lesson')path='/api/units/'+unit.id+'/lessons/'+entity.id+'/schedule';
       else{path='/api/assignments/'+entity.id+'/'+(releasing?'release':'schedule');method='POST';payload={schedule_starts_at:begin.raw(),closes_at:finish.raw(),expected_timing_revision:entity.timing_revision||0};if(releasing)payload.expected_video_asset_id=entity.video_asset_id||null;}
-      await request(path,{method,body:JSON.stringify(payload)});dialog.close();if(kind==='class'){const now=Date.now(),a=begin.effective(),b=finish.effective();teachingUI.periods.add(a>now?'future':b<=now?'past':'current');}await refresh();message(releasing?'Assignment released.':'Schedule saved.');
+      await request(path,{method,body:JSON.stringify(payload)});close();if(kind==='class'){const now=Date.now(),a=begin.effective(),b=finish.effective();teachingUI.periods.add(a>now?'future':b<=now?'past':'current');}await refresh();message(releasing?'Assignment released.':'Schedule saved.');
     }catch(e){note.textContent=e.message;save.disabled=cancel.disabled=false;}
   };
-  dialog.addEventListener('close',()=>dialog.remove(),{once:true});sync();dialog.showModal();
+  if(releasing){dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();}else{dialog.setAttribute('aria-label',kind+' schedule');dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){close();anchor.querySelector('.schedule-date-button')?.focus();}});}
+  sync();
 }
 
 function unitRenameEditor(unit){const value=teachingUI.unitNameDrafts.get(unit.id)??unit.title;return beginInlineRename('Unit',value,async title=>request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title,revision:unit.lessons_revision||0})}),{baseline:unit.title,onInput:value=>teachingUI.unitNameDrafts.set(unit.id,value),onSave:()=>teachingUI.unitNameDrafts.delete(unit.id),onCancel:()=>teachingUI.unitNameDrafts.delete(unit.id)});}
@@ -707,7 +769,7 @@ function teachingMenu(course,unit=null){
   const add=(label,run)=>{const button=actionButton(label,()=>{menu.open=false;run();});choices.append(button);};
   if(!unit){
     add('Add unit',()=>openText('unit',course.id,'Add unit'));
-    add('Edit class settings',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days,starts_at:course.starts_at,ends_at:course.ends_at,timing_revision:course.timing_revision}));
+    add('Edit class settings',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days,starts_at:course.starts_at,ends_at:course.ends_at,timing_revision:course.timing_revision,schedule_timezone:course.schedule_timezone}));
     add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`,schedule_timezone:deviceScheduleTimezone()})});await refresh();teachingUI.openClass=result.id;renderDashboard();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
     add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at)teachingUI.showArchived=true;await request(`/api/classes/${course.id}`,{method:'PATCH',body:JSON.stringify({archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
@@ -904,7 +966,7 @@ $('assignment-delete').onclick=async()=>{
     delete form.dataset.deleting;control.disabled=save.disabled=cancel.disabled=false;
   }
 };
-function setClassSchedule(scheduled){$('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));$('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);$('class-schedule-dates').hidden=!scheduled;if(scheduled&&!$('class-starts-at').value)$('class-starts-at').value=scheduleDate(Date.now(),$('text-form').dataset.scheduleTimezone||deviceScheduleTimezone());}
+function setClassSchedule(scheduled){$('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));$('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);$('class-schedule-dates').hidden=!scheduled;if(scheduled&&classCreationSchedule&&!classCreationSchedule.begin.input.value)classCreationSchedule.begin.input.value=scheduleDate(Date.now(),$('text-form').dataset.scheduleTimezone||deviceScheduleTimezone());}
 $('class-ongoing').onclick=()=>setClassSchedule(false);$('class-scheduled').onclick=()=>setClassSchedule(true);
 $('text-dialog').addEventListener('cancel',event=>{if($('text-form').dataset.deleting==='true'||$('text-form').dataset.saving==='true')event.preventDefault();else if(inlineAssignmentHost){event.preventDefault();dismissInlineEditor();}});
 $('text-form').onsubmit = async event => {
@@ -924,7 +986,17 @@ $('text-form').onsubmit = async event => {
   const values = fields(form), openQuiz = quizRedirectPending && values.action === 'assignment';
   const contentLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
   let path, payload;
-  if (values.action === 'class') { const scheduled=$('class-scheduled').getAttribute('aria-pressed')==='true';path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(form.dataset.editId?{}:{schedule_timezone:form.dataset.scheduleTimezone||deviceScheduleTimezone(),starts_at:scheduled?(values.starts_at||null):null,ends_at:scheduled?(values.ends_at||null):null,timing_revision:Number(form.dataset.timingRevision||0)})}; }
+  if (values.action === 'class') {
+    const scheduled=$('class-scheduled').getAttribute('aria-pressed')==='true',creating=!form.dataset.editId;
+    let start=null,end=null;
+    if(creating&&scheduled){
+      const {begin,finish}=classCreationSchedule;
+      if(!begin.raw()||!finish.raw()||!begin.valid()||!finish.valid()){message('Choose both valid calendar dates.',true);return;}
+      if(finish.effective()<=begin.effective()){message('End date must follow the start date.',true);return;}
+      start=begin.raw();end=finish.raw();
+    }
+    path='/api/classes';payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(creating?{schedule_timezone:form.dataset.scheduleTimezone||deviceScheduleTimezone(),starts_at:start,ends_at:end}: {})};
+  }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked}; }
   // Preserve actual rich text (including safe inline images) in D1.
