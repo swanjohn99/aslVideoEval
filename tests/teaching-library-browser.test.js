@@ -230,6 +230,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     const desc=editor.locator(isLesson?'#unit-lesson-description':'#assignment-lesson-description');
     await record.waitFor({state:'visible'});
     assert.equal(await editor.locator('#assignment-extras').count(),isLesson?0:1);
+    if(!isLesson)assert.equal(await editor.locator('#assignment-lock-notice').isVisible(),false);
     for(const [button,type] of [[fromUnit,'unit'],[fromAssignment,'assignment']]){
       await button.click();
       const row=page.locator('[data-entry-id="library-'+type+'"]');
@@ -265,6 +266,9 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   await lockedEditor.locator('#assignment-lesson-description').fill('Unsaved instructions');
   await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#assignment-lesson-title').readOnly);
+  const notice=lockedEditor.locator('#assignment-lock-notice');
+  assert.equal(await notice.isVisible(),true);
+  assert.equal(await notice.textContent(),'Student submission already started. Modification no longer possible');
   assert.equal(await lockedEditor.locator('#assignment-lesson-title').inputValue(),assignment.title);
   assert.equal(await lockedEditor.locator('#assignment-lesson-description').textContent(),assignment.instructions);
   assert.equal(await lockedEditor.locator('#assignment-lesson-description').getAttribute('contenteditable'),'false');
@@ -277,6 +281,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   // Open an assignment already locked; settings-only saves omit immutable content.
   await page.getByRole('button',{name:'Expand assignment: Existing assignment',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#assignment-lesson-title').readOnly);
+  assert.equal(await notice.isVisible(),true);
   await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
   await lockedEditor.waitFor({state:'hidden'});
   for(const field of ['name','description','description_rich'])assert.equal(Object.hasOwn(assignmentWrites.at(-1),field),false);
