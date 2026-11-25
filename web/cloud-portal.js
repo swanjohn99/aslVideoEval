@@ -652,6 +652,7 @@ function scheduleControls(kind,course,unit=null,item=null){
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
   const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('inherited-schedule',inherited);button.classList.toggle('custom-schedule',!inherited&&!!(startLabel||endLabel));
   if(inherited){const note=document.createElement('small');note.textContent='Inherited';button.append(note);}
+  if(kind==='class'&&startLabel&&endLabel){button.classList.remove('secondary');button.classList.add('primary');}
   wrap.append(button);
   if(kind==='assignment'){
     const released=!!entity.released,release=actionButton(released?'Released':'Release',()=>openScheduleDialog(spec,true));
