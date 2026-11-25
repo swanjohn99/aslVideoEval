@@ -68,7 +68,8 @@ async function assignmentFor(env, actor, assignmentId, role) {
   return row;
 }
 function ensureAccepting(assignment,now=Date.now()){
-  const close=assignment.closes_at===null?assignment.class_ends_at:assignment.closes_at;
+  const ends=[assignment.closes_at,assignment.class_ends_at].filter(value=>value!=null).map(Number);
+  const close=ends.length?Math.min(...ends):null;
   if(close!==null&&close!==undefined&&now>=Number(close))
     fail('ASSIGNMENT_CLOSED','Submissions are closed for this assignment.',409);
 }
@@ -284,7 +285,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
       'JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=w.owner_id',
       "WHERE w.id=? AND w.owner_id=? AND w.kind='submission' AND w.protocol_version=2",
       "AND w.status IN ('reserved','uploading','ready','committed')",
-      'AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?)',
+      'AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=? AND (MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at)) IS NULL OR MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at))>?)',
       'AND NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=w.assignment_id AND i.student_id=w.owner_id)',
       'AND ((a.extra_time_seconds IS NULL AND ? IS NULL) OR',
       '(a.extra_time_seconds IS NOT NULL AND EXISTS(',
@@ -395,7 +396,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
       'WHERE '+noIntent,
       'AND EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id',
       'JOIN class_memberships m ON m.class_id=u.class_id AND m.user_id=? WHERE a.id=?',
-      'AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?))',
+      'AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(c.starts_at,0),COALESCE(u.starts_at,0))<=? AND (MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at)) IS NULL OR MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at))>?))',
       'AND (? IS NULL OR EXISTS(SELECT 1 FROM evaluation_attempts e JOIN timed_attempt_takes t',
       'ON t.evaluation_attempt_id=e.id WHERE e.id=? AND e.assignment_id=? AND e.participant_id=?',
       "AND e.status='started' AND t.id=? AND t.attempt_number=e.attempt_count",

@@ -437,7 +437,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .ordered-content-group{border-bottom:1px solid #e6edf2}
 .ordered-content-group:last-child{border-bottom:0}
 .ordered-content-group>.ordered-content-row{border:0}
-.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{display:none}
+/* Keep the schedule controls visible while the content editor is open. */
+.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{display:flex}
+.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row .content-title{visibility:hidden}
 .inline-assignment-host{min-width:0;padding:.35rem 0 .6rem}
 .cloud-portal :is(#text-dialog,#unit-lessons-dialog).inline-content-editor[open]{position:static;display:block;width:100%;max-width:none;height:auto;max-height:none;overflow:visible;margin:0;padding:.75rem;border:1px solid #c7d6e2;border-radius:10px;background:#fff;color:#17324d;box-shadow:none}
 .cloud-portal .inline-content-editor #text-form{gap:.6rem}

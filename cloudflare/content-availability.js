@@ -19,7 +19,8 @@ export function effectiveLessonStart(course, unit, lesson) {
 }
 
 export function effectiveAssignmentClose(course, assignment) {
-  return finite(assignment?.closes_at) ?? finite(course?.ends_at ?? assignment?.class_ends_at);
+  const ends=[finite(assignment?.closes_at),finite(course?.ends_at ?? assignment?.class_ends_at)].filter(value=>value!==null);
+  return ends.length?Math.min(...ends):null;
 }
 
 export function assignmentVisibility(course, assignment, now = Date.now()) {
@@ -41,7 +42,7 @@ export function studentResponsePolicy(course, assignment, now = Date.now()) {
 
 export function timingAdvisories(course, assignment) {
   const start = finite(course?.starts_at), end = finite(course?.ends_at);
-  const release = finite(assignment?.release_at), close = finite(assignment?.closes_at);
+  const release = finite(assignment?.schedule_starts_at ?? (assignment?.release_at===1?null:assignment?.release_at)), close = finite(assignment?.closes_at);
   const warnings = [];
   if (release !== null && start !== null && release < start)
     warnings.push({code:'RELEASE_BEFORE_CLASS',message:'The assignment is available before the class starts.'});
@@ -55,4 +56,4 @@ export function timingAdvisories(course, assignment) {
 }
 
 export const assignmentVisibleSQL = (assignmentAlias='a') =>
-  `${assignmentAlias}.release_at IS NOT NULL AND ${assignmentAlias}.release_at<=?`;
+  `${assignmentAlias}.release_at IS NOT NULL AND MAX(${assignmentAlias}.release_at,COALESCE((SELECT MAX(COALESCE(u.starts_at,0),COALESCE(c.starts_at,0)) FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=${assignmentAlias}.unit_id),0))<=?`;

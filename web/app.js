@@ -1363,7 +1363,7 @@ function studentReviewClosed(assignmentId, original) {
   return !!(original?.in_progress_locked || original?.published);
 }
 function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
-  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline()) return Promise.resolve(null);
+  if (!cloudStorage || !isLmsStudent || !assignmentId || studioConnectivity.isOffline() || lmsAssignmentContext(assignmentId)?.assignment?.scheduled) return Promise.resolve(null);
   // Coalesce the initial-render check with a simultaneous tile or Play check,
   // but always recheck D1 on a later explicit action even for the same tile.
   if (studentReviewCheckInFlight?.assignmentId === assignmentId) return studentReviewCheckInFlight.promise;
@@ -1425,8 +1425,9 @@ function syncStudentUploadControls() {
   const original = state?.submissions?.find(item => item.assignment_id === assignment?.id && !item.id.endsWith('-evaluated'));
   const closed = studentReviewClosed(assignment?.id, original);
   const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
-  const disabled = !assignment || closed || timed;
-  const reason = timed ? 'Timed evaluations and quizzes use their own submission flow.'
+  const scheduled=!!lmsAssignmentContext(assignment?.id)?.assignment?.scheduled;
+  const disabled = !assignment || closed || timed || scheduled;
+  const reason = scheduled ? 'This assignment is not available yet.' : timed ? 'Timed evaluations and quizzes use their own submission flow.'
     : closed ? ''
     : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
   for (const button of [uploadButton, recordButton, $('empty-import')]) {
@@ -1435,8 +1436,8 @@ function syncStudentUploadControls() {
     button.setAttribute('aria-disabled', String(disabled));
   }
   // Hide both controls entirely when review is closed. Download stays.
-  uploadButton.hidden = recordButton.hidden = closed || timed;
-  closedLabel.hidden = !closed || timed;
+  uploadButton.hidden = recordButton.hidden = closed || timed || scheduled;
+  closedLabel.hidden = !closed || timed || scheduled;
   closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   syncStudentEmptyStage();
@@ -1760,6 +1761,7 @@ function renderStudentAssignmentLanding() {
     submissionActions.id = 'student-submission-actions';
     submissionActions.append($('student-record'), $('student-upload'), $('record-upload-closed'));
   }
+  submissionActions.hidden=false;
   const reviewActions = stage.querySelector(':scope > .stage-heading > .stage-actions');
   if (submissionActions.parentElement !== reviewActions) reviewActions.append(submissionActions);
   let landing = $('student-assignment-landing');
@@ -1795,6 +1797,12 @@ function renderStudentAssignmentLanding() {
     heading.append(title, submissionActions);
     landing.append(heading);
   }
+  if(context.assignment.scheduled){
+    submissionActions.hidden=true;
+    landing.append(element('p','muted','Available starting '+new Date(context.assignment.release_at).toLocaleDateString()+'.'));
+    return;
+  }
+  submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
     fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'

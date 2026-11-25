@@ -17,11 +17,24 @@ test('release, projection, outline and class copy preserve availability rules',a
 
   let participating=await (await send(student,'GET','/api/lms/dashboard')).json();
   assert.equal(participating.classes_participating[0].units.length,0);
-  const released=await (await send(teacher,'POST','/api/assignments/assignment/release',{release_at:'now',closes_at:null,expected_timing_revision:0,expected_video_asset_id:null})).json();
-  assert.equal(released.timing_revision,1);
-  assert.ok(released.warnings.some(item=>item.code==='RELEASE_BEFORE_CLASS'));
+  const draft=await (await send(teacher,'POST','/api/assignments/assignment/schedule',{schedule_starts_at:null,closes_at:null,expected_timing_revision:0})).json();
+  assert.equal(draft.released,false);
   participating=await (await send(student,'GET','/api/lms/dashboard')).json();
-  assert.equal(participating.classes_participating[0].units[0].assignments[0].can_submit,true);
+  assert.equal(participating.classes_participating[0].units.length,0);
+  const released=await (await send(teacher,'POST','/api/assignments/assignment/release',{schedule_starts_at:null,closes_at:null,expected_timing_revision:1,expected_video_asset_id:null})).json();
+  assert.equal(released.timing_revision,2);
+  assert.equal(released.released,true);
+  assert.equal(released.release_at,now+2*86400000);
+  participating=await (await send(student,'GET','/api/lms/dashboard')).json();
+  const future=participating.classes_participating[0].units[0].assignments[0];
+  assert.equal(future.can_submit,false);
+  assert.equal(future.scheduled,true);
+  assert.equal(future.instructions,undefined);
+  assert.equal(future.video_asset_id,undefined);
+  const moved=await send(teacher,'PATCH','/api/units/unit',{starts_at:now+3*86400000});
+  assert.equal(moved.ok,true);
+  participating=await (await send(student,'GET','/api/lms/dashboard')).json();
+  assert.equal(participating.classes_participating[0].units[0].assignments[0].release_at,now+3*86400000);
 
   const outline=await send(teacher,'GET','/api/classes/class/outline');
   const outlineBody=await outline.text();

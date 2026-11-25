@@ -227,7 +227,7 @@ export async function unitLessonsRoute(req,env,user,path){
         fail('Every lesson requires a video or a description.');
       const lessonStart=input.starts_at===undefined?(previous?.starts_at||null):
         input.starts_at===null?null:Number(input.starts_at);
-      if(lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)||(unit.class_ends_at!=null&&lessonStart>=unit.class_ends_at)))fail('Choose a lesson start date within the parent schedule.');
+      if(input.starts_at!==undefined&&lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)||(unit.class_ends_at!=null&&lessonStart>=unit.class_ends_at)))fail('Choose a lesson start date within the parent schedule.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
         overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
       statements.push(prepare(env,`INSERT INTO unit_lessons

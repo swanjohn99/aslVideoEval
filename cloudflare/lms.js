@@ -130,7 +130,7 @@ async function validateDescendantSchedules(env,classId,classStart,classEnd,unitI
       validateScheduleBounds(assignment.schedule_starts_at,assignment.closes_at,parent,classEnd);
       const a=assignment.schedule_starts_at??parent,b=assignment.closes_at??classEnd;
       if(a!=null&&b!=null&&b<=a)throw new HttpError('A child assignment would have an invalid schedule.',409);
-      if(assignment.release_at===1&&(a==null||b==null))throw new HttpError('A released assignment needs both availability dates. Set custom dates first.',409);
+      if((assignment.release_at===1||(assignment.release_at!==null&&assignment.schedule_starts_at!==null))&&(a==null||b==null))throw new HttpError('A released assignment needs both availability dates. Set custom dates first.',409);
     }
   }
 }
@@ -428,6 +428,8 @@ async function classTree(env, user, view) {
             quiz_respondent_count: Number(stats?.respondent_count) || 0,...availability,
             timing_warnings:timingAdvisories(course,assignment)};
         }
+        // Publication exposes navigation metadata, not future instructional content.
+        if(availability.released&&!availability.visible)return {id:assignment.id,unit_id:unit.id,title:assignment.title,position:assignment.position,...availability,submission:null};
         const source = byAssignment.get(assignment.id);
         const final=finalTiles.find(x=>x.assignment_id===assignment.id);
         if(final) return {...assignment,...availability,evaluation_attempt:attemptByAssignment.get(assignment.id)||null,
@@ -443,7 +445,7 @@ async function classTree(env, user, view) {
       unit.effective_starts_at=effectiveUnitStart(course,unit);
       for(const lesson of unit.lessons)lesson.effective_starts_at=effectiveLessonStart(course,unit,lesson);
       if(view==='participating'){
-        unit.assignments=unit.assignments.filter(item=>item.visible);
+        unit.assignments=unit.assignments.filter(item=>item.released);
         unit.lessons=unit.lessons.filter(item=>item.effective_starts_at===null||Date.now()>=item.effective_starts_at);
       }
     }
@@ -1763,7 +1765,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const now=Date.now();
       const result = await run(env, `INSERT OR IGNORE INTO quiz_answers(question_id,participant_id,answer,answered_at)
         SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
-          WHERE a.id=? AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND (COALESCE(a.closes_at,c.ends_at) IS NULL OR COALESCE(a.closes_at,c.ends_at)>?))`, next.id, user.id, answer, now,assignment.id,now,now);
+          WHERE a.id=? AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND (MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at)) IS NULL OR MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at))>?))`, next.id, user.id, answer, now,assignment.id,now,now);
       if (!changes(result)) throw new HttpError('This question was already answered.', 409);
       return json({ok: true, question_id: next.id}, 201);
     }
@@ -2090,13 +2092,14 @@ export async function handleLms(req, env, user, path, ctx) {
       if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
       if(timingRequested&&Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
       if(timingRequested)await validateDescendantSchedules(env,id,startsAt,endsAt);
-      await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=?,ends_at=?,timing_revision=timing_revision+? WHERE id=?',name,retention,startsAt,endsAt,Number(timingRequested),id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      const changed=await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=CASE WHEN ? THEN ? ELSE starts_at END,ends_at=CASE WHEN ? THEN ? ELSE ends_at END,timing_revision=timing_revision+? WHERE id=? AND (?=0 OR timing_revision=?)',name,retention,Number(timingRequested),startsAt,Number(timingRequested),endsAt,Number(timingRequested),id,Number(timingRequested),Number(current.timing_revision)),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)]);
+      if(!changes(changed[0]))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
     } else if (kind === 'units') {
       const current=await first(env,'SELECT u.title,u.starts_at,u.class_id,c.starts_at AS class_start,c.ends_at AS class_end FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?',id);
       const titleValue=Object.hasOwn(body,'title')?text(body.title,200,true):current.title;
       const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'unit start date'):current.starts_at;
       if(Object.hasOwn(body,'starts_at'))await validateDescendantSchedules(env,current.class_id,current.class_start,current.class_end,id,startsAt);
-      await env.DB.batch([statement(env,'UPDATE units SET title=?,starts_at=? WHERE id=?',titleValue,startsAt,id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      await env.DB.batch([statement(env,'UPDATE units SET title=?,starts_at=CASE WHEN ? THEN ? ELSE starts_at END WHERE id=?',titleValue,Number(Object.hasOwn(body,'starts_at')),startsAt,id),statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else {
       const current = await first(env,'SELECT * FROM assignments WHERE id=?',id);
       const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : null;

@@ -624,7 +624,8 @@ function shortScheduleDate(value,end=false){
 }
 function scheduleSpec(kind,course,unit,item){
   const entity=item||unit||course,range=kind==='class'||kind==='assignment';
-  const parentStart=kind==='class'?null:kind==='unit'?course.starts_at:(unit.starts_at??course.starts_at);
+  const ancestorStarts=[course.starts_at,unit?.starts_at].filter(value=>value!=null);
+  const parentStart=kind==='class'?null:kind==='unit'?course.starts_at:ancestorStarts.length?Math.max(...ancestorStarts):null;
   const parentEnd=kind==='class'?null:course.ends_at;
   const start=kind==='assignment'?entity.schedule_starts_at:entity.starts_at;
   const end=kind==='class'?course.ends_at:kind==='assignment'?entity.schedule_ends_at:null;
@@ -639,7 +640,7 @@ function scheduleControls(kind,course,unit=null,item=null){
   if(kind==='class'){
     const ongoing=actionButton('Ongoing',async()=>{if(!course.starts_at&&!course.ends_at)return;
       if(!confirm('Remove the class schedule? Inherited child dates will also change.'))return;
-      try{await request('/api/classes/'+course.id,{method:'PATCH',body:JSON.stringify({starts_at:null,ends_at:null,timing_revision:course.timing_revision})});await refresh();}catch(e){message(e.message,true);}
+      try{await request('/api/classes/'+course.id,{method:'PATCH',body:JSON.stringify({starts_at:null,ends_at:null,timing_revision:course.timing_revision})});teachingUI.periods.add('current');await refresh();}catch(e){message(e.message,true);}
     });ongoing.classList.toggle('primary',!course.starts_at);ongoing.setAttribute('aria-pressed',String(!course.starts_at));wrap.append(ongoing);
   }
   const startLabel=shortScheduleDate(effectiveStart),endLabel=shortScheduleDate(effectiveEnd,true);
@@ -694,7 +695,7 @@ function openScheduleDialog(spec,releasing){
       else if(kind==='unit')path='/api/units/'+unit.id;
       else if(kind==='lesson')path='/api/units/'+unit.id+'/lessons/'+entity.id+'/schedule';
       else{path='/api/assignments/'+entity.id+'/'+(releasing?'release':'schedule');method='POST';payload={schedule_starts_at:begin.raw(),closes_at:finish.raw(),expected_timing_revision:entity.timing_revision||0};if(releasing)payload.expected_video_asset_id=entity.video_asset_id||null;}
-      await request(path,{method,body:JSON.stringify(payload)});dialog.close();await refresh();message(releasing?'Assignment released.':'Schedule saved.');
+      await request(path,{method,body:JSON.stringify(payload)});dialog.close();if(kind==='class'){const now=Date.now(),a=begin.effective(),b=finish.effective();teachingUI.periods.add(a>now?'future':b<=now?'past':'current');}await refresh();message(releasing?'Assignment released.':'Schedule saved.');
     }catch(e){note.textContent=e.message;save.disabled=cancel.disabled=false;}
   };
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});sync();dialog.showModal();
