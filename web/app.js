@@ -1,3 +1,4 @@
+import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
@@ -1799,7 +1800,7 @@ function renderStudentAssignmentLanding() {
   }
   if(context.assignment.scheduled){
     submissionActions.hidden=true;
-    landing.append(element('p','muted','Available starting '+new Date(context.assignment.release_at).toLocaleDateString()+'.'));
+    landing.append(element('p','muted','Available starting '+displayScheduleDate(context.assignment.release_at,context.course.schedule_timezone||'UTC')+'.'));
     return;
   }
   submissionActions.hidden=false;

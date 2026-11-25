@@ -1,3 +1,4 @@
+import {scheduleTimestamp} from '../web/schedule-dates.js';
 // Unit lessons are metadata references. No unit/library operation copies R2 objects.
 // A null override inherits; [] and video_mode='remove' deliberately suppress content.
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -58,7 +59,7 @@ function present(record,source){
   };
 }
 async function ownerUnit(env,user,id,write){
-  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
+  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,c.schedule_timezone FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
   if(!unit)fail('Unit not found.',404);
   if(unit.owner_id!==user.id&&(write||!(await prepare(env,
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',unit.class_id,user.id).first())))
@@ -111,7 +112,8 @@ export async function unitLessonsRoute(req,env,user,path){
         lessons:items});
     }
     if(req.method==='PATCH'&&route[2]&&route[3]==='schedule'){
-      const id=decodeURIComponent(route[2]),body=await req.json(),start=body.starts_at===null?null:Number(body.starts_at);
+      const id=decodeURIComponent(route[2]),body=await req.json();
+      let start;try{start=scheduleTimestamp(body.starts_at,unit.schedule_timezone);}catch(error){fail(error.message);}
       const parent=Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0);
       if(start!==null&&(!Number.isSafeInteger(start)||start<parent||(unit.class_ends_at!=null&&start>=unit.class_ends_at)))fail('Choose a start date within the parent schedule.',409);
       const result=await env.DB.batch([
@@ -224,8 +226,9 @@ export async function unitLessonsRoute(req,env,user,path){
         :validateLessonDescription(parse(overrideDescription));
       if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
         fail('Every lesson requires a video or a description.');
-      const lessonStart=previous?.starts_at??(input.starts_at==null?null:Number(input.starts_at));
-      if(input.starts_at!==undefined&&lessonStart!==null&&(!Number.isSafeInteger(lessonStart)||lessonStart<Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)||(unit.class_ends_at!=null&&lessonStart>=unit.class_ends_at)))fail('Choose a lesson start date within the parent schedule.');
+      // Scheduling is exclusively handled by the shared date-only schedule route.
+      const lessonStart=previous?.starts_at??null;
+      if(input.starts_at!==undefined)fail('Use the lesson schedule control to change availability.');
       const fields=[id,unit.id,sourceId,feedbackId,baseTitle,baseDescription,baseAsset,
         overrideTitle,overrideDescription,mode,overrideAsset,pending,index,0,now,now,lessonStart];
       statements.push(prepare(env,`INSERT INTO unit_lessons

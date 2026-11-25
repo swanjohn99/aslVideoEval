@@ -16,7 +16,7 @@ function fixture({timed = false, maxAttempts = 3} = {}) {
     'CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);',
     'CREATE TABLE classes(id TEXT PRIMARY KEY,owner_id TEXT,starts_at INTEGER,ends_at INTEGER);',
     'CREATE TABLE class_memberships(class_id TEXT,user_id TEXT);',
-    'CREATE TABLE units(id TEXT PRIMARY KEY,class_id TEXT);',
+    'CREATE TABLE units(id TEXT PRIMARY KEY,class_id TEXT,starts_at INTEGER);',
     'CREATE TABLE assignments(id TEXT PRIMARY KEY,unit_id TEXT,title TEXT,extra_time_seconds INTEGER,video_asset_id TEXT,max_attempts INTEGER,has_submissions INTEGER DEFAULT 0,release_at INTEGER,closes_at INTEGER,archived_at INTEGER);',
     'CREATE TABLE assets(id TEXT PRIMARY KEY,metadata_json TEXT,object_key TEXT);',
     'CREATE TABLE media_destination_heads(destination_key TEXT PRIMARY KEY,generation INTEGER,latest_workflow_id TEXT,committed_workflow_id TEXT,committed_asset_id TEXT,updated_at INTEGER);',

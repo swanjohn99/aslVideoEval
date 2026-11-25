@@ -1,3 +1,4 @@
+import {normalizeScheduleTimezone,scheduleTimestamp} from '../web/schedule-dates.js';
 import {validateLibraryDescription} from './library-description.js';
 import {reviewFingerprint} from '../web/review-version.js';
 import {replacementDestination,replacementNotAllowed,replacementAllowedSQL} from './media-replacement-locks.js';
@@ -59,11 +60,11 @@ function text(value, maximum = 200, required = true) {
   if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) throw new HttpError('A required field is missing or too long.');
   return value.trim();
 }
-function optionalTimestamp(value, label) {
-  if (value === null || value === undefined || value === '') return null;
-  const number=Number(value);
-  if (!Number.isSafeInteger(number) || number < 0) throw new HttpError(`Choose a valid ${label}.`);
-  return number;
+function classTimezone(value){
+  try{return normalizeScheduleTimezone(value??'UTC');}catch(error){throw new HttpError(error.message);}
+}
+function classDate(value,timezone,end=false){
+  try{return scheduleTimestamp(value,timezone,end);}catch(error){throw new HttpError(error.message);}
 }
 function outlineText(nodes) {
   if (!Array.isArray(nodes)) return '';
@@ -135,7 +136,7 @@ async function validateDescendantSchedules(env,classId,classStart,classEnd,unitI
   }
 }
 async function assignmentFor(env, user, id, access = 'either') {
-  const assignment = await first(env, `SELECT a.*,u.class_id,u.id AS unit_id,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,u.starts_at AS unit_starts_at FROM assignments a
+  const assignment = await first(env, `SELECT a.*,u.class_id,u.id AS unit_id,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,c.schedule_timezone,u.starts_at AS unit_starts_at FROM assignments a
     JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.id=? AND a.archived_at IS NULL`, id);
   const owner = assignment?.owner_id === user.id;
   const member = assignment && !!await first(env, 'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?', assignment.class_id, user.id);
@@ -1566,9 +1567,9 @@ export async function handleLms(req, env, user, path, ctx) {
     if(!Number.isSafeInteger(expected))throw new HttpError('Refresh the assignment before changing dates.',409);
     if(Object.hasOwn(body,'expected_video_asset_id')&&(body.expected_video_asset_id||null)!==(assignment.video_asset_id||null))
       throw new HttpError('The selected video is still synchronizing. Save it, then release the assignment.',409);
-    const start=Object.hasOwn(body,'schedule_starts_at')?optionalTimestamp(body.schedule_starts_at,'start date'):
-      Object.hasOwn(body,'release_at')?(body.release_at==='now'?Date.now():optionalTimestamp(body.release_at,'start date')):assignment.schedule_starts_at;
-    const end=Object.hasOwn(body,'closes_at')?optionalTimestamp(body.closes_at,'end date'):assignment.closes_at;
+    const start=Object.hasOwn(body,'schedule_starts_at')?classDate(body.schedule_starts_at,assignment.schedule_timezone):assignment.schedule_starts_at;
+    const end=Object.hasOwn(body,'closes_at')?classDate(body.closes_at,assignment.schedule_timezone,true):assignment.closes_at;
+    if(Object.hasOwn(body,'release_at'))throw new HttpError('Use calendar dates to schedule or release an assignment.');
     const parent=effectiveUnitStart({starts_at:assignment.class_starts_at},{starts_at:assignment.unit_starts_at});
     const effectiveStart=start??parent, effectiveEnd=end??assignment.class_ends_at;
     validateScheduleBounds(start,end,parent,assignment.class_ends_at);
@@ -1588,10 +1589,11 @@ export async function handleLms(req, env, user, path, ctx) {
     const source=await first(env,'SELECT * FROM classes WHERE id=? AND owner_id=?',copyRoute[1],user.id);
     if(!source)throw new HttpError('This class is unavailable.',404);
     const body=await req.json(),requestId=text(body.client_request_id,100,true),name=text(body.name||`${source.name} copy`,200,true);
-    const fingerprint=JSON.stringify({source:source.id,name});
+    const timezone=classTimezone(body.schedule_timezone);
+    const fingerprint=JSON.stringify({source:source.id,name,timezone});
     const prior=await first(env,'SELECT * FROM class_copy_requests WHERE owner_id=? AND client_request_id=?',user.id,requestId);
     if(prior){if(prior.request_fingerprint!==fingerprint)throw new HttpError('This copy request ID was already used.',409);return json({id:prior.result_class_id,reused:true});}
-    const newClass=uid(),now=Date.now(),ops=[statement(env,'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days) VALUES(?,?,?,?,?)',newClass,name,user.id,now,source.video_retention_days||60)];
+    const newClass=uid(),now=Date.now(),ops=[statement(env,'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days,schedule_timezone) VALUES(?,?,?,?,?,?)',newClass,name,user.id,now,source.video_retention_days||60,timezone)];
     const units=await rows(statement(env,'SELECT * FROM units WHERE class_id=? ORDER BY position,id',source.id));
     for(const unit of units){
       const newUnit=uid();ops.push(statement(env,'INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)',newUnit,newClass,unit.title,unit.position));
@@ -2076,19 +2078,20 @@ export async function handleLms(req, env, user, path, ctx) {
       return json({ok:true});
     }
     if (kind === 'classes') {
-      const current = await first(env, 'SELECT name,video_retention_days,archived_at,starts_at,ends_at,timing_revision FROM classes WHERE id=?', id);
+      const current = await first(env, 'SELECT name,video_retention_days,archived_at,starts_at,ends_at,timing_revision,schedule_timezone FROM classes WHERE id=?', id);
       if (body.archived !== undefined) {
         if (typeof body.archived !== 'boolean' || Object.keys(body).length !== 1) throw new HttpError('Send archived as a boolean by itself.');
         const archivedAt = body.archived ? (current.archived_at || Date.now()) : null;
         await env.DB.batch([statement(env, 'UPDATE classes SET archived_at=? WHERE id=?', archivedAt,id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
         return json({ok:true,archived_at:archivedAt});
       }
+      if(Object.hasOwn(body,'schedule_timezone'))throw new HttpError('The class timezone is fixed at creation.');
       const name = Object.hasOwn(body,'name') ? text(body.name,200,true) : current.name;
       let retention = current.video_retention_days || 60;
       if (Object.hasOwn(body,'video_retention_days')) { try { retention=normalizeVideoRetentionDays(body.video_retention_days); } catch(error) { throw new HttpError(error.message); } }
       const timingRequested=Object.hasOwn(body,'starts_at')||Object.hasOwn(body,'ends_at');
-      const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'class start date'):current.starts_at;
-      const endsAt=Object.hasOwn(body,'ends_at')?optionalTimestamp(body.ends_at,'class end date'):current.ends_at;
+      const startsAt=Object.hasOwn(body,'starts_at')?classDate(body.starts_at,current.schedule_timezone):current.starts_at;
+      const endsAt=Object.hasOwn(body,'ends_at')?classDate(body.ends_at,current.schedule_timezone,true):current.ends_at;
       if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
       if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
       if(timingRequested&&Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
@@ -2096,9 +2099,9 @@ export async function handleLms(req, env, user, path, ctx) {
       const changed=await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=CASE WHEN ? THEN ? ELSE starts_at END,ends_at=CASE WHEN ? THEN ? ELSE ends_at END,timing_revision=timing_revision+? WHERE id=? AND (?=0 OR timing_revision=?)',name,retention,Number(timingRequested),startsAt,Number(timingRequested),endsAt,Number(timingRequested),id,Number(timingRequested),Number(current.timing_revision)),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)]);
       if(!changes(changed[0]))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
     } else if (kind === 'units') {
-      const current=await first(env,'SELECT u.title,u.starts_at,u.class_id,c.starts_at AS class_start,c.ends_at AS class_end FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?',id);
+      const current=await first(env,'SELECT u.title,u.starts_at,u.class_id,c.starts_at AS class_start,c.ends_at AS class_end,c.schedule_timezone FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?',id);
       const titleValue=Object.hasOwn(body,'title')?text(body.title,200,true):current.title;
-      const startsAt=Object.hasOwn(body,'starts_at')?optionalTimestamp(body.starts_at,'unit start date'):current.starts_at;
+      const startsAt=Object.hasOwn(body,'starts_at')?classDate(body.starts_at,current.schedule_timezone):current.starts_at;
       if(Object.hasOwn(body,'starts_at'))await validateDescendantSchedules(env,current.class_id,current.class_start,current.class_end,id,startsAt);
       await env.DB.batch([statement(env,'UPDATE units SET title=CASE WHEN ? THEN ? ELSE title END,starts_at=CASE WHEN ? THEN ? ELSE starts_at END,lessons_revision=lessons_revision+? WHERE id=?',Number(Object.hasOwn(body,'title')),titleValue,Number(Object.hasOwn(body,'starts_at')),startsAt,Number(Object.hasOwn(body,'title')),id),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
     } else {
@@ -2138,11 +2141,12 @@ export async function handleLms(req, env, user, path, ctx) {
   const body = await req.json();
   if (path === '/api/classes/import') {
     if (!Array.isArray(body.courses) || !body.courses.length || body.courses.length > 1000) throw new HttpError('Import between 1 and 1,000 classes.');
+    const timezone=classTimezone(body.schedule_timezone);
     const classRows = [], unitRows = [], assignmentRows = []; let unitCount = 0, assignmentCount = 0;
     for (const course of body.courses) {
       if (!Array.isArray(course.units) || !course.units.length) throw new HttpError('Each class needs at least one unit.');
       const classId = uid();
-      classRows.push({id: classId, name: text(course.name), owner_id: user.id, created_at: Date.now()});
+      classRows.push({id: classId, name: text(course.name), owner_id: user.id, created_at: Date.now(),schedule_timezone:timezone});
       for (const [position, unit] of course.units.entries()) {
         if (!Array.isArray(unit.assignments) || !unit.assignments.length) throw new HttpError('Each unit needs at least one assignment.');
         const unitId = uid(); unitCount++;
@@ -2167,10 +2171,11 @@ export async function handleLms(req, env, user, path, ctx) {
     await teacherState(env, user.id);
     let retentionDays;
     try {retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
-    const startsAt=optionalTimestamp(body.starts_at,'class start date'),endsAt=optionalTimestamp(body.ends_at,'class end date');
+    const timezone=classTimezone(body.schedule_timezone);
+    const startsAt=classDate(body.starts_at,timezone),endsAt=classDate(body.ends_at,timezone,true);
     if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
     if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
-    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days,starts_at,ends_at) VALUES(?,?,?,?,?,?,?)', id, text(body.name), user.id, Date.now(),retentionDays,startsAt,endsAt),
+    await env.DB.batch([statement(env, 'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days,starts_at,ends_at,schedule_timezone) VALUES(?,?,?,?,?,?,?,?)', id, text(body.name), user.id, Date.now(),retentionDays,startsAt,endsAt,timezone),
       statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }

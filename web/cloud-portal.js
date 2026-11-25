@@ -1,3 +1,4 @@
+import {deviceScheduleTimezone,scheduleDate,scheduleTimestamp,displayScheduleDate} from './schedule-dates.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
@@ -459,7 +460,8 @@ function openText(action, parent, title, assignment = false, current = null, inl
   form.dataset.timingRevision=String(current?.timing_revision||0);
   $('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));
   $('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);
-  $('class-schedule-dates').hidden=!scheduled;$('class-starts-at').value=scheduleDate(current?.starts_at);$('class-ends-at').value=scheduleDate(current?.ends_at,true);
+  form.dataset.scheduleTimezone=current?.schedule_timezone||deviceScheduleTimezone();
+  $('class-schedule-dates').hidden=!scheduled;$('class-starts-at').value=scheduleDate(current?.starts_at,form.dataset.scheduleTimezone);$('class-ends-at').value=scheduleDate(current?.ends_at,form.dataset.scheduleTimezone,true);
   $('class-video-retention').value = String(current?.video_retention_days || 60);
   form.elements.name.required = true;
   form.elements.description.required = false;
@@ -606,20 +608,6 @@ function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCanc
   return form;
 }
 
-function scheduleDate(value,end=false){
-  if(value==null)return '';
-  const d=new Date(Number(value)-(end?1:0));
-  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-}
-function scheduleStamp(value,end=false){
-  if(!value)return null;
-  const [y,m,d]=value.split('-').map(Number);
-  return new Date(y,m-1,d+(end?1:0),end?0:1,0,0,0).getTime();
-}
-function shortScheduleDate(value,end=false){
-  const date=scheduleDate(value,end);if(!date)return '';
-  const [y,m,d]=date.split('-');return m+'/'+d+'/'+y;
-}
 function scheduleSpec(kind,course,unit,item){
   const entity=item||unit||course,range=kind==='class'||kind==='assignment';
   const ancestorStarts=[course.starts_at,unit?.starts_at].filter(value=>value!=null);
@@ -627,7 +615,7 @@ function scheduleSpec(kind,course,unit,item){
   const parentEnd=kind==='class'?null:course.ends_at;
   const start=kind==='assignment'?entity.schedule_starts_at:entity.starts_at;
   const end=kind==='class'?course.ends_at:kind==='assignment'?entity.schedule_ends_at:null;
-  return {kind,entity,course,unit,range,parentStart,parentEnd,start,end,
+  return {kind,entity,course,unit,range,parentStart,parentEnd,start,end,timezone:course.schedule_timezone||'UTC',
     effectiveStart:start??parentStart,effectiveEnd:end??parentEnd};
 }
 function scheduleControls(kind,course,unit=null,item=null){
@@ -642,7 +630,7 @@ function scheduleControls(kind,course,unit=null,item=null){
       try{await request('/api/classes/'+course.id,{method:'PATCH',body:JSON.stringify({starts_at:null,ends_at:null,timing_revision:course.timing_revision})});teachingUI.periods.add('current');await refresh();}catch(e){message(e.message,true);}
     });ongoing.className=course.starts_at?'secondary':'primary';ongoing.setAttribute('aria-pressed',String(!course.starts_at));wrap.append(ongoing);
   }
-  const startLabel=shortScheduleDate(effectiveStart),endLabel=shortScheduleDate(effectiveEnd,true);
+  const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
   const button=actionButton(label,()=>openScheduleDialog(spec,false));button.classList.toggle('inherited-schedule',inherited);button.classList.toggle('custom-schedule',!inherited&&!!(startLabel||endLabel));
   if(inherited){const note=document.createElement('small');note.textContent='Inherited';button.append(note);}
@@ -664,34 +652,36 @@ function refreshVisibleScheduleControls(){
   }
 }
 function openScheduleDialog(spec,releasing){
-  if(releasing&&inlineAssignmentHost){message('Save and close the assignment content editor before releasing.',true);return;}
-  const {kind,entity,course,unit,range,parentStart,parentEnd,start,end,effectiveStart,effectiveEnd}=spec;
+  if(releasing&&inlineAssignmentHost&&$('text-form').dataset.editId===spec.entity.id){message('Save and close the assignment content editor before releasing.',true);return;}
+  const {kind,entity,course,unit,range,parentStart,parentEnd,start,end,effectiveStart,effectiveEnd,timezone}=spec;
   const dialog=document.createElement('dialog');dialog.className='shared-schedule-dialog';
   const form=document.createElement('form');form.className='shared-schedule-form';
   const heading=document.createElement('h2');heading.textContent=releasing?'Release assignment':kind[0].toUpperCase()+kind.slice(1)+' schedule';form.append(heading);
   const name=document.createElement('strong');name.textContent=entity.name||entity.title;form.append(name);
   const help=document.createElement('p');help.className='form-note';help.textContent=releasing?(effectiveStart!=null&&effectiveEnd!=null?'Double-check the assignment availability before releasing.':'Set both availability dates before releasing.'):'Choose dates within the parent schedule.';form.append(help);
+  const zoneNote=document.createElement('p');zoneNote.className='form-note';zoneNote.textContent='Class timezone: '+timezone;form.append(zoneNote);
   function dateField(label,raw,parent,isEnd){
-    const group=document.createElement('div'),field=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=scheduleDate(raw??parent,isEnd);
+    const group=document.createElement('div'),field=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=scheduleDate(raw??parent,timezone,isEnd);
     field.textContent=label;field.append(input);group.append(field);
-    if(parentStart!=null)input.min=scheduleDate(parentStart);
-    if(parentEnd!=null)input.max=scheduleDate(parentEnd,true);
+    if(parentStart!=null)input.min=scheduleDate(parentStart,timezone);
+    if(parentEnd!=null)input.max=scheduleDate(parentEnd,timezone,true);
     let inherit=null;
     if(kind!=='class'){
       const checkbox=document.createElement('label');checkbox.className='schedule-inherit';inherit=document.createElement('input');inherit.type='checkbox';inherit.checked=raw==null&&parent!=null;
       checkbox.append(inherit,document.createTextNode(' Inherit '+label.toLowerCase()));group.append(checkbox);
       inherit.disabled=parent==null;input.disabled=inherit.checked;
-      inherit.onchange=()=>{input.disabled=inherit.checked;if(inherit.checked)input.value=scheduleDate(parent,isEnd);sync();};
+      inherit.onchange=()=>{input.disabled=inherit.checked;if(inherit.checked)input.value=scheduleDate(parent,timezone,isEnd);sync();};
     }
     input.oninput=()=>sync();form.append(group);
-    return {input,inherit,raw:()=>inherit?.checked?null:scheduleStamp(input.value,isEnd),effective:()=>inherit?.checked?parent:scheduleStamp(input.value,isEnd)};
+    return {input,inherit,raw:()=>inherit?.checked?null:(input.value||null),effective:()=>inherit?.checked?parent:scheduleTimestamp(input.value||null,timezone,isEnd)};
   }
   const begin=dateField('Start date',start,parentStart,false),finish=range?dateField('End date',end,parentEnd,true):null;
   const note=document.createElement('p');note.className='form-note';note.setAttribute('role','alert');form.append(note);
   const actions=document.createElement('div');actions.className='actions';
   const cancel=actionButton('Cancel',()=>dialog.close()),save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=releasing?'Confirm release':'Save schedule';actions.append(cancel,save);form.append(actions);dialog.append(form);document.body.append(dialog);
   function sync(){
-    const a=begin.effective(),b=finish?.effective()??null,required=releasing||kind==='class'||(kind==='assignment'&&entity.released);
+    let a,b;try{a=begin.effective();b=finish?.effective()??null;}catch(e){note.textContent=e.message;save.disabled=true;return;}
+    const required=releasing||kind==='class'||(kind==='assignment'&&entity.released);
     let error='';if(required&&(a==null||b==null))error='Both dates are required.';
     else if(a!=null&&b!=null&&b<=a)error='End date must follow the start date.';
     else if(!begin.input.checkValidity()||(finish&&!finish.input.checkValidity()))error='Choose dates within the parent schedule.';
@@ -718,7 +708,7 @@ function teachingMenu(course,unit=null){
   if(!unit){
     add('Add unit',()=>openText('unit',course.id,'Add unit'));
     add('Edit class settings',()=>openText('class','', 'Edit class',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days,starts_at:course.starts_at,ends_at:course.ends_at,timing_revision:course.timing_revision}));
-    add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`})});await refresh();teachingUI.openClass=result.id;renderDashboard();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
+    add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`,schedule_timezone:deviceScheduleTimezone()})});await refresh();teachingUI.openClass=result.id;renderDashboard();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
     add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at)teachingUI.showArchived=true;await request(`/api/classes/${course.id}`,{method:'PATCH',body:JSON.stringify({archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
     choices.append(breadcrumbVisibilityButton('classes',course));
@@ -764,6 +754,7 @@ function renderTeachingClass(course,archived=false){
     name.append(beginInlineRename('Class',value,async next=>request(`/api/classes/${course.id}`,{method:'PATCH',body:JSON.stringify({name:next})}),{baseline:course.name,onInput:value=>teachingUI.classNameDrafts.set(course.id,value),onSave:()=>teachingUI.classNameDrafts.delete(course.id),onCancel:()=>teachingUI.classNameDrafts.delete(course.id)}));
   }else{const title=actionButton(course.name,toggleClass);title.classList.add('accordion-name-button');title.setAttribute('aria-expanded',String(expanded));name.append(title);}
   const meta=document.createElement('span');meta.className='accordion-meta';meta.textContent=`${course.status[0].toUpperCase()+course.status.slice(1)} · ${course.members.length} student${course.members.length===1?'':'s'} · ${course.units.length} unit${course.units.length===1?'':'s'}`;
+  const timezoneLabel=document.createElement('small');timezoneLabel.className='class-timezone';timezoneLabel.textContent='Class timezone: '+(course.schedule_timezone||'UTC');name.append(timezoneLabel);
   row.append(toggle,name,scheduleControls('class',course),meta,teachingMenu(course));row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);row.addEventListener('click',event=>{if(!event.target.closest('.row-menu,.accordion-toggle,.accordion-name-button,.inline-edit-trigger,.inline-rename,.schedule-controls'))toggleClass();});card.append(row);
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const access=document.createElement('section');access.className='class-access-summary';access.innerHTML='<h3>Student access</h3><p class="form-note">Add students by email. They can join when they sign in; no invitation email is sent.</p>';
@@ -913,7 +904,7 @@ $('assignment-delete').onclick=async()=>{
     delete form.dataset.deleting;control.disabled=save.disabled=cancel.disabled=false;
   }
 };
-function setClassSchedule(scheduled){$('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));$('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);$('class-schedule-dates').hidden=!scheduled;if(scheduled&&!$('class-starts-at').value)$('class-starts-at').value=scheduleDate(Date.now());}
+function setClassSchedule(scheduled){$('class-ongoing').setAttribute('aria-pressed',String(!scheduled));$('class-scheduled').setAttribute('aria-pressed',String(scheduled));$('class-ongoing').classList.toggle('secondary',scheduled);$('class-scheduled').classList.toggle('secondary',!scheduled);$('class-schedule-dates').hidden=!scheduled;if(scheduled&&!$('class-starts-at').value)$('class-starts-at').value=scheduleDate(Date.now(),$('text-form').dataset.scheduleTimezone||deviceScheduleTimezone());}
 $('class-ongoing').onclick=()=>setClassSchedule(false);$('class-scheduled').onclick=()=>setClassSchedule(true);
 $('text-dialog').addEventListener('cancel',event=>{if($('text-form').dataset.deleting==='true'||$('text-form').dataset.saving==='true')event.preventDefault();else if(inlineAssignmentHost){event.preventDefault();dismissInlineEditor();}});
 $('text-form').onsubmit = async event => {
@@ -933,7 +924,7 @@ $('text-form').onsubmit = async event => {
   const values = fields(form), openQuiz = quizRedirectPending && values.action === 'assignment';
   const contentLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
   let path, payload;
-  if (values.action === 'class') { const scheduled=$('class-scheduled').getAttribute('aria-pressed')==='true';path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(form.dataset.editId?{}:{starts_at:scheduled?scheduleStamp(values.starts_at):null,ends_at:scheduled?scheduleStamp(values.ends_at,true):null,timing_revision:Number(form.dataset.timingRevision||0)})}; }
+  if (values.action === 'class') { const scheduled=$('class-scheduled').getAttribute('aria-pressed')==='true';path='/api/classes'; payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(form.dataset.editId?{}:{schedule_timezone:form.dataset.scheduleTimezone||deviceScheduleTimezone(),starts_at:scheduled?(values.starts_at||null):null,ends_at:scheduled?(values.ends_at||null):null,timing_revision:Number(form.dataset.timingRevision||0)})}; }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
   else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked}; }
   // Preserve actual rich text (including safe inline images) in D1.
@@ -1028,7 +1019,7 @@ $('text-form').onsubmit = async event => {
 $('import-course').onclick = () => { $('import-form').reset(); $('import-status').textContent=''; $('import-dialog').showModal(); };
 $('import-form').onsubmit = async event => {
   event.preventDefault(); const file=$('import-file').files?.[0]; if(!file)return; const button=$('import-submit'); button.disabled=true;
-  try { const imported=await parseLmsPackage(file,text=>{$('import-status').textContent=text;}); await request('/api/classes/import',{method:'POST',body:JSON.stringify(imported)}); $('import-dialog').close(); await refresh(); message('Classes imported.'); }
+  try { const imported=await parseLmsPackage(file,text=>{$('import-status').textContent=text;}); await request('/api/classes/import',{method:'POST',body:JSON.stringify({...imported,schedule_timezone:deviceScheduleTimezone()})}); $('import-dialog').close(); await refresh(); message('Classes imported.'); }
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
 $('open-unit-library').onclick=()=>teachingLibrary.open('unit');

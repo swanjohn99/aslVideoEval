@@ -1,7 +1,15 @@
 -- Keep publication separate from draft scheduling. release_at remains the
 -- legacy publication gate: -1 means published with an inherited start.
 ALTER TABLE assignments ADD COLUMN schedule_starts_at INTEGER;
-UPDATE assignments SET schedule_starts_at=release_at WHERE release_at IS NOT NULL;
+-- Test-environment migration: reset old schedule/release values, not teaching content or submissions.
+ALTER TABLE classes ADD COLUMN schedule_timezone TEXT NOT NULL DEFAULT 'UTC';
+UPDATE assignments SET schedule_starts_at=NULL,release_at=NULL,closes_at=NULL,timing_revision=timing_revision+1;
+UPDATE unit_lessons SET starts_at=NULL;
+UPDATE units SET starts_at=NULL;
+UPDATE classes SET starts_at=NULL,ends_at=NULL,timing_revision=timing_revision+1;
+CREATE TRIGGER immutable_class_timezone BEFORE UPDATE OF schedule_timezone ON classes
+WHEN NEW.schedule_timezone IS NOT OLD.schedule_timezone
+BEGIN SELECT RAISE(ABORT,'Class timezone is fixed at creation'); END;
 
 -- D1 triggers close the race between route validation and the write.
 CREATE TRIGGER validate_class_schedule_descendants BEFORE UPDATE OF starts_at,ends_at ON classes

@@ -27,7 +27,7 @@ export async function setupLifecycle() {
   const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Lifecycle'}},201);
   const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
   const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Response',description:'Record'}},201);
-  await app.ok(`/api/assignments/${assignment.id}/release`,{cookie:teacher.cookie,body:{release_at:'now',expected_timing_revision:0,expected_video_asset_id:null}});
+  await app.ok(`/api/assignments/${assignment.id}/release`,{cookie:teacher.cookie,body:{schedule_starts_at:new Date(Date.now()-86400000).toISOString().slice(0,10),closes_at:new Date(Date.now()+86400000).toISOString().slice(0,10),expected_timing_revision:0,expected_video_asset_id:null}});
   await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
   await app.db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1').bind(Date.now()).run();
   return {...app,teacher,student,course,unit,assignment};
