@@ -8,6 +8,7 @@ import {renderTeachingDescription} from './teaching-description.js';
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
 const defaultStorage = new CloudflareStorage();
 const drafts = new Map();
+const postingTasks=new Map();
 let commentFilter = 'all';
 let playbackSpeed = 1;
 const time = seconds => {
@@ -33,11 +34,16 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   const commentVideoId = item => item?.is_unit_lesson ? 'lesson:'+item.id : item?.id;
   const commentPath = item => `/api/feedback/videos/${encodeURIComponent(commentVideoId(item))}/comments`;
   const hasLessonVideo = () => !!selected?.asset_id;
+  const draftKey = item => String(userId||'')+':'+commentVideoId(item);
   const draft = () => {
     if (!selected) return null;
-    if (!commentDrafts.has(selected.id)) commentDrafts.set(selected.id, {body: '', timestamp: 0, captured: false, resume: false,targetId:commentVideoId(selected)});
-    return commentDrafts.get(selected.id);
+    const key=draftKey(selected);
+    if (!commentDrafts.has(key)) commentDrafts.set(key, {body: '', timestamp: 0, captured: false, resume: false,targetId:commentVideoId(selected),commentId:crypto.randomUUID()});
+    return commentDrafts.get(key);
   };
+  const pendingKey=item=>'clipresponse:pending-comment:'+draftKey(item);
+  const readPending=item=>{try{return JSON.parse(localStorage.getItem(pendingKey(item))||'null');}catch{return null;}};
+  const persistPending=(item,record)=>localStorage.setItem(pendingKey(item),JSON.stringify(record));
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
   const onVideoSaved = event => {
     if (onChanged && event.detail?.details?.kind === 'unit_feedback' &&
@@ -46,7 +52,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   };
   window.addEventListener('still-video-saved', onVideoSaved);
   const onLocalCacheCleared = () => {
-    if (!selected || !root.isConnected) return;
+    if (destroyed || !selected || !root.isConnected) return;
     initialized=false;
     void choose(selected);
   };
@@ -64,10 +70,11 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     $('[data-captured]').textContent = draft()?.captured ? 'Timestamp captured' : '';
     const attached = draft()?.file;
     $('[data-submit]').disabled = posting || (!draft()?.body.trim() && !attached);
+    $('#unit-comment-body').readOnly=posting || !!(selected&&readPending(selected));
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
     $('[data-preview-feedback]').hidden = !attached;
     $('[data-remove-feedback]').hidden = !attached;
-    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) $(selector).disabled = posting;
+    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) $(selector).disabled = posting || !!(selected&&readPending(selected));
     for (const node of root.querySelectorAll('[data-timestamp]')) node.classList.toggle('active', Math.abs(Number(node.dataset.timestamp) - player.currentTime) < 2);
   }
   function renderComments() {
@@ -99,7 +106,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
-    try {const result = await request(commentPath(selected)); if (sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments; renderComments(); say('');}
+    try {const result = await request(commentPath(selected)); if (destroyed || sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments; renderComments(); say('');}
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
   async function saveCurrentLessonToLibrary() {
@@ -197,6 +204,8 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     $('[data-feedback]').hidden=!canComment;
     player.hidden=!hasVideo; $('.unit-empty').hidden=hasVideo;
     const form = $('[data-form]'); form.hidden = !canComment;
+    const pending=next&&readPending(next);
+    if(pending){commentDrafts.set(draftKey(next),{...pending,captured:true,file:pending.jobId?{name:'Video comment'}:null});}
     const entryDraft = draft(); $('#unit-comment-body').value = entryDraft?.body || '';
     const actions = $('[data-actions]'); actions.replaceChildren();
     if(next?.is_unit_lesson){
@@ -253,7 +262,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       }).then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
     }
     renderComments(); updateTimeline();
-    if(canComment)void loadComments();
+    if(canComment){void loadComments();if(pending)void postPending(next,pending);}
   }
   async function postFiles(fileList) {
     if (uploading || !selectedUnit?.id) return;
@@ -287,7 +296,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   player.ondblclick = () => $("[data-fullscreen]").click();
   range.oninput = () => seek(Number(range.value));
   attachPlaybackSpeedControls(player,{container:$('[data-speed]'),initialRate:playbackSpeed,onChange:rate=>{playbackSpeed=rate;},fullscreenButton:$('[data-fullscreen]'),fullscreenTarget:$('.unit-player'),onFullscreenError:error=>say(error.message,true)});
-  $('[data-refresh]').onclick = () => void loadComments();
+  $('[data-refresh]').onclick = () => {void loadComments();const pending=selected&&readPending(selected);if(pending)void postPending(selected,pending);};
   $('[data-filter]').value = commentFilter; $('[data-filter]').onchange = event => {commentFilter = event.target.value; renderComments();};
   $('[data-capture]').onclick = () => {const entryDraft = draft(); if (!entryDraft) return; if (!entryDraft.captured) entryDraft.resume = !player.paused; entryDraft.timestamp = hasLessonVideo()?Math.min(player.currentTime || 0, Number(selected.duration) || player.currentTime || 0):null; entryDraft.captured = true; player.pause(); updateTimeline();};
   function captureForVideo() {if (selected && !draft()?.captured) $('[data-capture]').click();}
@@ -300,18 +309,18 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     entryDraft.localId = saved.id;
     entryDraft.jobId = saved.job_id;
     entryDraft.assetId = null;
-    if (selected?.id === id) updateTimeline();
+    if (selected && draftKey(selected) === id) updateTimeline();
   }
   $('[data-record-feedback]').onclick = () => {
     if (!selected || posting) return;
     captureForVideo();
-    const id = selected.id;
+    const id = draftKey(selected);
     void recordStudentSubmission({title: 'Record video feedback', onSubmit: file => saveCommentFile(file, id)})
       .catch(error => say(error.message, true));
   };
   $('[data-upload-feedback]').onclick = () => {if (selected && !posting) {captureForVideo(); $('[data-comment-file]').click();}};
   $('[data-comment-file]').onchange = event => {
-    const file = event.target.files?.[0], id = selected?.id;
+    const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting) return;
     if (!file.type.startsWith('video/')) {say('Choose a video file.', true); return;}
@@ -322,32 +331,58 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   $('#unit-comment-body').onfocus = () => {const entryDraft = draft(); if (entryDraft && !entryDraft.captured) $('[data-capture]').click();};
   $('#unit-comment-body').oninput = event => {const entryDraft = draft(); if (entryDraft) {entryDraft.body = event.target.value; updateTimeline();}};
   $('#unit-comment-body').onkeydown = event => {if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {event.preventDefault(); if (!$('[data-submit]').disabled) $('[data-form]').requestSubmit();}};
-  $('[data-form]').onsubmit = async event => {
-    event.preventDefault(); const target = selected, entryDraft = draft();
-    if (!target || !commentVideoId(target) || (!entryDraft?.body.trim() && !entryDraft?.file) || posting) return;
-    if (!entryDraft.captured) $('[data-capture]').click();
-    posting = true; updateTimeline();
-    if(entryDraft.jobId && !entryDraft.assetId)say('Synchronizing video comment… You may continue to another lesson.');
-    try {
-      if (entryDraft.jobId && !entryDraft.assetId) {
-        const synced = await storage.mediaSession.awaitSynced(entryDraft.jobId);
-        entryDraft.assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
-        if (!entryDraft.assetId) throw new Error('The saved video has no server asset.');
-      }
-      await request(commentPath(target), {
-        method: 'POST', body: JSON.stringify({timestamp: target.asset_id?entryDraft.timestamp:null, body: entryDraft.body, asset_id: entryDraft.assetId || null}),
-      });
-      const resume = entryDraft.resume;
-      drafts.delete(target.id);
-      if (!destroyed && selected?.id === target.id) {
-        $('#unit-comment-body').value = '';
+  async function postPending(target,record){
+    if(!target||!record||posting)return;
+    const key=draftKey(target), session=storage.mediaSession;
+    posting=true;updateTimeline();
+    say(record.jobId?'Synchronizing video comment… You may continue to another lesson.':'Posting comment…');
+    let task=postingTasks.get(key);
+    if(!task){
+      task=(async()=>{
+        let assetId=record.assetId||null;
+        if(record.jobId&&!assetId){
+          const synced=await session.awaitSynced(record.jobId);
+          assetId=synced.asset_id||synced.asset?.id||synced.receipt?.asset_id;
+          if(!assetId)throw new Error('The saved video has no server asset.');
+        }
+        if(storage.user?.id!==userId)throw new Error('The active account changed.');
+        await request(commentPath(target),{method:'POST',body:JSON.stringify({
+          comment_id:record.commentId,timestamp:record.timestamp,body:record.body,asset_id:assetId
+        })});
+        if(readPending(target)?.commentId===record.commentId)localStorage.removeItem(pendingKey(target));
+        drafts.delete(key);
+      })();
+      postingTasks.set(key,task);
+      void task.finally(()=>{if(postingTasks.get(key)===task)postingTasks.delete(key);}).catch(()=>{});
+    }
+    try{
+      await task;
+      if(!destroyed&&selected?.id===target.id){
+        $('#unit-comment-body').value='';
         await loadComments();
-        if (resume) await player.play().catch(() => {});
+        if(record.resume&&hasLessonVideo())await player.play().catch(()=>{});
         say('Comment posted.');
       }
-    } catch (error) {say(error.message, true);}
-    finally {posting = false; updateTimeline();}
+    }catch(error){
+      if(!destroyed)say('Comment saved locally. Refresh to retry: '+error.message,true);
+    }finally{posting=false;updateTimeline();}
+  }
+  const retryPending=()=>{const pending=selected&&readPending(selected);if(pending)void postPending(selected,pending);};
+  window.addEventListener('online',retryPending);
+  $('[data-form]').onsubmit=event=>{
+    event.preventDefault();
+    const target=selected,entryDraft=draft();
+    if(!target||!commentVideoId(target)||posting)return;
+    const existing=readPending(target);
+    if(existing){void postPending(target,existing);return;}
+    if(!entryDraft?.body.trim()&&!entryDraft?.file)return;
+    if(!entryDraft.captured)$('[data-capture]').click();
+    const record={targetId:commentVideoId(target),commentId:entryDraft.commentId,body:entryDraft.body,
+      timestamp:target.asset_id?entryDraft.timestamp:null,jobId:entryDraft.jobId||null,
+      assetId:entryDraft.assetId||null,localId:entryDraft.localId||null,resume:entryDraft.resume};
+    try{persistPending(target,record);}catch(error){say('Could not save the comment locally: '+error.message,true);return;}
+    void postPending(target,record);
   };
   void choose(entry);
-  return {player, destroy() {destroyed=true;window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
+  return {player, destroy() {destroyed=true;clearMediaPlayer(player);window.removeEventListener('online',retryPending);window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }

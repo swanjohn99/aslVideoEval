@@ -215,12 +215,15 @@ async function unitFeedbackRoute(req, env, user, path) {
     const body = await req.json(), duration = parse(video.metadata_json).duration;
     const timestamp=video.lesson_id&&!video.asset_id?null:body.timestamp;
     if (!(video.lesson_id&&!video.asset_id) && (!Number.isFinite(timestamp) || timestamp < 0 || (!video.youtube_video_id && timestamp > duration))) throw new HttpError('Choose a timestamp within this video.');
+    const requestedId=body.comment_id;
+    if(requestedId!=null && (typeof requestedId!=='string'||!/^[-a-zA-Z0-9]{1,100}$/.test(requestedId)))throw new HttpError('Invalid comment identifier.');
+    if(requestedId){const prior=await first(env,`SELECT id FROM ${table} WHERE id=? AND ${key}=? AND author_id=?`,requestedId,target,user.id);if(prior)return json({id:prior.id},200);}
     const assetId = body.asset_id || null;
     if (assetId && typeof assetId !== 'string') throw new HttpError('Choose a valid video attachment.');
     const attachment = assetId && await first(env, `SELECT id FROM uploads WHERE asset_id=? AND feedback_video_id=?
       AND owner_id=? AND kind='unit_comment' AND state='complete'`, assetId, video.id, user.id);
     if (assetId && !attachment) throw new HttpError('This video attachment is unavailable or already posted.', 409);
-    const id = uid(), content = text(body.body?.trim() || (attachment ? 'Video feedback' : body.body), 5000);
+    const id = requestedId||uid(), content = text(body.body?.trim() || (attachment ? 'Video feedback' : body.body), 5000);
     if (attachment) {
       await env.DB.batch([
         statement(env, `INSERT INTO ${table}(id,${key},author_id,timestamp,body,created_at,asset_id) VALUES(?,?,?,?,?,?,?)`,
@@ -507,6 +510,11 @@ export async function workspace(env, user, view) {
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
   const records = await visibleAssets(env, user, view);
   const lessonItems = await unitLessonWorkspace(env,user,view);
+  const commentAssets=await rows(statement(env,`SELECT DISTINCT a.* FROM assets a
+    JOIN unit_lesson_comments cm ON cm.asset_id=a.id
+    WHERE cm.lesson_id IN (SELECT value FROM json_each(?))`,JSON.stringify(lessonItems.map(item=>item.id))));
+  const knownAssets=new Set(records.map(item=>item.id));
+  for(const asset of commentAssets)if(!knownAssets.has(asset.id)){records.push(asset);knownAssets.add(asset.id);}
   const extraAssetIds=[...new Set(lessonItems.map(item=>item.asset_id).filter(Boolean))];
   if(extraAssetIds.length) {
     const extra=await rows(statement(env,
