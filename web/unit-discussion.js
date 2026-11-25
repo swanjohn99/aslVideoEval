@@ -5,7 +5,8 @@ import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {renderTeachingDescription} from './teaching-description.js';
 
-const storage = new CloudflareStorage();
+import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
+const defaultStorage = new CloudflareStorage();
 const drafts = new Map();
 let commentFilter = 'all';
 let playbackSpeed = 1;
@@ -16,25 +17,30 @@ const time = seconds => {
 async function request(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...options.headers}});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+  if (!response.ok) throw new Error(result.error?.message || result.error || 'The request could not be completed.');
   return result;
 }
 
-export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onChanged}) {
+export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onChanged, storage=defaultStorage, entries=[], onNavigate}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id:userId});
   let selected = entry, selectedUnit = unit, comments = [], requestId = 0, posting = false, uploading = false, initialized = false, commentDrafts = drafts;
   root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">UNIT VIDEO · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><section class="unit-lesson-description student-rich-description" data-description hidden><h2>Lesson description</h2><div data-description-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Unit video"></video><div class="unit-empty" hidden>Choose a unit video from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="teacher">Teacher comments</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
-  const $ = selector => root.querySelector(selector);
+  // Keep async upload completion bound to this mount, even after navigation.
+  const children=[...root.children];
+  const $ = selector => children.map(node=>node.matches(selector)?node:node.querySelector(selector)).find(Boolean);
+  let destroyed=false;
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
-  const commentVideoId = item => item?.is_unit_lesson ? item.comment_video_id : item?.id;
+  const commentVideoId = item => item?.is_unit_lesson ? 'lesson:'+item.id : item?.id;
+  const commentPath = item => `/api/feedback/videos/${encodeURIComponent(commentVideoId(item))}/comments`;
+  const hasLessonVideo = () => !!selected?.asset_id;
   const draft = () => {
     if (!selected) return null;
-    if (!commentDrafts.has(selected.id)) commentDrafts.set(selected.id, {body: '', timestamp: 0, captured: false, resume: false});
+    if (!commentDrafts.has(selected.id)) commentDrafts.set(selected.id, {body: '', timestamp: 0, captured: false, resume: false,targetId:commentVideoId(selected)});
     return commentDrafts.get(selected.id);
   };
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
   const onVideoSaved = event => {
-    if (event.detail?.details?.kind === 'unit_feedback' &&
+    if (onChanged && event.detail?.details?.kind === 'unit_feedback' &&
         event.detail.details.unit_id === selectedUnit?.id && root.isConnected)
       void Promise.resolve(onChanged(selected)).catch(error => say(error.message, true));
   };
@@ -45,9 +51,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     void choose(selected);
   };
   window.addEventListener('still-local-cache-cleared',onLocalCacheCleared);
-  const seek = timestamp => {if (!selected || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
+  const seek = timestamp => {if (!selected || !hasLessonVideo() || !Number.isFinite(timestamp)) return; player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp)); updateTimeline();};
   const updatePlayback = () => {const button = $("[data-play]"); button.textContent = player.paused ? "▶" : "❚❚"; button.setAttribute("aria-label", player.paused ? "Play video" : "Pause video");};
   function updateTimeline() {
+    if(destroyed)return;
     const duration = Number.isFinite(player.duration) ? player.duration : Number(selected?.duration) || 0;
     $('[data-current]').textContent = time(player.currentTime);
     $('[data-duration]').textContent = time(duration);
@@ -66,15 +73,15 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   function renderComments() {
     const list = $('[data-comments]'); list.replaceChildren(); $('[data-markers]').replaceChildren();
     const visible = comments.filter(item => commentFilter === 'all' || (commentFilter === 'mine' ? item.author_id === userId : item.is_teacher));
-    if (!visible.length) {const empty = document.createElement('p'); empty.className = 'unit-comment-empty'; empty.textContent = comments.length ? 'No comments match this filter.' : 'Start the discussion with a comment at a moment in this video.'; list.append(empty);}
+    if (!visible.length) {const empty = document.createElement('p'); empty.className = 'unit-comment-empty'; empty.textContent = comments.length ? 'No comments match this filter.' : 'Start the discussion with a text or video comment.'; list.append(empty);}
     for (const item of visible) {
-      const article = document.createElement('article'); article.className = 'unit-comment'; article.dataset.timestamp = item.timestamp;
+      const article = document.createElement('article'); article.className = 'unit-comment'; if(item.timestamp!=null && hasLessonVideo())article.dataset.timestamp = item.timestamp;
       const heading = document.createElement('header'), author = document.createElement('strong'); author.textContent = item.author_name; heading.append(author);
       if (item.is_teacher) {const badge = document.createElement('span'); badge.className = 'unit-teacher-badge'; badge.textContent = 'Teacher'; heading.append(badge);}
-      const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'unit-comment-time'; jump.textContent = time(item.timestamp); jump.setAttribute('aria-label', `Jump to ${time(item.timestamp)}`); jump.onclick = () => seek(item.timestamp); heading.append(jump);
+      const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'unit-comment-time'; jump.textContent = time(item.timestamp); jump.setAttribute('aria-label', `Jump to ${time(item.timestamp)}`); jump.onclick = () => seek(item.timestamp); if(item.timestamp!=null && hasLessonVideo())heading.append(jump);
       const body = document.createElement('p'); body.textContent = item.body;
       const footer = document.createElement('footer'), date = document.createElement('time'); date.dateTime = new Date(item.created_at).toISOString(); date.textContent = new Date(item.created_at).toLocaleString(); footer.append(date);
-      if (item.can_delete) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'unit-text-button'; remove.textContent = 'Delete'; remove.onclick = async () => {try {await request(`/api/feedback/videos/${selected.id}/comments/${item.id}`, {method: 'DELETE'}); await loadComments();} catch (error) {say(error.message, true);}}; footer.append(remove);}
+      if (item.can_delete) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'unit-text-button'; remove.textContent = 'Delete'; remove.onclick = async () => {try {await request(`${commentPath(selected)}/${encodeURIComponent(item.id)}`, {method: 'DELETE'}); await loadComments();} catch (error) {say(error.message, true);}}; footer.append(remove);}
       article.append(heading, body);
       if (item.asset_id) {
         const play = document.createElement('button');
@@ -83,6 +90,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
         article.append(play);
       }
       article.append(footer); list.append(article);
+      if(item.timestamp==null || !hasLessonVideo())continue;
       const marker = document.createElement('button'); marker.type = 'button'; marker.className = 'unit-marker'; marker.textContent = '●'; marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`; marker.setAttribute('aria-label', marker.title); marker.dataset.timestamp = item.timestamp; marker.style.left = `${Math.min(100, item.timestamp / (Number(selected.duration) || 1) * 100)}%`; marker.onclick = () => seek(item.timestamp); $('[data-markers]').append(marker);
     }
     updateTimeline();
@@ -91,7 +99,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
-    try {const result = await request(`/api/feedback/videos/${id}/comments`); if (sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments; renderComments(); say('');}
+    try {const result = await request(commentPath(selected)); if (sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments; renderComments(); say('');}
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
   async function saveCurrentLessonToLibrary() {
@@ -173,7 +181,11 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     initialized = true;
     ++requestId; clearMediaPlayer(player); player.pause(); player.removeAttribute('src'); player.load();
     selected = next; comments = []; $('[data-title]').textContent = next?.title || 'Choose a unit video';
-    const hasVideo=!!next?.asset_id, canComment=!!commentVideoId(next)&&hasVideo;
+    const hasVideo=!!next?.asset_id, canComment=!!commentVideoId(next)&&(hasVideo||next?.is_unit_lesson);
+    $('[data-capture]').hidden=!hasVideo;
+    $('[data-captured]').hidden=!hasVideo;
+    $('[data-form] label').textContent=hasVideo?'Add a timestamped comment':'Add a comment';
+    $('.stage-heading .eyebrow').textContent=next?.is_unit_lesson?'LESSON · POSTED BY TEACHER':'UNIT VIDEO · POSTED BY TEACHER';
     const description=$('[data-description]');
     description.hidden=!renderTeachingDescription($('[data-description-body]'),next?.description);
     $('.unit-player').hidden=!hasVideo;
@@ -187,7 +199,13 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     const form = $('[data-form]'); form.hidden = !canComment;
     const entryDraft = draft(); $('#unit-comment-body').value = entryDraft?.body || '';
     const actions = $('[data-actions]'); actions.replaceChildren();
-    if (isTeacher) {
+    if(next?.is_unit_lesson){
+      for(const [direction,label] of [[-1,'Previous lesson'],[1,'Next lesson']]){
+        const neighbor=adjacentUnitEntry(entries,next.id,direction);
+        const button=document.createElement('button');button.type='button';button.className='quiet small';button.textContent=label;
+        button.disabled=!neighbor;button.onclick=()=>neighbor&&onNavigate?.(neighbor);actions.append(button);
+      }
+    } else if (isTeacher) {
       const titleField = document.createElement('input'); titleField.type = 'text'; titleField.maxLength = 200; titleField.placeholder = 'Video title'; titleField.setAttribute('aria-label', 'Unit video title (optional)'); titleField.dataset.uploadTitle = '';
       const upload = document.createElement('button'); upload.type = 'button'; upload.className = 'primary small'; upload.textContent = 'Post videos'; upload.onclick = () => {$('[data-files]').files.length ? void postFiles($('[data-files]').files) : $('[data-files]').click();};
       const files = document.createElement('input'); files.type = 'file'; files.accept = 'video/*'; files.multiple = true; files.hidden = true; files.dataset.files = '';
@@ -233,9 +251,9 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
         onDeferred:()=>{if(selected?.id===requestedId && !storage.getNoAutoDownload())olderButton.hidden=false;},
         onError:error => say(error.message,true)
       }).then(() => {if (selected?.id === requestedId) player.playbackRate = playbackSpeed;});
-      if(canComment)void loadComments();
     }
     renderComments(); updateTimeline();
+    if(canComment)void loadComments();
   }
   async function postFiles(fileList) {
     if (uploading || !selectedUnit?.id) return;
@@ -271,12 +289,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   attachPlaybackSpeedControls(player,{container:$('[data-speed]'),initialRate:playbackSpeed,onChange:rate=>{playbackSpeed=rate;},fullscreenButton:$('[data-fullscreen]'),fullscreenTarget:$('.unit-player'),onFullscreenError:error=>say(error.message,true)});
   $('[data-refresh]').onclick = () => void loadComments();
   $('[data-filter]').value = commentFilter; $('[data-filter]').onchange = event => {commentFilter = event.target.value; renderComments();};
-  $('[data-capture]').onclick = () => {const entryDraft = draft(); if (!entryDraft) return; if (!entryDraft.captured) entryDraft.resume = !player.paused; entryDraft.timestamp = Math.min(player.currentTime || 0, Number(selected.duration) || player.currentTime || 0); entryDraft.captured = true; player.pause(); updateTimeline();};
+  $('[data-capture]').onclick = () => {const entryDraft = draft(); if (!entryDraft) return; if (!entryDraft.captured) entryDraft.resume = !player.paused; entryDraft.timestamp = hasLessonVideo()?Math.min(player.currentTime || 0, Number(selected.duration) || player.currentTime || 0):null; entryDraft.captured = true; player.pause(); updateTimeline();};
   function captureForVideo() {if (selected && !draft()?.captured) $('[data-capture]').click();}
   async function saveCommentFile(file, id) {
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
-    const saved = await storage.saveVideo(file, {kind: 'unit_comment', feedback_video_id: commentVideoId(selected),
+    const saved = await storage.saveVideo(file, {kind: 'unit_comment', feedback_video_id: entryDraft.targetId,
       filename: file.name || 'video-feedback.webm'});
     entryDraft.file = file;
     entryDraft.localId = saved.id;
@@ -300,7 +318,7 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     openVideoPopup({file, title: 'Preview video feedback', onUse: () => saveCommentFile(file, id), isUploader: true});
   };
   $('[data-preview-feedback]').onclick = () => {const localId = draft()?.localId; if (localId) openVideoPopup({assetId:localId, storage, title: 'Preview video feedback', isUploader: true});};
-  $('[data-remove-feedback]').onclick = () => {const entryDraft = draft(); if (entryDraft && !posting) {entryDraft.file = null; entryDraft.assetId = null; updateTimeline();}};
+  $('[data-remove-feedback]').onclick = () => {const entryDraft = draft(); if (entryDraft && !posting) {entryDraft.file = null; entryDraft.assetId = null; entryDraft.jobId=null; entryDraft.localId=null; updateTimeline();}};
   $('#unit-comment-body').onfocus = () => {const entryDraft = draft(); if (entryDraft && !entryDraft.captured) $('[data-capture]').click();};
   $('#unit-comment-body').oninput = event => {const entryDraft = draft(); if (entryDraft) {entryDraft.body = event.target.value; updateTimeline();}};
   $('#unit-comment-body').onkeydown = event => {if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {event.preventDefault(); if (!$('[data-submit]').disabled) $('[data-form]').requestSubmit();}};
@@ -309,18 +327,19 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     if (!target || !commentVideoId(target) || (!entryDraft?.body.trim() && !entryDraft?.file) || posting) return;
     if (!entryDraft.captured) $('[data-capture]').click();
     posting = true; updateTimeline();
+    if(entryDraft.jobId && !entryDraft.assetId)say('Synchronizing video comment… You may continue to another lesson.');
     try {
       if (entryDraft.jobId && !entryDraft.assetId) {
         const synced = await storage.mediaSession.awaitSynced(entryDraft.jobId);
         entryDraft.assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
         if (!entryDraft.assetId) throw new Error('The saved video has no server asset.');
       }
-      await request(`/api/feedback/videos/${commentVideoId(target)}/comments`, {
-        method: 'POST', body: JSON.stringify({timestamp: entryDraft.timestamp, body: entryDraft.body, asset_id: entryDraft.assetId || null}),
+      await request(commentPath(target), {
+        method: 'POST', body: JSON.stringify({timestamp: target.asset_id?entryDraft.timestamp:null, body: entryDraft.body, asset_id: entryDraft.assetId || null}),
       });
       const resume = entryDraft.resume;
       drafts.delete(target.id);
-      if (selected?.id === target.id) {
+      if (!destroyed && selected?.id === target.id) {
         $('#unit-comment-body').value = '';
         await loadComments();
         if (resume) await player.play().catch(() => {});
@@ -330,5 +349,5 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     finally {posting = false; updateTimeline();}
   };
   void choose(entry);
-  return {player, destroy() {window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
+  return {player, destroy() {destroyed=true;window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }

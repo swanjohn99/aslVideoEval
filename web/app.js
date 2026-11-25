@@ -31,7 +31,6 @@ import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {createLibraryPreviewPlayer} from './library-preview.js';
 import {sortTeacherSidebarEntries} from './studio-sidebar-order.js';
 import {unitTeachingEntries,adjacentUnitEntry} from './unit-lesson-sidebar.js';
-import {mountUnitLesson} from './unit-lesson-view.js';
 import {navigateTeacherFeedbackTimestamp} from './teacher-feedback-timestamp.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {installMediaFreshnessGate} from './media-freshness.js';
@@ -2047,9 +2046,10 @@ function renderUnitDiscussion() {
   const root = $('unit-discussion'), {course, unit} = unitDiscussionContext;
   if(selectedUnitLesson){
     const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos});
-    mountUnitLesson(root,{lesson:selectedUnitLesson,entries,storage,
-      onNavigate:navigateUnitEntry,
-      onError:error=>console.warn('Lesson playback unavailable:',error.message)});
+    unitDiscussion=mountUnitDiscussion(root,{
+      entry:{...selectedUnitLesson,is_unit_lesson:true},unit,isTeacher:!!isLmsTeacher,
+      userId:lmsUser?.id,storage,entries,onNavigate:navigateUnitEntry
+    });
     return;
   }
   unitDiscussion = mountUnitDiscussion(root, {entry: selectedUnitVideo, unit, isTeacher: !!isLmsTeacher, userId: lmsUser?.id,
