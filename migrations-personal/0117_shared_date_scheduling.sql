@@ -3,8 +3,9 @@
 ALTER TABLE assignments ADD COLUMN schedule_starts_at INTEGER;
 -- Test-environment migration: reset old schedule/release values, not teaching content or submissions.
 ALTER TABLE classes ADD COLUMN schedule_timezone TEXT NOT NULL DEFAULT 'UTC';
-UPDATE assignments SET schedule_starts_at=NULL,release_at=NULL,closes_at=NULL,timing_revision=timing_revision+1;
-UPDATE unit_lessons SET starts_at=NULL;
+-- Archived children are immutable and retain their historical schedules.
+UPDATE assignments SET schedule_starts_at=NULL,release_at=NULL,closes_at=NULL,timing_revision=timing_revision+1 WHERE archived_at IS NULL;
+UPDATE unit_lessons SET starts_at=NULL WHERE archived_at IS NULL;
 UPDATE units SET starts_at=NULL;
 UPDATE classes SET starts_at=NULL,ends_at=NULL,timing_revision=timing_revision+1;
 CREATE TRIGGER immutable_class_timezone BEFORE UPDATE OF schedule_timezone ON classes

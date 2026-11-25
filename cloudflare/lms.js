@@ -2155,13 +2155,14 @@ export async function handleLms(req, env, user, path, ctx) {
       const title = Object.hasOwn(body,'name') ? text(body.name,200,true) : null;
       const description = Object.hasOwn(body,'description') ? text(body.description,10000,false) : null;
       const richDescription = body.description_rich !== undefined ? validateLessonDescription(body.description_rich).json : null;
-      const contentRequested = Object.hasOwn(body,'name') || Object.hasOwn(body,'description') || Object.hasOwn(body,'description_rich');
+      const contentRequested = Object.hasOwn(body,'name') || Object.hasOwn(body,'description') || Object.hasOwn(body,'description_rich') ||
+        Object.hasOwn(body,'text_response_required') || Object.hasOwn(body,'video_response_required');
       const destinationKey = replacementDestination('assignment',id);
       // The existing permanent destination lock also protects instructional text.
       // A locked content-bearing PATCH is a silent no-op; settings-only PATCHes remain permitted.
       const lockedResponse = async () => {
-        const saved = await first(env,'SELECT title,instructions,description_json,video_asset_id FROM assignments WHERE id=?',id);
-        return json({ok:true,content_locked:true,assignment:{title:saved.title,instructions:saved.instructions,description_rich:parse(saved.description_json||'[]'),video_asset_id:saved.video_asset_id}});
+        const saved = await first(env,'SELECT title,instructions,description_json,video_asset_id,text_response_required,video_response_required FROM assignments WHERE id=?',id);
+        return json({ok:true,content_locked:true,assignment:{title:saved.title,instructions:saved.instructions,description_rich:parse(saved.description_json||'[]'),video_asset_id:saved.video_asset_id,text_response_required:saved.text_response_required,video_response_required:saved.video_response_required}});
       };
       if (contentRequested && await replacementNotAllowed(env,destinationKey)) return lockedResponse();
       let maxAttempts = body.max_attempts === undefined ? (current.max_attempts || 1) : Number(body.max_attempts);
@@ -2171,12 +2172,20 @@ export async function handleLms(req, env, user, path, ctx) {
       if (extraTime !== null && body.youtube_video_id) throw new HttpError('Remove the YouTube resource before enabling a timed evaluation.');
       if (extraTime !== null && await first(env, 'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1', id)) throw new HttpError('A video quiz cannot also be a timed evaluation.',409);
       const hasQuiz = !!await first(env,'SELECT 1 FROM quiz_questions WHERE assignment_id=? LIMIT 1',id);
+      const textRequired=Object.hasOwn(body,'text_response_required')
+        ? body.text_response_required===true||body.text_response_required===1?1:body.text_response_required===false||body.text_response_required===0?0:(()=>{throw new HttpError('Text response requirement must be true or false.');})()
+        : Number(current.text_response_required||0);
+      let videoRequired=Object.hasOwn(body,'video_response_required')
+        ? body.video_response_required===true||body.video_response_required===1?1:body.video_response_required===false||body.video_response_required===0?0:(()=>{throw new HttpError('Video response requirement must be true or false.');})()
+        : Number(current.video_response_required??1);
+      if(extraTime!==null)videoRequired=1;
+      if(hasQuiz)videoRequired=0;
       const continuous = Object.hasOwn(body,'continuous_recording_only') ? (!!body.continuous_recording_only && extraTime===null && !hasQuiz ? 1 : 0) : current.continuous_recording_only;
       // Check inside the D1 write, not only in the preliminary read: a lock can win while Save is in flight.
       const guard = '(?=0 OR '+replacementAllowedSQL('?')+')';
       const guardArgs = [Number(contentRequested),destinationKey];
       const result = await env.DB.batch([
-        statement(env,'UPDATE assignments SET title=COALESCE(?,title),instructions=COALESCE(?,instructions),description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=? WHERE id=? AND '+guard,title,description,richDescription,extraTime,extraTime===null?1:maxAttempts,continuous,id,...guardArgs),
+        statement(env,'UPDATE assignments SET title=COALESCE(?,title),instructions=COALESCE(?,instructions),description_json=COALESCE(?,description_json),extra_time_seconds=?,max_attempts=?,continuous_recording_only=?,text_response_required=?,video_response_required=?,content_revision=content_revision+CASE WHEN ?=1 THEN 1 ELSE 0 END WHERE id=? AND '+guard,title,description,richDescription,extraTime,extraTime===null?1:maxAttempts,continuous,textRequired,videoRequired,Number(contentRequested),id,...guardArgs),
         statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND '+guard,user.id,...guardArgs)
       ]);
       if (!changes(result[0]) && contentRequested && await replacementNotAllowed(env,destinationKey)) return lockedResponse();

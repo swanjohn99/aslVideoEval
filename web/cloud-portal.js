@@ -128,7 +128,8 @@ function resumePreparedAttachments() {
     .catch(error => console.warn('Private media attachment will retry:',error.message));
 }
 function updateTimedControls() {
-  const savedAssetId = $('text-form').dataset.videoAssetId;
+  const form=$('text-form');
+  const savedAssetId = form.dataset.videoAssetId;
   const hasVideo = assignmentVideoFile ? assignmentVideoValidated : lessonHasVideo({assetId:savedAssetId,library:selectedLibraryVideo});
   const toggle = $('assignment-timed-toggle');
   toggle.disabled = !hasVideo && !timedAssignmentEnabled;
@@ -143,6 +144,7 @@ function updateTimedControls() {
   $('assignment-continuous-label').hidden = !continuousEligible;
   $('assignment-continuous-note').hidden = !continuousEligible;
   $('assignment-continuous-recording').disabled = !continuousEligible;
+  updateResponseRequirementControls(form,timedAssignmentEnabled);
   $('assignment-max-attempts').disabled = !timedAssignmentEnabled;
   const canCreateQuiz = canCreateAssignmentQuiz({
     isAssignment: $('text-form').elements.action.value === 'assignment',
@@ -164,6 +166,17 @@ function updateTimedControls() {
   $('assignment-timing-note').textContent = timedAssignmentEnabled
     ? 'Time allowed: video duration plus the extra seconds entered.'
     : !hasVideo ? 'Add a video to enable timed assignments.' : 'Students can submit a regular video response.';
+}
+function updateResponseRequirementControls(form,timedAssignmentEnabled) {
+  const quiz=form.dataset.hasQuiz==='true',locked=form.dataset.replacementNotAllowed==='true';
+  $('assignment-text-required').disabled=locked;
+  $('assignment-video-required-label').hidden=quiz;
+  if(timedAssignmentEnabled)$('assignment-video-required').checked=true;
+  $('assignment-video-required').disabled=timedAssignmentEnabled||quiz||locked;
+  $('assignment-response-note').textContent=quiz
+    ? 'Quiz checkpoints are required; an overall written response is optional.'
+    : timedAssignmentEnabled ? 'Timed assignments always require a recorded response.'
+    : 'Students submit every required response component together.';
 }
 function showAssignmentPreview(file = null, assetId = '', filename = '') {
   // One shared lesson preview for Unit and Assignment. Only IndexedDB-backed
@@ -489,6 +502,8 @@ function openText(action, parent, title, assignment = false, current = null, inl
   timedAssignmentEnabled = assignment && current?.extra_time_seconds != null;
   form.dataset.hasQuiz = assignment && Number(current?.quiz_question_count || 0) > 0 ? 'true' : '';
   $('assignment-continuous-recording').checked = !!current?.continuous_recording_only;
+  $('assignment-text-required').checked=!!current?.text_response_required;
+  $('assignment-video-required').checked=current?.video_response_required===undefined?true:!!current.video_response_required;
   $('assignment-video-actions').hidden = !hasVideoControls;
   $('assignment-extras').hidden = !assignment;
   $('assignment-quiz-controls').hidden = !assignment;
@@ -998,7 +1013,7 @@ $('text-form').onsubmit = async event => {
     path='/api/classes';payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(creating?{schedule_timezone:form.dataset.scheduleTimezone||deviceScheduleTimezone(),starts_at:start,ends_at:end}: {})};
   }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
-  else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked}; }
+  else { path='/api/assignments'; payload={unit_id:values.parent,name:values.name,description:values.description,extra_time_seconds:timedAssignmentEnabled ? Number(values.extra_time_seconds) : null,max_attempts:timedAssignmentEnabled ? (Number(values.max_attempts) === 0 ? 1 : Number(values.max_attempts)) : 1,continuous_recording_only:!timedAssignmentEnabled && !form.dataset.hasQuiz && $('assignment-continuous-recording').checked,text_response_required:$('assignment-text-required').checked,video_response_required:timedAssignmentEnabled?true:!form.dataset.hasQuiz&&$('assignment-video-required').checked}; }
   // Preserve actual rich text (including safe inline images) in D1.
   // Plain instructions are a compatibility projection for legacy readers.
   if(values.action==='assignment'){
@@ -1158,6 +1173,8 @@ assignmentLessonContent=assignmentLessonController;
 $('assignment-timed-toggle').onclick=()=>{timedAssignmentEnabled=true;updateTimedControls();};
 $('assignment-regular-toggle').onclick=()=>{timedAssignmentEnabled=false;updateTimedControls();};
 $('assignment-continuous-recording').onchange=updateTimedControls;
+$('assignment-text-required').onchange=updateTimedControls;
+$('assignment-video-required').onchange=updateTimedControls;
 $('create-quiz').onclick = () => {
   const form = $('text-form');
   if (form.dataset.saving === 'true' || $('create-quiz').disabled || timedAssignmentEnabled) return;

@@ -4,6 +4,38 @@ import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifec
 import {replacementDestination,replacementNotAllowed,setReplacementNotAllowed,replacementAllowedSQL} from '../cloudflare/media-replacement-locks.js';
 import {createVideoLifecycleService,VIDEO_LIFECYCLE_EVENTS} from '../cloudflare/media-lifecycle-events.js';
 
+test('schedule migration resets active content while preserving archived schedules and guards',async t=>{
+  const n=1700000000000;
+  const app=await lifecycleMiniflareFixture({beforeFoundation:seedLegacyLifecycleData,
+    beforeScheduling:async db=>{
+      await db.prepare("UPDATE classes SET starts_at=?,ends_at=?,timing_revision=4 WHERE id='class'").bind(n,n+10000).run();
+      await db.prepare("UPDATE units SET starts_at=? WHERE id='unit'").bind(n+1000).run();
+      for(const [id,archivedAt] of [['active',null],['archived',n]]){
+        // Insert historical schedules with their archive marker: existing guards must stay enabled.
+        await db.prepare('INSERT INTO assignments(id,unit_id,title,position,release_at,closes_at,timing_revision,extra_time_seconds,archived_at) VALUES(?,?,?,?,?,?,?,?,?)')
+          .bind(id+'-assignment','unit',id,1,n+2000,n+9000,7,10,archivedAt).run();
+        await db.prepare('INSERT INTO unit_lessons(id,unit_id,base_title,starts_at,created_at,updated_at,archived_at) VALUES(?,?,?,?,?,?,?)')
+          .bind(id+'-lesson','unit',id,n+3000,n,n,archivedAt).run();
+      }
+    }});
+  t.after(()=>app.close());
+  const db=app.db;
+  assert.deepEqual(await db.prepare("SELECT release_at,closes_at,schedule_starts_at,timing_revision,archived_at FROM assignments WHERE id='archived-assignment'").first(),
+    {release_at:n+2000,closes_at:n+9000,schedule_starts_at:null,timing_revision:7,archived_at:n});
+  assert.deepEqual(await db.prepare("SELECT release_at,closes_at,schedule_starts_at,timing_revision,archived_at FROM assignments WHERE id='active-assignment'").first(),
+    {release_at:null,closes_at:null,schedule_starts_at:null,timing_revision:8,archived_at:null});
+  assert.deepEqual(await db.prepare("SELECT starts_at,archived_at FROM unit_lessons WHERE id='archived-lesson'").first(),
+    {starts_at:n+3000,archived_at:n});
+  assert.deepEqual(await db.prepare("SELECT starts_at,archived_at FROM unit_lessons WHERE id='active-lesson'").first(),
+    {starts_at:null,archived_at:null});
+  assert.deepEqual(await db.prepare("SELECT starts_at,ends_at,timing_revision FROM classes WHERE id='class'").first(),
+    {starts_at:null,ends_at:null,timing_revision:5});
+  assert.equal((await db.prepare("SELECT starts_at FROM units WHERE id='unit'").first()).starts_at,null);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM submissions WHERE assignment_id='assignment'").first()).n,1);
+  await assert.rejects(db.prepare("UPDATE assignments SET title='Changed' WHERE id='archived-assignment'").run(),/Assignment is archived/);
+  await assert.rejects(db.prepare("UPDATE unit_lessons SET base_title='Changed' WHERE id='archived-lesson'").run(),/Lesson is archived/);
+});
+
 test('fresh D1 installs lifecycle v2 active, including final 9999 migration',async t=>{
   const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
   const policy=await app.db.prepare('SELECT * FROM lifecycle_policy').first();
