@@ -1794,7 +1794,6 @@ function renderStudentAssignmentLanding() {
     heading.append(title, submissionActions);
     landing.append(heading);
   }
-  landing.append(element('h2', '', 'Assignment description'));
   const assignmentDescription=element('div','assignment-description student-rich-description');
   renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
     fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
