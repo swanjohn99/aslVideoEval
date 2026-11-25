@@ -88,6 +88,16 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     onLibrary:pickLibrary,onSaveLibrary:saveSelectedToLibrary,
     recordTitle:'Record a unit lesson video'
   });
+  // Lesson-specific option: keep outside the shared content markup so it is
+  // not cloned into the assignment editor or saved to reusable Libraries.
+  const privacyOption=document.createElement('label');
+  privacyOption.className='assignment-continuous-option';
+  privacyOption.style.cssText='display:flex;align-items:center;gap:.5rem;margin:.65rem 0;';
+  const privateComments=document.createElement('input');
+  privateComments.type='checkbox';privateComments.id='unit-lesson-private-comments';
+  privacyOption.append(privateComments,document.createTextNode('Make comments private'));
+  $('unit-lesson-preview').after(privacyOption);
+  privateComments.onchange=()=>{const item=current();if(item)item.comments_private=privateComments.checked;};
   const previewEditor=lessonContent;
   const inlineEditor=createTeachingDescriptionEditor({
     editor:inlineDescription,imageInput:inlineImage,notify,
@@ -127,6 +137,8 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   }
   function renderPreview(){
     const item=current();
+    privateComments.checked=!!item?.comments_private;
+    privateComments.disabled=!item;
     $('unit-lesson-selection-hint').textContent=item
       ?'Lesson '+(lessons.indexOf(item)+1)+' of '+lessons.length:'Add or select a lesson below';
     lessonContent.select(item?{
@@ -247,7 +259,8 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       description_override:item.description_override,
       video_mode:item.video_mode,
       asset_override_id:item.video_mode==='replace'?item.asset_override_id:null,
-      pending_job_id:item.pending_job_id||null
+      pending_job_id:item.pending_job_id||null,
+      comments_private:!!item.comments_private
     };
   }
   // Use the same revision-checked serializer as the full lesson editor.

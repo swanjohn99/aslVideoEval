@@ -106,7 +106,10 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
-    try {const result = await request(commentPath(selected)); if (destroyed || sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments; renderComments(); say('');}
+    try {const result = await request(commentPath(selected)); if (destroyed || sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments;
+      const all=$('[data-filter]').querySelector('option[value="all"]');
+      all.textContent=result.comments_private&&!isTeacher?'My and teacher comments':'Everyone';
+      renderComments(); say('');}
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
   async function saveCurrentLessonToLibrary() {

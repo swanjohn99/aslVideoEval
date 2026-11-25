@@ -161,7 +161,7 @@ async function unitFor(env, user, id, ownerOnly = false) {
 }
 async function feedbackVideoFor(env, user, id, ownerOnly = false) {
   if(typeof id==='string' && id.startsWith('lesson:')){
-    const lesson=await first(env,`SELECT l.id AS lesson_id,l.unit_id,l.starts_at,a.id AS asset_id,a.metadata_json
+    const lesson=await first(env,`SELECT l.id AS lesson_id,l.unit_id,l.starts_at,l.comments_private,a.id AS asset_id,a.metadata_json
       FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
       LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
       LEFT JOIN assets a ON a.id=CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END
@@ -207,8 +207,12 @@ async function unitFeedbackRoute(req, env, user, path) {
   }
   if (isComments && !match[2] && req.method === 'GET') {
     const comments = await rows(statement(env, `SELECT c.*,u.display_name AS author_name FROM ${table} c
-      JOIN users u ON u.id=c.author_id WHERE c.${key}=? ORDER BY c.timestamp,c.created_at,c.id`, target));
-    return json({comments: comments.map(comment => ({...comment, is_teacher: comment.author_id === video.owner_id,
+      JOIN users u ON u.id=c.author_id WHERE c.${key}=? ${video.lesson_id?`AND EXISTS(
+        SELECT 1 FROM unit_lessons l JOIN units un ON un.id=l.unit_id JOIN classes cl ON cl.id=un.class_id
+        WHERE l.id=c.lesson_id AND l.hidden=0 AND l.archived_at IS NULL
+        AND (l.comments_private=0 OR cl.owner_id=? OR c.author_id=? OR c.author_id=cl.owner_id)
+      )`:''} ORDER BY c.timestamp,c.created_at,c.id`, target,...(video.lesson_id?[user.id,user.id]:[])));
+    return json({comments_private:!!video.comments_private,comments: comments.map(comment => ({...comment, is_teacher: comment.author_id === video.owner_id,
       can_delete: comment.author_id === user.id || video.owner_id === user.id}))});
   }
   if (isComments && !match[2] && req.method === 'POST') {
@@ -238,7 +242,7 @@ async function unitFeedbackRoute(req, env, user, path) {
   }
   if (isComments && match[2] && req.method === 'DELETE') {
     const comment = await first(env, `SELECT * FROM ${table} WHERE id=? AND ${key}=?`, decodeURIComponent(match[2]), target);
-    if (!comment) throw new HttpError('This comment is no longer available.', 404);
+    if (!comment || (video.comments_private && user.id!==video.owner_id && comment.author_id!==user.id && comment.author_id!==video.owner_id)) throw new HttpError('This comment is no longer available.', 404);
     if (comment.author_id !== user.id && video.owner_id !== user.id) throw new HttpError('You can only delete your own comments.', 403);
     await run(env, `DELETE FROM ${table} WHERE id=? AND ${key}=?`, comment.id,target);
     return json({ok: true});
@@ -304,6 +308,14 @@ async function visibleAssets(env, user, view = 'all') {
   return [...new Map([...ordinary, ...unitVideoAssets].map(asset => [asset.id, asset])).values()];
 }
 async function visibleAsset(env, user, id) {
+  const attachedLessonComment=await first(env,'SELECT 1 FROM unit_lesson_comments WHERE asset_id=?',id);
+  if(attachedLessonComment)return first(env,`SELECT a.* FROM assets a
+    JOIN unit_lesson_comments cm ON cm.asset_id=a.id
+    JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE a.id=? AND l.hidden=0 AND l.archived_at IS NULL
+    AND (c.owner_id=? OR (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?
+      AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)
+      AND (l.comments_private=0 OR cm.author_id=? OR cm.author_id=c.owner_id)))`,id,user.id,Date.now(),user.id,user.id);
   const direct=await first(env, `SELECT DISTINCT v.* FROM assets v WHERE v.id=? AND (
     ((v.owner_id=? AND v.archive_expires_at IS NULL AND v.kind IN ('correction','reference','evaluated')) OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE c.owner_id=? AND a.archived_at IS NULL AND a.video_asset_id=v.id) OR
@@ -323,13 +335,6 @@ async function visibleAsset(env, user, id) {
     user.id,user.id, user.id,user.id, user.id,user.id,
     user.id,user.id,user.id,user.id,user.id);
   if(direct)return direct;
-  const lessonCommentAsset=await first(env,`SELECT a.* FROM assets a
-    JOIN unit_lesson_comments cm ON cm.asset_id=a.id
-    JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
-    WHERE a.id=? AND l.hidden=0 AND l.archived_at IS NULL
-    AND (c.owner_id=? OR (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?
-      AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)))`,id,user.id,Date.now(),user.id);
-  if(lessonCommentAsset)return lessonCommentAsset;
   if(await authorizedUnitLessonAsset(env,user,id))
     return first(env,'SELECT * FROM assets WHERE id=?',id);
   // Permanent teacher Library references continue granting private playback
@@ -512,7 +517,9 @@ export async function workspace(env, user, view) {
   const lessonItems = await unitLessonWorkspace(env,user,view);
   const commentAssets=await rows(statement(env,`SELECT DISTINCT a.* FROM assets a
     JOIN unit_lesson_comments cm ON cm.asset_id=a.id
-    WHERE cm.lesson_id IN (SELECT value FROM json_each(?))`,JSON.stringify(lessonItems.map(item=>item.id))));
+    JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE cm.lesson_id IN (SELECT value FROM json_each(?))
+    AND (l.comments_private=0 OR c.owner_id=? OR cm.author_id=? OR cm.author_id=c.owner_id)`,JSON.stringify(lessonItems.map(item=>item.id)),user.id,user.id));
   const knownAssets=new Set(records.map(item=>item.id));
   for(const asset of commentAssets)if(!knownAssets.has(asset.id)){records.push(asset);knownAssets.add(asset.id);}
   const extraAssetIds=[...new Set(lessonItems.map(item=>item.asset_id).filter(Boolean))];
@@ -1644,8 +1651,8 @@ export async function handleLms(req, env, user, path, ctx) {
             COALESCE(l.description_override_json,t.description_json,l.base_description_json) AS description_json,
             CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END AS asset_id
             FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=? WHERE l.id=? AND l.hidden=0 AND l.archived_at IS NULL`,user.id,item.item_id);if(!l)continue;
-          ops.push(statement(env,`INSERT INTO unit_lessons(id,unit_id,base_title,base_description_json,base_asset_id,position,hidden,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,0,?,?)`,uid(),newUnit,l.title,l.description_json||'[]',l.asset_id,l.position,now,now));
+          ops.push(statement(env,`INSERT INTO unit_lessons(id,unit_id,base_title,base_description_json,base_asset_id,position,hidden,created_at,updated_at,comments_private)
+            VALUES(?,?,?,?,?,?,0,?,?,?)`,uid(),newUnit,l.title,l.description_json||'[]',l.asset_id,l.position,now,now,l.comments_private||0));
         }
       }
     }
@@ -1661,7 +1668,7 @@ export async function handleLms(req, env, user, path, ctx) {
     // has them. Never restore access to a former class member or to private
     // unpublished feedback.
     let asset=await visibleAsset(env,user,id);
-    if (!asset) asset=await first(env,`SELECT v.* FROM assets v WHERE v.id=? AND (
+    if (!asset && !await first(env,'SELECT 1 FROM unit_lesson_comments WHERE asset_id=?',id)) asset=await first(env,`SELECT v.* FROM assets v WHERE v.id=? AND (
       v.owner_id=? OR
       EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
         JOIN class_memberships m ON m.class_id=u.class_id
@@ -1684,7 +1691,9 @@ export async function handleLms(req, env, user, path, ctx) {
     // signed permission for offline playback of already downloaded bytes.
     const sourceVersion = new URL(req.url).searchParams.get('version');
     let grant = null;
-    if (sourceVersion) try {
+    // Lesson-comment permissions can change when the teacher checks the privacy box.
+    // Keep the cache-first bytes, but require online authorization for playback.
+    if (sourceVersion && asset.kind!=='unit_comment' && !await first(env,'SELECT 1 FROM unit_lesson_comments WHERE asset_id=?',id)) try {
       grant = await issueOfflineMediaGrant(env.DB, {
         accountId:String(user.id),assetId:String(asset.id),version:sourceVersion,
       });
