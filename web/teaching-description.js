@@ -82,6 +82,21 @@ export function renderTeachingDescription(container,nodes,{fallback=''}={}){
   return false;
 }
 
+// Shared read-only layout for a video followed by optional rich/plain text.
+ // Keep existing players and their controls mounted so playback and cache state survive.
+export function renderVideoTextContent(parent, {
+  videoNodes = [], hasVideo = false, textSection, textBody = textSection,
+  nodes, fallback = '',
+}) {
+  for (const node of videoNodes) node.hidden = !hasVideo;
+  const hasText = renderTeachingDescription(textBody, nodes, {fallback});
+  textSection.hidden = !hasText;
+  // Existing lesson sections stay mounted for subsequent selections. New,
+  // empty assignment descriptions need not be inserted into the DOM at all.
+  if (hasText || textSection.parentElement === parent) parent.append(textSection);
+  return {hasVideo: !!hasVideo, hasText};
+}
+
 export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify}) {
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);
