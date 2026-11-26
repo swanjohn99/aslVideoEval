@@ -23,7 +23,7 @@ import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
-import {renderVideoTextContent} from './teaching-description.js';
+import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
@@ -183,7 +183,7 @@ function showTeacherQuizSheet(assignment) {
   for (const [child] of hiddenTeacherQuizStage) child.hidden = true;
   const sheet = element('section', 'teacher-quiz-sheet'); sheet.id = 'teacher-quiz-sheet';
   sheet.style.cssText = 'padding:20px;overflow:auto;max-height:75vh;width:100%';
-  stage.append(sheet);
+  placeContentPanel(stage, {nodes: [sheet]});
   activeTeacherQuizId = assignment.id;
   void mountTeacherQuizAnswers(sheet, assignment);
 }
@@ -1752,6 +1752,9 @@ function alignSubmissionToFolder() {
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
+function assignmentDescriptionFallback(assignment) {
+  return [assignment.instructions, assignment.description].find(value => typeof value === 'string' && value.trim()) || '';
+}
 function renderStudentAssignmentLanding() {
   const stage = $('review-stage');
   // Move the existing submission controls; their IDs, handlers and lock state
@@ -1772,15 +1775,18 @@ function renderStudentAssignmentLanding() {
     stage.append(landing);
   }
   const selectedAssignment = lmsAssignmentContext(state?.session.assignment_id);
-  const special = selectedAssignment?.assignment.extra_time_seconds != null ||
-    Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0;
+  const isQuiz = Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0;
+  const isTimed = selectedAssignment?.assignment.extra_time_seconds != null;
+  const special = isTimed || isQuiz;
+  const timedReview = !!(cloudStorage && isLmsStudent && selectedAssignment && isTimed &&
+    !isQuiz && submission() && !studentAssignmentDetailsOpen);
   const combined = !!(cloudStorage && isLmsStudent && selectedAssignment && !special && submission());
   const show = !!(cloudStorage && isLmsStudent && selectedAssignment &&
-    (combined || studentAssignmentDetailsOpen || !submission() || Number(selectedAssignment.assignment.quiz_question_count || 0) > 0));
+    (combined || timedReview || studentAssignmentDetailsOpen || !submission() || isQuiz));
   landing.hidden = !show;
   stage.classList.toggle('student-assignment-combined', combined);
-  stage.classList.toggle('student-assignment-active', show && !combined);
-  stage.classList.toggle('student-assignment-timed', show && special);
+  stage.classList.toggle('student-assignment-active', show && !combined && !timedReview);
+  stage.classList.toggle('student-assignment-timed', show && special && !timedReview);
   if (!show) return;
   const context = selectedAssignment;
   for (const player of landing.querySelectorAll('video')) {
@@ -1788,6 +1794,17 @@ function renderStudentAssignmentLanding() {
     clearMediaPlayer(player);
   }
   landing.replaceChildren();
+  // In timed playback the existing review shell already contains both videos.
+  // Append only the optional description below it, never a second player.
+  if (timedReview) {
+    const description = element('div','assignment-description student-rich-description');
+    const result = renderVideoTextContent(landing, {
+      hasVideo: true, textSection: description, nodes: context.assignment.description_rich,
+      fallback: assignmentDescriptionFallback(context.assignment)
+    });
+    landing.hidden = !result.hasText;
+    return;
+  }
   const originalHeading = combined ? element('h2', '', 'Original assignment') : null;
   if (originalHeading) {
     landing.append(originalHeading);
@@ -1807,17 +1824,17 @@ function renderStudentAssignmentLanding() {
   submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
   const assignmentVideoNodes = [];
-  const displayDescription = () => renderVideoTextContent(landing,{
-    videoNodes: assignmentVideoNodes,
-    hasVideo: !!context.assignment.video_asset_id && !timed,
+  const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{
+    videoNodes: assignmentVideoNodes, hasVideo,
     textSection: assignmentDescription, nodes: context.assignment.description_rich,
-    fallback: [context.assignment.instructions, context.assignment.description].find(value => typeof value === 'string' && value.trim()) || ''
+    fallback: assignmentDescriptionFallback(context.assignment)
   });
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
   if (context.assignment.quiz_question_count > 0) {
-    displayDescription();
     const quizRoot = element('section', 'student-quiz-root');
-    landing.append(quizRoot);
+    // The quiz owns every control and question checkpoint inside this slot.
+    assignmentVideoNodes.push(quizRoot);
+    displayDescription(true);
     void mountStudentQuiz(quizRoot, context.assignment, storage);
     return;
   }
@@ -1828,7 +1845,7 @@ function renderStudentAssignmentLanding() {
     lessonVideo.preload = 'metadata';
     lessonVideo.playsInline = true;
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
-    landing.append(lessonVideo);
+    placeContentPanel(landing, {nodes: [lessonVideo]});
     assignmentVideoNodes.push(lessonVideo, attachPlaybackSpeedControls(lessonVideo));
     installMediaFreshnessGate(lessonVideo, {
       enabled: () => cloudStorage && isLmsStudent,
@@ -1867,7 +1884,7 @@ function renderStudentAssignmentLanding() {
       onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
   }
-  const content = displayDescription();
+  const content = timed ? null : displayDescription();
   if (originalHeading && !content.hasVideo && !content.hasText) {
     originalHeading.remove();
     landing.hidden = true;
@@ -1877,6 +1894,7 @@ function renderStudentAssignmentLanding() {
     if (!context.assignment.video_asset_id) {
       landing.append(element('p', 'timed-attempt-status',
         'The teacher video is still synchronizing. You can start this timed evaluation once the video is ready.'));
+      displayDescription(false);
       return;
     }
     const attempt = context.assignment.evaluation_attempt;
@@ -1925,7 +1943,11 @@ function renderStudentAssignmentLanding() {
       }, 'primary small');
       actions.append(start);
     }
-    landing.append(actions); return;
+    // This launch area is not the timed recording dialog. Keep the existing
+    // attempt UI and modal behavior; the description follows the launch area.
+    landing.append(actions);
+    displayDescription(false);
+    return;
   }
   // Record/Upload live in the assignment header; Download remains below.
 
@@ -2044,6 +2066,13 @@ function render() {
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
   $('close-feedback').hidden = publishedPlayback(view.submission);
+  // Regular and side-by-side review share the same already-mounted media slot.
+  // The existing renderer retains ownership of hidden states and playback.
+  const reviewStage = $('review-stage');
+  placeContentPanel(reviewStage, {
+    nodes: [reviewStage.querySelector(':scope > .video-fit'), reviewStage.querySelector(':scope > .transport')],
+    present: !!view.submission, manageVisibility: false
+  });
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
