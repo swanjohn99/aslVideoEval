@@ -23,7 +23,7 @@ import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
-import {renderTeachingDescription} from './teaching-description.js';
+import {renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
@@ -1695,6 +1695,7 @@ function renderEditor(view = buildSubmissionView()) {
   $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
+  $('feedback-clip-preview').hidden = publishedViewer && !clip?.asset_id;
   syncFeedbackClipPreview(clip);
   if (clip) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
@@ -1707,7 +1708,7 @@ function renderEditor(view = buildSubmissionView()) {
       card.append(actions);
     }
     $('attached-clips').append(card);
-  } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
+  } else if (!publishedViewer) $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
   if (publishedViewer || isLmsStudent) $('feedback-note').readOnly = true;
@@ -1787,8 +1788,9 @@ function renderStudentAssignmentLanding() {
     clearMediaPlayer(player);
   }
   landing.replaceChildren();
-  if (combined) {
-    landing.append(element('h2', '', 'Original assignment'));
+  const originalHeading = combined ? element('h2', '', 'Original assignment') : null;
+  if (originalHeading) {
+    landing.append(originalHeading);
   } else {
     const heading = element('header', 'stage-heading student-assignment-heading');
     const title = element('div');
@@ -1804,12 +1806,14 @@ function renderStudentAssignmentLanding() {
   }
   submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
-  renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
-    fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
+  const displayDescription = () => renderVideoTextContent(landing,{
+    hasVideo: !!context.assignment.video_asset_id && !timed,
+    textSection: assignmentDescription, nodes: context.assignment.description_rich,
+    fallback: [context.assignment.instructions, context.assignment.description].find(value => typeof value === 'string' && value.trim()) || ''
   });
-  landing.append(assignmentDescription);
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
   if (context.assignment.quiz_question_count > 0) {
+    displayDescription();
     const quizRoot = element('section', 'student-quiz-root');
     landing.append(quizRoot);
     void mountStudentQuiz(quizRoot, context.assignment, storage);
@@ -1860,6 +1864,11 @@ function renderStudentAssignmentLanding() {
       automatic:true,
       onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
+  }
+  const content = displayDescription();
+  if (originalHeading && !content.hasVideo && !content.hasText) {
+    originalHeading.remove();
+    landing.hidden = true;
   }
   const actions = element('div', 'stage-actions');
   if (timed) {
