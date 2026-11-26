@@ -447,8 +447,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-accordion-row,.unit-accordion-row{grid-template-columns:32px minmax(110px,250px) minmax(0,1fr) auto 38px}
 .schedule-controls{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;min-width:0}
 .schedule-controls button{min-height:30px;padding:.25rem .5rem;font-size:.76rem;white-space:nowrap}
-.schedule-controls .inherited-schedule{border-style:dashed;color:#52677b;background:#f1f5f9}
-.schedule-controls .inherited-schedule small{display:block;font-size:.65rem}
 .schedule-controls .custom-schedule{background:#eaf1ff;color:#174d76}
 .schedule-controls .released-schedule{background:#e9f5ed;color:#216e3b;opacity:1}
 .ordered-content-row .content-title{flex:1 1 210px}
@@ -458,7 +456,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .shared-schedule-form{display:grid;gap:.7rem}
 .shared-schedule-form label{display:block}
 .shared-schedule-form input[type=date]{display:block;width:100%}
-.shared-schedule-form .schedule-inherit{display:flex;gap:.35rem;align-items:center;font-size:.85rem}
 @media(max-width:850px){.class-accordion-row,.unit-accordion-row{grid-template-columns:32px minmax(0,1fr) 38px}.class-accordion-row .schedule-controls,.unit-accordion-row .schedule-controls{grid-column:2;grid-row:2}.class-accordion-row .accordion-meta{grid-column:2;grid-row:3}.class-accordion-row .row-menu,.unit-accordion-row .row-menu{grid-column:3;grid-row:1}.unit-content-count{display:none}}
 
 /* Align the hierarchy to the approved compact schedule mockups. */
@@ -489,7 +486,8 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .schedule-calendar-days button{min-height:26px;min-width:0;padding:0;font-size:.75rem;border:0;background:#f3f6f9;color:#17324d}
 .schedule-calendar-days button.selected-date{background:#174d76;color:white}
 .schedule-calendar-days button:disabled{color:#8d99a5;background:transparent;opacity:.55}
-.schedule-inherit{display:flex;align-items:center;gap:.25rem;font-size:.76rem}
+.schedule-reset{font-size:.72rem;min-height:26px;padding:.15rem .35rem;margin-top:.25rem}
+.schedule-reset[hidden]{display:none!important}
 @media(max-width:850px){.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{grid-template-columns:60px minmax(0,1fr) auto;gap:.35rem}.ordered-content-row .schedule-controls{grid-row:2;grid-column:2/-1;grid-template-columns:minmax(0,178px) 84px}.ordered-content-row .content-badge{grid-column:3;grid-row:1}.shared-schedule-inline{width:100%}.class-accordion-row .schedule-controls{flex-wrap:wrap}}
 
 .teaching-menu>summary:focus-visible{outline:3px solid #075b9d;outline-offset:2px}

@@ -644,8 +644,7 @@ function scheduleControls(kind,course,unit=null,item=null){
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
-  const {entity,range,effectiveStart,effectiveEnd,start,end,parentStart,parentEnd}=spec;
-  const inherited=kind!=='class'&&((start==null&&parentStart!=null)||(range&&end==null&&parentEnd!=null));
+  const {entity,range,effectiveStart,effectiveEnd}=spec;
   if(kind==='class'){
     const ongoing=actionButton('Ongoing',async()=>{if(!course.starts_at&&!course.ends_at)return;
       if(!confirm('Remove the class schedule? Inherited child dates will also change.'))return;
@@ -654,8 +653,7 @@ function scheduleControls(kind,course,unit=null,item=null){
   }
   const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
-  const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('inherited-schedule',inherited);button.classList.toggle('custom-schedule',!inherited&&!!(startLabel||endLabel));
-  if(inherited){const note=document.createElement('small');note.textContent='Inherited';button.append(note);}
+  const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('custom-schedule',!!(startLabel||endLabel));
   wrap.append(button);
   if(kind==='assignment'){
     const released=!!entity.released,release=actionButton(released?'Released':'Release',()=>openScheduleDialog(spec,true));
@@ -682,7 +680,15 @@ function makeScheduleDateField({label,raw,parent,parentStart,parentEnd,timezone,
   const picker=actionButton('Calendar',()=>{if(calendar.hidden){showCalendar();}else hideCalendar();});picker.className='secondary schedule-calendar-trigger';picker.setAttribute('aria-label','Open '+label.toLowerCase()+' calendar');picker.setAttribute('aria-expanded','false');
   control.append(input,picker);field.append(control);group.append(field);
   const calendar=document.createElement('div');calendar.className='schedule-calendar';calendar.hidden=true;group.append(calendar);
-  let month=null,inherit=null;
+  let month=null;
+  const defaultDate=scheduleDate(parent,timezone,isEnd);
+  let usingDefault=inheritAllowed&&raw==null;
+  let reset=null;
+  function updateValue(){
+    if(inheritAllowed)usingDefault=!input.value||input.value===defaultDate;
+    if(reset)reset.hidden=usingDefault;
+    onChange();
+  }
   function selectedDate(){const value=input.value;return /^\d{4}-\d{2}-\d{2}$/.test(value)?value:'';}
   function validDate(value){
     if(!value)return true;
@@ -714,21 +720,21 @@ function makeScheduleDateField({label,raw,parent,parentStart,parentEnd,timezone,
     const count=new Date(Date.UTC(y,m,0)).getUTCDate();
     for(let day=1;day<=count;day++){
       const value=month+'-'+String(day).padStart(2,'0');
-      const button=actionButton(String(day),()=>{input.value=value;hideCalendar();onChange();picker.focus();});
+      const button=actionButton(String(day),()=>{input.value=value;hideCalendar();updateValue();picker.focus();});
       button.disabled=!validDate(value);button.setAttribute('aria-label',value);button.setAttribute('aria-pressed',String(value===selectedDate()));
       if(value===selectedDate())button.classList.add('selected-date');
       days.append(button);
     }
     calendar.append(days);
   }
-  if(inheritAllowed){
-    const checkbox=document.createElement('label');checkbox.className='schedule-inherit';inherit=document.createElement('input');inherit.type='checkbox';inherit.checked=raw==null&&parent!=null;
-    checkbox.append(inherit,document.createTextNode(' Inherit '+label.toLowerCase()));group.append(checkbox);
-    inherit.disabled=parent==null;input.disabled=picker.disabled=inherit.checked;
-    inherit.onchange=()=>{input.disabled=picker.disabled=inherit.checked;if(inherit.checked){input.value=scheduleDate(parent,timezone,isEnd);hideCalendar();}onChange();};
+  if(inheritAllowed&&parent!=null){
+    reset=actionButton('Reset to default',()=>{input.value=defaultDate;usingDefault=true;hideCalendar();input.focus();updateValue();});
+    reset.className='secondary schedule-reset';reset.setAttribute('aria-label','Reset '+label.toLowerCase()+' to default');reset.hidden=usingDefault;group.append(reset);
   }
-  input.oninput=()=>{hideCalendar();onChange();};calendar.onkeydown=event=>{if(event.key==='Escape'){hideCalendar();picker.focus();event.stopPropagation();}};
-  return {group,input,inherit,raw:()=>inherit?.checked?null:(input.value||null),effective:()=>inherit?.checked?parent:scheduleTimestamp(input.value||null,timezone,isEnd,deadlineTime),valid:()=>inherit?.checked||validDate(input.value)};
+  input.oninput=()=>{hideCalendar();updateValue();};
+  input.onblur=()=>{if(usingDefault&&!input.value)input.value=defaultDate;};
+  calendar.onkeydown=event=>{if(event.key==='Escape'){hideCalendar();picker.focus();event.stopPropagation();}};
+  return {group,input,raw:()=>usingDefault?null:(input.value||null),effective:()=>usingDefault?parent:scheduleTimestamp(input.value||null,timezone,isEnd,deadlineTime),valid:()=>usingDefault||validDate(input.value)};
 }
 let classCreationSchedule=null;
 function makeScheduleFields(spec,onChange=()=>{}){
@@ -754,7 +760,7 @@ function openScheduleDialog(spec,releasing,anchor){
   const form=document.createElement('form');form.className='shared-schedule-form';
   const heading=document.createElement('h2');heading.textContent=releasing?'Release assignment':kind[0].toUpperCase()+kind.slice(1)+' schedule';form.append(heading);
   const name=document.createElement('strong');name.textContent=entity.name||entity.title;form.append(name);
-  const help=document.createElement('p');help.className='form-note';help.textContent=releasing?(effectiveStart!=null&&effectiveEnd!=null?'Double-check the assignment availability before releasing.':'Set both availability dates before releasing.'):'Choose dates within the parent schedule.';form.append(help);
+  const help=document.createElement('p');help.className='form-note';help.textContent=releasing?(effectiveStart!=null&&effectiveEnd!=null?'Double-check the assignment availability before releasing.':'Set both availability dates before releasing.'):'Choose the availability dates.';form.append(help);
   const zoneNote=document.createElement('p');zoneNote.className='form-note';zoneNote.textContent=submissionDeadlineLabel(spec.deadlineTime,timezone,effectiveEnd??Date.now());form.append(zoneNote);
   const {group:fields,begin,finish}=makeScheduleFields(spec,()=>sync());form.append(fields);
   const note=document.createElement('p');note.className='form-note';note.setAttribute('role','alert');form.append(note);
