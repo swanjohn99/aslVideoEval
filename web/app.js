@@ -1806,7 +1806,9 @@ function renderStudentAssignmentLanding() {
   }
   submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
+  const assignmentVideoNodes = [];
   const displayDescription = () => renderVideoTextContent(landing,{
+    videoNodes: assignmentVideoNodes,
     hasVideo: !!context.assignment.video_asset_id && !timed,
     textSection: assignmentDescription, nodes: context.assignment.description_rich,
     fallback: [context.assignment.instructions, context.assignment.description].find(value => typeof value === 'string' && value.trim()) || ''
@@ -1827,7 +1829,7 @@ function renderStudentAssignmentLanding() {
     lessonVideo.playsInline = true;
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
     landing.append(lessonVideo);
-    attachPlaybackSpeedControls(lessonVideo);
+    assignmentVideoNodes.push(lessonVideo, attachPlaybackSpeedControls(lessonVideo));
     installMediaFreshnessGate(lessonVideo, {
       enabled: () => cloudStorage && isLmsStudent,
       identity: () => context.assignment.id + ':' + assetId,
