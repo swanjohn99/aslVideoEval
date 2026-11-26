@@ -291,3 +291,16 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 
 /* Optional timed review text must not crowd out the existing split player. */
 #review-stage > .timed-review-description:not([hidden]){flex:0 1 auto;min-height:0;max-height:30vh;overflow:auto}
+
+/* Cloud Studio tabs: fixed controls, exactly one independent scrolling list. */
+.studio-content-tabs[hidden],.studio-content-panel[hidden],.studio-empty-content[hidden]{display:none!important}
+.video-list-panel.studio-tabbed{display:flex;flex-direction:column;overflow:hidden;min-height:0}
+.studio-tabbed .studio-content-tabs{display:flex;gap:4px;flex-wrap:wrap;flex:none;margin:8px 0}
+.studio-content-tabs button{flex:1 1 auto;min-width:0;padding:6px 5px;font-size:.75rem;overflow-wrap:anywhere}
+.studio-content-tabs button[aria-selected="true"]{border:2px solid var(--mint);font-weight:700}
+.studio-content-tabs button:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
+.studio-tabbed .studio-content-panel{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+.studio-tabbed .video-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.studio-empty-content{grid-column:2/-1;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);min-height:0}
+.workspace.sidebar-collapsed .studio-empty-content{grid-column:1/-1}
+@media(max-width:800px){.video-list-panel.studio-tabbed{align-self:stretch;height:calc(100vh - 140px)}.studio-content-tabs button{flex-basis:100%}.studio-empty-content{grid-column:2;grid-row:1}}

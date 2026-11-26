@@ -36,7 +36,12 @@
           <input id="assignment-inbox-files" type="file" accept="video/*" multiple hidden>
         </div>
       </div>
-      <div id="video-list" class="video-list"></div>
+      <div id="studio-content-tabs" class="studio-content-tabs" role="tablist" aria-label="Studio content" hidden>
+        <button id="studio-lessons-tab" type="button" role="tab" aria-controls="studio-lessons-panel" aria-selected="false" tabindex="-1">Lessons</button>
+        <button id="studio-assignments-tab" type="button" role="tab" aria-controls="studio-assignments-panel" aria-selected="true">Assignments</button>
+      </div>
+      <div id="studio-assignments-panel" class="studio-content-panel"><div id="video-list" class="video-list"></div></div>
+      <div id="studio-lessons-panel" class="studio-content-panel" role="tabpanel" aria-labelledby="studio-lessons-tab" hidden><div id="lesson-list" class="video-list"></div></div>
     </aside>
     <section id="review-stage" class="review-stage" aria-label="Student video review">
       <div class="stage-heading"><div><span id="review-kicker" class="eyebrow" hidden></span><h1 id="student-title">Your review studio</h1><p id="source-note" class="muted"></p></div><div class="stage-actions"><label class="checkbox preview-toggle" hidden><input id="student-preview" type="checkbox">Student preview</label><button id="ready-review" class="quiet small" hidden>Mark ready</button><span id="submission-origin-indicators" class="submission-origin-indicators" hidden aria-label="Uploaded video integrity"><span id="submission-uploaded-video" class="submission-origin-label" hidden>Uploaded video</span><span id="submission-continuity-warning" class="submission-continuity-warning" hidden>Possible discontinuity — verify manually</span></span><button id="save-review" class="quiet small" type="button" hidden>Save</button><button id="publish-review" class="primary small" hidden>Publish</button><span id="student-status" class="status-pill">Ready</span></div></div>
@@ -66,6 +71,7 @@
       </div>
       <div class="submission-media-actions"><span id="video-transfer-actions" class="video-transfer-actions"><button id="download-current-video" class="quiet" type="button" hidden>Download</button><button id="download-older-video" class="quiet" type="button" hidden>Get older video</button><button id="student-record" class="quiet" type="button" hidden>Record</button><button id="student-upload" class="quiet" type="button" hidden>Upload</button><span id="record-upload-closed" class="record-upload-closed" role="status" title="The teacher has started reviewing this submission. Record and upload are closed." hidden>Record/upload closed</span></span></div>
     </section>
+    <section id="studio-empty-content" class="studio-empty-content" role="status" hidden></section>
     <section id="unit-discussion" class="unit-discussion" aria-label="Unit video discussion" hidden></section>
     <aside id="feedback-panel" class="feedback-panel" hidden>
       <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
