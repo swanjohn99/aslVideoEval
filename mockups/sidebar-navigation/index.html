@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An interactive Still studio mockup comparing lesson and assignment tabs with independently scrolling panes.">
+  <meta name="theme-color" content="#151a1a">
+  <title>Still — Sidebar navigation study</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1m0-15c3-2 6-2 9-1v15c-3-1-6-1-9 1V5Z"/></symbol>
+    <symbol id="assignment" viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3M9 2h6v5H9zM8 12h8m-8 4h5"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7V5Z"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m-4-12h2m-2 4h2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="text" viewBox="0 0 24 24"><path d="M4 5h16M12 5v15m-5 0h10"/></symbol>
+  </svg>
+  <a class="skip-link" href="#main-content">Skip to open content</a>
+  <header class="study-bar">
+    <div class="study-title"><span class="study-dot"></span><strong>Sidebar navigation study</strong><span class="study-badge">Interactive mockup</span></div>
+    <div class="comparison-controls">
+      <span class="control-label" id="layout-label">Compare layouts</span>
+      <div class="segmented" role="group" aria-labelledby="layout-label">
+        <button type="button" data-layout="tabs" aria-pressed="true"><span class="layout-icon tabs-icon" aria-hidden="true"></span>Tabs</button>
+        <button type="button" data-layout="panes" aria-pressed="false"><span class="layout-icon panes-icon" aria-hidden="true"></span>Stacked panes</button>
+      </div>
+      <button type="button" id="reset-demo" class="reset-button">Reset demo</button>
+    </div>
+    <p id="layout-description" class="study-description">One list at a time. Each tab remembers where you scrolled.</p>
+  </header>
+  <div class="studio">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Still mockup home">still<span>.</span></a>
+      <span class="teacher-pill">Teacher</span>
+      <button type="button" id="sidebar-toggle" class="icon-button" aria-label="Hide content browser" aria-controls="content-browser" aria-expanded="true"><svg><use href="#panel"/></svg></button>
+      <nav class="breadcrumb" aria-label="Open content location">
+        <label><span>Class</span><select id="class-choice" aria-label="Class"></select></label>
+        <span class="separator" aria-hidden="true">›</span>
+        <label><span>Unit</span><select id="unit-choice" aria-label="Unit"></select></label>
+        <span class="separator" id="item-separator" aria-hidden="true">›</span>
+        <label id="item-choice-label"><span id="item-kind">Lesson</span><select id="item-choice" aria-label="Lesson"></select></label>
+      </nav>
+      <span class="demo-account" title="Fictional teacher account">JD</span>
+    </header>
+    <div class="workspace" id="workspace">
+      <aside class="content-browser" id="content-browser" aria-label="Lessons and assignments" data-mode="tabs">
+        <div class="browser-title"><span>CONTENT BROWSER</span><span class="all-classes">All classes</span></div>
+        <div class="browser-tabs" role="tablist" aria-label="Content type" id="browser-tabs">
+          <button type="button" role="tab" id="tab-lessons" aria-controls="section-lessons" aria-selected="true">Lessons <span id="tab-lessons-count"></span></button>
+          <button type="button" role="tab" id="tab-assignments" aria-controls="section-assignments" aria-selected="false" tabindex="-1">Assignments <span id="tab-assignments-count"></span></button>
+        </div>
+        <div class="browser-sections">
+          <section class="browser-section" id="section-lessons" role="tabpanel" aria-labelledby="tab-lessons">
+            <div class="pane-heading"><h2 id="heading-lessons">Lessons <span id="pane-lessons-count"></span></h2><button type="button" class="collapse-button" data-collapse="lessons" aria-label="Collapse lessons" aria-controls="list-lessons" aria-expanded="true">−</button></div>
+            <div class="content-list" id="list-lessons" tabindex="0" aria-label="Lesson list"></div>
+          </section>
+          <section class="browser-section" id="section-assignments" role="tabpanel" aria-labelledby="tab-assignments" hidden>
+            <div class="pane-heading"><h2 id="heading-assignments">Assignments <span id="pane-assignments-count"></span></h2><button type="button" class="collapse-button" data-collapse="assignments" aria-label="Collapse assignments" aria-controls="list-assignments" aria-expanded="true">−</button></div>
+            <div class="content-list" id="list-assignments" tabindex="0" aria-label="Assignment submission list"></div>
+          </section>
+        </div>
+        <div class="browser-footer"><span class="tiny-dot"></span><span id="browser-footer-text">Browse without changing what’s open</span></div>
+      </aside>
+      <main class="main-content" id="main-content" tabindex="-1"></main>
+    </div>
+    <footer class="studio-footer"><span><span class="tiny-dot"></span>Fictional content · Navigation prototype</span><span>Made for a calmer teaching workflow</span></footer>
+  </div>
+  <p class="sr-only" id="announcement" role="status" aria-live="polite" aria-atomic="true"></p>
+</body>
+</html>
