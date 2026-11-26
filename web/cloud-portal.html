@@ -163,14 +163,9 @@
           <option value="730">730 days</option>
         </select>
       </label>
-      <div id="class-deadline-settings" hidden>
-        <label>Class timezone<select id="class-timezone-select" name="schedule_timezone"></select></label>
-        <label>Submission deadline time<input id="class-deadline-time" name="submission_deadline_time" type="time" step="60" value="17:00"></label>
-        <p class="form-note">Midnight means the end of the selected date. Changing these settings keeps calendar dates and updates their availability times.</p>
-      </div>
       <fieldset id="class-period-fields" hidden><legend>Teaching period</legend>
         <div class="assignment-mode-buttons"><button type="button" id="class-ongoing" aria-pressed="true">Ongoing</button><button type="button" id="class-scheduled" class="secondary" aria-pressed="false">Scheduled</button></div>
-        <div id="class-schedule-dates" hidden></div><p id="class-creation-timezone" class="form-note"></p>
+        <div id="class-schedule-dates" hidden></div><button type="button" id="class-creation-timezone" class="secondary" aria-haspopup="dialog">Set submission deadline</button>
         <p class="form-note">Ongoing classes stay under Current. Dates organize navigation and provide assignment deadline guidance.</p>
       </fieldset>
       <div id="assignment-video-actions" hidden>
@@ -219,6 +214,16 @@
     </form>
   </dialog>
 
+  <dialog id="class-deadline-dialog" aria-labelledby="class-deadline-title">
+    <form id="class-deadline-form">
+      <h2 id="class-deadline-title">Submission settings</h2>
+      <label>Class timezone<select id="class-timezone-select" required><option value="">Select timezone</option></select></label>
+      <label>Submission deadline time<input id="class-deadline-time" type="time" step="60" required></label>
+      <p class="form-note">Midnight means the end of the selected date. Changing these settings preserves calendar dates and updates availability times.</p>
+      <p id="class-deadline-error" class="status" role="alert"></p>
+      <div class="actions"><button type="button" id="class-deadline-cancel" class="secondary">Cancel</button><button type="submit" id="class-deadline-save" class="primary">Save</button></div>
+    </form>
+  </dialog>
   <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
   <dialog id="class-access-dialog" class="class-access-dialog" aria-labelledby="class-access-title"><div class="access-dialog-head"><div><p class="eyebrow">CLASS ACCESS</p><h2 id="class-access-title">View access</h2><p id="class-access-count" class="form-note"></p></div><button type="button" id="class-access-close" class="quiet" aria-label="Close">×</button></div><label class="access-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search email addresses</span><input id="class-access-search" type="search" placeholder="Search email addresses"></label><div class="access-bulk"><label><input id="class-access-select-visible" type="checkbox"> Select all shown for removal</label><button id="class-access-clear" type="button" class="quiet">Clear selection</button></div><p id="class-access-empty" class="empty-card" hidden></p><div id="class-access-list" class="access-list"></div><div class="actions"><button type="button" id="class-access-cancel" class="secondary">Cancel</button><button type="button" id="class-access-remove" class="primary danger" disabled>Remove Access</button></div><p id="class-access-error" class="teaching-library-error" role="alert" hidden></p></dialog>
   <script type="module" src="/cloud-portal.js?v=20261125-shared-scheduling-v2"></script>

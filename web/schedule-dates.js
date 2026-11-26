@@ -5,9 +5,6 @@ export function normalizeScheduleTimezone(value='UTC'){
   try{return new Intl.DateTimeFormat('en-US',{timeZone:value}).resolvedOptions().timeZone;}
   catch{throw new RangeError('Choose a valid class timezone.');}
 }
-export function deviceScheduleTimezone(){
-  return normalizeScheduleTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');
-}
 const formatters=new Map();
 function parts(timestamp,timezone){
   let formatter=formatters.get(timezone);
@@ -28,7 +25,6 @@ function parseDate(value){
   return {y,m,d};
 }
 const wall=p=>Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second);
-export const DEFAULT_SUBMISSION_DEADLINE='17:00';
 export function normalizeDeadlineTime(value='00:00'){
   if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw new RangeError('Choose a valid submission deadline time.');
   return value;
