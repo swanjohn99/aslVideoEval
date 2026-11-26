@@ -2,7 +2,6 @@ import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
-import {studioConnectivity} from './studio-connectivity.js';
 import {renderVideoTextContent} from './teaching-description.js';
 
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
@@ -23,16 +22,16 @@ async function request(path, options = {}) {
   return result;
 }
 
-export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onChanged, storage=defaultStorage, entries=[], onNavigate}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=defaultStorage, entries=[], onNavigate}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id:userId});
-  let selected = entry, selectedUnit = unit, comments = [], requestId = 0, posting = false, uploading = false, initialized = false, commentDrafts = drafts;
-  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">UNIT VIDEO · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><section class="unit-lesson-description student-rich-description" data-description hidden><h2>Lesson description</h2><div data-description-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Unit video"></video><div class="unit-empty" hidden>Choose a unit video from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
+  let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
+  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><section class="unit-lesson-description student-rich-description" data-description hidden><h2>Lesson description</h2><div data-description-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
   // Keep async upload completion bound to this mount, even after navigation.
   const children=[...root.children];
   const $ = selector => children.map(node=>node.matches(selector)?node:node.querySelector(selector)).find(Boolean);
   let destroyed=false;
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
-  const commentVideoId = item => item?.is_unit_lesson ? 'lesson:'+item.id : item?.id;
+  const commentVideoId = item => item?.id ? 'lesson:'+item.id : null;
   const commentPath = item => `/api/feedback/videos/${encodeURIComponent(commentVideoId(item))}/comments`;
   const hasLessonVideo = () => !!selected?.asset_id;
   const draftKey = item => String(userId||'')+':'+commentVideoId(item);
@@ -46,12 +45,6 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
   const readPending=item=>{try{return JSON.parse(localStorage.getItem(pendingKey(item))||'null');}catch{return null;}};
   const persistPending=(item,record)=>localStorage.setItem(pendingKey(item),JSON.stringify(record));
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
-  const onVideoSaved = event => {
-    if (onChanged && event.detail?.details?.kind === 'unit_feedback' &&
-        event.detail.details.unit_id === selectedUnit?.id && root.isConnected)
-      void Promise.resolve(onChanged(selected)).catch(error => say(error.message, true));
-  };
-  window.addEventListener('still-video-saved', onVideoSaved);
   const onLocalCacheCleared = () => {
     if (destroyed || !selected || !root.isConnected) return;
     initialized=false;
@@ -114,90 +107,15 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       renderComments(); say('');}
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
-  async function saveCurrentLessonToLibrary() {
-    if (!isTeacher || !selected?.asset_id) return;
-    try {
-      await request('/api/teaching-library', {
-        method:'POST',body:JSON.stringify({
-          id:crypto.randomUUID(),library_type:'unit',asset_id:selected.asset_id,
-          title:selected.title || 'Unit lesson',tags:[]
-        })
-      });
-      say('Lesson saved to the Lesson Library. It is protected on R2, not in the local cache.');
-    } catch(error) {say(error.message,true);}
-  }
-  async function openLessonLibraryPicker() {
-    if (!isTeacher || !selectedUnit?.id) return;
-    let response;
-    try {response=await request('/api/teaching-library');}
-    catch(error) {say(error.message,true);return;}
-    // This picker posts videos to a unit. Description-only Library entries
-    // remain available in the Library editor, but have no media asset to post.
-    const entries=(response.entries || []).filter(item => item.library_type==='unit' && item.asset_id);
-    const dialog=document.createElement('dialog');
-    dialog.className='unit-lesson-library-picker';
-    const heading=document.createElement('h2');heading.textContent='Lesson Library';
-    const instructions=document.createElement('p');
-    instructions.textContent='Reuse a saved lesson without uploading another video. R2 storage is protected; device copies can still be cleared.';
-    const search=document.createElement('input');search.type='search';
-    search.placeholder='Search lesson titles and tags';search.setAttribute('aria-label','Search Lesson Library');
-    const list=document.createElement('div');list.className='unit-lesson-picker-list';
-    const preview=document.createElement('video');preview.controls=true;preview.playsInline=true;preview.preload='none';
-    preview.hidden=true;
-    preview.style.cssText='width:100%;max-height:250px;background:#141c20;border-radius:8px';
-    const close=document.createElement('button');close.type='button';close.className='quiet small';close.textContent='Close';
-    close.onclick=()=>dialog.close();
-    const render=()=>{
-      const term=search.value.trim().toLowerCase();
-      const filtered=entries.filter(item=>[item.title,...(item.tags||[])].join(' ').toLowerCase().includes(term));
-      list.replaceChildren();
-      for (const entry of filtered) {
-        const row=document.createElement('div');row.className='unit-lesson-picker-item';
-        const title=document.createElement('strong');title.textContent=entry.title;
-        const actions=document.createElement('div');actions.className='unit-lesson-picker-actions';
-        const inspect=document.createElement('button');inspect.type='button';inspect.className='quiet small';inspect.textContent='Preview';
-        inspect.onclick=()=>void storage.cachedPlaybackUrl(entry.asset_id).then(url=>{
-          if(dialog.open){preview.src=url;preview.hidden=false;previewSpeeds.hidden=false;}
-        }).catch(error=>say(error.message,true));
-        const attach=document.createElement('button');attach.type='button';attach.className='primary small';attach.textContent='Post to this unit';
-        attach.onclick=()=>void (async()=>{
-          attach.disabled=true;
-          try {
-            await request('/api/media/attachments',{
-              method:'POST',body:JSON.stringify({
-                asset_id:entry.asset_id,kind:'unit_feedback',
-                unit_id:selectedUnit.id,title:entry.title,client_request_id:crypto.randomUUID()
-              })
-            });
-            dialog.close();
-            await onChanged(selected);
-            say('Saved lesson posted to this unit.');
-          }catch(error){attach.disabled=false;say(error.message,true);}
-        })();
-        actions.append(inspect,attach);row.append(title,actions);list.append(row);
-      }
-      if(!filtered.length) {
-        const blank=document.createElement('p');blank.textContent=entries.length?'No matching lessons.':'No saved unit lessons yet. Use Save to Library on a posted video.';
-        list.append(blank);
-      }
-    };
-    search.addEventListener('input',render);
-    dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');dialog.remove();});
-    dialog.append(heading,instructions,search,list,preview,close);
-    const previewSpeeds=attachPlaybackSpeedControls(preview);
-    previewSpeeds.hidden=true;
-    document.body.append(dialog);render();dialog.showModal();
-  }
   async function choose(next) {
     if (initialized && selected?.id === next?.id) return;
     initialized = true;
     ++requestId; clearMediaPlayer(player); player.pause(); player.removeAttribute('src'); player.load();
-    selected = next; comments = []; $('[data-title]').textContent = next?.title || 'Choose a unit video';
-    const hasVideo=!!next?.asset_id, canComment=!!commentVideoId(next)&&(hasVideo||next?.is_unit_lesson);
+    selected = next; comments = []; $('[data-title]').textContent = next?.title || 'Choose a lesson';
+    const hasVideo=!!next?.asset_id, canComment=!!commentVideoId(next);
     $('[data-capture]').hidden=!hasVideo;
     $('[data-captured]').hidden=!hasVideo;
     $('[data-form] label').textContent=hasVideo?'Add a timestamped comment':'Add a comment';
-    $('.stage-heading .eyebrow').textContent=next?.is_unit_lesson?'LESSON · POSTED BY TEACHER':'UNIT VIDEO · POSTED BY TEACHER';
     renderVideoTextContent($('.unit-watch'), {
       videoNodes: ['.unit-player','.unit-timeline','.unit-controls','.unit-markers'].map($),
       hasVideo, textSection: $('[data-description]'), textBody: $('[data-description-body]'),
@@ -212,29 +130,12 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     if(pending){commentDrafts.set(draftKey(next),{...pending,captured:true,file:pending.jobId?{name:'Video comment'}:null});}
     const entryDraft = draft(); $('#unit-comment-body').value = entryDraft?.body || '';
     const actions = $('[data-actions]'); actions.replaceChildren();
-    if(next?.is_unit_lesson){
+    if(next){
       for(const [direction,label] of [[-1,'Previous lesson'],[1,'Next lesson']]){
         const neighbor=adjacentUnitEntry(entries,next.id,direction);
         const button=document.createElement('button');button.type='button';button.className='quiet small';button.textContent=label;
         button.disabled=!neighbor;button.onclick=()=>neighbor&&onNavigate?.(neighbor);actions.append(button);
       }
-    } else if (isTeacher) {
-      const titleField = document.createElement('input'); titleField.type = 'text'; titleField.maxLength = 200; titleField.placeholder = 'Video title'; titleField.setAttribute('aria-label', 'Unit video title (optional)'); titleField.dataset.uploadTitle = '';
-      const upload = document.createElement('button'); upload.type = 'button'; upload.className = 'primary small'; upload.textContent = 'Post videos'; upload.onclick = () => {$('[data-files]').files.length ? void postFiles($('[data-files]').files) : $('[data-files]').click();};
-      const files = document.createElement('input'); files.type = 'file'; files.accept = 'video/*'; files.multiple = true; files.hidden = true; files.dataset.files = '';
-      files.onchange = () => void postFiles(files.files);
-      const record = document.createElement('button'); record.type = 'button'; record.className = 'quiet small'; record.textContent = 'Record video'; record.onclick = () => {const target = selectedUnit; void recordStudentSubmission({title: 'Record unit video', onSubmit: async file => {await storage.saveVideo(file, {kind: 'unit_feedback', unit_id: target.id, title: 'Unit recording', filename: file.name || 'unit-recording.webm'});}}).catch(error => say(error.message, true));};
-      const chooseLibrary = document.createElement('button');
-      chooseLibrary.type='button';chooseLibrary.className='quiet small';chooseLibrary.textContent='Add from Library';
-      chooseLibrary.onclick=()=>void openLessonLibraryPicker();
-      actions.append(titleField, files, upload, chooseLibrary, record);
-      if (next?.asset_id) {
-        const saveLibrary = document.createElement('button');
-        saveLibrary.type='button';saveLibrary.className='quiet small';saveLibrary.textContent='Save to Library';
-        saveLibrary.onclick=()=>void saveCurrentLessonToLibrary();
-        actions.append(saveLibrary);
-      }
-      if (next) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet small danger'; remove.textContent = 'Remove video'; remove.onclick = async () => {if (!confirm(`Remove “${next.title}” and its comments?`)) return; try {await request(`/api/feedback/videos/${next.id}`, {method: 'DELETE'}); await onChanged(next);} catch (error) {say(error.message, true);}}; actions.append(remove);}
     }
     if (next?.asset_id) {
       // Unit discussion owns a separate storage facade; provide the same
@@ -267,22 +168,6 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     }
     renderComments(); updateTimeline();
     if(canComment){void loadComments();if(pending)void postPending(next,pending);}
-  }
-  async function postFiles(fileList) {
-    if (uploading || !selectedUnit?.id) return;
-    const files = [...fileList]; if (!files.length) return;
-    uploading = true;
-    try {
-      for (const [index, file] of files.entries()) {
-        const title = (files.length === 1 && $('[data-upload-title]').value.trim()) || file.name.replace(/\.[^.]+$/, '') || 'Unit video';
-        await storage.saveVideo(file, {kind: 'unit_feedback', unit_id: selectedUnit.id, title: title.slice(0, 200), filename: file.name || 'unit-video.webm'});
-        const remaining = new DataTransfer(); for (const pending of files.slice(index + 1)) remaining.items.add(pending);
-        $('[data-files]').files = remaining.files;
-      }
-      $('[data-upload-title]').value = '';
-      say('Videos saved locally.');
-    } catch (error) {say(`${error.message} Any videos already posted are saved.`, true);}
-    finally {uploading = false; const upload = $('[data-actions] button'); if (upload) upload.textContent = $('[data-files]').files.length ? 'Retry remaining video' : 'Post videos';}
   }
   player.addEventListener('timeupdate', updateTimeline); player.addEventListener('loadedmetadata', updateTimeline); player.addEventListener('durationchange', updateTimeline);
   player.addEventListener("play", updatePlayback); player.addEventListener("pause", updatePlayback);
@@ -388,5 +273,5 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     void postPending(target,record);
   };
   void choose(entry);
-  return {player, destroy() {destroyed=true;clearMediaPlayer(player);window.removeEventListener('online',retryPending);window.removeEventListener('still-video-saved', onVideoSaved);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
+  return {player, destroy() {destroyed=true;clearMediaPlayer(player);window.removeEventListener('online',retryPending);window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared); ++requestId; player.pause(); player.removeAttribute('src'); player.load(); player.removeEventListener('timeupdate', updateTimeline); player.removeEventListener('loadedmetadata', updateTimeline); player.removeEventListener('durationchange', updateTimeline); player.removeEventListener("play", updatePlayback); player.removeEventListener("pause", updatePlayback); root.replaceChildren();}};
 }

@@ -228,54 +228,29 @@ async function feedbackVideoFor(env, user, id, ownerOnly = false) {
     if(unit.owner_id!==user.id && Number(lesson.starts_at)>Date.now())throw new HttpError('This lesson is not available yet.',404);
     return {...lesson,id,owner_id:unit.owner_id};
   }
-  const video = await first(env, `SELECT f.*,a.metadata_json FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.id=?`, id);
-  if (!video || video.archived_at) throw new HttpError('This feedback video is no longer available.', 404);
-  const unit = await unitFor(env, user, video.unit_id, ownerOnly);
-  return {...video, owner_id: unit.owner_id};
+  throw new HttpError('This lesson is unavailable.',404);
 }
 async function unitFeedbackRoute(req, env, user, path) {
-  const unitMatch = path.match(/^\/api\/units\/([^/]+)\/feedback$/);
-  if (unitMatch && req.method === 'GET') {
-    const unit = await unitFor(env, user, unitMatch[1]);
-    const videos = await rows(statement(env, `SELECT f.*,a.metadata_json,
-      (SELECT COUNT(*) FROM unit_feedback_comments c WHERE c.video_id=f.id) AS comment_count
-      FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id WHERE f.unit_id=? AND f.archived_at IS NULL ORDER BY f.created_at,f.id`, unit.id));
-    return json({unit: {id: unit.id, title: unit.title, class_id: unit.class_id, class_name: unit.class_name},
-      can_post_videos: unit.owner_id === user.id,
-      videos: videos.map(({metadata_json, ...video}) => ({...video, ...parse(metadata_json)}))});
-  }
-  const match = path.match(/^\/api\/feedback\/videos\/([^/]+)(?:\/comments(?:\/([^/]+))?)?$/);
-  if (unitMatch && req.method === 'POST') {
-    const unit = await unitFor(env, user, unitMatch[1], true), body = await req.json();
-    const videoId = youtubeId(body.url), title = text(body.title || 'YouTube video', 200), id = uid();
-    await run(env, 'INSERT INTO unit_feedback_videos(id,unit_id,youtube_video_id,title,created_at) VALUES(?,?,?,?,?)', id, unit.id, videoId, title, Date.now());
-    return json({id}, 201);
-  }
+  const match = path.match(/^\/api\/feedback\/videos\/([^/]+)\/comments(?:\/([^/]+))?$/);
   if (!match) return null;
   const video = await feedbackVideoFor(env, user, decodeURIComponent(match[1]));
-  const table=video.lesson_id?'unit_lesson_comments':'unit_feedback_comments';
-  const key=video.lesson_id?'lesson_id':'video_id';
-  const target=video.lesson_id||video.id;
-  const isComments = path.includes('/comments');
-  if (!isComments && req.method === 'DELETE') {
-    if (video.owner_id !== user.id) throw new HttpError('Only the teacher can remove unit videos.', 403);
-    await run(env, 'DELETE FROM unit_feedback_videos WHERE id=?', video.id);
-    return json({ok: true});
-  }
-  if (isComments && !match[2] && req.method === 'GET') {
+  const table='unit_lesson_comments';
+  const key='lesson_id';
+  const target=video.lesson_id;
+  if (!match[2] && req.method === 'GET') {
     const comments = await rows(statement(env, `SELECT c.*,u.display_name AS author_name FROM ${table} c
-      JOIN users u ON u.id=c.author_id WHERE c.${key}=? ${video.lesson_id?`AND EXISTS(
+      JOIN users u ON u.id=c.author_id WHERE c.${key}=? AND EXISTS(
         SELECT 1 FROM unit_lessons l JOIN units un ON un.id=l.unit_id JOIN classes cl ON cl.id=un.class_id
         WHERE l.id=c.lesson_id AND l.hidden=0 AND l.archived_at IS NULL
         AND (l.comments_private=0 OR cl.owner_id=? OR c.author_id=? OR c.author_id=cl.owner_id)
-      )`:''} ORDER BY c.timestamp,c.created_at,c.id`, target,...(video.lesson_id?[user.id,user.id]:[])));
+      ) ORDER BY c.timestamp,c.created_at,c.id`, target,user.id,user.id));
     return json({comments_private:!!video.comments_private,comments: comments.map(comment => ({...comment, is_teacher: comment.author_id === video.owner_id,
       can_delete: comment.author_id === user.id || video.owner_id === user.id}))});
   }
-  if (isComments && !match[2] && req.method === 'POST') {
+  if (!match[2] && req.method === 'POST') {
     const body = await req.json(), duration = parse(video.metadata_json).duration;
-    const timestamp=video.lesson_id&&!video.asset_id?null:body.timestamp;
-    if (!(video.lesson_id&&!video.asset_id) && (!Number.isFinite(timestamp) || timestamp < 0 || (!video.youtube_video_id && timestamp > duration))) throw new HttpError('Choose a timestamp within this video.');
+    const timestamp=!video.asset_id?null:body.timestamp;
+    if (video.asset_id && (!Number.isFinite(timestamp) || timestamp < 0 || timestamp > duration)) throw new HttpError('Choose a timestamp within this video.');
     const requestedId=body.comment_id;
     if(requestedId!=null && (typeof requestedId!=='string'||!/^[-a-zA-Z0-9]{1,100}$/.test(requestedId)))throw new HttpError('Invalid comment identifier.');
     if(requestedId){const prior=await first(env,`SELECT id FROM ${table} WHERE id=? AND ${key}=? AND author_id=?`,requestedId,target,user.id);if(prior)return json({id:prior.id},200);}
@@ -297,7 +272,7 @@ async function unitFeedbackRoute(req, env, user, path) {
     }
     return json({id}, 201);
   }
-  if (isComments && match[2] && req.method === 'DELETE') {
+  if (match[2] && req.method === 'DELETE') {
     const comment = await first(env, `SELECT * FROM ${table} WHERE id=? AND ${key}=?`, decodeURIComponent(match[2]), target);
     if (!comment || (video.comments_private && user.id!==video.owner_id && comment.author_id!==user.id && comment.author_id!==video.owner_id)) throw new HttpError('This comment is no longer available.', 404);
     if (comment.author_id !== user.id && video.owner_id !== user.id) throw new HttpError('You can only delete your own comments.', 403);
@@ -624,16 +599,6 @@ export async function workspace(env, user, view) {
         read_only:true,activity_at:tile.submitted_at});
     }
   }
-  const unitVideos = await rows(statement(env, `SELECT f.*,a.filename,a.mime,a.size,a.metadata_json,
-    u.class_id,u.title AS unit_title,c.name AS course_name,
-    (SELECT COUNT(*) FROM unit_feedback_comments cm WHERE cm.video_id=f.id) AS comment_count
-    FROM unit_feedback_videos f LEFT JOIN assets a ON a.id=f.asset_id JOIN units u ON u.id=f.unit_id JOIN classes c ON c.id=u.class_id
-    WHERE ${view === 'teaching' ? 'c.owner_id=?' : 'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)'}
-      AND f.archived_at IS NULL
-      AND NOT EXISTS(SELECT 1 FROM unit_lessons ul WHERE ul.source_feedback_id=f.id AND ul.archived_at IS NULL)
-    ORDER BY f.created_at DESC,f.id`, user.id));
-  const publicUnitVideos = unitVideos.map(({metadata_json,filename,mime,size,...row}) => ({...row,...parse(metadata_json),
-    asset: row.asset_id ? {id: row.asset_id, filename, mime, size, kind: 'unit_feedback'} : null}));
   return {revision: saved?.revision || 0, unit_lessons: lessonItems, unit_videos: lessonItems,
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
