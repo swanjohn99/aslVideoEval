@@ -82,6 +82,30 @@ export function renderTeachingDescription(container,nodes,{fallback=''}={}){
   return false;
 }
 
+// Content positioning only: a media slot can be an ordinary player, an entire
+// quiz, or the outer shell of a synchronized timed player. Never inspect or
+// recreate its descendants. Mounted media is never moved or reparented.
+export function placeContentPanel(parent, {nodes = [], present = true, manageVisibility = true} = {}) {
+  for (const node of nodes) {
+    if (manageVisibility) node.hidden = !present;
+    if (present && node.parentElement !== parent) parent.append(node);
+  }
+}
+
+// Shared read-only layout for a media panel followed by optional rich/plain text.
+export function renderVideoTextContent(parent, {
+  videoNodes = [], hasVideo = false, manageVideoVisibility = true,
+  textSection, textBody = textSection, nodes, fallback = '',
+}) {
+  placeContentPanel(parent, {nodes: videoNodes, present: hasVideo, manageVisibility: manageVideoVisibility});
+  const hasText = renderTeachingDescription(textBody, nodes, {fallback});
+  textSection.hidden = !hasText;
+  // Existing lesson sections stay mounted for subsequent selections. New,
+  // empty assignment descriptions need not be inserted into the DOM at all.
+  if (hasText || textSection.parentElement === parent) parent.append(textSection);
+  return {hasVideo: !!hasVideo, hasText};
+}
+
 export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify}) {
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);

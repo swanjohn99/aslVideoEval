@@ -23,7 +23,7 @@ import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
 import {mountUnitDiscussion} from './unit-discussion.js';
-import {renderTeachingDescription} from './teaching-description.js';
+import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
@@ -183,7 +183,7 @@ function showTeacherQuizSheet(assignment) {
   for (const [child] of hiddenTeacherQuizStage) child.hidden = true;
   const sheet = element('section', 'teacher-quiz-sheet'); sheet.id = 'teacher-quiz-sheet';
   sheet.style.cssText = 'padding:20px;overflow:auto;max-height:75vh;width:100%';
-  stage.append(sheet);
+  placeContentPanel(stage, {nodes: [sheet]});
   activeTeacherQuizId = assignment.id;
   void mountTeacherQuizAnswers(sheet, assignment);
 }
@@ -1695,6 +1695,7 @@ function renderEditor(view = buildSubmissionView()) {
   $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
+  $('feedback-clip-preview').hidden = publishedViewer && !clip?.asset_id;
   syncFeedbackClipPreview(clip);
   if (clip) {
     const card = element('div', 'attached-clip'); card.append(element('div', 'attached-clip-title', clip.title || 'Signed correction'));
@@ -1707,7 +1708,7 @@ function renderEditor(view = buildSubmissionView()) {
       card.append(actions);
     }
     $('attached-clips').append(card);
-  } else $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
+  } else if (!publishedViewer) $('attached-clips').append(element('p', 'muted', view.submission?.cleaned_at ? 'Working media cleaned up. Timestamp and subtitle retained.' : 'Add a signed demonstration, a saved clip, or a written note.'));
   if (item.clip_subtitle && item.clip_subtitle !== item.note) $('attached-clips').append(element('p', 'muted', 'Clip subtitle: ' + item.clip_subtitle));
   syncCleanedControls(view.submission);
   if (publishedViewer || isLmsStudent) $('feedback-note').readOnly = true;
@@ -1751,6 +1752,9 @@ function alignSubmissionToFolder() {
   selectedAsset = null; markedIn = markedOut = null; looping = false;
   viewChanged();
 }
+function assignmentDescriptionFallback(assignment) {
+  return [assignment.instructions, assignment.description].find(value => typeof value === 'string' && value.trim()) || '';
+}
 function renderStudentAssignmentLanding() {
   const stage = $('review-stage');
   // Move the existing submission controls; their IDs, handlers and lock state
@@ -1771,15 +1775,19 @@ function renderStudentAssignmentLanding() {
     stage.append(landing);
   }
   const selectedAssignment = lmsAssignmentContext(state?.session.assignment_id);
-  const special = selectedAssignment?.assignment.extra_time_seconds != null ||
-    Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0;
+  const isQuiz = Number(selectedAssignment?.assignment.quiz_question_count || 0) > 0;
+  const isTimed = selectedAssignment?.assignment.extra_time_seconds != null;
+  const special = isTimed || isQuiz;
+  const timedReview = !!(cloudStorage && isLmsStudent && selectedAssignment && isTimed &&
+    !isQuiz && !selectedAssignment.assignment.scheduled && submission() && !studentAssignmentDetailsOpen);
   const combined = !!(cloudStorage && isLmsStudent && selectedAssignment && !special && submission());
   const show = !!(cloudStorage && isLmsStudent && selectedAssignment &&
-    (combined || studentAssignmentDetailsOpen || !submission() || Number(selectedAssignment.assignment.quiz_question_count || 0) > 0));
+    (combined || timedReview || studentAssignmentDetailsOpen || !submission() || isQuiz));
   landing.hidden = !show;
   stage.classList.toggle('student-assignment-combined', combined);
-  stage.classList.toggle('student-assignment-active', show && !combined);
-  stage.classList.toggle('student-assignment-timed', show && special);
+  stage.classList.toggle('student-assignment-active', show && !combined && !timedReview);
+  stage.classList.toggle('student-assignment-timed', show && special && !timedReview);
+  landing.classList.toggle('timed-review-description', timedReview);
   if (!show) return;
   const context = selectedAssignment;
   for (const player of landing.querySelectorAll('video')) {
@@ -1787,8 +1795,21 @@ function renderStudentAssignmentLanding() {
     clearMediaPlayer(player);
   }
   landing.replaceChildren();
-  if (combined) {
-    landing.append(element('h2', '', 'Original assignment'));
+  // In timed playback the existing review shell already contains both videos.
+  // Append only the optional description below it, never a second player.
+  if (timedReview) {
+    const description = element('div','assignment-description student-rich-description');
+    landing.append(description);
+    renderVideoTextContent(stage, {
+      videoNodes: [stage.querySelector(':scope > .video-fit'), stage.querySelector(':scope > .transport')],
+      hasVideo: true, manageVideoVisibility: false, textSection: landing, textBody: description,
+      nodes: context.assignment.description_rich, fallback: assignmentDescriptionFallback(context.assignment)
+    });
+    return;
+  }
+  const originalHeading = combined ? element('h2', '', 'Original assignment') : null;
+  if (originalHeading) {
+    landing.append(originalHeading);
   } else {
     const heading = element('header', 'stage-heading student-assignment-heading');
     const title = element('div');
@@ -1804,14 +1825,18 @@ function renderStudentAssignmentLanding() {
   }
   submissionActions.hidden=false;
   const assignmentDescription=element('div','assignment-description student-rich-description');
-  renderTeachingDescription(assignmentDescription,context.assignment.description_rich,{
-    fallback:context.assignment.instructions || context.assignment.description || 'No description provided.'
+  const assignmentVideoNodes = [];
+  const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{
+    videoNodes: assignmentVideoNodes, hasVideo,
+    textSection: assignmentDescription, nodes: context.assignment.description_rich,
+    fallback: assignmentDescriptionFallback(context.assignment)
   });
-  landing.append(assignmentDescription);
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
   if (context.assignment.quiz_question_count > 0) {
     const quizRoot = element('section', 'student-quiz-root');
-    landing.append(quizRoot);
+    // The quiz owns every control and question checkpoint inside this slot.
+    assignmentVideoNodes.push(quizRoot);
+    displayDescription(true);
     void mountStudentQuiz(quizRoot, context.assignment, storage);
     return;
   }
@@ -1822,8 +1847,8 @@ function renderStudentAssignmentLanding() {
     lessonVideo.preload = 'metadata';
     lessonVideo.playsInline = true;
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
-    landing.append(lessonVideo);
-    attachPlaybackSpeedControls(lessonVideo);
+    placeContentPanel(landing, {nodes: [lessonVideo]});
+    assignmentVideoNodes.push(lessonVideo, attachPlaybackSpeedControls(lessonVideo));
     installMediaFreshnessGate(lessonVideo, {
       enabled: () => cloudStorage && isLmsStudent,
       identity: () => context.assignment.id + ':' + assetId,
@@ -1860,6 +1885,11 @@ function renderStudentAssignmentLanding() {
       automatic:true,
       onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
+  }
+  const content = displayDescription();
+  if (originalHeading && !content.hasVideo && !content.hasText) {
+    originalHeading.remove();
+    landing.hidden = true;
   }
   const actions = element('div', 'stage-actions');
   if (timed) {
@@ -1914,6 +1944,7 @@ function renderStudentAssignmentLanding() {
       }, 'primary small');
       actions.append(start);
     }
+    // The timed launch screen and recording dialog retain their existing design.
     landing.append(actions); return;
   }
   // Record/Upload live in the assignment header; Download remains below.
