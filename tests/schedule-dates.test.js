@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone} from '../web/schedule-dates.js';
+import {scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone,normalizeDeadlineTime,submissionDeadlineLabel} from '../web/schedule-dates.js';
 test('fixed class timezone and daylight saving offsets',()=>{
   assert.equal(scheduleTimestamp('2027-01-11','America/New_York'),Date.UTC(2027,0,11,6));
   assert.equal(scheduleTimestamp('2027-05-21','America/New_York',true),Date.UTC(2027,4,22,4));
@@ -14,4 +14,13 @@ test('fixed class timezone and daylight saving offsets',()=>{
   assert.throws(()=>scheduleTimestamp('2027-02-30','UTC'));
   assert.throws(()=>scheduleTimestamp(123456,'UTC'));
   assert.throws(()=>normalizeScheduleTimezone('not/a-zone'));
+});
+
+test('configurable submission deadlines follow the class timezone and daylight saving',()=>{
+  assert.equal(scheduleTimestamp('2027-01-11','America/New_York',true,'17:00'),Date.UTC(2027,0,11,22));
+  assert.equal(scheduleTimestamp('2027-05-21','America/New_York',true,'17:00'),Date.UTC(2027,4,21,21));
+  assert.equal(scheduleDate(Date.UTC(2027,4,21,21),'America/New_York',true),'2027-05-21');
+  assert.equal(submissionDeadlineLabel('17:00','America/New_York',Date.UTC(2027,0,11)),'Submission at 5 PM (EST)');
+  assert.equal(submissionDeadlineLabel('17:00','America/New_York',Date.UTC(2027,4,21)),'Submission at 5 PM (EDT)');
+  assert.throws(()=>normalizeDeadlineTime('25:00'));
 });

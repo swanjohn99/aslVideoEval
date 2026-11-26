@@ -1,4 +1,4 @@
-// Calendar dates belong to the immutable class timezone, not the viewing device.
+// Calendar dates belong to the configured class timezone, not the viewing device.
 // The Worker and browser share this conversion; only the Worker persists timestamps.
 export function normalizeScheduleTimezone(value='UTC'){
   if(typeof value!=='string'||!value||value.length>100||!(/^[A-Za-z][A-Za-z0-9_+\-/]*$/).test(value))throw new RangeError('Choose a valid class timezone.');
@@ -28,10 +28,24 @@ function parseDate(value){
   return {y,m,d};
 }
 const wall=p=>Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second);
-export function scheduleTimestamp(value,timezone='UTC',end=false){
+export const DEFAULT_SUBMISSION_DEADLINE='17:00';
+export function normalizeDeadlineTime(value='00:00'){
+  if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw new RangeError('Choose a valid submission deadline time.');
+  return value;
+}
+export function submissionDeadlineLabel(time='00:00',timezone='UTC',at=Date.now()){
+  const [hour,minute]=normalizeDeadlineTime(time).split(':').map(Number);
+  const clock=(hour%12||12)+(minute?':'+pad(minute):'')+(hour<12?' AM':' PM');
+  const zone=new Intl.DateTimeFormat('en-US',{timeZone:timezone,timeZoneName:'short'}).formatToParts(new Date(at)).find(p=>p.type==='timeZoneName')?.value||timezone;
+  return 'Submission at '+clock+' ('+zone+')';
+}
+export function scheduleTimestamp(value,timezone='UTC',end=false,deadlineTime='00:00'){
   if(value===null||value===undefined||value==='')return null;
   const {y,m,d}=parseDate(value);
-  const target=Date.UTC(y,m-1,d+(end?1:0),end?0:1);
+  const deadline=normalizeDeadlineTime(deadlineTime);
+  const [hour,minute]=deadline.split(':').map(Number);
+  // Midnight is the end of the selected calendar day, preserving legacy schedules.
+  const target=Date.UTC(y,m-1,d+(end&&deadline==='00:00'?1:0),end?hour:1,end?minute:0);
   // Find the offsets on both sides of a DST transition, including half-hour
   // changes. Repeated local times choose the earlier instant; nonexistent
   // times move forward by the gap (the usual compatible DST policy).

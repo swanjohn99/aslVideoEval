@@ -60,7 +60,7 @@ function present(record,source){
   };
 }
 async function ownerUnit(env,user,id,write){
-  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,c.schedule_timezone FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
+  const unit=await prepare(env,`SELECT u.*,c.owner_id,c.starts_at AS class_starts_at,c.ends_at AS class_ends_at,c.schedule_timezone,c.timing_revision AS class_timing_revision FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=?`,id).first();
   if(!unit)fail('Unit not found.',404);
   if(unit.owner_id!==user.id&&(write||!(await prepare(env,
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',unit.class_id,user.id).first())))
@@ -118,7 +118,7 @@ export async function unitLessonsRoute(req,env,user,path){
       const parent=Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0);
       if(start!==null&&(!Number.isSafeInteger(start)||start<parent||(unit.class_ends_at!=null&&start>=unit.class_ends_at)))fail('Choose a start date within the parent schedule.',409);
       const result=await env.DB.batch([
-        prepare(env,'UPDATE unit_lessons SET starts_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',start,id,unit.id),
+        prepare(env,'UPDATE unit_lessons SET starts_at=? WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL AND EXISTS(SELECT 1 FROM classes c WHERE c.id=? AND c.timing_revision=?)',start,id,unit.id,unit.class_id,unit.class_timing_revision),
         prepare(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
       ]);
       if(!result[0]?.meta?.changes)fail('Lesson not found.',404);
