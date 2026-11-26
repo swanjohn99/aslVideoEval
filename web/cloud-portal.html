@@ -163,6 +163,11 @@
           <option value="730">730 days</option>
         </select>
       </label>
+      <div id="class-deadline-settings" hidden>
+        <label>Class timezone<select id="class-timezone-select" name="schedule_timezone"></select></label>
+        <label>Submission deadline time<input id="class-deadline-time" name="submission_deadline_time" type="time" step="60" value="17:00"></label>
+        <p class="form-note">Midnight means the end of the selected date. Changing these settings keeps calendar dates and updates their availability times.</p>
+      </div>
       <fieldset id="class-period-fields" hidden><legend>Teaching period</legend>
         <div class="assignment-mode-buttons"><button type="button" id="class-ongoing" aria-pressed="true">Ongoing</button><button type="button" id="class-scheduled" class="secondary" aria-pressed="false">Scheduled</button></div>
         <div id="class-schedule-dates" hidden></div><p id="class-creation-timezone" class="form-note"></p>
