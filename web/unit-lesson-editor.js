@@ -99,31 +99,25 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   $('unit-lesson-preview').after(privacyOption);
   privateComments.onchange=()=>{const item=current();if(item)item.comments_private=privateComments.checked;};
   const previewEditor=lessonContent;
-  const inlineEditor=createTeachingDescriptionEditor({
-    editor:inlineDescription,imageInput:inlineImage,notify,
-    onChange:(id,value)=>syncDescription(id,value,'inline')
-  });
   const inlineToolbar=document.createElement('div');
   inlineToolbar.className='teaching-library-formatting unit-lesson-inline-toolbar';
   inlineToolbar.setAttribute('role','toolbar');
   inlineToolbar.setAttribute('aria-label','Inline description formatting');
-  function bindFormat(button,editor,command){
-    button.addEventListener('mousedown',event=>event.preventDefault());
-    button.addEventListener('click',()=>{
-      editor.focus();document.execCommand(command,false,null);
-      editor.dispatchEvent(new Event('input',{bubbles:true}));
-    });
-  }
   for(const [label,command] of [['B','bold'],['I','italic'],['U','underline'],['•','insertUnorderedList'],['1.','insertOrderedList']]){
     const button=document.createElement('button');button.type='button';
     button.className='secondary';button.textContent=label;button.title=command;
-    bindFormat(button,inlineDescription,command);
+    button.dataset.richTextFormat=command;
     inlineToolbar.append(button);
   }
   const inlineImageButton=document.createElement('button');inlineImageButton.type='button';
   inlineImageButton.className='secondary';inlineImageButton.textContent='Image';
-  inlineImageButton.addEventListener('click',()=>inlineImage.click());
   inlineToolbar.append(inlineImageButton,inlineImage);
+  const inlineEditor=createTeachingDescriptionEditor({
+    editor:inlineDescription,imageInput:inlineImage,notify,
+    toolbar:{formatButtons:inlineToolbar.querySelectorAll('[data-rich-text-format]'),
+      imageButton:inlineImageButton,canEdit:()=>!!selectedId&&!saving},
+    onChange:(id,value)=>syncDescription(id,value,'inline')
+  });
 
   function flush(){lessonContent.flush();inlineEditor.flush();}
   const stopPreview=()=>lessonContent.stopPreview();

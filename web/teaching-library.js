@@ -649,6 +649,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const descriptionEditor=createTeachingDescriptionEditor({
     editor:$('teaching-library-description'),
     imageInput:$('teaching-library-image-file'),
+    toolbar:{formatButtons:document.querySelectorAll('[data-teaching-format]'),
+      commandFor:button=>button.dataset.teachingFormat,imageButton:$('teaching-library-insert-image'),
+      canEdit:()=>editorOpen&&!saving},
     notify,
     onChange:(id,description)=>{
       if(id!==editor.editorKey)return;
@@ -680,15 +683,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const video=$('teaching-library-preview');video.pause();video.removeAttribute('src');video.load();render();
   });
   $('teaching-library-open-existing').addEventListener('click',openExisting);
-  $('teaching-library-insert-image').addEventListener('click',()=>$('teaching-library-image-file').click());
-  for(const button of document.querySelectorAll('[data-teaching-format]')) {
-    button.addEventListener('mousedown',event=>event.preventDefault());
-    button.addEventListener('click',()=>{
-      $('teaching-library-description').focus();
-      document.execCommand(button.dataset.teachingFormat,false,null);
-      $('teaching-library-description').dispatchEvent(new Event('input',{bubbles:true}));
-    });
-  }
   $('teaching-library-search').addEventListener('input',render);
   $('teaching-library-favorites').addEventListener('click',()=>{favoritesOnly=!favoritesOnly;render();});
   $('teaching-library-clear-filters').addEventListener('click',()=>{favoritesOnly=false;selectedTags.clear();$('teaching-library-search').value='';render();});
