@@ -6,6 +6,7 @@ const narrow = matchMedia('(max-width:800px)');
 const positions = {tabs:{lessons:0,assignments:0},panes:{lessons:0,assignments:0}};
 const initialOpen = () => ({type:'lessons',courseId:'asl101',unitId:'introductions',itemId:lessons[0].id,submissionId:null});
 const state = {layout:'tabs',tab:'lessons',open:initialOpen(),collapsed:{lessons:false,assignments:false},browserVisible:true};
+const selections = new Map([['lessons:'+state.open.unitId,{...state.open}]]);
 let appliedMode = 'tabs';
 
 function node(tag,className,text) {
@@ -103,14 +104,19 @@ function applyBrowser() {
   }
   for (const button of document.querySelectorAll('[data-layout]')) button.setAttribute('aria-pressed',String(button.dataset.layout===state.layout));
   $('layout-description').textContent=narrow.matches && state.layout==='panes'
-    ? 'On smaller screens, both layouts use tabs. Each list keeps its place.'
-    : state.layout==='tabs'?'One list at a time. Each tab remembers where you scrolled.'
+    ? 'On smaller screens, both layouts use tabs with matching breadcrumbs.'
+    : state.layout==='tabs'?'Each tab shows its own breadcrumb and remembers your place.'
       :'Both lists stay in view. Scroll each independently, or collapse a pane for more room.';
 }
 function switchTab(type,focus=false) {
-  savePositions();state.tab=type;applyBrowser();
+  if (type!==state.open.type) {
+    const {courseId,unitId}=state.open;
+    const remembered=selections.get(type+':'+unitId);
+    const item=collection(type).find(item=>remembered?item.id===remembered.itemId:item.unitId===unitId);
+    const submission=remembered && submissions.find(row=>row.id===remembered.submissionId);
+    openItem(type,item,submission,{courseId,unitId,reveal:false});
+  }
   if (focus) $('tab-'+type).focus({preventScroll:true});
-  announce((type==='lessons'?'Lessons':'Assignments')+' list shown. Open content unchanged.');
 }
 function showSelection() {
   for (const card of document.querySelectorAll('.content-card')) {
@@ -127,13 +133,15 @@ function revealSelection() {
   else if (tile.bottom>bounds.bottom) list.scrollTop+=tile.bottom-bounds.bottom+5;
   positions[appliedMode][state.open.type]=list.scrollTop;
 }
-function openItem(type,item,submission=null,{courseId=item?.courseId,unitId=item?.unitId}={}) {
+function openItem(type,item,submission=null,{courseId=item?.courseId,unitId=item?.unitId,reveal=true}={}) {
   savePositions();
   const selectedSubmission=type==='assignments' && item
     ? submission || submissions.find(row=>row.assignmentId===item.id):null;
   state.open={type,courseId,unitId,itemId:item?.id||null,submissionId:selectedSubmission?.id||null};
+  selections.set(type+':'+unitId,{...state.open});
   state.tab=type;state.collapsed[type]=false;
-  applyBrowser();renderBreadcrumb();renderStage();showSelection();revealSelection();
+  applyBrowser();renderBreadcrumb();renderStage();showSelection();
+  if (reveal) revealSelection();
   $('main-content').scrollTop=0;
   announce(item?'Opened '+item.title+(selectedSubmission?', '+selectedSubmission.name:'')+'.':
     'No '+type+' in '+currentUnit().title+'.');
@@ -147,10 +155,11 @@ function renderBreadcrumb() {
   const open=state.open;
   options($('class-choice'),courses,open.courseId);
   options($('unit-choice'),currentCourse().units,open.unitId);
-  options($('item-choice'),unitItems(),open.itemId);
+  const items=unitItems();
+  options($('item-choice'),items.length?items:[{id:'',title:'No '+open.type+' available'}],open.itemId);
+  $('item-choice').disabled=!items.length;
   const kind=open.type==='lessons'?'Lesson':'Assignment';
   $('item-kind').textContent=kind;$('item-choice').setAttribute('aria-label',kind);
-  $('item-choice-label').hidden=!unitItems().length;$('item-separator').hidden=!unitItems().length;
 }
 function placeholder(item,submission) {
   return `<div class="video-placeholder" role="img" aria-label="Static ${submission?'student submission':'lesson video'} placeholder, ${escape(submission?.duration||item.duration)}. No video is loaded.">
@@ -225,6 +234,7 @@ narrow.addEventListener('change',()=>{savePositions();applyBrowser();});
 $('reset-demo').addEventListener('click',()=>{
   for (const layout of Object.values(positions)) for (const type of types) layout[type]=0;
   Object.assign(state,{layout:'tabs',tab:'lessons',open:initialOpen(),collapsed:{lessons:false,assignments:false},browserVisible:true});
+  selections.clear();selections.set('lessons:'+state.open.unitId,{...state.open});
   applyBrowser();renderBreadcrumb();renderStage();showSelection();$('main-content').scrollTop=0;
   announce('Demo reset. Introducing yourself lesson opened.');
 });

@@ -20,11 +20,13 @@ ignored `dist/` output. Rebuild after editing source, then refresh the page.
 
 ## Try the comparison
 
-- Scroll Lessons, switch to Assignments, and switch back. Each list keeps its
-  position; switching tabs leaves the open lesson and breadcrumb unchanged.
+- Switch between Lessons and Assignments. The final breadcrumb dropdown shows
+  only that type of content in the current unit; class and unit stay unchanged.
+- Each tab restores its last lesson or student submission within that unit, or
+  opens the first item on the first visit. Each list keeps its scroll position.
 - Select a lesson or submission to update the main area and breadcrumb together.
-- Browse the other tab, then use the breadcrumb to choose an item. Its list opens
-  and the selected item is revealed.
+- Use the breadcrumb to choose a lesson or assignment in the active tab. The
+  selected item opens and is revealed in its list.
 - Choose Stacked panes to scroll the lists independently. Collapse either pane to
   expand the other. Breadcrumb navigation expands a collapsed destination pane.
 - Each layout keeps separate scroll positions. At widths of 800px or less, both
@@ -33,10 +35,12 @@ ignored `dist/` output. Rebuild after editing source, then refresh the page.
   Independent portfolio for assignments without lessons, and ASL 201 / Upcoming
   unit for an empty unit.
 
-The breadcrumb describes open content, while the sidebar browses all classes.
-Changing class or unit selects the first item of the open content type in that
-context, or displays an empty state. Counts represent lessons and assignments,
-not the number of student submission rows. Reset demo restores the initial state.
+The breadcrumb describes the active content type and open item, while the sidebar
+browses all classes. Changing class or unit selects the first item of the active
+type in that context, or displays an empty state. Empty units retain the correct
+Lesson or Assignment selector, disabled with a matching empty label. Counts
+represent lessons and assignments, not the number of student submission rows.
+Reset demo restores the initial state.
 
 ## Validate
 
@@ -46,8 +50,8 @@ npm run test:sidebar-mockup
 
 The browser test uses the repository's Playwright installation and Chromium. To
 use an installed Chrome instead, set `SIDEBAR_MOCKUP_BROWSER_CHANNEL=chrome` in
-the shell before running the command. The test exercises navigation, scroll
-restoration and isolation, empty states, pane collapse, keyboard tabs, and mobile
+the shell before running the command. The test exercises tab-specific breadcrumb
+choices, selection and scroll restoration, empty states, pane collapse, keyboard tabs, and mobile
 layouts, and saves review screenshots in the ignored root `test-results/` folder.
 
 ## Sites deployment

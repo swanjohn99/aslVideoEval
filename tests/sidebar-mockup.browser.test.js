@@ -18,27 +18,38 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
   const scroll=type=>page.locator('#list-'+type).evaluate(list=>list.scrollTop);
   const setScroll=(type,top)=>page.locator('#list-'+type).evaluate((list,top)=>{list.scrollTop=top;},top);
   const layout=name=>page.getByRole('button',{name,exact:true}).click();
+  const itemOptions=()=>page.locator('#item-choice option').evaluateAll(options=>options.map(option=>option.value));
 
-  await t.test('tabs preserve their positions without changing the open lesson or its breadcrumb',async()=>{
+  await t.test('tabs scope breadcrumb choices to their content type and restore their selections and positions',async()=>{
     assert.equal(await title(),'Introducing yourself');
+    assert.deepEqual(await itemOptions(),['introducing-yourself','greetings','names','expressions','questions','conversation']);
+    await page.getByLabel('Lesson',{exact:true}).selectOption('greetings');
     await setScroll('lessons',360);const lessonScroll=await scroll('lessons');
     await page.getByRole('tab',{name:/Assignments/}).click();
-    assert.equal(await title(),'Introducing yourself');
-    assert.equal(await page.getByLabel('Lesson',{exact:true}).inputValue(),'introducing-yourself');
+    assert.equal(await title(),'Maya Chen');
+    assert.equal(await page.getByLabel('Lesson',{exact:true}).count(),0);
+    assert.equal(await page.getByLabel('Assignment',{exact:true}).inputValue(),'personal-introduction');
+    assert.deepEqual(await itemOptions(),['personal-introduction','greeting-exchange','name-practice']);
+    assert.equal(await page.getByLabel('Class',{exact:true}).inputValue(),'asl101');
+    assert.equal(await page.getByLabel('Unit',{exact:true}).inputValue(),'introductions');
+    await page.getByLabel('Assignment',{exact:true}).selectOption('greeting-exchange');
+    await page.locator('[data-submission-id="greeting-exchange-1"]').click();
     await setScroll('assignments',440);const assignmentScroll=await scroll('assignments');
     await page.getByRole('tab',{name:/Lessons/}).click();
+    assert.equal(await title(),'Everyday greetings');
+    assert.equal(await page.getByLabel('Assignment',{exact:true}).count(),0);
+    assert.equal(await page.getByLabel('Lesson',{exact:true}).inputValue(),'greetings');
+    assert.deepEqual(await itemOptions(),['introducing-yourself','greetings','names','expressions','questions','conversation']);
     assert.equal(await scroll('lessons'),lessonScroll);
     await page.getByRole('tab',{name:/Assignments/}).click();
+    assert.equal(await title(),'Jordan Ellis','switching restores the selected student submission');
+    assert.equal(await page.getByLabel('Assignment',{exact:true}).inputValue(),'greeting-exchange');
     assert.equal(await scroll('assignments'),assignmentScroll);
-    await page.locator('[data-submission-id="personal-introduction-0"]').click();
-    assert.equal(await title(),'Maya Chen');
-    assert.equal(await page.getByLabel('Assignment',{exact:true}).inputValue(),'personal-introduction');
-    assert.equal(await page.locator('.content-card.selected').getAttribute('data-submission-id'),'personal-introduction-0');
+    assert.equal(await page.locator('.content-card.selected').getAttribute('data-submission-id'),'greeting-exchange-1');
   });
 
   await t.test('breadcrumb navigation reveals the appropriate list and handles units without content',async()=>{
     await reset();
-    await page.getByRole('tab',{name:/Assignments/}).click();
     await page.getByLabel('Lesson',{exact:true}).selectOption('conversation');
     assert.equal(await page.getByRole('tab',{name:/Lessons/}).getAttribute('aria-selected'),'true');
     const visible=await page.locator('.content-card.selected').evaluate(card=>{
@@ -48,15 +59,31 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
     assert.ok(visible,'breadcrumb-selected lesson is visible inside its list');
     await page.getByLabel('Unit',{exact:true}).selectOption('extra-practice');
     assert.equal(await title(),'The manual alphabet');
+    await page.getByRole('tab',{name:/Assignments/}).click();
+    assert.equal(await title(),'No assignments here yet.');
+    assert.equal(await page.getByLabel('Unit',{exact:true}).inputValue(),'extra-practice','switching keeps the current unit');
+    assert.equal(await page.getByLabel('Assignment',{exact:true}).isDisabled(),true);
+    assert.equal(await page.locator('#item-kind').textContent(),'Assignment');
+    assert.equal(await page.locator('#item-choice option').textContent(),'No assignments available');
+    await page.getByRole('tab',{name:/Lessons/}).click();
+    assert.equal(await title(),'The manual alphabet');
     await page.getByLabel('Class',{exact:true}).selectOption('asl201');
     assert.equal(await title(),'Setting up your signing space');
     await page.getByLabel('Unit',{exact:true}).selectOption('portfolio');
     assert.equal(await title(),'No lessons here yet.');
-    assert.equal(await page.locator('#item-choice-label').isVisible(),false);
+    assert.equal(await page.getByLabel('Lesson',{exact:true}).isDisabled(),true);
+    assert.equal(await page.locator('#item-choice option').textContent(),'No lessons available');
+    await page.getByRole('tab',{name:/Assignments/}).click();
+    assert.equal(await title(),'Maya Chen');
+    assert.deepEqual(await itemOptions(),['portfolio-one','portfolio-two'],'choices come from the current unit, not the previous assignment tab context');
+    await page.getByRole('tab',{name:/Lessons/}).click();
+    assert.equal(await title(),'No lessons here yet.');
     await page.getByLabel('Unit',{exact:true}).selectOption('upcoming');
     assert.equal(await title(),'No lessons here yet.');
     await page.getByRole('tab',{name:/Assignments/}).click();
-    assert.equal(await title(),'No lessons here yet.','browsing does not replace an empty open context');
+    assert.equal(await title(),'No assignments here yet.');
+    assert.equal(await page.getByLabel('Unit',{exact:true}).inputValue(),'upcoming');
+    assert.equal(await page.getByLabel('Assignment',{exact:true}).isDisabled(),true);
     await page.locator('[data-submission-id="portfolio-one-0"]').click();
     assert.equal(await page.getByLabel('Unit',{exact:true}).inputValue(),'portfolio');
     assert.equal(await page.getByLabel('Assignment',{exact:true}).inputValue(),'portfolio-one');
@@ -77,7 +104,7 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
     await page.locator('#list-lessons').hover();await page.mouse.wheel(0,200);
     await page.waitForFunction(()=>document.querySelector('#list-lessons').scrollTop>0);
     assert.equal(await scroll('assignments'),assignmentTop);
-    assert.equal(await title(),'Introducing yourself');
+    assert.equal(await title(),'Maya Chen');
     assert.equal(await page.locator('#main-content').evaluate(main=>main.scrollTop),0);
     await setScroll('lessons',100);await setScroll('assignments',150);
     await layout('Tabs');assert.equal(await scroll('assignments'),220);
@@ -89,7 +116,7 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
     assert.ok(await page.locator('#list-assignments').evaluate(list=>list.clientHeight)>before);
     await page.getByRole('button',{name:'Collapse assignments',exact:true}).click();
     assert.equal(await page.locator('#list-lessons').isVisible(),true,'collapsing the other pane expands the first');
-    await page.getByLabel('Lesson',{exact:true}).selectOption('greetings');
+    await page.locator('.lesson-card[data-item-id="greetings"]').click();
     assert.equal(await title(),'Everyday greetings');
     assert.equal(await page.locator('#list-lessons').isVisible(),true);
     await page.getByLabel('Class',{exact:true}).selectOption('asl201');
@@ -106,7 +133,8 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
     await reset();const lessonsTab=page.getByRole('tab',{name:/Lessons/});
     await lessonsTab.focus();await page.keyboard.press('ArrowRight');
     assert.equal(await page.getByRole('tab',{name:/Assignments/}).getAttribute('aria-selected'),'true');
-    assert.equal(await title(),'Introducing yourself');
+    assert.equal(await title(),'Maya Chen');
+    assert.equal(await page.locator('#item-kind').textContent(),'Assignment');
     await page.keyboard.press('Home');assert.equal(await lessonsTab.getAttribute('aria-selected'),'true');
     await page.getByRole('button',{name:'Next lesson',exact:true}).click();
     assert.equal(await title(),'Everyday greetings');
@@ -124,6 +152,9 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
   await t.test('desktop and mobile layouts fit the viewport and produce review screenshots',async()=>{
     await reset();await mkdir(resolve('test-results'),{recursive:true});
     await page.screenshot({path:resolve('test-results/sidebar-mockup-tabs.png'),fullPage:true});
+    await page.getByRole('tab',{name:/Assignments/}).click();
+    await page.screenshot({path:resolve('test-results/sidebar-mockup-assignments.png'),fullPage:true});
+    await page.getByRole('tab',{name:/Lessons/}).click();
     await layout('Stacked panes');
     await page.screenshot({path:resolve('test-results/sidebar-mockup-panes.png'),fullPage:true});
     for (const width of [800,390,320]) {
@@ -132,8 +163,11 @@ test('sidebar comparison keeps browsing, opened content, breadcrumbs and scroll 
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no document overflow at '+width+'px');
       assert.equal(await page.locator('#section-assignments').isVisible(),false);
       await page.getByRole('tab',{name:/Assignments/}).click();
-      assert.equal(await title(),'Introducing yourself');
+      assert.equal(await title(),'Maya Chen');
+      assert.equal(await page.locator('#item-kind').textContent(),'Assignment');
+      assert.equal(await page.getByLabel('Lesson',{exact:true}).count(),0);
       await page.getByRole('tab',{name:/Lessons/}).click();
+      assert.equal(await page.locator('#item-kind').textContent(),'Lesson');
       if (width===390) await page.screenshot({path:resolve('test-results/sidebar-mockup-mobile.png'),fullPage:true});
     }
     await page.setViewportSize({width:1440,height:1000});
