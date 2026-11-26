@@ -2632,10 +2632,37 @@ async function syncSelectedTeacherTile() {
     }
   }
   render();
+}
+let teacherTileSelection = null;
+async function selectTeacherReviewTile(id) {
+  if(teacherTileSelection)return teacherTileSelection;
+  const sidebar=$('video-list-panel'),stage=$('review-stage');
+  sidebar.inert=true;stage.inert=true;
+  sidebar.setAttribute('aria-busy','true');
+  teacherTileSelection=(async()=>{
+    try {
+      const previous=submission();
+      const different=previous?.id!==id;
+      if(teacherFeedbackOpen) {
+        if(!await completeTeacherFeedback())return;
+        closeTeacherFeedbackPanel();
+      }
+      // Leaving a changed video implicitly presses Save (which includes Done).
+      if(different && previous && await storage.lifecycle.hasUnsaved(previous)) {
+        try {await storage.lifecycle.saveCloud(previous,{onlyIfUnsaved:true});}
+        catch(error) {
+          // The full local review is already in IndexedDB and queued for retry.
+          console.warn('Implicit cloud Save deferred:',error.message);
+          $('save-state').textContent='Cloud Save queued · local copy retained';
+        }
+      }
+      applySubmissionSelection(id);
+      await syncSelectedTeacherTile();
+      render();
     } catch(error) {
-  // Local work stays durable; retry cloud operations on reconnection.
-  console.warn('Teacher tile navigation:',error.message);
-  $('save-state').textContent='Cloud check deferred · local copy available';
+      // Local work stays durable; retry cloud operations on reconnection.
+      console.warn('Teacher tile navigation:',error.message);
+      $('save-state').textContent='Cloud check deferred · local copy available';
     }
   })().finally(()=>{
     sidebar.inert=false;stage.inert=false;
@@ -2661,8 +2688,8 @@ function applySubmissionSelection(id) {
   if (context) {
     lmsClassId = context.course.id;
     if (cloudStorage) {
-  if (studioTabbed()) studioUrl(); else if (allParticipating) historyReplace(storage.lifecycle?'/studio?view=participating':'/studio');
-  else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: item.assignment_id}); historyReplace(`/studio?${query}`);}
+      if (studioTabbed()) studioUrl(); else if (allParticipating) historyReplace(storage.lifecycle?'/studio?view=participating':'/studio');
+      else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: item.assignment_id}); historyReplace(`/studio?${query}`);}
     }
   }
   state.session.marked_in = state.session.marked_out = null;
@@ -2695,8 +2722,8 @@ function applyAssignmentSelection(id) {
   if (cloudStorage) {
     const context = lmsAssignmentContext(id);
     if (context) {
-  if (studioTabbed()) studioUrl(); else if (allParticipating) historyReplace(storage.lifecycle?'/studio?view=participating':'/studio');
-  else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
+      if (studioTabbed()) studioUrl(); else if (allParticipating) historyReplace(storage.lifecycle?'/studio?view=participating':'/studio');
+      else {const query = new URLSearchParams({view: storage.view, class: context.course.id, unit: context.unit.id, assignment: id}); historyReplace(`/studio?${query}`);}
     }
   }
   if (isLmsStudent) lastRequestedStudentReviewAssignment = null;
@@ -2796,30 +2823,30 @@ async function completeTeacherFeedback() {
     captureTeacherFeedbackInputs();
     const pending = feedbackDraft?.submissionId === active.id ? feedbackDraft.item : null;
     if (pending) {
-  // Stage the local feedback before closing; D1 Save is explicit.
-  if (enteredFeedback(pending)) {
-    remember();
-    if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
-    touch();
-    dirty();
-  } else {
-    // Discard the placeholder: no timestamp block, server edit, or review lock.
-    state.session.feedback_id = null;
-  }
+      // Stage the local feedback before closing; D1 Save is explicit.
+      if (enteredFeedback(pending)) {
+        remember();
+        if (!active.feedback.some(item => item.id === pending.id)) active.feedback.push(pending);
+        touch();
+        dirty();
+      } else {
+        // Discard the placeholder: no timestamp block, server edit, or review lock.
+        state.session.feedback_id = null;
+      }
     }
     if(storage.lifecycle) {
-  // Done is a durable IndexedDB commit, never a synchronous D1 review save.
-  await storage.lifecycle.localDone(active);
+      // Done is a durable IndexedDB commit, never a synchronous D1 review save.
+      await storage.lifecycle.localDone(active);
     } else await saveNow();
     if (!storage.lifecycle && !studioConnectivity.isOffline() && !active.generic && !active.published && !active.in_progress_locked) {
-  // Legacy protocol: only this panel Done can initiate the one-way lock.
-  // Save feedback first so a failed metadata write never locks an unsaved review.
-  await storage.request('/api/teacher/review-in-progress', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({submission_id: active.id, asset_id: active.asset_id})
-  });
-  active.in_progress_locked = true;
-  active.status = 'In progress';
+      // Legacy protocol: only this panel Done can initiate the one-way lock.
+      // Save feedback first so a failed metadata write never locks an unsaved review.
+      await storage.request('/api/teacher/review-in-progress', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({submission_id: active.id, asset_id: active.asset_id})
+      });
+      active.in_progress_locked = true;
+      active.status = 'In progress';
     }
     feedbackDraft = null;
     return true;
@@ -2834,8 +2861,8 @@ function addFeedback() {
   if (cloudStorage && isLmsTeacher) {
     if (!submission() || reviewLocked() || teacherFeedbackTransition) return null;
     if (teacherFeedbackOpen && feedbackDraft?.submissionId === submission().id) {
-  requestAnimationFrame(() => $('feedback-note').focus());
-  return feedbackDraft.item;
+      requestAnimationFrame(() => $('feedback-note').focus());
+      return feedbackDraft.item;
     }
     void requestTeacherAction({kind: 'new-feedback', time: position()});
     return null;
@@ -2885,20 +2912,6 @@ function updateFolderPaths(data) {
 function acceptFolderWorkspace(data) {
   state = data.state; revision = data.revision;
   assets = new Map(data.assets.map(asset => [asset.id, asset]));
-  if(retained){
-    studioNavigation.prune(row=>row.scope===studioScope()&&studioIds(row.kind,row).includes(row.itemId));
-    const target=studioValidate(retained);
-    if(!target.itemId)setStudioEmpty(target.kind,target);
-    else if(target.kind==='lessons'){
-      studioEmptyContext=null;selectedUnitLesson=studioLessons().find(row=>row.item.id===target.itemId)?.item||null;unitDiscussionContext=studioUnit(target);requestedUnitLessonId=target.itemId;requestedUnitId=target.unitId;
-      state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;
-    }else{
-      studioEmptyContext=null;selectedUnitLesson=unitDiscussionContext=null;requestedUnitLessonId=requestedUnitId=null;
-      state.session.assignment_id=target.itemId;state.session.submission_id=target.submissionId;
-      if(target.submissionId!==retained.submissionId)state.session.feedback_id=null;
-    }
-    studioUrl();rememberStudioSelection();
-  }
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data); selectedAsset = null;
   for (const item of state.submissions) if (Number.isFinite(localPositions[item.id])) item.position = localPositions[item.id];
@@ -2911,13 +2924,13 @@ async function browseForVideo() {
     await saveNow();
     if (browserStorage) renderTask?.controller.abort();
     const data = await storage.chooseFolder({assignmentId: state.session.assignment_id,
-  revision: evaluatedFolderSelected() ? null : revision, localView: true,
-  initial: folderPaths.source || state.session.source_folder || ''});
+      revision: evaluatedFolderSelected() ? null : revision, localView: true,
+      initial: folderPaths.source || state.session.source_folder || ''});
     if (data.cancelled) return;
     acceptFolderWorkspace(data);
     if (!submission() || submission().assignment_id !== state.session.assignment_id) {
-  const first = submissions()[0];
-  if (first) {selectSubmission(first.id); await saveNow();}
+      const first = submissions()[0];
+      if (first) {selectSubmission(first.id); await saveNow();}
     }
     const errors = data.errors || [];
     const message = `${data.imported} video${data.imported === 1 ? '' : 's'} loaded${data.skipped ? ` · ${data.skipped} already loaded` : ''}${errors.length ? '. ' + errors.join(' · ') : '.'}`;
@@ -2927,8 +2940,8 @@ async function browseForVideo() {
 async function upload(file, kind) {
   const asset = cloudStorage
     ? kind === 'reference'
-  ? await storage.saveVideo(file, {kind:'reference',filename:file.name || 'library-video.webm'})
-  : await storage.lifecycle.stageFeedback(file)
+      ? await storage.saveVideo(file, {kind:'reference',filename:file.name || 'library-video.webm'})
+      : await storage.lifecycle.stageFeedback(file)
     : await storage.saveAsset(file, kind, state.session.source_folder || '');
   assets.set(asset.id, asset); if (asset.warning) notify(asset.warning, true); return asset;
 }
@@ -2943,7 +2956,7 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   const continuousOnly = !!currentAssignment().continuous_recording_only && !evaluationAttemptId && currentAssignment().extra_time_seconds == null;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (studentReviewClosed(assignmentId, existing) ||
-  (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
+      (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
     // A lock can change while the file picker or recorder is open; handle it silently.
     return true;
   }
@@ -2951,71 +2964,45 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   // teacher's first Done; the server rechecks that lock atomically.
   const result = await work('Saving your video…', async () => {
     const uploadReceipt = await storage.request('/api/student/submit', {
-  method: 'POST',
-  headers: {
-    'Content-Type': file.type || 'application/octet-stream',
-    'X-Assignment-Id': assignmentId,
-    'X-Filename': encodeURIComponent(file.name || 'submission.mp4'),
-    'X-Recording-Source': source,
-    ...(evaluationAttemptId ? {'X-Evaluation-Attempt-Id':evaluationAttemptId,
-      'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {}))} : {}),
-  },
-  body: file,
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Assignment-Id': assignmentId,
+        'X-Filename': encodeURIComponent(file.name || 'submission.mp4'),
+        'X-Recording-Source': source,
+        ...(evaluationAttemptId ? {'X-Evaluation-Attempt-Id':evaluationAttemptId,
+          'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {}))} : {}),
+      },
+      body: file,
     });
     if(uploadReceipt?.draft) {
-  void refreshCloudWorkspace();
-  return true;
+      void refreshCloudWorkspace();
+      return true;
     }
     if (uploadReceipt?.pending) {
-  // A normal Save pins a final take in IndexedDB before any R2 transfer.
-  // Render that exact local asset with the existing submission player now,
-  // rather than waiting for a network workspace refresh.
-  if (!evaluationAttemptId && uploadReceipt.submitted && uploadReceipt.mediaId &&
-      currentAssignment()?.id === assignmentId &&
-      !studentReviewClosed(assignmentId, state.submissions.find(item => item.assignment_id === assignmentId))) {
-    const assetId = 'local:' + uploadReceipt.mediaId;
-    const asset = {id:assetId,kind:'submission',job_id:uploadReceipt.job_id,filename:file.name || 'submission.mp4'};
-    assets.set(assetId, asset);
-    storage.records.set(assetId, asset);
-    const previous = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
-    const local = {id:previous?.id || 'local-submission:'+assignmentId,assignment_id:assignmentId,
-      asset_id:assetId,name:'Your submission',feedback:[],position:0,status:'Submitted · video synchronizing',
-      local_pending:true,read_only:true,submission_locked:false};
-    if (previous) state.submissions[state.submissions.indexOf(previous)] = local;
-    else state.submissions.push(local);
-    state.session.submission_id = local.id;
-    state.session.feedback_id = null;
-    localPositions[local.id] = 0;
-    studentAssignmentDetailsOpen = false;
-    selectedAsset = null;
-    viewChanged();
- }
-let teacherTileSelection = null;
-async function selectTeacherReviewTile(id) {
-  if(teacherTileSelection)return teacherTileSelection;
-  const sidebar=$('video-list-panel'),stage=$('review-stage');
-  sidebar.inert=true;stage.inert=true;
-  sidebar.setAttribute('aria-busy','true');
-  teacherTileSelection=(async()=>{
-    try {
-      const previous=submission();
-      const different=previous?.id!==id;
-      if(teacherFeedbackOpen) {
-        if(!await completeTeacherFeedback())return;
-        closeTeacherFeedbackPanel();
-      }
-      // Leaving a changed video implicitly presses Save (which includes Done).
-      if(different && previous && await storage.lifecycle.hasUnsaved(previous)) {
-        try {await storage.lifecycle.saveCloud(previous,{onlyIfUnsaved:true});}
-        catch(error) {
-          // The full local review is already in IndexedDB and queued for retry.
-          console.warn('Implicit cloud Save deferred:',error.message);
-          $('save-state').textContent='Cloud Save queued · local copy retained';
-        }
-      }
-      applySubmissionSelection(id);
-      await syncSelectedTeacherTile();
-       render();
+      // A normal Save pins a final take in IndexedDB before any R2 transfer.
+      // Render that exact local asset with the existing submission player now,
+      // rather than waiting for a network workspace refresh.
+      if (!evaluationAttemptId && uploadReceipt.submitted && uploadReceipt.mediaId &&
+          currentAssignment()?.id === assignmentId &&
+          !studentReviewClosed(assignmentId, state.submissions.find(item => item.assignment_id === assignmentId))) {
+        const assetId = 'local:' + uploadReceipt.mediaId;
+        const asset = {id:assetId,kind:'submission',job_id:uploadReceipt.job_id,filename:file.name || 'submission.mp4'};
+        assets.set(assetId, asset);
+        storage.records.set(assetId, asset);
+        const previous = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
+        const local = {id:previous?.id || 'local-submission:'+assignmentId,assignment_id:assignmentId,
+          asset_id:assetId,name:'Your submission',feedback:[],position:0,status:'Submitted · video synchronizing',
+          local_pending:true,read_only:true,submission_locked:false};
+        if (previous) state.submissions[state.submissions.indexOf(previous)] = local;
+        else state.submissions.push(local);
+        state.session.submission_id = local.id;
+        state.session.feedback_id = null;
+        localPositions[local.id] = 0;
+        studentAssignmentDetailsOpen = false;
+        selectedAsset = null;
+        viewChanged();
+        render();
         $('review-stage').scrollTop = 0;
       }
       // The IndexedDB receipt is enough to close Save. The upload and final
