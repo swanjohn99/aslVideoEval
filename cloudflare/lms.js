@@ -1,3 +1,4 @@
+import {submissionDefaults} from './submission-defaults.js';
 import {normalizeScheduleTimezone,scheduleTimestamp,scheduleDate,normalizeDeadlineTime} from '../web/schedule-dates.js';
 import {validateLibraryDescription} from './library-description.js';
 import {reviewFingerprint} from '../web/review-version.js';
@@ -69,8 +70,11 @@ function classDeadline(value){
 }
 // Legacy NOT NULL columns retain their storage values until both settings are
 // explicitly confirmed. The flag, not those placeholders, enables scheduling.
-function classSubmissionSettings(body){
-  if(!Object.hasOwn(body,'schedule_timezone')&&!Object.hasOwn(body,'submission_deadline_time'))return {timezone:'UTC',deadline:'00:00',configured:0};
+function classSubmissionSettings(body,defaults=null){
+  if(!Object.hasOwn(body,'schedule_timezone')&&!Object.hasOwn(body,'submission_deadline_time')){
+    if(defaults?.default_schedule_timezone&&defaults.default_submission_deadline_time)return {timezone:classTimezone(defaults.default_schedule_timezone),deadline:classDeadline(defaults.default_submission_deadline_time),configured:1};
+    return {timezone:'UTC',deadline:'00:00',configured:0};
+  }
   return {timezone:classTimezone(body.schedule_timezone),deadline:classDeadline(body.submission_deadline_time),configured:1};
 }
 function requireSubmissionSettings(configured){
@@ -558,7 +562,7 @@ async function preferredStudioView(env, user) {
   return row?.studio_view === 'participating' ? 'participating' : 'teaching';
 }
 export async function dashboard(env, user) {
-  return {studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name},
+  return {studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
     classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating'),
     pending_media: await projectPendingMedia(env, user)};
 }
@@ -1684,10 +1688,10 @@ export async function handleLms(req, env, user, path, ctx) {
     const source=await first(env,'SELECT * FROM classes WHERE id=? AND owner_id=?',copyRoute[1],user.id);
     if(!source)throw new HttpError('This class is unavailable.',404);
     const body=await req.json(),requestId=text(body.client_request_id,100,true),name=text(body.name||`${source.name} copy`,200,true);
-    const {timezone,deadline,configured}=classSubmissionSettings(body);
+    const {timezone,deadline,configured}=classSubmissionSettings(body,await first(env,'SELECT * FROM users WHERE id=?',user.id));
     const fingerprint=JSON.stringify({source:source.id,name,timezone,deadline,configured});
     const prior=await first(env,'SELECT * FROM class_copy_requests WHERE owner_id=? AND client_request_id=?',user.id,requestId);
-    if(prior){if(prior.request_fingerprint!==fingerprint)throw new HttpError('This copy request ID was already used.',409);return json({id:prior.result_class_id,reused:true});}
+    if(prior){const previous=JSON.parse(prior.request_fingerprint);const explicit=Object.hasOwn(body,'schedule_timezone')||Object.hasOwn(body,'submission_deadline_time');if(previous.source!==source.id||previous.name!==name||(explicit&&prior.request_fingerprint!==fingerprint))throw new HttpError('This copy request ID was already used.',409);return json({id:prior.result_class_id,reused:true});}
     const newClass=uid(),now=Date.now(),ops=[statement(env,'INSERT INTO classes(id,name,owner_id,created_at,video_retention_days,schedule_timezone,submission_deadline_time,submission_settings_configured) VALUES(?,?,?,?,?,?,?,?)',newClass,name,user.id,now,source.video_retention_days||60,timezone,deadline,configured)];
     const units=await rows(statement(env,'SELECT * FROM units WHERE class_id=? ORDER BY position,id',source.id));
     for(const unit of units){
@@ -2261,7 +2265,7 @@ export async function handleLms(req, env, user, path, ctx) {
   const body = await req.json();
   if (path === '/api/classes/import') {
     if (!Array.isArray(body.courses) || !body.courses.length || body.courses.length > 1000) throw new HttpError('Import between 1 and 1,000 classes.');
-    const {timezone,deadline,configured}=classSubmissionSettings(body);
+    const {timezone,deadline,configured}=classSubmissionSettings(body,await first(env,'SELECT * FROM users WHERE id=?',user.id));
     const classRows = [], unitRows = [], assignmentRows = []; let unitCount = 0, assignmentCount = 0;
     for (const course of body.courses) {
       if (!Array.isArray(course.units) || !course.units.length) throw new HttpError('Each class needs at least one unit.');
@@ -2291,7 +2295,7 @@ export async function handleLms(req, env, user, path, ctx) {
     await teacherState(env, user.id);
     let retentionDays;
     try {retentionDays=normalizeVideoRetentionDays(body.video_retention_days);} catch(error) {throw new HttpError(error.message);}
-    const {timezone,deadline,configured}=classSubmissionSettings(body);
+    const {timezone,deadline,configured}=classSubmissionSettings(body,await first(env,'SELECT * FROM users WHERE id=?',user.id));
     if(body.starts_at!=null||body.ends_at!=null)requireSubmissionSettings(configured);
     const startsAt=classDate(body.starts_at,timezone),endsAt=classDate(body.ends_at,timezone,true,deadline);
     if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
