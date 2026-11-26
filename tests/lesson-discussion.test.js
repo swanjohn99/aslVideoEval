@@ -37,6 +37,9 @@ test('teacher and members share isolated text-only lesson comments; outsiders an
     const path='/api/feedback/videos/'+encodeURIComponent('lesson:'+id)+'/comments'+suffix;
     return handleLms(new Request('https://test.example'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})}),{DB:db},{id:actor},path);
   };
+  for (const path of ['/api/units/unit/feedback','/api/feedback/videos/legacy-id/comments']) {
+    await assert.rejects(()=>handleLms(new Request('https://test.example'+path),{DB:db},{id:'teacher'},path),/archived/);
+  }
   const teacherPost=await send('teacher','POST','a',{body:'Teacher comment',timestamp:null,comment_id:'teacher-post'});
   assert.equal(teacherPost.status,201);
   const studentPost=await send('student','POST','a',{body:'Student comment',timestamp:null,comment_id:'student-post'});
