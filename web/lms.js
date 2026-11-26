@@ -1,3 +1,4 @@
+import {mountAccountMenu} from './account-menu.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
@@ -25,6 +26,7 @@ const sections = ['setup', 'login', 'change-password', 'admin', 'teacher', 'stud
 function show(id) {
   sections.forEach(key => $(key).hidden = key !== id);
   $('nav').hidden = !user;
+  accountMenu.setUser(user);
   $('student-breadcrumb').hidden = id !== 'student';
   document.body.classList.toggle('student-mode', id === 'student');
   document.body.classList.toggle('landing-mode', id === 'login');
@@ -166,7 +168,6 @@ async function boot() {
   user = status.user;
   cloudStorage?.setUser(user);
   if (!user) { show(status.setup_required ? 'setup' : 'login'); return; }
-  $('identity').textContent = `${user.display_name} · ${user.role}`;
   if (user.must_change_password) {
     $('temporary-note').textContent = 'Your administrator issued a temporary password. Choose a new password to continue.';
     show('change-password');
@@ -210,12 +211,14 @@ function submitJSON(form, path, after) {
 submitJSON($('setup-form'), '/api/auth/setup', () => location.assign('/admin'));
 submitJSON($('login-form'), '/api/auth/login', () => location.assign('/'));
 submitJSON($('password-form'), '/api/auth/change-password', async () => { message('Password changed.'); await boot(); });
-$('logout').onclick = async () => {
-  await request('/api/auth/logout', {method: 'POST', body: '{}'});
-  cloudStorage?.setUser(null);
-  location.assign('/login');
-};
-$('password-button').onclick = () => show('change-password');
+const accountMenu = mountAccountMenu($('account-menu-host'), {
+  onSignOut: async () => {
+    await request('/api/auth/logout', {method: 'POST', body: '{}'});
+    cloudStorage?.setUser(null);
+    location.assign('/login');
+  },
+  actions: [{label: 'Change password', onClick: () => show('change-password')}]
+});
 document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
 $('add-account').onclick = () => $('account-dialog').showModal();
 submitJSON($('account-form'), '/api/admin/users', async () => { $('account-dialog').close(); await refresh(); message('Account created with a temporary password.'); });

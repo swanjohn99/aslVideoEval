@@ -21,12 +21,12 @@ test('text-only and video lessons remain ordered together within their parent un
   assert.equal(adjacentUnitEntry(entries,'third',1),null);
 });
 
-test('legacy unit discussion tiles are grouped after ordered lessons of the same unit',()=>{
+test('legacy unit discussion tiles are ignored',()=>{
   const entries=unitTeachingEntries({classes,
     lessons:[lesson('text','u1',0,{description:[{type:'text',text:'Read'}]}),
       lesson('video','u2',0,{asset_id:'a'})],
     unitVideos:[{id:'older',unit_id:'u1',created_at:10},{id:'newer',unit_id:'u1',created_at:20}]});
-  assert.deepEqual(order(entries),['lesson:text','unit:older','unit:newer','lesson:video']);
+  assert.deepEqual(order(entries),['lesson:text','lesson:video']);
 });
 
 test('empty draft lessons do not generate tiles; a pending video does',()=>{
