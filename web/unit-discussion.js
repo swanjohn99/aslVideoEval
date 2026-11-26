@@ -3,7 +3,7 @@ import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {studioConnectivity} from './studio-connectivity.js';
-import {renderTeachingDescription} from './teaching-description.js';
+import {renderVideoTextContent} from './teaching-description.js';
 
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
 const defaultStorage = new CloudflareStorage();
@@ -89,13 +89,14 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
       const body = document.createElement('p'); body.textContent = item.body;
       const footer = document.createElement('footer'), date = document.createElement('time'); date.dateTime = new Date(item.created_at).toISOString(); date.textContent = new Date(item.created_at).toLocaleString(); footer.append(date);
       if (item.can_delete) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'unit-text-button'; remove.textContent = 'Delete'; remove.onclick = async () => {try {await request(`${commentPath(selected)}/${encodeURIComponent(item.id)}`, {method: 'DELETE'}); await loadComments();} catch (error) {say(error.message, true);}}; footer.append(remove);}
-      article.append(heading, body);
+      article.append(heading);
       if (item.asset_id) {
         const play = document.createElement('button');
         play.type = 'button'; play.className = 'quiet small unit-play-feedback'; play.textContent = 'Play video feedback';
         play.onclick = () => openVideoPopup({assetId:item.asset_id, storage, title: `Video feedback from ${item.author_name}`, isUploader: item.author_id === userId});
         article.append(play);
       }
+      if (String(item.body || '').trim()) article.append(body);
       article.append(footer); list.append(article);
       if(item.timestamp==null || !hasLessonVideo())continue;
       const marker = document.createElement('button'); marker.type = 'button'; marker.className = 'unit-marker'; marker.textContent = '●'; marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`; marker.setAttribute('aria-label', marker.title); marker.dataset.timestamp = item.timestamp; marker.style.left = `${Math.min(100, item.timestamp / (Number(selected.duration) || 1) * 100)}%`; marker.onclick = () => seek(item.timestamp); $('[data-markers]').append(marker);
@@ -196,12 +197,11 @@ export function mountUnitDiscussion(root, {entry, unit, isTeacher, userId, onCha
     $('[data-captured]').hidden=!hasVideo;
     $('[data-form] label').textContent=hasVideo?'Add a timestamped comment':'Add a comment';
     $('.stage-heading .eyebrow').textContent=next?.is_unit_lesson?'LESSON · POSTED BY TEACHER':'UNIT VIDEO · POSTED BY TEACHER';
-    const description=$('[data-description]');
-    description.hidden=!renderTeachingDescription($('[data-description-body]'),next?.description);
-    $('.unit-player').hidden=!hasVideo;
-    $('.unit-timeline').hidden=!hasVideo;
-    $('.unit-controls').hidden=!hasVideo;
-    $('.unit-markers').hidden=!hasVideo;
+    renderVideoTextContent($('.unit-watch'), {
+      videoNodes: ['.unit-player','.unit-timeline','.unit-controls','.unit-markers'].map($),
+      hasVideo, textSection: $('[data-description]'), textBody: $('[data-description-body]'),
+      nodes: next?.description
+    });
     $('.unit-comments').hidden=!canComment;
     root.classList.toggle('no-comments',!canComment);
     $('[data-feedback]').hidden=!canComment;
