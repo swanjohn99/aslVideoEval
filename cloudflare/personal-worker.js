@@ -1,3 +1,4 @@
+import {submissionDefaults,persistSubmissionDefaults} from './submission-defaults.js';
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
 import {handleMicrosoftAuth} from './microsoft-auth.js';
@@ -10,7 +11,7 @@ const routes = {
   '/slide-recorder': '/slide-recorder/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
-function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name}; }
+function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(user)}; }
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
@@ -26,6 +27,11 @@ async function handleApi(req, env, path) {
       return json({apps: result});
     }
     if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN), microsoft_configured: Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.APP_ORIGIN)});
+    if (path === '/api/auth/submission-defaults' && ['POST','PUT'].includes(req.method)) {
+      if (!user) throw new HttpError('Sign in is required.',401);
+      try{return json(await persistSubmissionDefaults(env.DB,user,await req.json(),req.method==='POST'));}
+      catch(error){if(error instanceof RangeError)throw new HttpError(error.message);throw error;}
+    }
     if (path === '/api/auth/logout' && req.method === 'POST') {
       await deleteSession(req, env.DB);
       return new Response(null, {status: 204, headers: {'Set-Cookie': sessionCookie('', 0), 'Cache-Control': 'no-store'}});
