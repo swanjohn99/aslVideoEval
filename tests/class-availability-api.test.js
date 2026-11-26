@@ -66,6 +66,12 @@ test('release, projection, outline and class copy preserve availability rules',a
   assert.equal((await send(teacher,'PATCH','/api/classes/'+blank.id,{schedule_timezone:'America/New_York',submission_deadline_time:'17:00',timing_revision:0})).ok,true);
   assert.equal((await db.prepare('SELECT submission_settings_configured FROM classes WHERE id=?').bind(blank.id).first()).submission_settings_configured,1);
   assert.equal((await send(teacher,'PATCH','/api/classes/'+blank.id,{starts_at:date(1),ends_at:date(9),timing_revision:1})).ok,true);
+  await run('UPDATE users SET default_schedule_timezone=?,default_submission_deadline_time=? WHERE id=?','America/New_York','17:00',teacher.id);
+  const inherited=await (await send(teacher,'POST','/api/classes',{name:'Defaulted class'})).json();
+  assert.deepEqual(await db.prepare('SELECT schedule_timezone,submission_deadline_time,submission_settings_configured FROM classes WHERE id=?').bind(inherited.id).first(),{schedule_timezone:'America/New_York',submission_deadline_time:'17:00',submission_settings_configured:1});
+  await run('UPDATE users SET default_schedule_timezone=?,default_submission_deadline_time=? WHERE id=?','UTC','10:00',teacher.id);
+  assert.deepEqual(await db.prepare('SELECT schedule_timezone,submission_deadline_time FROM classes WHERE id=?').bind(inherited.id).first(),{schedule_timezone:'America/New_York',submission_deadline_time:'17:00'});
+  await run('UPDATE users SET default_schedule_timezone=NULL,default_submission_deadline_time=NULL WHERE id=?',teacher.id);
   const unconfiguredCopy=await (await send(teacher,'POST','/api/classes/class/copy',{client_request_id:'copy-blank',name:'Unset copy'})).json();
   assert.equal((await db.prepare('SELECT submission_settings_configured FROM classes WHERE id=?').bind(unconfiguredCopy.id).first()).submission_settings_configured,0);
   const rebase=await send(teacher,'PATCH','/api/classes/class',{schedule_timezone:'America/New_York',submission_deadline_time:'17:00',timing_revision:0});
