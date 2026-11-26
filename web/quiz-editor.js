@@ -1,8 +1,10 @@
+import {mountAccountMenu} from './account-menu.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 
 const $ = id => document.getElementById(id);
+const accountMenu = mountAccountMenu($('account-menu-host'));
 const assetStorage = new CloudflareStorage();
 const assignmentId = new URLSearchParams(location.search).get('assignment');
 const video = $('quiz-video');
@@ -135,6 +137,7 @@ async function boot() {
   if (!assignmentId) throw new Error('Choose an assignment from Classes.');
   const auth = await api('/api/auth/status');
   if (!auth.user) {location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search));return;}
+  accountMenu.setUser(auth.user);
   assetStorage.setUser(auth.user);
   const dashboard = await api('/api/lms/dashboard');
   let course, unit;

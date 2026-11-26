@@ -1,0 +1,12 @@
+/* Classes account appearance, shared by all authenticated interfaces. */
+.account-menu-host{display:inline-flex;flex:0 0 auto;align-items:center}
+.account-menu-host[hidden]{display:none!important}
+.account-menu{position:relative}
+.account-menu>summary{display:grid;place-items:center;box-sizing:border-box;min-width:40px;height:40px;padding:0 .35rem;border:1px solid #9aafc0;border-radius:50%;background:#e9f1f8;color:#174d76;font-weight:700;cursor:pointer;list-style:none}
+.account-menu>summary::-webkit-details-marker{display:none}
+.account-menu-panel{position:absolute;z-index:100;top:calc(100% + 5px);right:0;display:grid;gap:.5rem;box-sizing:border-box;width:min(260px,calc(100vw - 32px));padding:.7rem;border:1px solid #9aafc0;border-radius:10px;background:#fff;box-shadow:0 8px 24px #17324d24;color:#17324d;text-align:left}
+.account-menu:not([open])>.account-menu-panel{display:none}
+.account-menu-panel .account-menu-identity{overflow-wrap:anywhere;font-size:.82rem;color:#17324d;white-space:normal}
+.account-menu-panel button{width:100%;min-height:34px;justify-content:flex-start;text-align:left;border:1px solid #9aafc0;border-radius:8px;background:#e9f1f8;color:#17324d;padding:6px 10px;font:inherit;cursor:pointer}
+.account-menu-panel button:hover{background:#dce9f3;color:#17324d}
+.account-menu>summary:focus-visible,.account-menu-panel button:focus-visible{outline:3px solid #075b9d;outline-offset:2px}

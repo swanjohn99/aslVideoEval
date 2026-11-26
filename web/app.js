@@ -1,3 +1,4 @@
+import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
@@ -45,6 +46,7 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
+const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut});
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -3006,6 +3008,10 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
         }
       }
     });
+    const libraryHeader = dialog.querySelector('.teaching-library-header');
+    const accountHost = document.createElement('div');
+    libraryHeader.append(accountHost);
+    mountAccountMenu(accountHost, {onSignOut: signOut}).setUser(lmsUser);
     dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
   }
   if(sharedResponseAccount!==storage.user?.id) {
@@ -4155,7 +4161,7 @@ async function loadLmsContext() {
   try {
     const status = await fetch('/api/auth/status').then(response => response.ok ? response.json() : null);
     lmsUser = status?.user || null;
-    $('identity').textContent = lmsUser?.email || '';
+    accountMenu.setUser(lmsUser);
     if (cloudStorage) {
       if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
       storage.setUser(lmsUser);
@@ -4869,13 +4875,13 @@ $('student-preview').addEventListener('change', () => {
   if (cloudStorage) { $('student-preview').checked = false; return; }
   syncStudentPreview(true);
 });
-bindClick('server', openServer); bindClick('logout', signOut);
+bindClick('server', openServer);
 
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || busy || !state || event.target.closest('.teacher-overlay')) return;
+  if (event.defaultPrevented || busy || !state || event.target.closest('.teacher-overlay, .account-menu')) return;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
   if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}

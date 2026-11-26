@@ -85,6 +85,30 @@ function ShortcutGuide() {
   );
 }
 
+function RecorderAccountMenu() {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let disposed = false;
+    let menu: {destroy: () => void} | undefined;
+    const modulePath = '/account-menu.js';
+    void (async () => {
+      try {
+        const response = await fetch('/api/auth/status', {credentials: 'same-origin'});
+        if (!response.ok) return;
+        const {user} = await response.json();
+        if (!user || disposed || !host.current) return;
+        const {mountAccountMenu} = await import(/* @vite-ignore */ modulePath);
+        if (disposed || !host.current) return;
+        const mounted = mountAccountMenu(host.current);
+        menu = mounted;
+        mounted.setUser(user);
+      } catch { /* Standalone recorder has no ClipResponse session. */ }
+    })();
+    return () => {disposed = true; menu?.destroy();};
+  }, []);
+  return <div ref={host} hidden />;
+}
+
 export function App() {
   const [camera, setCamera] = useState<SourceSnapshot>(emptyCamera);
   const cameraOwner = useRef<SourceOwner | null>(null);
@@ -299,6 +323,7 @@ export function App() {
           <span>Slide Camera Recorder</span>
         </a>
         <span className={`privacy-note recording-${recording.phase}`}><span className="status-dot" /> {recording.phase === 'recording' ? 'Recording locally' : recording.phase === 'paused' ? 'Recording paused' : 'Camera + local recording'}</span>
+        <RecorderAccountMenu />
       </header>
 
       <ShortcutGuide />
