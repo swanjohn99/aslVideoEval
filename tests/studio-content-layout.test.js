@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderVideoTextContent} from '../web/teaching-description.js';
+import {placeContentPanel, renderVideoTextContent} from '../web/teaching-description.js';
 
 function fixture() {
   const parent = {children: [], append(node) {
@@ -42,4 +42,28 @@ test('empty new assignment descriptions are not inserted', () => {
   const {parent, textSection} = fixture();
   assert.deepEqual(renderVideoTextContent(parent, {textSection, fallback:'  '}), {hasVideo:false,hasText:false});
   assert.deepEqual(parent.children, []);
+});
+
+test('quiz panel mounts as an opaque unit ahead of text without altering internals', () => {
+  const {parent, textSection} = fixture();
+  const video = {hidden: false}, gatedQuestion = {hidden: true};
+  const quiz = {hidden: false, children: [video, gatedQuestion]};
+  renderVideoTextContent(parent, {videoNodes: [quiz], hasVideo: true, textSection, fallback: 'Quiz instructions'});
+  assert.deepEqual(parent.children, [quiz, textSection]);
+  assert.deepEqual(quiz.children, [video, gatedQuestion]);
+  assert.equal(gatedQuestion.hidden, true);
+});
+
+test('existing timed split slot is never reparented and owns its visibility', () => {
+  const {parent, textSection} = fixture();
+  const teacherPane = {hidden: true}, studentPane = {hidden: false};
+  const splitShell = {hidden: false, children: [teacherPane, studentPane]};
+  const transport = {hidden: true};
+  parent.append(splitShell); parent.append(transport);
+  placeContentPanel(parent, {nodes: [splitShell, transport], manageVisibility: false});
+  renderVideoTextContent(parent, {videoNodes:[splitShell, transport], hasVideo:true, manageVideoVisibility:false, textSection, fallback:'Timed instructions'});
+  assert.deepEqual(parent.children, [splitShell, transport, textSection]);
+  assert.equal(transport.hidden, true);
+  assert.equal(teacherPane.hidden, true);
+  assert.equal(studentPane.hidden, false);
 });
