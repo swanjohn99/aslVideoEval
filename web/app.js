@@ -145,28 +145,8 @@ let checkedStudentReview = null;
 let lastRequestedStudentReviewAssignment = null;
 let studentReviewCheckSequence = 0;
 let studentReviewCheckInFlight = null;
-let unitVideos = [], unitLessons = [], selectedUnitVideo = null, selectedUnitLesson = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitVideoId = null, requestedUnitLessonId = null, requestedUnitId = null;
-// PR #113 projects lesson entities alongside legacy unit video posts.
-function workspaceUnitEntries(data){
-  const collection=data.unit_videos||[];
-  return {
-    unitVideos:collection.filter(item=>!item.lesson_entity),
-    unitLessons:data.unit_lessons||collection.filter(item=>item.lesson_entity)
-  };
-}
-// Teacher Library entries have no per-student copies. Compose the active
-// referenced lessons with legacy discussion videos only for participating view.
-function unitVideosFromWorkspace(data) {
-  const entries=data.unit_videos || [];
-  if(!isLmsStudent)return entries;
-  // The Unit Editor projects references directly into the workspace. Do not
-  // duplicate them; simply connect unchanged legacy videos to their comments.
-  return entries.map(item=>item.lesson_entity ? {
-    ...item,is_unit_lesson:true,
-    comment_video_id:item.source_feedback_id && item.asset_id &&
-      item.asset_id===item.source_feedback_asset_id ? item.source_feedback_id : null
-  } : item);
-}
+let unitLessons = [], selectedUnitLesson = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitLessonId = null, requestedUnitId = null;
+function workspaceUnitEntries(data){return {unitLessons:data.unit_lessons||[]};}
 let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
@@ -822,26 +802,6 @@ function unitLessonCard(item,index){
   card.append(element('span','video-list-count',String(index+1)),preview,details);
   return card;
 }
-function unitVideoCard(item, index) {
-  const card = element('button', `video-list-card unit-video-card${selectedUnitVideo?.id === item.id ? ' selected' : ''}`);
-  card.dataset.entryId = item.id;
-  card.dataset.unitId = item.unit_id;
-  card.dataset.unitLabel = item.course_name + ' › ' + item.unit_title;
-  card.type = 'button'; card.setAttribute('aria-pressed', String(selectedUnitVideo?.id === item.id));
-  card.addEventListener('click', () => selectUnitVideo(item.id));
-  const asset = assets.get(item.asset_id);
-  const thumbnail = element('img'); thumbnail.alt = ''; thumbnail.loading = 'lazy';
-  if(item.asset_id)void storage.ensureThumbnail(item.asset_id).then(url => {if (url && thumbnail.isConnected) thumbnail.src = url;}).catch(() => {thumbnail.style.visibility = 'hidden';});
-  else thumbnail.hidden=true;
-  thumbnail.onerror = () => {thumbnail.removeAttribute('src'); thumbnail.style.visibility = 'hidden';};
-  const preview = element('span', 'video-list-preview');
-  preview.append(thumbnail, element('span', 'video-list-meta', item.asset_id ? clock(asset?.duration || item.duration) : 'Text lesson'));
-  const details = element('span', 'video-list-details');
-  const title = element('span', 'video-list-name', item.title || 'Unit video'); title.title = item.title || 'Unit video';
-  details.append(title, element('span', 'unit-video-label', item.is_unit_lesson ? 'Unit lesson · Posted by teacher' : 'Unit video · Posted by teacher'), element('span', 'video-list-context', `${item.course_name} › ${item.unit_title}`));
-  card.append(element('span', 'video-list-count', String(index + 1)), preview, details);
-  return card;
-}
 function updateProgressLabel(view = buildSubmissionView()) {
   if (isLmsStudent) {
     $('review-progress').textContent = '';
@@ -898,7 +858,7 @@ function renderProgress(view = buildSubmissionView()) {
     for (const course of lmsClassTree?.classes || []) {
       if (!course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
       for (const unit of course.units) {
-        if (!unit.assignments.length && !unitVideos.some(item => item.unit_id === unit.id) && !unitLessons.some(item => item.unit_id === unit.id))
+        if (!unit.assignments.length && !unitLessons.some(item => item.unit_id === unit.id))
           placeholders.push(emptyHierarchyCard(course.name + ' › ' + unit.title, 'No assignments yet'));
         for (const assignment of unit.assignments) {
           if (!submittedAssignmentIds.has(assignment.id))
@@ -921,7 +881,7 @@ function renderProgress(view = buildSubmissionView()) {
   }) : [];
   // Assignment submissions keep their own activity order. Unit lessons use
   // the teacher's saved positions, grouped by their class and unit in both views.
-  const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos});
+  const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   const actual = teacherSidebar
     ? [...teacherEntries,...unitEntries]
     : [...videos.filter(item=>!item.notSubmitted).map(item=>({type:'submission',item})),
@@ -933,7 +893,6 @@ function renderProgress(view = buildSubmissionView()) {
     const position = index + leadingPlaceholders.length;
     if (type === 'quiz') return emptySubmissionCard(item.id, position);
     if (type === 'lesson') return unitLessonCard(item, position);
-    if (type === 'unit') return unitVideoCard(item, position);
     if (type === 'missing') return notSubmittedCard(item, position);
     return videoListCard(item, position);
   });
@@ -980,8 +939,8 @@ function emptySubmissionCard(assignmentId, index = 0) {
     }
     clearPublishedFeedbackUi();
     feedbackHandoff.cancel();
-    selectedUnitVideo = selectedUnitLesson = null; unitDiscussionContext = null;
-    requestedUnitVideoId = requestedUnitLessonId = requestedUnitId = null;
+    selectedUnitLesson = null; unitDiscussionContext = null;
+    requestedUnitLessonId = requestedUnitId = null;
     state.session.assignment_id = assignmentId;
     state.session.submission_id = state.session.feedback_id = null;
     promotedParticipatingAssignment = assignmentId;
@@ -1159,8 +1118,8 @@ function renderTeacherClassPath() {
       const firstUnit = nextUnits.find(item => item.id === unit.id) || nextUnits[0];
       if (firstUnit) selectUnitContext(next, firstUnit);
       else {
-        unitDiscussionContext = null; selectedUnitVideo = null; studentAssignmentDetailsOpen = false;
-        requestedUnitVideoId = requestedUnitLessonId = requestedUnitId = null;
+        unitDiscussionContext = null; selectedUnitLesson = null; studentAssignmentDetailsOpen = false;
+        requestedUnitLessonId = requestedUnitId = null;
         state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
         historyReplace(`/studio?view=${storage.view}&class=${encodeURIComponent(next.id)}`); render();
       }
@@ -1171,13 +1130,13 @@ function renderTeacherClassPath() {
     box.append(element('span', 'path-separator', '›'));
     select('Unit', visibleUnits.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, visibleUnits.find(item => item.id === id)));
     if (!visibleUnits.some(item=>item.id===unit.id)) {updateTeacherUploadVisibility();return;}
-    const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos})
+    const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons})
       .filter(entry=>entry.item.unit_id===unit.id);
     if(unitEntries.length){
       box.append(element('span','path-separator','›'));
       select('Lesson',unitEntries.map((entry,index)=>[
         entry.type+':'+entry.item.id,(index+1)+'. '+(entry.item.title||'Unit video')
-      ]),(selectedUnitLesson?'lesson:'+selectedUnitLesson.id:selectedUnitVideo?'unit:'+selectedUnitVideo.id:null),
+      ]),(selectedUnitLesson?'lesson:'+selectedUnitLesson.id:null),
       id=>navigateUnitEntry(unitEntries.find(entry=>entry.type+':'+entry.item.id===id)));
     }
     updateTeacherUploadVisibility();
@@ -2077,33 +2036,13 @@ function render() {
 }
 function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
-  const root = $('unit-discussion'), {course, unit} = unitDiscussionContext;
-  if(selectedUnitLesson){
-    const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos});
-    unitDiscussion=mountUnitDiscussion(root,{
-      entry:{...selectedUnitLesson,is_unit_lesson:true},unit,isTeacher:!!isLmsTeacher,
-      userId:lmsUser?.id,storage,entries,onNavigate:navigateUnitEntry
-    });
-    return;
-  }
-  unitDiscussion = mountUnitDiscussion(root, {entry: selectedUnitVideo, unit, isTeacher: !!isLmsTeacher, userId: lmsUser?.id,
-    onChanged: async preferred => {
-      const data = await storage.loadWorkspace();
-      ({unitVideos,unitLessons}=workspaceUnitEntries(data));
-      for (const asset of data.assets) assets.set(asset.id, asset);
-      const stillInUnit = unitDiscussionContext?.unit.id === unit.id;
-      if (!stillInUnit) {renderProgress(); return;}
-      const next = unitVideos.find(item => item.id === selectedUnitVideo?.id) || unitVideos.find(item => item.id === preferred?.id) || unitVideos.find(item => item.unit_id === unit.id) || null;
-      selectedUnitVideo = next; unitDiscussionContext = {course, unit}; requestedUnitVideoId = next?.id || null; requestedUnitId = unit.id;
-      const query = new URLSearchParams({view: storage.view, class: course.id, unit: unit.id}); if (next) query.set('unit_video', next.id);
-      historyReplace(`/studio?${query}`); render();
-    }});
+  const root = $('unit-discussion');
+  const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
+  unitDiscussion=mountUnitDiscussion(root,{
+    entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,onNavigate:navigateUnitEntry
+  });
 }
-function navigateUnitEntry(entry){
-  if(!entry)return;
-  if(entry.type==='lesson')selectUnitLesson(entry.item.id);
-  else selectUnitVideo(entry.item.id);
-}
+function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}
 function selectUnitLesson(id){
   if(cloudStorage&&isLmsTeacher&&teacherFeedbackOpen){
     void requestTeacherAction({kind:'close'}).then(ok=>{if(ok)applyUnitLessonSelection(id);});
@@ -2119,44 +2058,21 @@ function applyUnitLessonSelection(id){
     ||allLmsClasses().find(row=>row.id===item.class_id);
   const unit=course?.units.find(row=>row.id===item.unit_id);
   if(!course||!unit)return;
-  selectedUnitVideo=null;selectedUnitLesson=item;
+  selectedUnitLesson=item;
   unitDiscussionContext={course,unit};lmsClassId=course.id;
-  requestedUnitId=unit.id;requestedUnitLessonId=item.id;requestedUnitVideoId=null;
+  requestedUnitId=unit.id;requestedUnitLessonId=item.id;
   const query=new URLSearchParams({view:storage.view||(isLmsStudent?'participating':'teaching'),
     class:course.id,unit:unit.id,unit_lesson:item.id});
   historyReplace('/studio?'+query);
   render();cacheCurrentTeacherAssignment();
 }
-function selectUnitVideo(id) {
-  if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
-    void requestTeacherAction({kind: 'unit-video', id});
-    return;
-  }
-  applyUnitVideoSelection(id);
-}
-function applyUnitVideoSelection(id) {
-  const item = unitVideos.find(row => row.id === id); if (!item) return;
-  video.pause(); correctionVideo.pause(); pausePreview();
-  const course = (lmsClassTree?.classes || []).find(row => row.id === item.class_id) || allLmsClasses().find(row => row.id === item.class_id);
-  const unit = course?.units.find(row => row.id === item.unit_id);
-  if (!course || !unit) return;
-  selectedUnitLesson = null; requestedUnitLessonId = null;
-  selectedUnitVideo = item; unitDiscussionContext = {course, unit}; lmsClassId = course.id; requestedUnitId = unit.id; requestedUnitVideoId = item.id;
-  const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id, unit_video: item.id});
-  historyReplace(`/studio?${query}`);
-  render();
-  cacheCurrentTeacherAssignment();
-}
 function selectUnitContext(course, unit) {
   if (!course || !unit) return;
-  const firstEntry=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos})
-    .find(entry=>entry.item.unit_id===unit.id);
-  if(firstEntry?.type==='lesson'){selectUnitLesson(firstEntry.item.id);return;}
-  const firstVideo = firstEntry?.item||null;
+  const firstEntry=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons}).find(entry=>entry.item.unit_id===unit.id);
+  if(firstEntry){selectUnitLesson(firstEntry.item.id);return;}
   selectedUnitLesson=null;requestedUnitLessonId=null;
-  selectedUnitVideo = firstVideo || null; unitDiscussionContext = {course, unit}; lmsClassId = course.id; requestedUnitId = unit.id; requestedUnitVideoId = firstVideo?.id || null;
+  unitDiscussionContext = {course, unit}; lmsClassId = course.id; requestedUnitId = unit.id;
   const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id});
-  if (firstVideo) query.set('unit_video', firstVideo.id);
   historyReplace(`/studio?${query}`); render();
 }
 function historyReplace(url) {window.history.replaceState(null, '', url);}
@@ -2290,10 +2206,6 @@ function applyTeacherAction(action) {
   }
   if (action.kind === 'assignment') {
     applyAssignmentSelection(action.id);
-    return true;
-  }
-  if (action.kind === 'unit-video') {
-    applyUnitVideoSelection(action.id);
     return true;
   }
   if (action.kind === 'new-feedback') {
@@ -2535,8 +2447,8 @@ async function selectTeacherReviewTile(id) {
 function applySubmissionSelection(id) {
   feedbackHandoff.cancel();
   clearPublishedFeedbackUi();
-  selectedUnitVideo = selectedUnitLesson = null; unitDiscussionContext = null;
-  requestedUnitVideoId = requestedUnitLessonId = requestedUnitId = null;
+  selectedUnitLesson = null; unitDiscussionContext = null;
+  requestedUnitLessonId = requestedUnitId = null;
   hideCorrection(); video.pause();
   rememberPosition();
   const item = state.submissions.find(row => row.id === id); if (!item) return;
@@ -2562,8 +2474,8 @@ function applyAssignmentSelection(id) {
   if (!assignment) return;
   clearPublishedFeedbackUi();
   feedbackHandoff.cancel();
-  selectedUnitVideo = selectedUnitLesson = null; unitDiscussionContext = null;
-  requestedUnitVideoId = requestedUnitLessonId = requestedUnitId = null;
+  selectedUnitLesson = null; unitDiscussionContext = null;
+  requestedUnitLessonId = requestedUnitId = null;
   studentAssignmentDetailsOpen = false;
   teacherFeedbackOpen = false;
   feedbackDraft = null;
@@ -3227,19 +3139,12 @@ function applyWorkspace(data) {
   if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
   lastServerWorkspace = cloudStorage ? clone(data.state) : null;
   revision = data.revision;
-  ({unitVideos,unitLessons}=workspaceUnitEntries(data));
+  ({unitLessons}=workspaceUnitEntries(data));
   selectedUnitLesson = unitLessons.find(item=>item.id===(requestedUnitLessonId||selectedUnitLesson?.id))||null;
-  if(selectedUnitLesson)selectedUnitVideo=null;
-  if (requestedUnitVideoId) selectedUnitVideo = unitVideos.find(item => item.id === requestedUnitVideoId) || null;
-  else if (selectedUnitVideo) selectedUnitVideo = unitVideos.find(item => item.id === selectedUnitVideo.id) || null;
   if (selectedUnitLesson) {
     const course=(lmsClassTree?.classes||[]).find(item=>item.id===selectedUnitLesson.class_id);
     const unit=course?.units.find(item=>item.id===selectedUnitLesson.unit_id);
     if(course&&unit)unitDiscussionContext={course,unit};
-  } else if (selectedUnitVideo) {
-    const course = (lmsClassTree?.classes || []).find(item => item.id === selectedUnitVideo.class_id);
-    const unit = course?.units.find(item => item.id === selectedUnitVideo.unit_id);
-    if (course && unit) unitDiscussionContext = {course, unit};
   } else if (requestedUnitId) {
     const course = (lmsClassTree?.classes || []).find(item => item.id === lmsClassId);
     const unit = course?.units.find(item => item.id === requestedUnitId);
@@ -4204,7 +4109,7 @@ async function loadLmsContext() {
       if (cloudStorage) {
         const params = new URLSearchParams(location.search);
         const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
-        requestedUnitVideoId = params.get('unit_video'); requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
+        requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
         const preferredView = lmsDashboard.studio_view === 'participating' ? 'participating' : 'teaching';
         const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
         const resolvedView = explicitView || preferredView;
@@ -4227,9 +4132,8 @@ async function loadLmsContext() {
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
         lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-        if (allParticipating && (requestedUnitVideoId || requestedUnitLessonId || requestedUnitId)) {
+        if (allParticipating && (requestedUnitLessonId || requestedUnitId)) {
           const next = new URLSearchParams({view: storage.view, class: requestedClass || '', unit: requestedUnitId || ''});
-          if (requestedUnitVideoId) next.set('unit_video', requestedUnitVideoId);
           if (requestedUnitLessonId) next.set('unit_lesson',requestedUnitLessonId);
           window.history.replaceState(null, '', `/studio?${next}`);
           lmsClassId = requestedClass || null;
@@ -4285,11 +4189,11 @@ function scheduleStudentMediaPrefetch() {
   studentOfflineTargetIds=collectStudentPrefetchAssets({
     classes: lmsClassTree?.classes || [],
     submissions: state.submissions || [],
-    unitVideos:[...unitVideos,...unitLessons.filter(item=>item.asset_id)],
+    unitVideos:unitLessons.filter(item=>item.asset_id),
     knownAssetIds: new Set(assets.keys()),
     selectedAssignmentId: state.session.assignment_id,
     selectedSubmissionId: state.session.submission_id,
-    selectedUnitVideoId: selectedUnitVideo?.id,
+    selectedUnitVideoId: selectedUnitLesson?.id,
   });
   $('studio-offline-ready').hidden=true;
   ++offlineReadinessRevision;
@@ -4356,17 +4260,12 @@ async function boot() {
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
-    ({unitVideos,unitLessons}=workspaceUnitEntries(data));
+    ({unitLessons}=workspaceUnitEntries(data));
     selectedUnitLesson = requestedUnitLessonId ? unitLessons.find(item=>item.id===requestedUnitLessonId)||null : null;
-    selectedUnitVideo = requestedUnitVideoId ? unitVideos.find(item => item.id === requestedUnitVideoId) || null : null;
     if (selectedUnitLesson) {
       const course=(lmsClassTree?.classes||[]).find(item=>item.id===selectedUnitLesson.class_id);
       const unit=course?.units.find(item=>item.id===selectedUnitLesson.unit_id);
       if(course&&unit)unitDiscussionContext={course,unit};
-    } else if (selectedUnitVideo) {
-      const course = (lmsClassTree?.classes || []).find(item => item.id === selectedUnitVideo.class_id);
-      const unit = course?.units.find(item => item.id === selectedUnitVideo.unit_id);
-      if (course && unit) unitDiscussionContext = {course, unit};
     } else if (requestedUnitId) {
       const course = (lmsClassTree?.classes || []).find(item => item.id === lmsClassId);
       const unit = course?.units.find(item => item.id === requestedUnitId);
@@ -4415,7 +4314,6 @@ async function boot() {
       if (unitDiscussionContext) {
         const query = new URLSearchParams({view: storage.view, class: unitDiscussionContext.course.id, unit: unitDiscussionContext.unit.id});
         if (selectedUnitLesson) query.set('unit_lesson',selectedUnitLesson.id);
-        if (selectedUnitVideo) query.set('unit_video', selectedUnitVideo.id);
         window.history.replaceState(null, '', `/studio?${query}`);
       } else window.history.replaceState(null, '', allParticipating ? (storage.lifecycle?'/studio?view=participating':'/studio') : `/studio?view=${storage.view}${suffix}`);
     }
@@ -4928,7 +4826,7 @@ document.addEventListener('keydown', event => {
     const activePlayer = $('unit-discussion').querySelector('video');
     if (selectedUnitLesson && event.key.startsWith('Arrow')) {
       event.preventDefault();
-      const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons,unitVideos});
+      const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
       const neighbor=adjacentUnitEntry(entries,selectedUnitLesson.id,event.key==='ArrowLeft'?-1:1);
       if(neighbor)navigateUnitEntry(neighbor);
       return;
@@ -4978,13 +4876,11 @@ async function refreshCloudWorkspace() {
     const fresh = await storage.loadWorkspace();
     if (savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
-    const unitVideoShape = values => JSON.stringify((values || []).map(item => [item.id, item.asset_id, item.created_at, item.title, item.description]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
     const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich]));
     if (assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
-        unitVideoShape(freshUnitEntries.unitVideos) !== unitVideoShape(unitVideos) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();
       applyWorkspace(fresh);
