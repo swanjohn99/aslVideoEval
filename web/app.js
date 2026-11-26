@@ -147,6 +147,7 @@ let studentReviewCheckSequence = 0;
 let studentReviewCheckInFlight = null;
 let unitLessons = [], selectedUnitLesson = null, unitDiscussionContext = null, unitDiscussion = null, requestedUnitLessonId = null, requestedUnitId = null;
 function workspaceUnitEntries(data){return {unitLessons:data.unit_lessons||[]};}
+let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
