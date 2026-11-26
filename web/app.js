@@ -1779,7 +1779,7 @@ function renderStudentAssignmentLanding() {
   const isTimed = selectedAssignment?.assignment.extra_time_seconds != null;
   const special = isTimed || isQuiz;
   const timedReview = !!(cloudStorage && isLmsStudent && selectedAssignment && isTimed &&
-    !isQuiz && submission() && !studentAssignmentDetailsOpen);
+    !isQuiz && !selectedAssignment.assignment.scheduled && submission() && !studentAssignmentDetailsOpen);
   const combined = !!(cloudStorage && isLmsStudent && selectedAssignment && !special && submission());
   const show = !!(cloudStorage && isLmsStudent && selectedAssignment &&
     (combined || timedReview || studentAssignmentDetailsOpen || !submission() || isQuiz));
@@ -1787,6 +1787,7 @@ function renderStudentAssignmentLanding() {
   stage.classList.toggle('student-assignment-combined', combined);
   stage.classList.toggle('student-assignment-active', show && !combined && !timedReview);
   stage.classList.toggle('student-assignment-timed', show && special && !timedReview);
+  landing.classList.toggle('timed-review-description', timedReview);
   if (!show) return;
   const context = selectedAssignment;
   for (const player of landing.querySelectorAll('video')) {
@@ -1798,11 +1799,12 @@ function renderStudentAssignmentLanding() {
   // Append only the optional description below it, never a second player.
   if (timedReview) {
     const description = element('div','assignment-description student-rich-description');
-    const result = renderVideoTextContent(landing, {
-      hasVideo: true, textSection: description, nodes: context.assignment.description_rich,
-      fallback: assignmentDescriptionFallback(context.assignment)
+    landing.append(description);
+    renderVideoTextContent(stage, {
+      videoNodes: [stage.querySelector(':scope > .video-fit'), stage.querySelector(':scope > .transport')],
+      hasVideo: true, manageVideoVisibility: false, textSection: landing, textBody: description,
+      nodes: context.assignment.description_rich, fallback: assignmentDescriptionFallback(context.assignment)
     });
-    landing.hidden = !result.hasText;
     return;
   }
   const originalHeading = combined ? element('h2', '', 'Original assignment') : null;
@@ -1884,7 +1886,7 @@ function renderStudentAssignmentLanding() {
       onError:error => notify('Lesson video unavailable: '+error.message,true)
     });
   }
-  const content = timed ? null : displayDescription();
+  const content = displayDescription();
   if (originalHeading && !content.hasVideo && !content.hasText) {
     originalHeading.remove();
     landing.hidden = true;
@@ -1894,7 +1896,6 @@ function renderStudentAssignmentLanding() {
     if (!context.assignment.video_asset_id) {
       landing.append(element('p', 'timed-attempt-status',
         'The teacher video is still synchronizing. You can start this timed evaluation once the video is ready.'));
-      displayDescription(false);
       return;
     }
     const attempt = context.assignment.evaluation_attempt;
@@ -1943,11 +1944,8 @@ function renderStudentAssignmentLanding() {
       }, 'primary small');
       actions.append(start);
     }
-    // This launch area is not the timed recording dialog. Keep the existing
-    // attempt UI and modal behavior; the description follows the launch area.
-    landing.append(actions);
-    displayDescription(false);
-    return;
+    // The timed launch screen and recording dialog retain their existing design.
+    landing.append(actions); return;
   }
   // Record/Upload live in the assignment header; Download remains below.
 
@@ -2066,13 +2064,6 @@ function render() {
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
   $('close-feedback').hidden = publishedPlayback(view.submission);
-  // Regular and side-by-side review share the same already-mounted media slot.
-  // The existing renderer retains ownership of hidden states and playback.
-  const reviewStage = $('review-stage');
-  placeContentPanel(reviewStage, {
-    nodes: [reviewStage.querySelector(':scope > .video-fit'), reviewStage.querySelector(':scope > .transport')],
-    present: !!view.submission, manageVisibility: false
-  });
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
