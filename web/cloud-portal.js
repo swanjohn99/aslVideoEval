@@ -613,14 +613,21 @@ function breadcrumbVisibilityButton(kind,item) {
   button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
   return button;
 }
-const teachingUI={openClasses:new Set(),openUnits:new Set(),searchClasses:new Map(),searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
+const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
-function clearSearchExpansion(){teachingUI.searchClasses.clear();teachingUI.searchUnits.clear();}
+function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
 function markSearchMatch(element,matched){if(matched){element.classList.add('class-search-match');const note=document.createElement('span');note.className='sr-only';note.textContent='Search match';element.append(note);}}
 function focusKey(element,key){element.dataset.classFocusKey=key;return element;}
-function restoreClassFocus(key){if(!key)return;const target=[...$('teaching-classes').querySelectorAll('[data-class-focus-key]')].find(element=>element.dataset.classFocusKey===key);target?.focus({preventScroll:true});}
+function restoreClassFocus(key){if(!key)return;const target=[...$('teaching-classes').querySelectorAll('[data-class-focus-key]')].find(element=>element.dataset.classFocusKey===key);target?.focus({preventScroll:true});return target;}
+function scrollExpandedClass(target){
+  const row=target?.closest('.class-accordion-row');
+  if(!row)return;
+  const header=document.querySelector('.portal-topbar');
+  row.style.scrollMarginTop=`${Math.max(0,header?.getBoundingClientRect().bottom??0)+8}px`;
+  row.scrollIntoView({block:'start',inline:'nearest',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
 
 function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCancel=()=>{},baseline=value}={}){
   const form=document.createElement('form');form.className='inline-rename';
@@ -809,7 +816,7 @@ function teachingMenu(course,unit=null){
     add('Edit class settings',()=>openClassSettings(course));
     add('Add unit from Unit Library',()=>unitLibrary.open({id:'',classId:course.id}));
     add('Video retention',()=>openText('class','', 'Video retention',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days}));
-    add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`})});teachingUI.periods.add('current');teachingUI.openClasses.add(result.id);updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
+    add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
     add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
     choices.append(breadcrumbVisibilityButton('classes',course));
@@ -903,11 +910,18 @@ function updateExpandedClassTitle(title) {
 const expandedClassTitleObserver=new ResizeObserver(entries=>{
   for(const {target} of entries)updateExpandedClassTitle(target);
 });
-function renderTeachingClass(course,match){
+function renderTeachingClass(course,match,expandedClassId){
    const archived=Boolean(course.archived_at),searching=searchingClasses();
   const card=document.createElement('article');card.className=`cloud-class teaching-class${archived?' is-archived':''}`;
-  const expanded=branchExpanded(teachingUI.openClasses,teachingUI.searchClasses,course.id,searching,match.units.size>0);const row=document.createElement('div');row.className='accordion-row class-accordion-row';row.dataset.accordionId=course.id;
-  const toggleClass=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openClasses,teachingUI.searchClasses,course.id,searching,!expanded);renderDashboard();restoreClassFocus('class:'+course.id);};
+  const expanded=expandedClassId===course.id;const row=document.createElement('div');row.className='accordion-row class-accordion-row';row.dataset.accordionId=course.id;
+  const toggleClass=()=>{
+    if(!dismissInlineEditor(false))return;
+    const next=expanded?null:course.id;
+    if(searching)teachingUI.searchClassId=next;else teachingUI.openClassId=next;
+    renderDashboard();
+    const target=restoreClassFocus('class:'+course.id);
+    if(!expanded)scrollExpandedClass(target);
+  };
   const toggle=focusKey(actionButton('',toggleClass),'class:'+course.id);toggle.className='accordion-toggle';toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);toggle.innerHTML=`<span class="chevron" aria-hidden="true">›</span>`;
   const name=document.createElement('div');name.className='accordion-name';
   if(teachingUI.classNameDrafts.has(course.id)){const value=teachingUI.classNameDrafts.get(course.id)??course.name;
@@ -1017,7 +1031,7 @@ function renderDashboard() {
     teachingUI.periodsLoadedFor=data.user.id;
     let saved=null;try{saved=JSON.parse(localStorage.getItem(`clipresponse-class-periods:${data.user.id}`));}catch{}
     teachingUI.periods=readClassPeriods(saved);
-    teachingUI.openClasses.clear();teachingUI.openUnits.clear();
+    teachingUI.openClassId=null;teachingUI.openUnits.clear();
     teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();teachingUI.memberEmailDrafts.clear();
     updateClassSearch('');$('class-search').value='';
   }
@@ -1027,7 +1041,9 @@ function renderDashboard() {
   const teaching=$('teaching-classes'),active=document.activeElement;
   const key=teaching.contains(active)?active.dataset.classFocusKey:null;
   expandedClassTitleObserver.disconnect();
-  teaching.replaceChildren(...results.map(match=>renderTeachingClass(match.course,match)));
+  // In search, automatically reveal only the first matching descendant until a class is explicitly toggled.
+  const expandedClassId=query?(teachingUI.searchClassId===undefined?(results.find(match=>match.units.size>0)?.course.id??null):teachingUI.searchClassId):teachingUI.openClassId;
+  teaching.replaceChildren(...results.map(match=>renderTeachingClass(match.course,match,expandedClassId)));
   for(const title of teaching.querySelectorAll('.class-accordion-row > .accordion-name > .accordion-name-button[aria-expanded="true"]')){
     updateExpandedClassTitle(title);
     expandedClassTitleObserver.observe(title);
