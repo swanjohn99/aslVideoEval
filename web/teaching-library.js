@@ -55,6 +55,48 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   };
   const page = $('teaching-library-page');
   const panel = $('teaching-library-preview-panel');
+  const accountSlot=page.querySelector('.library-account-slot');
+  let accountHome=null,accountHost=null,accountId=storage.user?.id;
+  function moveAccount(){
+    const host=$('account-menu-host');
+    if(!host||accountSlot.contains(host))return;
+    accountHost=host;
+    accountHome=document.createComment('Library account home');
+    host.before(accountHome);
+    const menu=host.querySelector('details');if(menu)menu.open=false;
+    accountSlot.append(host);
+  }
+  function restoreAccount(){
+    if(!accountHost)return;
+    const menu=accountHost.querySelector('details');if(menu)menu.open=false;
+    if(accountHome?.parentNode)accountHome.replaceWith(accountHost);
+    accountHome=null;accountHost=null;
+  }
+  function hidePresentation(){
+    page.hidden=true;previewKey=null;
+    const video=$('teaching-library-preview');
+    video.pause();video.removeAttribute('src');video.load();
+    for(const menu of page.querySelectorAll('details[open]'))menu.open=false;
+    restoreAccount();
+  }
+  // A host may forcibly hide the page (authentication failure) or close its
+  // native dialog. Neither may leave the live account control inside it.
+  new MutationObserver(()=>{
+    if(page.hidden&&accountHost)hidePresentation();
+  }).observe(page,{attributes:true,attributeFilter:['hidden']});
+  page.closest('dialog')?.addEventListener('close',()=>{
+    if(!page.closest('dialog')?.open&&!page.hidden)hidePresentation();
+  });
+  document.addEventListener('click',event=>{
+    if(page.hidden)return;
+    for(const menu of page.querySelectorAll('.library-extra-menu[open]'))
+      if(!menu.contains(event.target))menu.open=false;
+  });
+  page.addEventListener('keydown',event=>{
+    if(event.key!=='Escape')return;
+    const menu=event.target.closest('.library-extra-menu[open]');
+    if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}
+  });
   const recoveryPanel=document.createElement('section');recoveryPanel.className='teaching-library-pending';recoveryPanel.hidden=true;
   recoveryPanel.innerHTML='<h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div>';
   page.querySelector('.teaching-library-scroll')?.before(recoveryPanel);
@@ -236,7 +278,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const meta=document.createElement('span');meta.className='library-entry-type';meta.textContent=contentType(item)+(item.job_id?' · Uploading':'');
     const favorite=document.createElement('button');favorite.type='button';favorite.className='secondary teaching-library-favorite';favorite.textContent=item.favorite?'★':'☆';
     favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite entry');favorite.setAttribute('aria-pressed',String(!!item.favorite));favorite.disabled=saving||togglingFavorites.has(item.id);favorite.onclick=()=>void toggleFavorite(item);
-    const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='Extra Options';
+    const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='•••';summary.setAttribute('aria-label','More entry options');
     const menu=document.createElement('div');menu.className='library-extra-items';
     const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>{extra.open=false;run();};menu.append(button);};
     action('Edit entry',()=>void preview(item));action('Save as new entry',()=>{void preview(item).then(opened=>{if(opened&&selectedId===item.id)editTitleForCopy();});});
@@ -430,12 +472,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   function clearEditor({confirmChanges=true}={}) {
     if(confirmChanges&&!confirmDiscard())return false;
+    const previousId=selectedId,wasOpen=editorOpen;
     editorOpen=false;
     resetEditor();
     previewKey=null;
     const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
     render();
+    if(wasOpen&&!page.hidden){
+      const row=[...$('teaching-library-rows').querySelectorAll('[data-entry-id]')].find(node=>node.dataset.entryId===previousId);
+      const target=row?.querySelector('.library-chevron')||$('teaching-library-new-entry');
+      target.focus({preventScroll:true});
+    }
     return true;
   }
   function startNewEntry(){
@@ -532,10 +580,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         (currentType==='unit'?'#unit-lesson-library':currentType==='response'?'#teacher-response-library':'#assignment-library'));
       return false;
     }
-    page.hidden=true;
-    previewKey=null;
-    const video=$('teaching-library-preview');
-    video.pause();video.removeAttribute('src');video.load();
+    hidePresentation();
     onClose?.({navigate,selectingEntry});
     return true;
   }
@@ -639,6 +684,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
     page.hidden=false;
+    moveAccount();
     onOpen?.({type,selecting:choosing,navigate});
     if(initial?.id) {
       void preview(initial);
@@ -651,8 +697,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         if(editor.editorKey===key&&editorOpen&&!page.hidden){video.src=url;video.load();}
       }).catch(error=>notify(error.message,true));
     }
-    $('teaching-library-close').textContent=type==='response'?'Back to Review':'Back to Classes';
-    $('teaching-library-close').setAttribute('aria-label',$('teaching-library-close').textContent);
+    const closeLabel=type==='response'?'Back to Review':'Back to Classes';
+    $('teaching-library-close').setAttribute('aria-label',closeLabel);
+    $('teaching-library-close').title=closeLabel;
     $('teaching-library-use').textContent=type==='response'?'Attach to feedback':'Use this entry';
     render();void refresh();resume();
   }
@@ -734,6 +781,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   $('teaching-library-close').addEventListener('click',()=>close());
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
-  function setUser() {pending=readPending();resume();void refresh();}
+  function setUser() {
+    const nextId=storage.user?.id;
+    if(accountId!==nextId){
+      ++loadSequence;serverEntries=[];
+      if(!page.hidden){hidePresentation();onClose?.({navigate:false,selectingEntry:false});}
+      editorOpen=false;resetEditor();render();
+      accountId=nextId;
+    }
+    pending=readPending();resume();void refresh();
+  }
   return {open,close,saveFromEditor,setUser};
 }

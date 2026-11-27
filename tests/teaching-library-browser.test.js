@@ -9,12 +9,17 @@ import {chromium} from 'playwright';
 const root=resolve(import.meta.dirname,'../web');
 const boot=`<script type="module">
 import {createTeachingLibrary} from '/teaching-library.js';
-const initial=['unit','assignment'].flatMap(type=>[
+import {mountAccountMenu} from '/account-menu.js';
+const accountHost=document.getElementById('account-menu-host');
+document.getElementById('account-actions').hidden=false;
+mountAccountMenu(accountHost).setUser({id:'teacher',display_name:'Test Teacher',default_schedule_timezone:'UTC'},{teacher:true});
+document.body.classList.add('cloud-classes-mode');
+const initial=['unit','assignment','response'].flatMap(type=>[
   {id:type,library_type:type,title:type+' lesson',description:[{type:'strong',children:[{type:'text',text:'Practice'}]}],tags:['ASL'],favorite:false,readiness:'ready'},
   {id:type+'-other',library_type:type,title:'Other '+type,description:[{type:'text',text:'Other'}],tags:[],favorite:false,readiness:'ready'}
 ]);
 window.notices=[];window.exported=new Map();window.videoFiles=new Map();
-window.requests=[];
+window.requests=[];window.previewRequests=[];window.selectedEntries=[];
 const request=async(path,options={})=>{
   const rows=JSON.parse(localStorage.getItem('server')||JSON.stringify(initial));
   if(!options.method)return {entries:rows};
@@ -29,8 +34,11 @@ window.showDirectoryPicker=async()=>directory('');
 window.library=createTeachingLibrary({request,storage:{user:{id:'teacher'},
   videoBlob:async id=>window.videoFiles.get(id),
   saveVideo:async file=>{const id='local:'+crypto.randomUUID();window.videoFiles.set(id,file);return {id,job_id:'job-'+id};},
-  cachedPlaybackUrl:async()=>'',mediaSession:{ready:Promise.resolve(),awaitSynced:()=>new Promise(()=>{})}
-},notify:(message,error)=>window.notices.push({message,error})});
+  cachedPlaybackUrl:async id=>{window.previewRequests.push(id);return '';},mediaSession:{ready:Promise.resolve(),awaitSynced:()=>new Promise(()=>{})}
+},notify:(message,error)=>window.notices.push({message,error}),
+onOpen:()=>document.body.classList.add('teaching-library-route'),
+onClose:()=>document.body.classList.remove('teaching-library-route'),
+onChoose:entry=>window.selectedEntries.push(entry.id)});
 window.library.setUser();window.library.open('unit');window.ready=true;
 </script>`;
 
@@ -51,12 +59,42 @@ test('shared library controls save stars, filter, export and import formatted le
   const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1360,height:1000}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  page.on('dialog',dialog=>dialog.accept());
+  let acceptDialogs=true;page.on('dialog',dialog=>acceptDialogs?dialog.accept():dialog.dismiss());
   await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
   await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===2);
-  for(const type of ['unit','assignment']){
+  for(const type of ['unit','assignment','response']){
     await page.evaluate(type=>window.library.open(type),type);
     const row=page.locator('[data-entry-id="'+type+'"]');
+    const close=page.locator('#teaching-library-close');
+    assert.equal(await close.textContent(),'×');
+    assert.equal(await close.getAttribute('aria-label'),type==='response'?'Back to Review':'Back to Classes');
+    assert.equal(await page.locator('.account-menu:visible').count(),1);
+    assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
+    assert.equal(await page.locator('.portal-topbar').isVisible(),false);
+    for(const width of [1360,375,320]){
+      await page.setViewportSize({width,height:700});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow at '+width);
+      assert.equal(await page.locator('.teaching-library-toolbar').evaluate(el=>getComputedStyle(el).position),'sticky');
+      if(width<900){
+        const search=await page.locator('.library-search').boundingBox(), heading=await page.locator('#teaching-library-heading').boundingBox();
+        assert.ok(search.y>=heading.y+heading.height,'mobile search occupies its own row');
+      }
+    }
+    await page.setViewportSize({width:1360,height:1000});
+    await row.locator('.library-extra-menu summary').click();
+    assert.equal(await row.getByRole('button',{name:'Edit entry'}).isVisible(),true);
+    await row.getByRole('button',{name:'Edit entry'}).click();
+    await page.locator('#teaching-library-title').fill('Unsaved '+type);
+    acceptDialogs=false;await close.click();
+    assert.equal(await page.locator('#teaching-library-page').isVisible(),true);
+    assert.equal(await page.locator('#teaching-library-title').inputValue(),'Unsaved '+type);
+    acceptDialogs=true;await page.locator('#teaching-library-collapse').click();
+    assert.equal(await row.locator('.library-chevron').evaluate(el=>el===document.activeElement),true);
+    assert.deepEqual(await page.evaluate(()=>window.previewRequests),[],'no downloads for list or text-only editor');
+    await close.click();
+    assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
+    assert.equal(await page.locator('.account-menu:visible').count(),1);
+    await page.evaluate(type=>window.library.open(type),type);
     const tag=page.locator('#teaching-library-tag-filters [data-tag="asl"]');
     assert.equal(await page.locator('#teaching-library-tag-filters > button').first().getAttribute('id'),'teaching-library-favorites');
     assert.equal(await tag.textContent(),'ASL1');
@@ -143,7 +181,7 @@ test('shared library controls save stars, filter, export and import formatted le
   await page.locator('#teaching-library-title').fill('Do not save this title');
   await page.locator('#teaching-library-clear').click();
   assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-item-title').textContent(),'Unsaved title');
-  assert.equal(await page.locator('.teaching-library-favorite').count(),4);
+  assert.equal(await page.locator('.teaching-library-favorite:visible').count(),3);
   await page.evaluate(async()=>{
     const {createUnitLibrary}=await import('/unit-library.js');
     window.savedUnits=[];window.unitInserts=[];window.unitRefreshes=0;
@@ -216,7 +254,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   const assignment={id:'assignment-1',kind:'assignment',title:'Existing assignment',instructions:'Assignment instructions',extra_time_seconds:null,max_attempts:1,quiz_question_count:0,replacement_not_allowed:false,has_submissions:false};
   const lesson={id:'lesson-1',base_title:'Existing lesson',base_description:description,title_override:null,description_override:null,video_mode:'inherit',base_asset_id:null};
   const unit={id:'unit-1',title:'Unit A',lessons_revision:0,assignments:[assignment],content_items:[{id:lesson.id,kind:'lesson',title:lesson.base_title},assignment]};
-  const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test'};
+  const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'00:00',submission_defaults_pending:false};
   const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[]}));
   const libraryWrites=[],lessonWrites=[],assignmentWrites=[];
   let lockRead=null,lockOnPatch=false;
@@ -224,7 +262,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
-    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',status:'current',created_at:1,members:[],units:[unit]}]});
+    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',status:'current',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'00:00',starts_at:null,ends_at:null,members:[],units:[unit]}]});
     if(path==='/api/media/replacement-lock')return lockRead===null?route.fulfill({status:503,json:{error:'Temporary read failure'}}):json({replacement_not_allowed:lockRead});
     if(path==='/api/teaching-library'&&method==='GET')return json({entries});
     if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}
@@ -238,6 +276,9 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     return route.fulfill({status:404,json:{error:'Unexpected fixture route: '+path}});
   });
   await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
+  // Fail with the actual startup error rather than timing out at the first accordion click.
+  await page.waitForFunction(()=>!document.getElementById('dashboard').hidden||!document.getElementById('auth').hidden||document.getElementById('auth-message').textContent);
+  assert.equal(await page.locator('#dashboard').isVisible(),true,JSON.stringify(errors)+' '+await page.locator('#auth-message').textContent());
   await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
   await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
   for(const [kind,prefix,dialogId] of [['lesson','unit-lesson','unit-lessons-dialog'],['assignment','assignment','text-dialog']]){

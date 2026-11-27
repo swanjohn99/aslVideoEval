@@ -8,7 +8,7 @@ import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExp
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-classes-header';
 import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261124-content-lock-v1';
 import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-content-lock-v1';
 import {hasTeachingDescription} from './teaching-description.js';

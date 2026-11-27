@@ -3,7 +3,7 @@ import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261123-response-shared';
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-classes-header';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
@@ -3194,10 +3194,6 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
         }
       }
     });
-    const libraryHeader = dialog.querySelector('.teaching-library-header');
-    const accountHost = document.createElement('div');
-    libraryHeader.append(accountHost);
-    mountAccountMenu(accountHost, {onSignOut: signOut}).setUser(lmsUser,{teacher:true});
     dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
   }
   if(sharedResponseAccount!==storage.user?.id) {
@@ -4398,6 +4394,10 @@ async function loadLmsContext() {
     isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
   } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
   accountMenu.setUser(lmsUser,{teacher:isLmsTeacher});
+  if(sharedResponseLibrary&&sharedResponseAccount!==storage.user?.id){
+    sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
+  }
+  if(!isLmsTeacher&&$('shared-response-library-dialog').open)closeDialog($('shared-response-library-dialog'));
 }
 // Readiness is based on the complete eligible prefetch set, not on network
 // status or a successful download alone. Revalidate on grant expiry and when
