@@ -627,7 +627,7 @@ function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCanc
   const submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Save';
   const cancel=actionButton('Cancel',()=>{input.value=baseline;onCancel();sync();});
   let saving=false;
-  const sync=()=>{const changed=input.value.trim()!==baseline.trim();submit.hidden=cancel.hidden=!changed;submit.disabled=saving||!input.value.trim();cancel.disabled=saving;};
+  const sync=()=>{const changed=input.value.trim()!==baseline.trim();submit.hidden=!changed;cancel.hidden=false;submit.disabled=saving||!input.value.trim();cancel.disabled=saving;};
   input.oninput=()=>{onInput(input.value);sync();};
   input.onkeydown=event=>{if(event.key==='Escape'&&!saving){event.preventDefault();cancel.click();}};
   form.append(input,submit,cancel);sync();
@@ -659,6 +659,7 @@ function scheduleControls(kind,course,unit=null,item=null){
   const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
   const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
   const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('custom-schedule',!!(startLabel||endLabel));
+  if(kind==='unit')button.onclick=()=>openUnitSettings(course,unit);
   if(kind==='class'&&startLabel&&endLabel){button.classList.remove('secondary','custom-schedule');button.classList.add('primary');}
   wrap.append(button);
   if(kind==='class'){
@@ -798,9 +799,9 @@ function openScheduleDialog(spec,releasing,anchor){
   sync();
 }
 
-function unitRenameEditor(unit){const value=teachingUI.unitNameDrafts.get(unit.id)??unit.title;return beginInlineRename('Unit',value,async title=>request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title,revision:unit.lessons_revision||0})}),{baseline:unit.title,onInput:value=>value.trim()===unit.title.trim()?teachingUI.unitNameDrafts.delete(unit.id):teachingUI.unitNameDrafts.set(unit.id,value),onSave:()=>teachingUI.unitNameDrafts.delete(unit.id),onCancel:()=>teachingUI.unitNameDrafts.delete(unit.id)});}
+function unitRenameEditor(unit){const value=teachingUI.unitNameDrafts.get(unit.id)??unit.title;return beginInlineRename('Unit',value,async title=>request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title,revision:unit.lessons_revision||0})}),{baseline:unit.title,onInput:value=>value.trim()===unit.title.trim()?teachingUI.unitNameDrafts.delete(unit.id):teachingUI.unitNameDrafts.set(unit.id,value),onSave:()=>teachingUI.unitNameDrafts.delete(unit.id),onCancel:()=>{teachingUI.unitNameDrafts.delete(unit.id);renderDashboard();}});}
 function teachingMenu(course,unit=null){
-  const menu=document.createElement('details');menu.className='row-menu';const summary=document.createElement('summary');summary.textContent='•••';summary.setAttribute('aria-label','More options');menu.append(summary);
+  const menu=document.createElement('details');menu.className='row-menu';const summary=document.createElement('summary');summary.textContent='More options ⌄';summary.setAttribute('aria-label','More options');menu.append(summary);
   const choices=document.createElement('div');choices.className='row-menu-options';
   const add=(label,run)=>{const button=actionButton(label,()=>{menu.open=false;run();});choices.append(button);};
   if(!unit){
@@ -844,6 +845,38 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
   if(!list.childElementCount)list.append(empty('No lessons or assignments yet. Use the buttons above to add content.'));
   return list;
 }
+function hierarchyAddMenu(kind,create,library){
+  const menu=document.createElement('details');menu.className='row-menu hierarchy-add-menu';
+  const trigger=document.createElement('summary');trigger.textContent='+'+kind+' ⌄';trigger.setAttribute('aria-label','Add '+kind.toLowerCase());
+  const options=document.createElement('div');options.className='row-menu-options';
+  for(const [label,run] of [['Create new '+kind.toLowerCase(),create],['Add from library',library]])options.append(actionButton(label,()=>{if(!dismissInlineEditor(false))return;menu.open=false;run();}));
+  menu.append(trigger,options);return menu;
+}
+document.addEventListener('click',event=>{
+  for(const menu of document.querySelectorAll('#teaching-classes .row-menu[open]'))if(!menu.contains(event.target))menu.open=false;
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=document.querySelector('#teaching-classes .row-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();event.preventDefault();}
+});
+function openUnitSettings(course,unit){
+  if(!dismissInlineEditor(false))return;
+  const dialog=document.createElement('dialog');dialog.className='class-settings-dialog unit-settings-dialog';dialog.setAttribute('aria-label','Edit unit');
+  const form=document.createElement('form'),body=document.createElement('div');body.className='class-settings-body';
+  const heading=document.createElement('h2');heading.textContent='Edit unit';const label=document.createElement('label');label.textContent='Unit name';
+  const title=document.createElement('input');title.value=unit.title;title.required=true;title.maxLength=200;label.append(title);
+  const dates=makeScheduleFields(scheduleSpec('unit',course,unit));
+  const help=document.createElement('p');help.className='form-note';help.textContent='Without a release date, the unit inherits availability from the class.';
+  const error=document.createElement('p');error.setAttribute('role','alert');
+  body.append(heading,label,dates.group,help,error);const footer=document.createElement('footer');footer.className='class-settings-footer';
+  let saving=false;const baseline=()=>JSON.stringify([title.value,dates.begin.raw()]);const original=baseline();
+  const close=()=>{if(saving)return;if(baseline()!==original&&!confirm('Discard unsaved unit changes?'))return;dialog.close();};
+  const cancel=actionButton('Cancel',close),save=document.createElement('button');save.type='submit';save.className='primary';save.textContent='Save changes';footer.append(cancel,save);form.append(body,footer);dialog.append(form);document.body.append(dialog);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  form.onsubmit=async event=>{event.preventDefault();if(saving)return;if(!dates.begin.valid()){error.textContent='Choose a release date within the class schedule.';return;}saving=true;save.disabled=true;
+    try{await request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title:title.value.trim(),starts_at:dates.begin.raw(),revision:unit.lessons_revision||0})});dialog.close();await refresh();message('Unit saved.');}catch(e){error.textContent=e.message;saving=false;save.disabled=false;}
+  };dialog.showModal();title.focus();
+}
 function renderTeachingClass(course,match){
    const archived=Boolean(course.archived_at),searching=searchingClasses();
   const card=document.createElement('article');card.className=`cloud-class teaching-class${archived?' is-archived':''}`;
@@ -851,18 +884,23 @@ function renderTeachingClass(course,match){
   const toggleClass=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openClasses,teachingUI.searchClasses,course.id,searching,!expanded);renderDashboard();restoreClassFocus('class:'+course.id);};
   const toggle=focusKey(actionButton('',toggleClass),'class:'+course.id);toggle.className='accordion-toggle';toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);toggle.innerHTML=`<span class="chevron" aria-hidden="true">›</span>`;
   const name=document.createElement('div');name.className='accordion-name';
-  if(expanded){const value=teachingUI.classNameDrafts.get(course.id)??course.name;
-    name.append(beginInlineRename('Class',value,async next=>request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({name:next,timing_revision:course.timing_revision})}),{baseline:course.name,onInput:value=>value.trim()===course.name.trim()?teachingUI.classNameDrafts.delete(course.id):teachingUI.classNameDrafts.set(course.id,value),onSave:()=>teachingUI.classNameDrafts.delete(course.id),onCancel:()=>teachingUI.classNameDrafts.delete(course.id)}));
+  if(teachingUI.classNameDrafts.has(course.id)){const value=teachingUI.classNameDrafts.get(course.id)??course.name;
+    name.append(beginInlineRename('Class',value,async next=>request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({name:next,timing_revision:course.timing_revision})}),{baseline:course.name,onInput:value=>value.trim()===course.name.trim()?teachingUI.classNameDrafts.delete(course.id):teachingUI.classNameDrafts.set(course.id,value),onSave:()=>teachingUI.classNameDrafts.delete(course.id),onCancel:()=>{teachingUI.classNameDrafts.delete(course.id);renderDashboard();}}));
   }else{const title=actionButton(course.name,toggleClass);title.classList.add('accordion-name-button');title.setAttribute('aria-expanded',String(expanded));name.append(title);}
+  if(!teachingUI.classNameDrafts.has(course.id)){const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.classNameDrafts.set(course.id,course.name);renderDashboard();$('teaching-classes').querySelector(`[data-accordion-id="${course.id}"] input`)?.focus();});rename.className='rename-trigger';rename.setAttribute('aria-label',`Rename ${course.name}`);name.append(rename);}
   const meta=document.createElement('span');meta.className='accordion-meta';meta.textContent=`${course.status[0].toUpperCase()+course.status.slice(1)} · ${course.members.length} student${course.members.length===1?'':'s'} · ${course.units.length} unit${course.units.length===1?'':'s'}`;
   const edit=actionButton('Edit',()=>openClassSettings(course));edit.classList.add('primary','class-edit-settings');edit.setAttribute('aria-label',`Edit ${course.name} settings`);
-  row.append(toggle,name,scheduleControls('class',course),edit,meta,teachingMenu(course));markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);row.addEventListener('click',event=>{if(!event.target.closest('.row-menu,.accordion-toggle,.accordion-name-button,.inline-edit-trigger,.inline-rename,.schedule-controls,.class-timezone,.class-edit-settings'))toggleClass();});card.append(row);
+  const metadata=document.createElement('div');metadata.className='class-row-metadata';
+  const period=actionButton(course.starts_at?`${displayScheduleDate(course.starts_at,course.schedule_timezone)} – ${displayScheduleDate(course.ends_at,course.schedule_timezone,true)}`:'Ongoing',()=>openClassSettings(course,'period'));period.classList.toggle('scheduled',!!course.starts_at);period.setAttribute('aria-label',`Edit class period for ${course.name}`);
+  const deadline=actionButton(course.submission_settings_configured?submissionDeadlineLabel(course.submission_deadline_time,course.schedule_timezone):'Set deadline',()=>openClassSettings(course,'deadline'));
+  const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
+  const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openText('unit',course.id,'Create unit'),()=>unitLibrary.open({id:'',classId:course.id})),teachingMenu(course));
+  row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
-    const access=document.createElement('section');access.className='class-access-summary';access.innerHTML='<h3>Student access</h3><p class="form-note">Manage the roster, class dates, submission deadline, timezone, and video retention together.</p>';
-    const accessActions=document.createElement('div');accessActions.className='access-actions';const manage=actionButton('Manage roster and settings',()=>openClassSettings(course,'roster'));manage.classList.add('secondary');accessActions.append(manage);access.append(accessActions);panel.append(access);
-    const units=document.createElement('div');units.className='teaching-units';const unitsHeading=document.createElement('div');unitsHeading.className='subsection-heading';unitsHeading.innerHTML='<h3>Units</h3>';const addUnit=actionButton('Add unit',()=>unitLibrary.open({id:'',classId:course.id}));addUnit.classList.add('secondary');unitsHeading.append(addUnit);units.append(unitsHeading);
-    for(const unit of course.units){const unitBox=document.createElement('section');unitBox.className='teaching-unit';const unitRow=document.createElement('div');unitRow.className='accordion-row unit-accordion-row';unitRow.dataset.accordionId=unit.id;const unitMatch=match.units.get(unit.id);const unitOpen=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,Boolean(unitMatch?.items.size));const toggleUnit=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!unitOpen);renderDashboard();restoreClassFocus('unit:'+unit.id);};const unitToggle=focusKey(actionButton('',toggleUnit),'unit:'+unit.id);unitToggle.className='accordion-toggle';unitToggle.setAttribute('aria-expanded',String(unitOpen));unitToggle.innerHTML='<span class="chevron" aria-hidden="true">›</span>';unitToggle.setAttribute('aria-label',`${unitOpen?'Collapse':'Expand'} ${unit.title}`);const unitTitle=document.createElement('div');unitTitle.className='accordion-name';if(unitOpen)unitTitle.append(unitRenameEditor(unit));else{const unitStrong=actionButton(unit.title,toggleUnit);unitStrong.classList.add('accordion-name-button');unitStrong.setAttribute('aria-expanded',String(unitOpen));unitTitle.append(unitStrong);}const unitCount=document.createElement('span');unitCount.className='unit-content-count';unitCount.textContent=`${(unit.content_items||[]).length} item${(unit.content_items||[]).length===1?'':'s'}`;unitRow.append(unitToggle,unitTitle,scheduleControls('unit',course,unit),unitCount,teachingMenu(course,unit));markSearchMatch(unitRow,unitMatch?.title);unitRow.addEventListener('click',event=>{if(!event.target.closest('.row-menu,.accordion-toggle,.accordion-name-button,.inline-edit-trigger,.inline-rename,.schedule-controls'))toggleUnit();});unitBox.append(unitRow);
-      if(unitOpen){const contents=document.createElement('div');contents.className='unit-expanded-panel';const contentActions=document.createElement('div');contentActions.className='unit-content-actions';const newAssignmentHost=document.createElement('div');newAssignmentHost.className='inline-assignment-host';newAssignmentHost.hidden=true;const addLesson=actionButton('Add lesson',()=>openInlineLesson(unit,newAssignmentHost));addLesson.classList.add('secondary');const addAssignment=actionButton('Add assignment',()=>openText('assignment',unit.id,'Add assignment',true,null,newAssignmentHost));addAssignment.classList.add('secondary');contentActions.append(addLesson,addAssignment);contents.append(contentActions,newAssignmentHost,renderOrderedTeachingContent(course,unit,unitMatch));unitBox.append(contents);}units.append(unitBox);
+    const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.textContent=course.name;panel.append(fullTitle);
+    const units=document.createElement('div');units.className='teaching-units';
+    for(const unit of course.units){const unitBox=document.createElement('section');unitBox.className='teaching-unit';const unitRow=document.createElement('div');unitRow.className='accordion-row unit-accordion-row';unitRow.dataset.accordionId=unit.id;const unitMatch=match.units.get(unit.id);const unitOpen=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,Boolean(unitMatch?.items.size));const toggleUnit=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!unitOpen);renderDashboard();restoreClassFocus('unit:'+unit.id);};const unitToggle=focusKey(actionButton('',toggleUnit),'unit:'+unit.id);unitToggle.className='accordion-toggle';unitToggle.setAttribute('aria-expanded',String(unitOpen));unitToggle.innerHTML='<span class="chevron" aria-hidden="true">›</span>';unitToggle.setAttribute('aria-label',`${unitOpen?'Collapse':'Expand'} ${unit.title}`);const unitTitle=document.createElement('div');unitTitle.className='accordion-name';if(teachingUI.unitNameDrafts.has(unit.id))unitTitle.append(unitRenameEditor(unit));else{const unitStrong=actionButton(unit.title,toggleUnit);unitStrong.classList.add('accordion-name-button');unitStrong.setAttribute('aria-expanded',String(unitOpen));unitTitle.append(unitStrong);const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.unitNameDrafts.set(unit.id,unit.title);renderDashboard();});rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+unit.title);unitTitle.append(rename);}const unitCount=document.createElement('span');unitCount.className='unit-content-count';unitCount.textContent=`${(unit.content_items||[]).length} item${(unit.content_items||[]).length===1?'':'s'}`;const unitActions=document.createElement('div');unitActions.className='hierarchy-row-actions';const unitEdit=actionButton('Edit',()=>openUnitSettings(course,unit));unitEdit.className='primary';unitActions.append(unitEdit,hierarchyAddMenu('Assignment',()=>openText('assignment',unit.id,'Add assignment',true),()=>{openText('assignment',unit.id,'Add assignment',true);teachingLibrary.open('assignment',{select:true});}),hierarchyAddMenu('Lesson',()=>{const host=unitBox.querySelector('.inline-assignment-host');if(host)openInlineLesson(unit,host);else void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true});},async()=>{await unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true});pickingUnitLesson=true;teachingLibrary.open('unit',{select:true});}),teachingMenu(course,unit));unitRow.append(unitToggle,unitTitle,scheduleControls('unit',course,unit),unitActions);markSearchMatch(unitRow,unitMatch?.title);unitRow.addEventListener('click',event=>{if(!event.target.closest('button,input,.row-menu,.inline-rename,.schedule-controls'))toggleUnit();});unitBox.append(unitRow);
+      if(unitOpen){const contents=document.createElement('div');contents.className='unit-expanded-panel';const newAssignmentHost=document.createElement('div');newAssignmentHost.className='inline-assignment-host';newAssignmentHost.hidden=true;contents.append(newAssignmentHost,renderOrderedTeachingContent(course,unit,unitMatch));unitBox.append(contents);}units.append(unitBox);
     }
     if(!course.units.length)units.append(empty('No units yet. Add a unit to organize lessons and assignments.'));
     panel.append(units);card.append(panel);
@@ -897,10 +935,11 @@ function renderClassSettingsRoster(course){
   $('class-settings-roster-count').textContent=`${course.members.length} student${course.members.length===1?'':'s'} have access`;
   if(!course.members.length){list.append(empty('No students have access yet.'));return;}
   for(const member of course.members){
-    const row=document.createElement('label');row.className='class-settings-member';
+    const row=document.createElement('div');row.className='class-settings-member';
     const remove=document.createElement('input');remove.type='checkbox';remove.checked=teachingUI.settingsRemoveIds.has(member.id);remove.setAttribute('aria-label',`Remove access for ${member.email}`);
-    remove.onchange=()=>{remove.checked?teachingUI.settingsRemoveIds.add(member.id):teachingUI.settingsRemoveIds.delete(member.id);row.classList.toggle('selected-for-removal',remove.checked);};
-    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Pending sign-in':'Has an account';identity.append(email,status);row.append(remove,identity);if(remove.checked)row.classList.add('selected-for-removal');list.append(row);
+    remove.hidden=true;const toggle=actionButton('Remove',()=>{remove.checked=!remove.checked;remove.dispatchEvent(new Event('change',{bubbles:true}));});toggle.className='quiet';toggle.setAttribute('aria-label','Remove access for '+member.email);
+    remove.onchange=()=>{remove.checked?teachingUI.settingsRemoveIds.add(member.id):teachingUI.settingsRemoveIds.delete(member.id);row.classList.toggle('selected-for-removal',remove.checked);toggle.textContent=remove.checked?'Undo':'Remove';toggle.setAttribute('aria-label',(remove.checked?'Keep access for ':'Remove access for ')+member.email);};
+    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Pending sign-in':'Has an account';identity.append(email,status);row.append(remove,identity,toggle);if(remove.checked)row.classList.add('selected-for-removal');list.append(row);
   }
 }
 let classSettingsBaseline='';
@@ -924,7 +963,7 @@ function openClassSettings(course,focus='details'){
   if(![...retention.options].some(option=>option.value===retentionDays)){const option=document.createElement('option');option.value=retentionDays;option.textContent=retentionDays+' days';retention.add(option);}
   retention.value=retentionDays;$('class-settings-add-emails').value='';$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
   renderClassSettingsRoster(course);classSettingsBaseline=classSettingsSnapshot();$('class-settings-save').textContent='Save class';$('class-settings-dialog').showModal();
-  if(focus==='roster')$('class-settings-add-emails').focus();else $('class-settings-name').focus();
+  const target=focus==='roster'?'class-settings-add-emails':focus==='period'?'class-settings-start':focus==='deadline'?'class-settings-deadline':'class-settings-name';$(target).focus();
 }
 async function submitClassSettings(event){
   event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled)return;
@@ -1291,7 +1330,7 @@ function closeTextEditor(redraw=true){
   if(redraw)renderDashboard();
 }
 function dismissInlineEditor(redraw=true){
-  const hasPendingNameEdit=teachingUI.classNameDrafts.size>0||teachingUI.unitNameDrafts.size>0;
+  const hasPendingNameEdit=[...teachingUI.classNameDrafts].some(([id,value])=>value.trim()!==data.classes_teaching.find(c=>c.id===id)?.name?.trim())||[...teachingUI.unitNameDrafts].some(([id,value])=>value.trim()!==data.classes_teaching.flatMap(c=>c.units).find(u=>u.id===id)?.title?.trim());
   if(hasPendingNameEdit&&!confirm('You have unsaved class or unit name changes. Discard them and continue?'))return false;
   if(unitLessonEditor.isInline()&&!unitLessonEditor.dismissInline({redraw}))return false;
   if(inlineAssignmentHost){

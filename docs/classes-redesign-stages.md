@@ -42,4 +42,26 @@ concurrent edits, offline recovery, no duplicate uploads, and independent copies
 on insertion. Finish with a prototype-to-product checklist and staging browser
 acceptance; a merged or deployed PR alone is not evidence of visual parity.
 
-Stages 2–4 remain pending. Stage 1 does not claim full mockup parity.
+## Hierarchy rebuild review
+
+The follow-up rebuild replaces class row markup with a title and explicit pencil,
+one period button, deadline and student buttons, Edit, +Unit and More options.
+Expanded classes reveal units directly. Unit rows provide Edit and separate
+creation/library menus for assignments and lessons. Unit Edit combines title and
+release date through the existing unit PATCH API. Roster removals use Remove/Undo.
+The old compact override block is deleted; `classes-workspace.css` owns the new
+hierarchy presentation. Shared content/media editor styles remain in their
+existing modules.
+
+Browser acceptance covers populated, expanded classes and a long scheduled name
+at 1360, 375 and 320 pixels, explicit rename discard protection, settings discard,
+and existing recording/upload/library/lock flows. Local screenshots are produced
+under ignored `test-results/classes-*.png` for review.
+
+Deliberate differences requiring further parity work: content editors retain
+their existing rich media interfaces and inline editing; the prototype uses a
+simplified modal placeholder. Class creation retains the existing production
+form. Library selection uses existing production library screens, not prototype
+sample data. Unit editing uses the current server concurrency rules. This
+rebuild is not proof that stages 3–4 or all original technical requirements are
+complete. Deployment and live staging acceptance remain separate steps.
