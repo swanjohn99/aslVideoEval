@@ -1,3 +1,4 @@
+import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
 import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-extra-options';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -116,10 +117,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         .map(item=>({...item,added:true})) : [];
     } catch { return []; }
   };
+  let pendingBaseline=[];
   const persist = () => {
     try {
+      // Do not erase pending uploads added in another library/Classes tab.
+      pending=rebaseMediaWorkspace({base:{library:pendingBaseline},local:{library:pending},
+        remote:{library:readPending()},collections:['library']}).state.library;
       if (pending.length) localStorage.setItem(storageKey(), JSON.stringify(pending));
       else localStorage.removeItem(storageKey());
+      pendingBaseline=structuredClone(pending);
     } catch (error) { console.warn('Could not retain pending library metadata:', error); }
   };
   const entries = () => [...pending, ...serverEntries.filter(item =>
@@ -873,6 +879,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   $('teaching-library-close').addEventListener('click',()=>close());
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
+  window.addEventListener('storage',event=>{
+    if(event.key!==storageKey()||!storage.user?.id)return;
+    pending=readPending();pendingBaseline=structuredClone(pending);
+    render();resume();void refresh();
+  });
   function setUser() {
     const nextId=storage.user?.id;
     if(accountId!==nextId){
@@ -881,7 +892,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       editorOpen=false;resetEditor();render();
       accountId=nextId;
     }
-    pending=readPending();resume();void refresh();
+    pending=readPending();pendingBaseline=structuredClone(pending);resume();void refresh();
   }
-  return {open,close,saveFromEditor,setUser};
+  return {open,close,saveFromEditor,setUser,refresh};
 }
