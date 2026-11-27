@@ -178,6 +178,9 @@ export function createLessonContentEditor({
   }
   function refreshMedia(item){showMedia(item||null);updateControls();}
   function setLocked(value){disabled=!!value;updateControls();}
-  return {select,refreshMedia,showMedia,stopPreview,setLocked,isMediaBusy:()=>mediaBusy,flush:()=>editor.flush(),
+  function setLibraryImportVisible(visible){
+    for(const key of ['from-unit','from-assignment'])f(key).hidden=!visible;
+  }
+  return {select,refreshMedia,showMedia,stopPreview,setLocked,setLibraryImportVisible,isMediaBusy:()=>mediaBusy,flush:()=>editor.flush(),
     restoreDescription:(id,value)=>editor.restore(id,value),editor,getDescription:()=>editor.get()};
 }
