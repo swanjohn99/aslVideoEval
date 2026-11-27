@@ -1258,7 +1258,7 @@ function renderTeacherClassPath() {
   box.hidden = false;
   box.replaceChildren();
   if(studioTabbed()){
-    $('classes-link').textContent='Classes';$('classes-link').classList.add('path-open','path-action');$('classes-link').hidden=false;$('library-page-link').hidden=!isLmsTeacher;
+    $('classes-link').textContent='Classes';$('classes-link').classList.add('path-open','path-action');$('library-page-link').hidden=!isLmsTeacher;
     renderStudioBreadcrumb(box);return;
   }
   const allClasses = cloudStorage ? lmsClassTree?.classes || [] : allLmsClasses();
@@ -1407,7 +1407,6 @@ function renderTeacherClassPath() {
     $('classes-link').textContent = 'Classes';
     $('classes-link').classList.add('path-open', 'path-action');
     // Student media actions remain in the player toolbar.
-    $('classes-link').hidden = false;
     $('library-page-link').hidden = !isLmsTeacher;
     // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
@@ -4469,7 +4468,7 @@ async function boot() {
     await loadLmsContext();
     if (cloudStorage) $('classes-link').setAttribute('href', '/classes');
     if (isLmsStudent) applyVideoMode('student');
-    if (!browserStorage && (isLmsTeacher || isLmsStudent)) $('classes-link').hidden = false;
+    $('classes-link').hidden = browserStorage || !isLmsTeacher;
     if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
