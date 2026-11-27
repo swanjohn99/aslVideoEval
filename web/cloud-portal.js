@@ -9,8 +9,8 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-classes-header';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261124-content-lock-v1';
-import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-content-lock-v1';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';
+import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
@@ -450,6 +450,7 @@ function openText(action, parent, title, assignment = false, current = null, inl
   $('assignment-lock-notice').hidden = true;
   assignmentOriginalContent = null;
   assignmentLessonContent.setLocked(false);
+  assignmentLessonContent.setLibraryImportVisible(!assignment || !!current?.id);
   form.dataset.localIdentity = current?.id || crypto.randomUUID();
   quizRedirectPending = false;
   selectedLibraryVideo = null;
