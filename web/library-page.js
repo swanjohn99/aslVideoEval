@@ -42,7 +42,7 @@ async function boot(){
     link.addEventListener('click',event=>{
       if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
       event.preventDefault();
-      if(library.close({navigate:false,selectingEntry:true}))location.assign(link.href);
+      if(library.close({selectingEntry:true}))location.assign(link.href);
     });
     menu.prepend(link);
   }
