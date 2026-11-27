@@ -158,7 +158,7 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
   assert.match(html,/id="class-settings-dialog"/);
   assert.match(html,/id="class-settings-roster-list"/);
   assert.match(html,/id="class-settings-timezone"/);
-  assert.match(html,/cloud-portal\.js\?v=20261127-class-settings-unsaved/);
+  assert.match(html,/cloud-portal\.js\?v=20261127-class-settings-discard/);
   assert.match(html,/id="class-settings-save"[^>]*>Save class/);
   assert.match(portal,/remove_membership_ids:\[\.\.\.teachingUI\.settingsRemoveIds\]/);
   assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);

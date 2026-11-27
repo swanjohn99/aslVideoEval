@@ -903,6 +903,15 @@ function renderClassSettingsRoster(course){
     const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Pending sign-in':'Has an account';identity.append(email,status);row.append(remove,identity);if(remove.checked)row.classList.add('selected-for-removal');list.append(row);
   }
 }
+let classSettingsBaseline='';
+function classSettingsSnapshot(){
+  return JSON.stringify([...$('class-settings-form').querySelectorAll('input,select,textarea')].map(field=>field.type==='checkbox'?field.checked:field.value));
+}
+function closeClassSettings(){
+  if($('class-settings-save').disabled)return;
+  if(classSettingsSnapshot()!==classSettingsBaseline&&!confirm('Discard your unsaved class settings and roster changes? Nothing will be saved.'))return;
+  $('class-settings-dialog').close();
+}
 function openClassSettings(course,focus='details'){
   if(!dismissInlineEditor(false))return;
   teachingUI.settingsClass=course;teachingUI.settingsRemoveIds=new Set();
@@ -914,7 +923,7 @@ function openClassSettings(course,focus='details'){
   const retention=$('class-settings-retention'),retentionDays=String(course.video_retention_days||60);
   if(![...retention.options].some(option=>option.value===retentionDays)){const option=document.createElement('option');option.value=retentionDays;option.textContent=retentionDays+' days';retention.add(option);}
   retention.value=retentionDays;$('class-settings-add-emails').value='';$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
-  renderClassSettingsRoster(course);$('class-settings-dialog').showModal();
+  renderClassSettingsRoster(course);classSettingsBaseline=classSettingsSnapshot();$('class-settings-save').textContent='Save class';$('class-settings-dialog').showModal();
   if(focus==='roster')$('class-settings-add-emails').focus();else $('class-settings-name').focus();
 }
 async function submitClassSettings(event){
@@ -998,7 +1007,8 @@ for(const button of document.querySelectorAll('[data-class-period]'))button.oncl
 $('classes-back').addEventListener('click',event=>{if(!dismissInlineEditor(false))event.preventDefault();});
 $('class-search-reset').onclick=()=>{if(!dismissInlineEditor(false))return;teachingUI.periods=readClassPeriods(null);updateClassSearch('');$('class-search').value='';saveClassPeriods();renderDashboard();$('class-search').focus();};
 $('class-settings-form').addEventListener('submit',submitClassSettings);
-$('class-settings-cancel').onclick=$('class-settings-close').onclick=()=>{if(!$('class-settings-save').disabled)$('class-settings-dialog').close();};
+$('class-settings-cancel').onclick=$('class-settings-close').onclick=closeClassSettings;
+$('class-settings-dialog').addEventListener('cancel',event=>{event.preventDefault();closeClassSettings();});
 $('class-settings-dialog').addEventListener('close',()=>{if(!$('class-settings-save').disabled){teachingUI.settingsRemoveIds.clear();teachingUI.settingsClass=null;}});
 $('assignment-delete').onclick=async()=>{
   const form=$('text-form'),id=form.dataset.editId,control=$('assignment-delete');

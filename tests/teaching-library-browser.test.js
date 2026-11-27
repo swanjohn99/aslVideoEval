@@ -330,6 +330,22 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   // Fail with the actual startup error rather than timing out at the first accordion click.
   await page.waitForFunction(()=>!document.getElementById('dashboard').hidden||!document.getElementById('auth').hidden||document.getElementById('auth-message').textContent).catch(error=>{throw new Error('Classes fixture startup: '+JSON.stringify(errors)+'; '+error.message);});
   assert.equal(await page.locator('#dashboard').isVisible(),true,JSON.stringify(errors)+' '+await page.locator('#auth-message').textContent());
+  await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
+  page.removeAllListeners('dialog');
+  const settings=page.locator('#class-settings-dialog');
+  await page.locator('#class-settings-name').fill('Unsaved class');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.locator('#class-settings-cancel').click();
+  assert.equal(await settings.isVisible(),true,'declining discard keeps settings open');
+  assert.equal(await page.locator('#class-settings-name').inputValue(),'Unsaved class');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#class-settings-name').press('Escape');
+  assert.equal(await settings.isVisible(),false,'Escape confirms before discarding');
+  await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
+  assert.equal(await page.locator('#class-settings-name').inputValue(),'Class A');
+  await page.locator('#class-settings-cancel').click();
+  assert.equal(await settings.isVisible(),false,'untouched settings close without prompting');
+  page.on('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
   await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
   for(const [kind,prefix,dialogId] of [['lesson','unit-lesson','unit-lessons-dialog'],['assignment','assignment','text-dialog']]){
