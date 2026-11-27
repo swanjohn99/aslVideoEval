@@ -62,3 +62,113 @@ body.cloud-classes-mode .unit-settings-dialog input{box-sizing:border-box;width:
  body.cloud-classes-mode .row-menu-options{width:min(234px,70vw)}
 }
 @media(max-width:600px){body.cloud-classes-mode:not(.teaching-library-route) .cloud-main{padding:12px 10px 40px}}
+
+/* Stable column widths: labels must not move neighboring controls between rows.
+   Keep the markup and disclosure menus intact; only lay out their existing groups. */
+body.cloud-classes-mode{
+ --hierarchy-row-gap:5px;
+ --hierarchy-edit-width:56px;
+ --hierarchy-more-width:125px;
+ --hierarchy-unit-width:80px;
+ --hierarchy-assignment-width:108px;
+ --hierarchy-lesson-width:80px;
+ --class-period-width:190px;
+ --class-deadline-width:200px;
+ --class-students-width:100px;
+}
+body.cloud-classes-mode .class-accordion-row,
+body.cloud-classes-mode .unit-accordion-row{
+ display:grid;grid-template-columns:32px minmax(0,1fr) auto auto;
+ align-items:center;gap:6px;
+}
+body.cloud-classes-mode .accordion-name{min-width:0}
+body.cloud-classes-mode .class-row-metadata,
+body.cloud-classes-mode .hierarchy-row-actions{
+ display:grid;gap:var(--hierarchy-row-gap);align-items:stretch;margin-left:0;min-width:0;
+}
+body.cloud-classes-mode .class-row-metadata{
+ grid-template-columns:var(--class-period-width) var(--class-deadline-width) var(--class-students-width);
+}
+body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{
+ grid-template-columns:var(--hierarchy-edit-width) var(--hierarchy-unit-width) var(--hierarchy-more-width);
+}
+body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+ grid-template-columns:var(--hierarchy-edit-width) var(--hierarchy-assignment-width) var(--hierarchy-lesson-width) var(--hierarchy-more-width);
+}
+body.cloud-classes-mode .unit-accordion-row>.schedule-controls{
+ display:grid;grid-template-columns:154px;
+}
+body.cloud-classes-mode .class-row-metadata>button,
+body.cloud-classes-mode .unit-accordion-row>.schedule-controls>button,
+body.cloud-classes-mode .hierarchy-row-actions>button,
+body.cloud-classes-mode .hierarchy-row-actions>.row-menu>summary{
+ box-sizing:border-box;width:100%;min-width:0;min-height:34px;
+ padding:6px 8px;text-align:center;
+}
+body.cloud-classes-mode .class-row-metadata>button{
+ white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+}
+body.cloud-classes-mode .hierarchy-row-actions>.row-menu{min-width:0}
+body.cloud-classes-mode .ordered-content-row{
+ display:grid;grid-template-columns:70px minmax(0,1fr) 84px;
+}
+body.cloud-classes-mode .ordered-content-row>.content-badge{grid-column:3;text-align:right}
+body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2;min-width:0;overflow-wrap:anywhere}
+body.cloud-classes-mode .ordered-content-row>.assignment-upload-status:empty{display:none}
+@container(max-width:1100px){
+ body.cloud-classes-mode .class-accordion-row,
+ body.cloud-classes-mode .unit-accordion-row{
+  grid-template-columns:32px minmax(0,1fr) auto;
+ }
+ body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions,
+ body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+  grid-column:3;grid-row:1;
+ }
+ body.cloud-classes-mode .class-row-metadata{
+  grid-column:1/-1;grid-row:2;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(86px,.54fr);
+ }
+ body.cloud-classes-mode .unit-accordion-row>.schedule-controls{
+  grid-column:1/-1;grid-row:2;justify-content:start;
+ }
+ /* An inline rename needs the full title area on compact cards. */
+ body.cloud-classes-mode .class-accordion-row:has(.inline-rename)>.accordion-name,
+ body.cloud-classes-mode .unit-accordion-row:has(.inline-rename)>.accordion-name{grid-column:2/-1}
+ body.cloud-classes-mode .class-accordion-row:has(.inline-rename)>.hierarchy-row-actions,
+ body.cloud-classes-mode .unit-accordion-row:has(.inline-rename)>.hierarchy-row-actions{
+  grid-column:1/-1;grid-row:3;
+ }
+}
+@container(max-width:700px){
+ body.cloud-classes-mode .unit-accordion-row{grid-template-columns:32px minmax(0,1fr)}
+ body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+  grid-column:1/-1;grid-row:3;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+ }
+ body.cloud-classes-mode .unit-accordion-row>.schedule-controls{grid-template-columns:minmax(0,1fr)}
+}
+@container(max-width:600px){
+ body.cloud-classes-mode .class-accordion-row{grid-template-columns:32px minmax(0,1fr)}
+ body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{
+  grid-column:1/-1;grid-row:3;
+  grid-template-columns:minmax(0,.7fr) minmax(0,1fr) minmax(0,1.45fr);
+ }
+ /* Anchor narrow-screen disclosures to the entire action group, not a short button. */
+ body.cloud-classes-mode .hierarchy-row-actions{position:relative}
+ body.cloud-classes-mode .hierarchy-row-actions>.row-menu{position:static}
+ body.cloud-classes-mode .ordered-content-row{grid-template-columns:64px minmax(0,1fr) 76px}
+ body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2}
+ body.cloud-classes-mode .ordered-content-row>.assignment-upload-status:empty{display:none}
+}
+@container(max-width:480px){
+ body.cloud-classes-mode .class-row-metadata{
+  grid-template-columns:minmax(0,1.7fr) minmax(76px,1fr);
+ }
+ body.cloud-classes-mode .class-row-metadata>button:first-child{grid-column:1/-1}
+ body.cloud-classes-mode .class-row-metadata>button:not(:first-child){min-height:48px}
+ body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{gap:4px}
+ body.cloud-classes-mode .hierarchy-row-actions>.row-menu>summary{padding-inline:4px}
+ body.cloud-classes-mode .ordered-content-row{grid-template-columns:64px minmax(0,1fr)}
+ body.cloud-classes-mode .ordered-content-row>.content-badge{grid-column:2;grid-row:2;text-align:left}
+ body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2;grid-row:3}
+}

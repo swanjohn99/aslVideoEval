@@ -163,3 +163,17 @@
 .library-brand-mark i:nth-of-type(3){bottom:13px}
 .teaching-library-pending-row{display:flex;align-items:center;gap:.5rem;padding:.35rem 0;flex-wrap:wrap}
 .teaching-library-pending-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+
+/* Keep the type, favorite and options columns aligned across all library entries. */
+@media(min-width:761px){
+ #teaching-library-page .library-entry-header{
+  grid-template-columns:34px minmax(0,1fr) 150px 34px 34px;
+ }
+ #teaching-library-page .library-entry-header>.library-entry-type{grid-column:3;grid-row:1;white-space:normal}
+ #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:4;grid-row:1;width:34px;padding-inline:0}
+ #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:5;grid-row:1}
+}
+@media(max-width:760px){
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 34px}
+ #teaching-library-page .library-entry-header>.teaching-library-favorite{width:34px;padding-inline:0}
+}
