@@ -155,3 +155,11 @@
  #teaching-library-page .teaching-library-header>.library-extra-menu>summary{padding-inline:.5rem;font-size:.78rem}
  .library-editor-body{min-width:0}
 }
+
+.library-brand-mark{position:relative;grid-template-columns:1fr;overflow:hidden}
+.library-brand-mark b{font-size:.9rem;line-height:1}
+.library-brand-mark i{position:absolute;width:3px;height:3px;border-radius:50%;background:#075b9d;bottom:3px;right:3px}
+.library-brand-mark i:nth-of-type(2){bottom:8px}
+.library-brand-mark i:nth-of-type(3){bottom:13px}
+.teaching-library-pending-row{display:flex;align-items:center;gap:.5rem;padding:.35rem 0;flex-wrap:wrap}
+.teaching-library-pending-row span{flex:1;min-width:0;overflow-wrap:anywhere}

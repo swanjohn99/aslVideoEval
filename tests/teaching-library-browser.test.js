@@ -12,7 +12,15 @@ import {createTeachingLibrary} from '/teaching-library.js';
 import {mountAccountMenu} from '/account-menu.js';
 const accountHost=document.getElementById('account-menu-host');
 document.getElementById('account-actions').hidden=false;
-mountAccountMenu(accountHost).setUser({id:'teacher',display_name:'Test Teacher',default_schedule_timezone:'UTC'},{teacher:true});
+window.fixtureAccountMenu=mountAccountMenu(accountHost);
+window.fixtureAccountMenu.setUser({id:'teacher',display_name:'Test Teacher',default_schedule_timezone:'UTC'},{teacher:true});
+const review=new URLSearchParams(location.search).has('review');
+const responseDialog=review?document.createElement('dialog'):null;
+if(responseDialog){
+  responseDialog.id='shared-response-library-dialog';
+  responseDialog.append(document.getElementById('teaching-library-host'));
+  document.body.append(responseDialog);
+}
 document.body.classList.add('cloud-classes-mode');
 const initial=['unit','assignment','response'].flatMap(type=>[
   {id:type,library_type:type,title:type+' lesson',description:[{type:'strong',children:[{type:'text',text:'Practice'}]}],tags:['ASL'],favorite:false,readiness:'ready'},
@@ -36,10 +44,11 @@ window.library=createTeachingLibrary({request,storage:{user:{id:'teacher'},
   saveVideo:async file=>{const id='local:'+crypto.randomUUID();window.videoFiles.set(id,file);return {id,job_id:'job-'+id};},
   cachedPlaybackUrl:async id=>{window.previewRequests.push(id);return '';},mediaSession:{ready:Promise.resolve(),awaitSynced:()=>new Promise(()=>{})}
 },notify:(message,error)=>window.notices.push({message,error}),
-onOpen:()=>document.body.classList.add('teaching-library-route'),
-onClose:()=>document.body.classList.remove('teaching-library-route'),
+onOpen:()=>{document.body.classList.add('teaching-library-route');if(responseDialog&&!responseDialog.open)responseDialog.showModal();},
+onClose:()=>{document.body.classList.remove('teaching-library-route');if(responseDialog?.open)responseDialog.close();},
 onChoose:entry=>window.selectedEntries.push(entry.id)});
-window.library.setUser();window.library.open('unit');window.ready=true;
+window.library.setUser();window.library.open(review?'response':'unit');window.ready=true;
+if(responseDialog)responseDialog.addEventListener('close',()=>document.body.classList.remove('teaching-library-route'));
 </script>`;
 
 test('shared library controls save stars, filter, export and import formatted lessons and queued videos',async t=>{
@@ -69,7 +78,12 @@ test('shared library controls save stars, filter, export and import formatted le
     assert.equal(await close.textContent(),'×');
     assert.equal(await close.getAttribute('aria-label'),type==='response'?'Back to Review':'Back to Classes');
     assert.equal(await page.locator('.account-menu:visible').count(),1);
+    assert.equal(await page.locator('#teaching-library-close:visible, #classes-back:visible').count(),1);
     assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
+    await page.locator('.library-account-slot summary').click();
+    assert.equal(await page.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:'Set submission deadline',exact:true}).isVisible(),true);
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('.portal-topbar').isVisible(),false);
     for(const width of [1360,375,320]){
       await page.setViewportSize({width,height:700});
@@ -210,6 +224,43 @@ test('shared library controls save stars, filter, export and import formatted le
   assert.deepEqual(await page.evaluate(()=>window.unitInserts),[{class_id:'class-1'}]);
   await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
   await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-accordion.png'),fullPage:true});
+  // Exercise a response library opened in a native dialog, with enough saved
+  // video entries to scroll, and verify that browsing does not fetch media.
+  const reviewPage=await browser.newPage({viewport:{width:375,height:650}});
+  const reviewErrors=[];reviewPage.on('pageerror',error=>reviewErrors.push(error.message));
+  await reviewPage.goto('http://127.0.0.1:'+server.address().port+'/fixture?review=1');
+  await reviewPage.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===2);
+  await reviewPage.evaluate(()=>{
+    const rows=Array.from({length:24},(_,i)=>({id:'video-'+i,library_type:'response',title:'Video '+i,
+      asset_id:'asset-'+i,tags:[],description:[],readiness:'ready'}));
+    localStorage.setItem('server',JSON.stringify(rows));
+    window.library.close();window.library.open('response',{select:true});
+  });
+  await reviewPage.waitForFunction(()=>document.querySelectorAll('.teaching-library-item').length===24);
+  const dialog=reviewPage.locator('#shared-response-library-dialog');
+  const toolbar=dialog.locator('.teaching-library-toolbar');
+  await dialog.evaluate(el=>el.scrollTop=550);
+  assert.ok(await dialog.evaluate(el=>el.scrollTop>0));
+  assert.ok(Math.abs((await toolbar.boundingBox()).y-(await dialog.boundingBox()).y)<=2,'header remains visible while scrolling');
+  assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),[]);
+  await reviewPage.locator('[data-entry-id="video-12"] .library-chevron').click();
+  await reviewPage.waitForFunction(()=>window.previewRequests.length===1);
+  assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),['asset-12']);
+  await reviewPage.locator('#teaching-library-use').click();
+  assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12']);
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(await reviewPage.locator('.portal-topbar #account-menu-host').count(),1);
+  await reviewPage.evaluate(()=>window.library.open('response'));
+  await dialog.waitFor({state:'visible'});
+  await dialog.evaluate(el=>el.close());
+  await reviewPage.waitForFunction(()=>document.querySelector('.portal-topbar #account-menu-host'));
+  assert.equal(await reviewPage.locator('.account-menu:visible').count(),1);
+  await reviewPage.evaluate(()=>window.library.open('response'));
+  await reviewPage.evaluate(()=>{window.fixtureAccountMenu.setUser(null);document.getElementById('teaching-library-page').hidden=true;});
+  await reviewPage.waitForFunction(()=>document.querySelector('.portal-topbar #account-menu-host'));
+  assert.equal(await reviewPage.locator('.account-menu:visible').count(),0);
+  await reviewPage.close();
+  assert.deepEqual(reviewErrors,[]);
   assert.deepEqual(errors,[]);
 });
 
@@ -277,7 +328,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   });
   await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
   // Fail with the actual startup error rather than timing out at the first accordion click.
-  await page.waitForFunction(()=>!document.getElementById('dashboard').hidden||!document.getElementById('auth').hidden||document.getElementById('auth-message').textContent);
+  await page.waitForFunction(()=>!document.getElementById('dashboard').hidden||!document.getElementById('auth').hidden||document.getElementById('auth-message').textContent).catch(error=>{throw new Error('Classes fixture startup: '+JSON.stringify(errors)+'; '+error.message);});
   assert.equal(await page.locator('#dashboard').isVisible(),true,JSON.stringify(errors)+' '+await page.locator('#auth-message').textContent());
   await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
   await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
@@ -302,8 +353,12 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
       await button.click();
       const row=page.locator('[data-entry-id="library-'+type+'"]');
       await row.locator('.library-extra-menu summary').click();
+      assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
+      assert.equal(await page.locator('.portal-topbar').isVisible(),false);
       await row.getByRole('button',{name:'Use this entry',exact:true}).click();
       await editor.waitFor({state:'visible'});
+      assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
+      assert.equal(await page.locator('.account-menu:visible').count(),1);
       assert.match(await desc.textContent(),/Imported instructions/);
     }
     await title.fill('Saved '+kind);
