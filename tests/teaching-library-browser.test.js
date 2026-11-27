@@ -10,8 +10,8 @@ const root=resolve(import.meta.dirname,'../web');
 const boot=`<script type="module">
 import {createTeachingLibrary} from '/teaching-library.js';
 const initial=['unit','assignment'].flatMap(type=>[
-  {id:type,library_type:type,title:type+' lesson',description:[{type:'strong',children:[{type:'text',text:'Practice'}]}],tags:['ASL'],favorite:false},
-  {id:type+'-other',library_type:type,title:'Other '+type,description:[{type:'text',text:'Other'}],tags:[],favorite:false}
+  {id:type,library_type:type,title:type+' lesson',description:[{type:'strong',children:[{type:'text',text:'Practice'}]}],tags:['ASL'],favorite:false,readiness:'ready'},
+  {id:type+'-other',library_type:type,title:'Other '+type,description:[{type:'text',text:'Other'}],tags:[],favorite:false,readiness:'ready'}
 ]);
 window.notices=[];window.exported=new Map();window.videoFiles=new Map();
 window.requests=[];
@@ -132,8 +132,8 @@ test('shared library controls save stars, filter, export and import formatted le
   await page.waitForFunction(()=>document.querySelector('#teaching-library-preview-panel').hidden);
   const updated=await page.evaluate(()=>JSON.parse(localStorage.getItem('server')).find(row=>row.id==='unit'));
   assert.equal(updated.favorite,false);assert.equal(updated.description[0].type,'strong');
-  await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===4);
-  assert.equal(await page.locator('.teaching-library-item').filter({hasText:'Uploading'}).count(),1,'pending imported video survives reload');
+  await page.reload();await page.waitForFunction(()=>window.ready&&document.querySelectorAll('.teaching-library-item').length===3);
+  assert.equal(await page.locator('.teaching-library-pending-row').filter({hasText:'Imported video'}).count(),1,'pending imported video survives in recovery after reload');
   await page.locator('#teaching-library-new-entry').click();
   assert.equal(await page.locator('#teaching-library-title').inputValue(),'');
   assert.equal(await page.locator('#teaching-library-save-new').isDisabled(),true);
@@ -144,6 +144,32 @@ test('shared library controls save stars, filter, export and import formatted le
   await page.locator('#teaching-library-clear').click();
   assert.equal(await page.locator('[data-entry-id="unit"] .teaching-library-item-title').textContent(),'Unsaved title');
   assert.equal(await page.locator('.teaching-library-favorite').count(),4);
+  await page.evaluate(async()=>{
+    const {createUnitLibrary}=await import('/unit-library.js');
+    window.savedUnits=[];window.unitInserts=[];window.unitRefreshes=0;
+    const request=async(path,options={})=>{
+      if(path==='/api/teaching-library')return {entries:JSON.parse(localStorage.getItem('server')||'[]')};
+      if(path==='/api/unit-library'&&!options.method)return {entries:window.savedUnits};
+      const body=JSON.parse(options.body||'{}');
+      if(path==='/api/unit-library'&&options.method==='POST'){window.savedUnits.push({...body,revision:1,items:body.items.map(item=>({id:item.id,title:JSON.parse(localStorage.getItem('server')).find(row=>row.id===item.id).title}))});return {id:body.id};}
+      if(path.endsWith('/insert')){window.unitInserts.push(body);return {inserted:body.items?.length||2,unit_id:'inserted-unit'};}
+      return {ok:true};
+    };
+    window.unitLibraryUI=createUnitLibrary({request,notify:()=>{},onInsert:()=>window.unitRefreshes++});
+    await window.unitLibraryUI.open({id:'',classId:'class-1'});
+  });
+  await page.locator('.unit-library-dialog').waitFor({state:'visible'});
+  await page.locator('.unit-library-editor summary').click();
+  await page.locator('.unit-library-child').filter({hasText:'Lesson · Unsaved title'}).locator('input').check();
+  await page.locator('.unit-library-child').filter({hasText:'Assignment · assignment lesson'}).locator('input').check();
+  await page.locator('.unit-library-editor [data-title]').fill('Classroom unit');
+  await page.locator('.unit-library-editor [data-tags]').fill('practice');
+  await page.locator('.unit-library-editor [data-save]').click();
+  await page.waitForFunction(()=>window.savedUnits.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.savedUnits[0].items.map(item=>item.id)),['unit','assignment']);
+  await page.locator('.unit-library-card').getByRole('button',{name:'Add to class'}).click();
+  await page.waitForFunction(()=>window.unitRefreshes===1);
+  assert.deepEqual(await page.evaluate(()=>window.unitInserts),[{class_id:'class-1'}]);
   await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
   await page.screenshot({path:resolve(import.meta.dirname,'../test-results/teaching-library-accordion.png'),fullPage:true});
   assert.deepEqual(errors,[]);
@@ -198,7 +224,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
-    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',members:[],units:[unit]}]});
+    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',status:'current',created_at:1,members:[],units:[unit]}]});
     if(path==='/api/media/replacement-lock')return lockRead===null?route.fulfill({status:503,json:{error:'Temporary read failure'}}):json({replacement_not_allowed:lockRead});
     if(path==='/api/teaching-library'&&method==='GET')return json({entries});
     if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}

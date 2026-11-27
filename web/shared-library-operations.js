@@ -1,6 +1,6 @@
 // Shared, UI-independent library operations for unit and assignment libraries.
 // These helpers never duplicate media: references remain references.
-export const LIBRARY_EXPORT_VERSION = 1;
+export const LIBRARY_EXPORT_VERSION = 2;
 
 const richTypes = new Set(['p','strong','em','u','ul','ol','li']);
 // Clone the editor's safe node format, retaining formatting but no image data.
@@ -82,6 +82,7 @@ export function exportLibraryEntries(entries, {libraryType = 'unit', selectedIds
       tags: normalizedTags(entry),
       favorite: Boolean(entry.favorite),
       description: libraryDescriptionWithoutImages(entry.description ?? []),
+      ...(libraryType==='assignment'?{assignment:entry.assignment||{}}:{}),
       asset_id: entry.asset_id ?? null,
       ...(entry.media_file ? {media_file:entry.media_file} : {})
     }));
@@ -101,7 +102,7 @@ export function prepareLibraryImport(json, existingEntries, {
 } = {}) {
   if(typeof json==='string' && json.length>10*1024*1024)throw new Error('Library catalog must be at most 10 MB.');
   const parsed = typeof json === 'string' ? JSON.parse(json) : json;
-  if (parsed?.format !== 'clipresponse-library' || parsed.version !== LIBRARY_EXPORT_VERSION
+  if (parsed?.format !== 'clipresponse-library' || ![1,LIBRARY_EXPORT_VERSION].includes(parsed.version)
       || parsed.libraryType !== libraryType || !Array.isArray(parsed.entries) || parsed.entries.length>1000)
     throw new Error('Unsupported library import file or library type');
   if (!['skip', 'update'].includes(onDuplicate)) throw new Error('Invalid duplicate policy');
@@ -135,6 +136,7 @@ export function prepareLibraryImport(json, existingEntries, {
       continue;
     }
     records.push({...(previous || {}), title, description, tags,
+      assignment:libraryType==='assignment'&&parsed.version>=2&&raw.assignment&&typeof raw.assignment==='object'?raw.assignment:{},
       favorite: Boolean(raw.favorite), asset_id, media_file, importAction: previous ? 'update' : 'create'});
   }
   return {records, skipped, warnings};

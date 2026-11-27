@@ -9,6 +9,7 @@ test('fixed class timezone and daylight saving offsets',()=>{
   assert.equal(scheduleTimestamp('2027-11-07','America/New_York'),Date.UTC(2027,10,7,5));
   assert.equal(scheduleTimestamp('2027-11-07','America/New_York',true),Date.UTC(2027,10,8,5));
   assert.equal(scheduleTimestamp('2027-05-21','Asia/Kolkata'),Date.UTC(2027,4,20,19,30));
+  assert.equal(normalizeScheduleTimezone('Asia/Kolkata'),'Asia/Kolkata');
   assert.equal(displayScheduleDate(Date.UTC(2027,4,22,4),'America/New_York',true),'05/21/2027');
   assert.equal(scheduleDate(Date.UTC(2027,0,11,6),'America/New_York'),'2027-01-11');
   assert.throws(()=>scheduleTimestamp('2027-02-30','UTC'));

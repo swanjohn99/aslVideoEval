@@ -21,12 +21,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const togglingFavorites=new Set();
   const newEditor = () => ({
     editorKey:crypto.randomUUID(),id:null,library_type:currentType,
-    title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null
+    title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null,
+    assignment:{extra_time_seconds:null,max_attempts:1,continuous_recording_only:false,
+      text_response_required:false,video_response_required:true,target:'',questions:[]}
   });
   let editor = newEditor();
   const snapshot = item => JSON.stringify([
     item.title||'', item.tags||[], item.description||[],
-    item.asset_id||null, item.job_id||null, item.local_id||null
+    item.asset_id||null, item.job_id||null, item.local_id||null,item.assignment||null
   ]);
   let baseline = snapshot(editor);
   const dirty = () => snapshot(editor)!==baseline;
@@ -38,7 +40,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     normalizedTitle(entry.title)===normalizedTitle(title));
   const resetEditor = item => {
     editor=item ? {...item,editorKey:crypto.randomUUID(),
-      tags:[...(item.tags||[])],description:structuredClone(item.description||[])} : newEditor();
+      tags:[...(item.tags||[])],description:structuredClone(item.description||[]),
+      assignment:structuredClone(item.assignment||newEditor().assignment)} : newEditor();
     selectedId=item?.id||null;
     baseline=snapshot(editor);
     $('teaching-library-title').value=editor.title||'';
@@ -52,6 +55,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   };
   const page = $('teaching-library-page');
   const panel = $('teaching-library-preview-panel');
+  const recoveryPanel=document.createElement('section');recoveryPanel.className='teaching-library-pending';recoveryPanel.hidden=true;
+  recoveryPanel.innerHTML='<h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div>';
+  page.querySelector('.teaching-library-scroll')?.before(recoveryPanel);
   attachPlaybackSpeedControls($('teaching-library-preview'));
   const syncing = new Set();
   const storageKey = () => 'clipresponse-'+pendingNamespace+'-library-pending-v1:' + (storage.user?.id || '');
@@ -132,7 +138,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
       id:item.id, library_type:item.library_type, asset_id:item.asset_id,
-      title:item.title, tags:item.tags || [], description:item.description || [],favorite:!!item.favorite
+      title:item.title, tags:item.tags || [], description:item.description || [],favorite:!!item.favorite,
+      assignment:item.assignment||{}
     })
   });
   async function refresh() {
@@ -156,7 +163,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if (!assetId) throw new Error('The upload has not committed an asset.');
       const latest=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if (!latest) return;
-      const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId,favorite:!!latest.favorite};
+      const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId,favorite:!!latest.favorite,assignment:latest.assignment||{}};
       const patch=body=>request('/api/teaching-library/'+encodeURIComponent(latest.id),{
         method:'PATCH',body:JSON.stringify(body)
       });
@@ -170,7 +177,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       const current=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if(current) {
         const finalPayload={title:current.title,tags:current.tags||[],
-          description:current.description||[],asset_id:assetId,favorite:!!current.favorite};
+          description:current.description||[],asset_id:assetId,favorite:!!current.favorite,assignment:current.assignment||{}};
         // Reconcile metadata saved while R2 was committing, and ensure the
         // latest asset wins even if POST was an idempotent retry.
         if(!latest.replace || JSON.stringify(finalPayload)!==JSON.stringify(payload))
@@ -240,7 +247,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   };
   function render() {
     const term=$('teaching-library-search').value.trim().toLocaleLowerCase();
-    const inLibrary=entries().filter(item=>item.library_type===currentType).sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
+    const inLibrary=entries().filter(item=>item.library_type===currentType&&!item.job_id&&item.readiness!=='pending').sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
+    const localPending=pending.filter(item=>item.library_type===currentType),pendingHost=recoveryPanel.lastElementChild;pendingHost.replaceChildren();
+    for(const item of localPending){const row=document.createElement('div');row.className='teaching-library-pending-row';const title=document.createElement('span');title.textContent=(item.title||'Untitled entry')+' · '+(syncing.has(item.id)?'Preparing video…':'Needs video sync');const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Review';open.onclick=()=>void preview(item);const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent=syncing.has(item.id)?'Working…':'Retry sync';retry.disabled=syncing.has(item.id);retry.onclick=()=>void synchronize(item);row.append(title,open,retry);pendingHost.append(row);}
+    recoveryPanel.hidden=!localPending.length;
     const counts=libraryTagCounts(inLibrary),knownTags=new Set(counts.map(item=>item.tag.toLocaleLowerCase()));
     for(const tag of selectedTags)if(!knownTags.has(tag))selectedTags.delete(tag);
     const tagFilters=$('teaching-library-tag-filters'),focusedTag=document.activeElement?.dataset?.tag,favoriteFilter=$('teaching-library-favorites');
@@ -332,7 +342,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(!window.showDirectoryPicker){notify('Export library folders using desktop Chrome or Edge.',true);return;}
     const type=currentType;
     // Capture saved entries before the picker; unsaved editor changes are excluded.
-    const items=structuredClone(entries().filter(item=>item.library_type===type));
+    const items=structuredClone(entries().filter(item=>item.library_type===type&&!item.job_id&&item.readiness!=='pending'));
     if(!items.length){notify('There are no saved entries to export.',true);return;}
     saving=true;updateEditorState();
     const status=$('teaching-library-transfer-status');
@@ -494,7 +504,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
             method:'PATCH',
             body:JSON.stringify({
               title:item.title,tags:item.tags,description:item.description,
-              asset_id:item.asset_id||null,favorite:!!item.favorite
+              asset_id:item.asset_id||null,favorite:!!item.favorite,assignment:item.assignment||{}
             })
           });
         } else {
@@ -592,7 +602,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     render();
     notify('Video attached to editor only. Press Save or Save New to add it to the Library.');
   }
-  async function saveFromEditor({type,assetId,jobId,localId,title,description=[]}) {
+  async function saveFromEditor({type,assetId,jobId,localId,title,description=[],assignment={}}) {
     if(!validType(type))throw new Error('Invalid teaching library.');
     if(!assetId&&!jobId&&!hasTeachingDescription(description))throw new Error('Add a video or a description before saving to the Library.');
     const cleanTitle=String(title||'').trim();
@@ -601,7 +611,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(titleTaken(cleanTitle,type,null))throw new Error(duplicateTitleError());
     const entry={
       id:crypto.randomUUID(),library_type:type,title:cleanTitle,
-      tags:[],description,added:true,created_at:Date.now()
+      tags:[],description,assignment:type==='assignment'?structuredClone(assignment):{},added:true,created_at:Date.now()
     };
     if(jobId){
       Object.assign(entry,{job_id:jobId,local_id:localId||null});
