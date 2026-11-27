@@ -5007,7 +5007,7 @@ bindClick('feedback-save-library', () => {
 });
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
-bindClick('library-page-link', () => openLibrary(true, 'correction'));
+bindClick('library-page-link', event => {if(!cloudStorage){event.preventDefault();openLibrary(true,'correction');}});
 $('library-search').addEventListener('input', renderLibrary);
 $('library-favorites').addEventListener('click',()=>{libraryFilter=libraryFilter==='favorites'?'recent':'favorites';renderLibrary();});
 $('library-tag-filters').addEventListener('click',event=>{
