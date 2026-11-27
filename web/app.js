@@ -3,6 +3,7 @@ import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
+import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
@@ -2309,7 +2310,10 @@ function selectUnitContext(course, unit) {
   const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id});
   historyReplace(`/studio?${query}`); render();
 }
-function historyReplace(url) {window.history.replaceState(null, '', url);}
+function historyReplace(url) {
+  if(responseLibraryReturnUrl){responseLibraryReturnUrl=url;return;}
+  window.history.replaceState(null, '', url);
+}
 function setSubmissionMode(enabled) {
   if (!isLmsTeacher) return;
   submissionMode = enabled;
@@ -3145,7 +3149,12 @@ async function importLibraryFolder(files) {
   else await work('Importing library folder…', importFiles);
 }
 
-let sharedResponseLibrary=null,sharedResponseAccount=null;
+let sharedResponseLibrary=null,sharedResponseAccount=null,responseLibraryReturnUrl=null;
+function leaveResponseLibraryRoute(){
+  if(!responseLibraryReturnUrl)return;
+  const url=responseLibraryReturnUrl;responseLibraryReturnUrl=null;
+  history.replaceState(null,'',url);
+}
 function openSharedResponseLibrary({select=false,initial=null}={}) {
   if(!state||!cloudStorage||!isLmsTeacher)return;
   const dialog=$('shared-response-library-dialog');
@@ -3175,8 +3184,14 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
         status.classList.toggle('error',error);notify(message,error);
       },
       canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
-      onOpen:()=>{openDialog('shared-response-library-dialog');},
-      onClose:()=>closeDialog(dialog),
+      onOpen:()=>{
+        if(!responseLibraryReturnUrl){
+          responseLibraryReturnUrl=location.pathname+location.search+location.hash;
+          history.replaceState(null,'',libraryUrl('response'));
+        }
+        openDialog('shared-response-library-dialog');
+      },
+      onClose:()=>{leaveResponseLibraryRoute();closeDialog(dialog);},
       onChoose:entry=>{
         if(reviewLocked()||!feedback()||!submission())return;
         const text=flattenLessonText(entry.description).trim();
@@ -3195,6 +3210,7 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
       }
     });
     dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
+    dialog.addEventListener('close',leaveResponseLibraryRoute);
   }
   if(sharedResponseAccount!==storage.user?.id) {
     sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
