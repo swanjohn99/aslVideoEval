@@ -330,6 +330,15 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   // Fail with the actual startup error rather than timing out at the first accordion click.
   await page.waitForFunction(()=>!document.getElementById('dashboard').hidden||!document.getElementById('auth').hidden||document.getElementById('auth-message').textContent).catch(error=>{throw new Error('Classes fixture startup: '+JSON.stringify(errors)+'; '+error.message);});
   assert.equal(await page.locator('#dashboard').isVisible(),true,JSON.stringify(errors)+' '+await page.locator('#auth-message').textContent());
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Classes must fit viewport at '+width);
+    const row=page.locator('.class-accordion-row');
+    assert.equal(await row.evaluate(el=>getComputedStyle(el).display),'flex');
+    await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
+    await page.screenshot({path:resolve(import.meta.dirname,'../test-results/classes-layout-'+width+'.png'),fullPage:true});
+  }
+  await page.setViewportSize({width:1360,height:1000});
   await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
   page.removeAllListeners('dialog');
   const settings=page.locator('#class-settings-dialog');
