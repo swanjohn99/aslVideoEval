@@ -1,5 +1,5 @@
 import {mountAccountMenu} from './account-menu.js';
-import {libraryUrl,legacyLibraryType} from './library-route.js';
+import {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';
 import {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';
 import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -276,7 +276,7 @@ const classesPageTitle = document.title;
 let returnToLibraryEditor = false, skipNextEditorClose = false;
 let inlineAssignmentHost = null, inlineAssignmentMount = null;
 let returnToUnitLessonEditor = false, pickingUnitLesson = false;
-const libraryHash = type => type === 'unit' ? '#unit-lesson-library' : '#assignment-library';
+
 function enterTeachingLibrary({type, selecting, navigate}) {
   if (selecting && $('text-dialog').open && !inlineAssignmentHost) {
     returnToLibraryEditor = true;
@@ -292,8 +292,8 @@ function enterTeachingLibrary({type, selecting, navigate}) {
   document.querySelector('.teaching-menu').open = false;
   document.body.classList.add('teaching-library-route');
   document.title = (type === 'unit' ? 'Lesson Library' : 'Assignment Library') + ' · ClipResponse';
-  if (navigate && location.hash !== libraryHash(type))
-    history.pushState({clipresponseTeachingLibrary:type}, '', location.pathname + location.search + libraryHash(type));
+  if (navigate && location.pathname+location.search !== libraryUrl(type))
+    history.pushState({clipresponseTeachingLibrary:type}, '', libraryUrl(type));
   window.scrollTo(0,0);
 }
 function leaveTeachingLibrary({navigate,selectingEntry=false}) {
@@ -314,7 +314,7 @@ function leaveTeachingLibrary({navigate,selectingEntry=false}) {
   }
   if (navigate) {
     if (history.state?.clipresponseTeachingLibrary) history.back();
-    else history.replaceState(history.state, '', location.pathname + location.search);
+    else history.replaceState(history.state, '', '/classes');
   }
 }
 const teachingLibrary = createTeachingLibrary({
@@ -333,10 +333,14 @@ const unitLessonEditor = createUnitLessonEditor({
 });
 function syncTeachingLibraryRoute() {
   if (!data?.user) return;
-  const type = location.hash === '#unit-lesson-library' ? 'unit' :
-    location.hash === '#assignment-library' ? 'assignment' : null;
-  if (type) teachingLibrary.open(type,{navigate:false});
-  else teachingLibrary.close({navigate:false});
+  if(location.pathname==='/library') {
+    // Browser Forward to a previous picker cannot restore its in-memory target.
+    // Load the independent library rather than attach to a stale class editor.
+    location.replace(libraryUrl(libraryType(location.search)));return;
+  }
+  const type=legacyLibraryType(location.hash);
+  if(type){location.replace(libraryUrl(type));return;}
+  teachingLibrary.close({navigate:false});
 }
 window.addEventListener('popstate',syncTeachingLibraryRoute);
 window.addEventListener('hashchange',syncTeachingLibraryRoute);
