@@ -1,0 +1,52 @@
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
+import {CloudflareStorage} from './cloudflare-storage.js';
+import {getAccountStatus} from './submission-settings.js';
+import {mountAccountMenu} from './account-menu.js';
+import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
+import {libraryType,libraryUrl} from './library-route.js';
+import {createStandaloneResponseRequest} from './response-library-adapter.js';
+
+const type=libraryType(location.search);
+const storage=new CloudflareStorage();
+storage.view='teaching';
+const $=id=>document.getElementById(id);
+const account=mountAccountMenu($('account-menu-host'));
+function notify(message,error=false){
+  const status=$('message');status.textContent=message;status.classList.toggle('error',error);
+  status.hidden=!message;
+}
+const request=async (path,options={})=>storage.request(path,{
+  ...options,headers:{'Content-Type':'application/json',...(options.headers||{})}
+});
+async function boot(){
+  const status=await getAccountStatus();
+  if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
+  storage.setUser(status.user);
+  account.setUser(status.user,{teacher:true});
+  const response=type==='response';
+  const library=createTeachingLibrary({
+    storage,request:response?createStandaloneResponseRequest({request}):request,
+    pendingNamespace:response?'response':'teaching',
+    notify,
+    onClose:({selectingEntry})=>{if(!selectingEntry)location.assign(response?'/studio?view=teaching':'/classes');}
+  });
+  library.setUser();
+  library.open(type,{navigate:false});
+  document.title=$('teaching-library-heading').textContent+' · ClipResponse';
+  // Provide normal links so any of the libraries can be opened in a new tab.
+  const menu=$('teaching-library-import').parentElement;
+  for(const [kind,label] of [['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library']]){
+    if(kind===type)continue;
+    const link=document.createElement('a');link.href=libraryUrl(kind);link.textContent=label;
+    link.className='button secondary';
+    link.addEventListener('click',event=>{
+      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+      event.preventDefault();
+      if(library.close({navigate:false,selectingEntry:true}))location.assign(link.href);
+    });
+    menu.prepend(link);
+  }
+  notify('');
+}
+void runGuardedLifecycleApp({initialize:boot,pathname:'/library'})
+  .catch(error=>notify('Unable to open Library: '+error.message,true));
