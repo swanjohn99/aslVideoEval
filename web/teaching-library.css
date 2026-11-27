@@ -52,7 +52,7 @@
 .teaching-library-new-tag input{flex:1;min-width:100px;padding:.45rem .6rem;border:1px solid #9aafc0;border-radius:8px;background:#fff;color:#17324d}
 .teaching-library-new-tag button{min-width:36px}
 .teaching-library-tools{justify-content:flex-end;border-top:1px solid #d5e1eb;padding-top:.65rem}
-.teaching-library-tools #teaching-library-delete{margin-right:auto;color:#a32119}
+.library-extra-items .danger{color:#a32119}
 .teaching-library-tools #teaching-library-sync-status{font-size:.78rem;color:#52677b;margin-right:auto}
 .teaching-library-error{color:#b42318;font-weight:600;margin:0}
 .library-empty{padding:.8rem}
@@ -130,7 +130,7 @@
 #teaching-library-page #teaching-library-close{flex:0 0 40px;width:40px;height:40px;padding:0;font-size:1.85rem;line-height:1;font-weight:500}
 .teaching-library-toolbar>:not(.teaching-library-header),.teaching-library-scroll,.teaching-library-pending{box-sizing:border-box;width:100%;max-width:1320px;margin-inline:auto;padding-inline:1.5rem;min-width:0}
 .teaching-library-item,.teaching-library-preview-panel{box-shadow:none}
-.library-entry-header>.library-extra-menu>summary{display:grid;place-items:center;width:34px;height:34px;min-height:34px;box-sizing:border-box;padding:0;border:0;background:transparent;font-weight:800;font-size:1rem}
+.library-entry-header>.library-extra-menu>summary{display:grid;place-items:center;width:100%;min-height:34px;box-sizing:border-box;padding:.35rem .5rem;font-weight:600;font-size:.78rem}
 .library-editor-body{border-top:1px solid #e3ebf1}
 .teaching-library-preview-panel .library-entry-header{background:#fff}
 .library-extra-items{box-sizing:border-box;width:max-content;max-width:min(280px,calc(100vw - 32px))}
@@ -167,14 +167,14 @@
 /* Keep the type, favorite and options columns aligned across all library entries. */
 @media(min-width:761px){
  #teaching-library-page .library-entry-header{
-  grid-template-columns:34px minmax(0,1fr) 150px 34px 34px;
+  grid-template-columns:34px minmax(0,1fr) 150px 34px 125px;
  }
  #teaching-library-page .library-entry-header>.library-entry-type{grid-column:3;grid-row:1;white-space:normal}
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:4;grid-row:1;width:34px;padding-inline:0}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:5;grid-row:1}
 }
 @media(max-width:760px){
- #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 34px}
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 108px}
  #teaching-library-page .library-entry-header>.teaching-library-favorite{width:34px;padding-inline:0}
 }
 
@@ -194,14 +194,14 @@
 .library-tag-popover-footer{justify-content:flex-end;border-top:1px solid #d5e1eb;padding-top:.65rem}
 #teaching-library-page .library-tag-popover .teaching-library-existing-tags button[aria-pressed="true"]{background:#e8f1fb;color:#075b9d;border-color:#075b9d}
 @media(min-width:1001px){
- #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) auto 110px 34px 34px}
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) auto 110px 34px 125px}
  #teaching-library-page .library-entry-header>.library-row-media{grid-column:3;grid-row:1}
  #teaching-library-page .library-entry-header>.library-entry-type{grid-column:4;grid-row:1}
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:5;grid-row:1}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:6;grid-row:1}
 }
 @media(max-width:1000px){
- #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 34px}
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 108px}
  #teaching-library-page .library-entry-header>.library-row-media{grid-column:2/-1;grid-row:3}
  #teaching-library-page .library-entry-header>.library-entry-type{grid-column:2/-1;grid-row:2;white-space:normal}
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:3;grid-row:1}

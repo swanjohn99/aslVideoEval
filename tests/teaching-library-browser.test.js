@@ -31,8 +31,9 @@ window.requests=[];window.previewRequests=[];window.selectedEntries=[];
 const request=async(path,options={})=>{
   const rows=JSON.parse(localStorage.getItem('server')||JSON.stringify(initial));
   if(!options.method)return {entries:rows};
-  const body=JSON.parse(options.body);window.requests.push(body);
+  const body=options.body?JSON.parse(options.body):null;window.requests.push(body);
   if(options.method==='PATCH')Object.assign(rows.find(row=>row.id===decodeURIComponent(path.split('/').at(-1))),body);
+  else if(options.method==='DELETE')rows.splice(rows.findIndex(row=>row.id===decodeURIComponent(path.split('/').at(-1))),1);
   else rows.push(body);
   localStorage.setItem('server',JSON.stringify(rows));return {ok:true};
 };
@@ -96,8 +97,20 @@ test('shared library controls save stars, filter, export and import formatted le
     }
     await page.setViewportSize({width:1360,height:1000});
     await row.locator('.library-extra-menu summary').click();
-    assert.equal(await row.getByRole('button',{name:'Edit entry'}).isVisible(),true);
-    await row.getByRole('button',{name:'Edit entry'}).click();
+    assert.deepEqual(await row.locator('.library-extra-items button').allTextContents(),['Copy','Delete']);
+    await row.getByRole('button',{name:'Copy',exact:true}).click();
+    const copyTitle=page.locator('#teaching-library-title');
+    assert.equal(await copyTitle.inputValue(),type+' lesson_copy');
+    assert.equal(await copyTitle.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('#teaching-library-save').isVisible(),false);
+    assert.equal(await page.locator('#teaching-library-save-new').isEnabled(),true);
+    await page.locator('#teaching-library-save-new').click();
+    const copiedRow=page.locator('.teaching-library-item').filter({has:page.getByRole('button',{name:type+' lesson_copy',exact:true})});
+    await copiedRow.waitFor({state:'visible'});
+    await copiedRow.locator('.library-extra-menu summary').click();
+    await copiedRow.getByRole('button',{name:'Delete',exact:true}).click();
+    await copiedRow.waitFor({state:'detached'});
+    await row.locator('.library-chevron').click();
     await page.locator('#teaching-library-title').fill('Unsaved '+type);
     acceptDialogs=false;await close.click();
     assert.equal(await page.locator('#teaching-library-page').isVisible(),true);
@@ -393,7 +406,9 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
       await row.locator('.library-extra-menu summary').click();
       assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
       assert.equal(await page.locator('.portal-topbar').isVisible(),false);
-      await row.getByRole('button',{name:'Use this entry',exact:true}).click();
+      await row.locator('.library-extra-menu summary').click();
+      await row.locator('.library-chevron').click();
+      await page.locator('#teaching-library-use').click();
       await editor.waitFor({state:'visible'});
       assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
       assert.equal(await page.locator('.account-menu:visible').count(),1);

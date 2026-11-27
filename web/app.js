@@ -3,7 +3,7 @@ import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-classes-header';
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';

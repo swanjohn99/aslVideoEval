@@ -1,4 +1,4 @@
-import {mountTeachingLibrary} from './teaching-library-markup.js';
+import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-extra-options';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -255,10 +255,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       panel.scrollIntoView({block:'start'});
     });
   }
-  function editTitleForCopy(){
-    const title=$('teaching-library-title');
-    $('teaching-library-editor-extra').open=false;title.focus();title.select();
-    notify('Enter a different title, then select Save New.');
+  function copyTitle(title){
+    const base=String(title||'').trim();
+    let suffix='_copy', count=2;
+    const candidate=()=>base.slice(0,200-suffix.length)+suffix;
+    while(duplicate(candidate()))suffix='_copy_'+count++;
+    return candidate();
+  }
+  function copyEntry(item){
+    if(item)void preview(item,{copy:true});
   }
   function toggleEntry(item){
     if(editorOpen&&selectedId===item.id)clearEditor();else void preview(item);
@@ -281,11 +286,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const meta=document.createElement('span');meta.className='library-entry-type';meta.textContent=contentType(item)+(item.job_id?' · Uploading':'');
     const favorite=document.createElement('button');favorite.type='button';favorite.className='secondary teaching-library-favorite';favorite.textContent=item.favorite?'★':'☆';
     favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite entry');favorite.setAttribute('aria-pressed',String(!!item.favorite));favorite.disabled=saving||togglingFavorites.has(item.id);favorite.onclick=()=>void toggleFavorite(item);
-    const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='•••';summary.setAttribute('aria-label','More entry options');
+    const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='Extra Options';
     const menu=document.createElement('div');menu.className='library-extra-items';
     const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>{extra.open=false;run();};menu.append(button);};
-    action('Edit entry',()=>void preview(item));action('Save as new entry',()=>{void preview(item).then(opened=>{if(opened&&selectedId===item.id)editTitleForCopy();});});
-    if(choosing&&canChoose(item)&&(mediaExists(item)||hasTeachingDescription(item.description)))action(currentType==='response'?'Attach to feedback':'Use this entry',()=>choose(item));
+    action('Copy',()=>copyEntry(item));action('Delete',()=>void remove(item));
     const media=document.createElement('div');media.className='library-row-media';
     for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
       const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
@@ -666,14 +670,24 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   function choose(item) {
     if(canChoose(item)&&close({selectingEntry:true}))onChoose({...item});
   }
-  async function preview(item) {
+  async function preview(item,{copy=false}={}) {
     if(saving)return false;
-    if(editorOpen&&selectedId===item.id){scrollToEditor();return true;}
+    if(!copy&&editorOpen&&selectedId===item.id){scrollToEditor();return true;}
     if(!confirmDiscard())return false;
-    closeTagPicker();resetEditor(item);editorOpen=true;
+    closeTagPicker();
+    if(copy){
+      const draft={...item,id:null,title:copyTitle(displayTitle(item))};
+      resetEditor(draft);
+      baseline=snapshot(newEditor());
+    }else resetEditor(item);
+    editorOpen=true;
     const video=$('teaching-library-preview'),key=editor.editorKey;previewKey=key;
     video.pause();video.removeAttribute('src');video.load();
     render();scrollToEditor();
+    if(copy){
+      const title=$('teaching-library-title');
+      title.focus({preventScroll:true});title.select();
+    }
     const source=editor.asset_id||editor.local_id;
     if(source)void storage.cachedPlaybackUrl(source).then(url=>{
       if(previewKey===key&&editor.editorKey===key&&editorOpen&&!page.hidden){video.src=url;video.load();}
@@ -694,7 +708,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(selectedId===item.id)clearEditor({confirmChanges:false});
       await refresh();
       notify('Entry deleted from Library.');
-    }catch(error){showTitleError('Could not delete entry: '+error.message);}
+    }catch(error){notify('Could not delete entry: '+error.message,true);}
   }
   async function cacheLibraryFile(file){
     if(!file||!file.size||file.size>2*1024**3)
@@ -812,7 +826,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   $('teaching-library-clear').addEventListener('click',()=>clearEditor());
   $('teaching-library-collapse').addEventListener('click',()=>clearEditor());
   $('teaching-library-new-entry').addEventListener('click',startNewEntry);
-  $('teaching-library-duplicate').addEventListener('click',editTitleForCopy);
+  $('teaching-library-duplicate').addEventListener('click',()=>{
+    $('teaching-library-editor-extra').open=false;copyEntry(selectedEntry());
+  });
   $('teaching-library-editor-favorite').addEventListener('click',()=>{const item=selectedEntry();if(item)void toggleFavorite(item);});
   $('teaching-library-remove-video').addEventListener('click',()=>{
     if(saving||!editorOpen)return;
@@ -837,6 +853,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     updateEditorState();
   });
   $('teaching-library-delete').addEventListener('click',()=>{
+    $('teaching-library-editor-extra').open=false;
     const item=selectedEntry();if(item)void remove(item);
   });
   $('teaching-library-add-tag').addEventListener('click',()=>addTag($('teaching-library-new-tag-input').value));
