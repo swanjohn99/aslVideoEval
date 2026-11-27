@@ -152,11 +152,13 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
   assert.match(portal,/actionButton\('Manage roster and settings'/);
   assert.match(portal,/class-edit-settings/);
   assert.match(portal,/async function submitClassSettings/);
+  assert.match(portal,/You have unsaved class or unit name changes\. Discard them and continue\?/);
+  assert.match(portal,/if\(!confirm\('You have unsaved class or unit name changes/);
   assert.match(portal,/\/api\/classes\/\$\{course\.id\}\/configuration/);
   assert.match(html,/id="class-settings-dialog"/);
   assert.match(html,/id="class-settings-roster-list"/);
   assert.match(html,/id="class-settings-timezone"/);
-  assert.match(html,/cloud-portal\.js\?v=20261127-class-settings/);
+  assert.match(html,/cloud-portal\.js\?v=20261127-class-settings-unsaved/);
   assert.match(html,/id="class-settings-save"[^>]*>Save class/);
   assert.match(portal,/remove_membership_ids:\[\.\.\.teachingUI\.settingsRemoveIds\]/);
   assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);
