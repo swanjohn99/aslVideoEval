@@ -894,6 +894,14 @@ function openUnitSettings(course,unit){
     try{await request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title:title.value.trim(),starts_at:dates.begin.raw(),revision:unit.lessons_revision||0})});dialog.close();await refresh();message('Unit saved.');}catch(e){error.textContent=e.message;saving=false;save.disabled=false;}
   };dialog.showModal();title.focus();
 }
+// The expanded heading is only useful when the accordion's title is clipped.
+function updateExpandedClassTitle(title) {
+  const fullTitle=title.closest('.teaching-class')?.querySelector('.class-expanded-panel > .hierarchy-full-title');
+  if(fullTitle)fullTitle.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;
+}
+const expandedClassTitleObserver=new ResizeObserver(entries=>{
+  for(const {target} of entries)updateExpandedClassTitle(target);
+});
 function renderTeachingClass(course,match){
    const archived=Boolean(course.archived_at),searching=searchingClasses();
   const card=document.createElement('article');card.className=`cloud-class teaching-class${archived?' is-archived':''}`;
@@ -914,7 +922,7 @@ function renderTeachingClass(course,match){
   const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openText('unit',course.id,'Create unit'),()=>unitLibrary.open({id:'',classId:course.id})),teachingMenu(course));
   row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
-    const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.textContent=course.name;panel.append(fullTitle);
+    const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';
     for(const unit of course.units){const unitBox=document.createElement('section');unitBox.className='teaching-unit';const unitRow=document.createElement('div');unitRow.className='accordion-row unit-accordion-row';unitRow.dataset.accordionId=unit.id;const unitMatch=match.units.get(unit.id);const unitOpen=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,Boolean(unitMatch?.items.size));const toggleUnit=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!unitOpen);renderDashboard();restoreClassFocus('unit:'+unit.id);};const unitToggle=focusKey(actionButton('',toggleUnit),'unit:'+unit.id);unitToggle.className='accordion-toggle';unitToggle.setAttribute('aria-expanded',String(unitOpen));unitToggle.innerHTML='<span class="chevron" aria-hidden="true">›</span>';unitToggle.setAttribute('aria-label',`${unitOpen?'Collapse':'Expand'} ${unit.title}`);const unitTitle=document.createElement('div');unitTitle.className='accordion-name';if(teachingUI.unitNameDrafts.has(unit.id))unitTitle.append(unitRenameEditor(unit));else{const unitStrong=actionButton(unit.title,toggleUnit);unitStrong.classList.add('accordion-name-button');unitStrong.setAttribute('aria-expanded',String(unitOpen));unitTitle.append(unitStrong);const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.unitNameDrafts.set(unit.id,unit.title);renderDashboard();});rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+unit.title);unitTitle.append(rename);}const unitCount=document.createElement('span');unitCount.className='unit-content-count';unitCount.textContent=`${(unit.content_items||[]).length} item${(unit.content_items||[]).length===1?'':'s'}`;const unitActions=document.createElement('div');unitActions.className='hierarchy-row-actions';const unitEdit=actionButton('Edit',()=>openUnitSettings(course,unit));unitEdit.className='primary';unitActions.append(unitEdit,hierarchyAddMenu('Assignment',()=>openText('assignment',unit.id,'Add assignment',true),type=>openNewAssignmentFromLibrary(unit,type)),hierarchyAddMenu('Lesson',()=>{const host=unitBox.querySelector('.inline-assignment-host');if(host)openInlineLesson(unit,host);else void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true});},type=>openNewLessonFromLibrary(unit,type)),teachingMenu(course,unit));unitRow.append(unitToggle,unitTitle,scheduleControls('unit',course,unit),unitActions);markSearchMatch(unitRow,unitMatch?.title);unitRow.addEventListener('click',event=>{if(!event.target.closest('button,input,.row-menu,.inline-rename,.schedule-controls'))toggleUnit();});unitBox.append(unitRow);
       if(unitOpen){const contents=document.createElement('div');contents.className='unit-expanded-panel';const newAssignmentHost=document.createElement('div');newAssignmentHost.className='inline-assignment-host';newAssignmentHost.hidden=true;contents.append(newAssignmentHost,renderOrderedTeachingContent(course,unit,unitMatch));unitBox.append(contents);}units.append(unitBox);
@@ -1017,7 +1025,12 @@ function renderDashboard() {
   const results=searchTeachingClasses(courses,teachingUI.periods,query);
   const teaching=$('teaching-classes'),active=document.activeElement;
   const key=teaching.contains(active)?active.dataset.classFocusKey:null;
+  expandedClassTitleObserver.disconnect();
   teaching.replaceChildren(...results.map(match=>renderTeachingClass(match.course,match)));
+  for(const title of teaching.querySelectorAll('.class-accordion-row > .accordion-name > .accordion-name-button[aria-expanded="true"]')){
+    updateExpandedClassTitle(title);
+    expandedClassTitleObserver.observe(title);
+  }
   const count=results.reduce((total,match)=>total+match.count,0);
   $('class-search-status').textContent=query?`${results.length} ${results.length===1?'class':'classes'} found · ${count} matching ${count===1?'title':'titles'}.`:'';
   if(!results.length)teaching.append(empty(!teachingUI.periods.size?'No categories selected. Choose a category or reset filters.':query?'No classes, units, lessons, or assignments match your search.':courses.length?'No classes in the selected categories.':'Create a class to start teaching.'));
