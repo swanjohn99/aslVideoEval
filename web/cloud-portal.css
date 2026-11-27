@@ -491,3 +491,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media(max-width:850px){.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{grid-template-columns:60px minmax(0,1fr) auto;gap:.35rem}.ordered-content-row .schedule-controls{grid-row:2;grid-column:2/-1;grid-template-columns:minmax(0,178px) 84px}.ordered-content-row .content-badge{grid-column:3;grid-row:1}.shared-schedule-inline{width:100%}.class-accordion-row .schedule-controls{flex-wrap:wrap}}
 
 .teaching-menu>summary:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
+
+/* Search is a temporary projection; selected rows remain distinguishable without color alone. */
+.class-period-filters{flex-wrap:wrap;align-items:center}
+.cloud-portal .class-search-match{box-shadow:inset 4px 0 #0b609b;background:#edf6ff}
+.cloud-portal .class-search-match .accordion-name,.cloud-portal .class-search-match .content-title{font-weight:700}
+.cloud-portal .class-search:focus-within{outline:3px solid #075b9d;outline-offset:2px}
