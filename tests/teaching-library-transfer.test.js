@@ -31,6 +31,17 @@ for(const libraryType of ['unit','assignment']){
   });
 }
 
+test('assignment library v2 carries reusable settings and quiz definitions while accepting v1 defaults',()=>{
+  const assignment={extra_time_seconds:null,max_attempts:4,continuous_recording_only:true,
+    text_response_required:true,video_response_required:true,target:'Use complete sentences',
+    questions:[{id:'q1',at_seconds:4,question_type:'multiple_choice',prompt:'Choose one',options:['A','B'],correct_option:1}]};
+  const exported=JSON.parse(exportLibraryEntries([entry('assignment',{assignment})],{libraryType:'assignment'}));
+  assert.equal(exported.version,2);assert.deepEqual(exported.entries[0].assignment,assignment);
+  assert.deepEqual(prepareLibraryImport(exported,[],{libraryType:'assignment'}).records[0].assignment,assignment);
+  exported.version=1;delete exported.entries[0].assignment;
+  assert.deepEqual(prepareLibraryImport(exported,[],{libraryType:'assignment'}).records[0].assignment,{});
+});
+
 test('imports reject mismatched types, malformed formatting and unsafe media paths',()=>{
   const json=JSON.parse(exportLibraryEntries([entry('unit')]));
   assert.throws(()=>prepareLibraryImport(json,[],{libraryType:'assignment'}),/Unsupported/);

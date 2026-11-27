@@ -12,3 +12,41 @@ export function orderClassesNewestFirst(classes) {
     })),
   }));
 }
+
+// Dashboard projection keeps search expansion separate from ordinary expansion.
+export function readClassPeriods(saved) {
+  const defaults=['current','future'];
+  if(!Array.isArray(saved))return new Set(defaults);
+  const valid=saved.filter(value=>['current','future','past','archived'].includes(value));
+  return new Set(saved.length&&!valid.length?defaults:valid);
+}
+
+export function searchTeachingClasses(courses,periods,search='') {
+  const query=String(search).trim().toLocaleLowerCase();
+  const matches=value=>Boolean(query)&&String(value??'').toLocaleLowerCase().includes(query);
+  const results=[];
+  for(const course of courses){
+    if(!periods.has(course.archived_at?'archived':course.status||'current'))continue;
+    const title=matches(course.name);
+    const units=new Map();
+    let count=Number(title);
+    if(query)for(const unit of course.units||[]){
+      const unitTitle=matches(unit.title);
+      const items=new Set((unit.content_items||[]).filter(item=>matches(item.title)).map(item=>item.id));
+      if(unitTitle||items.size)units.set(unit.id,{title:unitTitle,items});
+      count+=Number(unitTitle)+items.size;
+    }
+    if(!query||count)results.push({course,title,units,count});
+  }
+  return results;
+}
+
+export function branchExpanded(ordinary,overrides,id,searching,matchedDescendant) {
+  return searching?(overrides.get(id)??Boolean(matchedDescendant)):ordinary.has(id);
+}
+
+export function setBranchExpanded(ordinary,overrides,id,searching,expanded) {
+  if(searching)overrides.set(id,expanded);
+  else if(expanded)ordinary.add(id);
+  else ordinary.delete(id);
+}

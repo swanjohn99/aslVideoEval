@@ -87,11 +87,11 @@ function classDate(value,timezone,end=false,deadline='00:00'){
 }
 // Rebase wall-calendar dates, not instants, in one D1 batch. Widen parent
 // bounds temporarily so the existing hierarchy triggers remain active.
-async function rebaseClassSchedule(env,user,current,timezone,deadline,name,retention){
+async function rebaseClassSchedule(env,user,current,timezone,deadline,name,retention,extraOps=[],dateOverrides=null){
   const id=current.id;
   const workspace=await teacherState(env,user.id);
   const convert=(value,end=false)=>value==null?null:classDate(scheduleDate(value,current.schedule_timezone,end),timezone,end,deadline);
-  const start=convert(current.starts_at),end=convert(current.ends_at,true);
+  const start=dateOverrides?dateOverrides.starts_at:convert(current.starts_at),end=dateOverrides?dateOverrides.ends_at:convert(current.ends_at,true);
   if(start!=null&&end!=null&&start>=end)throw new HttpError('End date must follow the start date.',409);
   const units=await rows(statement(env,'SELECT id,starts_at FROM units WHERE class_id=?',id));
   const lessons=await rows(statement(env,'SELECT l.id,l.unit_id,l.starts_at FROM unit_lessons l JOIN units u ON u.id=l.unit_id WHERE u.class_id=? AND l.archived_at IS NULL AND l.hidden=0',id));
@@ -122,6 +122,7 @@ async function rebaseClassSchedule(env,user,current,timezone,deadline,name,reten
   // A settings edit invalidates open assignment schedule editors, including inherited dates.
   for(const a of assignmentPlans)ops.push(statement(env,'UPDATE assignments SET schedule_starts_at=?,closes_at=?,release_at=?,timing_revision=timing_revision+1 WHERE id=?',a.nextStart,a.nextEnd,a.release,a.id));
   for(const u of unitPlans)if(u.starts_at!==u.next)ops.push(statement(env,'UPDATE units SET starts_at=? WHERE id=?',u.next,u.id));
+  ops.push(...extraOps);
   ops.push(statement(env,'UPDATE classes SET name=?,video_retention_days=?,schedule_timezone=?,submission_deadline_time=?,submission_settings_configured=1,starts_at=?,ends_at=?,timing_revision=timing_revision+1 WHERE id=?',name,retention,timezone,deadline,start,end,id),
     statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
   try{await env.DB.batch(ops);}catch(error){if(/CHECK constraint failed/.test(String(error)))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);throw error;}
@@ -1666,8 +1667,8 @@ export async function handleLms(req, env, user, path, ctx) {
       for(const item of order){
         if(item.item_kind==='assignment'){
           const a=await first(env,'SELECT * FROM assignments WHERE id=? AND archived_at IS NULL',item.item_id);if(!a)continue;
-          const newAssignment=uid();ops.push(statement(env,`INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position,video_asset_id,extra_time_seconds,max_attempts,continuous_recording_only)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)`,newAssignment,newUnit,a.title,a.instructions,a.description_json||'[]',a.target||'',a.position,a.video_asset_id,a.extra_time_seconds,a.max_attempts||1,a.continuous_recording_only||0));
+          const newAssignment=uid();ops.push(statement(env,`INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,position,video_asset_id,extra_time_seconds,max_attempts,continuous_recording_only,text_response_required,video_response_required)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,newAssignment,newUnit,a.title,a.instructions,a.description_json||'[]',a.target||'',a.position,a.video_asset_id,a.extra_time_seconds,a.max_attempts||1,a.continuous_recording_only||0,a.text_response_required||0,a.video_response_required??1));
           const questions=await rows(statement(env,'SELECT * FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id',a.id));
           for(const q of questions)ops.push(statement(env,'INSERT INTO quiz_questions(id,assignment_id,at_seconds,question_type,prompt,options_json,correct_option,created_at) VALUES(?,?,?,?,?,?,?,?)',uid(),newAssignment,q.at_seconds,q.question_type,q.prompt,q.options_json,q.correct_option,now));
         }else{
@@ -1919,6 +1920,144 @@ export async function handleLms(req, env, user, path, ctx) {
   const libraryDelete = /^\/api\/library\/([^/]+)$/.exec(path);
   if (libraryDelete && req.method === 'DELETE')
     return deleteLibraryEntry(env, user, decodeURIComponent(libraryDelete[1]), await req.json());
+  // Unit Library compositions reference the latest ready child definitions.
+  // Their ordering is transactional; class insertion always creates independent
+  // child rows and never links editable class material back to a library row.
+  const saveUnitFromClass=/^\/api\/unit-library\/from-class\/([^/]+)$/.exec(path);
+  if(saveUnitFromClass&&req.method==='POST'){
+    const body=await req.json(),unit=await first(env,'SELECT u.*,c.owner_id FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?',decodeURIComponent(saveUnitFromClass[1]),user.id);
+    if(!unit)throw new HttpError('This class unit is unavailable.',404);
+    const order=await rows(statement(env,'SELECT item_kind,item_id FROM unit_content_order WHERE unit_id=? ORDER BY ordinal',unit.id));
+    if(!order.length)throw new HttpError('Add at least one lesson or assignment before saving this Unit.',409);
+    const children=[];
+    for(const item of order){
+      if(item.item_kind==='lesson'){
+        const lesson=await first(env,`SELECT l.*,COALESCE(l.title_override,t.title,l.base_title) AS title,
+          COALESCE(l.description_override_json,t.description_json,l.base_description_json) AS description_json,
+          CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END AS asset_id
+          FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=? WHERE l.id=? AND l.hidden=0 AND l.archived_at IS NULL`,user.id,item.item_id);
+        if(!lesson)continue;if(lesson.pending_job_id)throw new HttpError('A lesson video is still preparing. Retry Save Unit after it syncs.',409);
+        children.push({type:'unit',title:lesson.title,description_json:lesson.description_json||'[]',asset_id:lesson.asset_id,assignment_json:'{}'});
+      }else{
+        const assignment=await first(env,'SELECT * FROM assignments WHERE id=? AND archived_at IS NULL',item.item_id);if(!assignment)continue;
+        const questions=await rows(statement(env,'SELECT id,at_seconds,question_type,prompt,options_json,correct_option FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id',assignment.id));
+        const definition={extra_time_seconds:assignment.extra_time_seconds,max_attempts:assignment.max_attempts||1,continuous_recording_only:!!assignment.continuous_recording_only,
+          text_response_required:!!assignment.text_response_required,video_response_required:!!assignment.video_response_required,target:assignment.target||'',
+          questions:questions.map(q=>({id:q.id,at_seconds:q.at_seconds,question_type:q.question_type,prompt:q.prompt,options:parse(q.options_json),correct_option:q.correct_option}))};
+        children.push({type:'assignment',title:assignment.title,description_json:assignment.description_json||'[]',asset_id:assignment.video_asset_id,
+          assignment_json:JSON.stringify(definition)});
+      }
+    }
+    if(!children.length)throw new HttpError('This Unit has no reusable content.',409);
+    const ownerId=user.id,now=Date.now(),prepared=[];let reused=0;
+    for(const child of children){
+      const candidates=await rows(statement(env,'SELECT id,asset_id,assignment_json FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND lower(trim(title))=lower(trim(?)) AND description_json=? AND readiness=\'ready\'',ownerId,child.type,child.title,child.description_json));
+      const definitionKey=value=>{const definition=parse(value||'{}');return JSON.stringify({...definition,questions:(definition.questions||[]).map(({id,...question})=>question)});};
+      const exact=candidates.find(row=>row.asset_id===child.asset_id&&definitionKey(row.assignment_json)===definitionKey(child.assignment_json));
+      if(exact){prepared.push({...child,id:exact.id,existing:true});reused++;continue;}
+      if(await first(env,'SELECT 1 FROM teaching_library_entries WHERE owner_id=? AND library_type=? AND lower(trim(title))=lower(trim(?))',ownerId,child.type,child.title))
+        throw new HttpError('A saved library item named “'+child.title+'” differs from this class content. Rename or update that Library item, then retry.',409);
+      if(!child.asset_id&&!validateLibraryDescription(parse(child.description_json),message=>new HttpError(message)).hasContent)
+        throw new HttpError('“'+child.title+'” needs a video or description before it can be saved to a Library.',409);
+      prepared.push({...child,id:uid(),existing:false});
+    }
+    const id=text(body.id,100),title=text(body.title||unit.title,200),tags=Array.isArray(body.tags)?[...new Set(body.tags.map(tag=>text(tag,60)))]:[];
+    if(tags.length>12)throw new HttpError('Choose up to 12 tags.');
+    const retry=await first(env,'SELECT id,title,tags_json,revision FROM unit_library_entries WHERE id=? AND owner_id=?',id,user.id);
+    if(retry){const savedItems=await rows(statement(env,'SELECT child_entry_id FROM unit_library_items WHERE unit_entry_id=? ORDER BY position',id));
+      if(retry.title!==title||retry.tags_json!==JSON.stringify(tags)||JSON.stringify(savedItems.map(item=>item.child_entry_id))!==JSON.stringify(prepared.map(child=>child.id)))throw new HttpError('This Unit Library request ID was already used for different content.',409);
+      return json({id,revision:retry.revision,saved:0,reused:prepared.length,idempotent:true},200);}
+    const ops=[statement(env,'INSERT INTO unit_library_entries(id,owner_id,title,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,user.id,title,JSON.stringify(tags),now,now)];
+    prepared.forEach((child,position)=>{if(!child.existing)ops.push(statement(env,'INSERT INTO teaching_library_entries(id,owner_id,library_type,asset_id,title,tags_json,description_json,assignment_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',child.id,user.id,child.type,child.asset_id,child.title,'[]',child.description_json,child.assignment_json,now,now));ops.push(statement(env,'INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES(?,?,?,?)',uid(),id,child.id,position));});
+    ops.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+    try{await env.DB.batch(ops);}catch(error){if(/UNIQUE constraint failed/i.test(String(error)))throw new HttpError('A Library title was saved in another window. Refresh and retry Save Unit.',409);throw error;}
+    return json({id,revision:1,saved:prepared.length-reused,reused});
+  }
+  const unitLibraryRoute=/^\/api\/unit-library(?:\/([^/]+))?(?:\/(insert))?$/.exec(path);
+  if(unitLibraryRoute){
+    const entryId=unitLibraryRoute[1]?decodeURIComponent(unitLibraryRoute[1]):null;
+    if(req.method==='GET'){
+      const entries=await rows(statement(env,`SELECT * FROM unit_library_entries WHERE owner_id=? ORDER BY updated_at DESC,id`,user.id));
+      const items=entries.length?await rows(statement(env,`SELECT i.unit_entry_id,i.position,t.id,t.library_type,t.title,t.tags_json,t.description_json,t.assignment_json,t.asset_id,t.revision,t.favorite,t.readiness,a.filename,a.mime,a.size
+        FROM unit_library_items i JOIN teaching_library_entries t ON t.id=i.child_entry_id LEFT JOIN assets a ON a.id=t.asset_id
+        WHERE t.owner_id=? AND t.readiness='ready' AND i.unit_entry_id IN (SELECT id FROM unit_library_entries WHERE owner_id=?) ORDER BY i.unit_entry_id,i.position`,user.id,user.id)):[];
+      return json({entries:entries.map(entry=>({...entry,tags:parse(entry.tags_json),items:items.filter(item=>item.unit_entry_id===entry.id).map(item=>({...item,tags:parse(item.tags_json),description:parse(item.description_json),assignment:parse(item.assignment_json)}))}))});
+    }
+    if(!entryId&&req.method==='POST'){
+      const body=await req.json(),id=text(body.id,100),title=text(body.title,200),tags=Array.isArray(body.tags)?[...new Set(body.tags.map(tag=>text(tag,60)))]:[];
+      if(tags.length>12)throw new HttpError('Choose up to 12 tags.');
+      if(!Array.isArray(body.items)||body.items.length>500)throw new HttpError('A Unit Library entry can contain up to 500 items.');
+      if(!body.items.length)throw new HttpError('Choose at least one lesson or assignment.');
+      const unique=[...new Set(body.items.map(item=>String(item?.id||'')))];
+      if(unique.length!==body.items.length||unique.some(value=>!value))throw new HttpError('Each library child can appear only once in a unit.');
+      const children=unique.length?await rows(statement(env,`SELECT id,library_type,readiness FROM teaching_library_entries WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))`,user.id,JSON.stringify(unique))):[];
+      if(children.length!==unique.length||children.some(child=>child.readiness!=='ready'))throw new HttpError('Wait until all Unit Library items are ready before saving.');
+      const now=Date.now();
+      const retry=await first(env,'SELECT id,title,tags_json,revision FROM unit_library_entries WHERE id=? AND owner_id=?',id,user.id);
+      if(retry){const savedItems=await rows(statement(env,'SELECT child_entry_id FROM unit_library_items WHERE unit_entry_id=? ORDER BY position',id));
+        if(retry.title!==title||retry.tags_json!==JSON.stringify(tags)||JSON.stringify(savedItems.map(item=>item.child_entry_id))!==JSON.stringify(unique))throw new HttpError('This Unit Library request ID was already used for different content.',409);
+        return json({id,revision:retry.revision},200);}
+      const operations=[statement(env,`INSERT INTO unit_library_entries(id,owner_id,title,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?)`,id,user.id,title,JSON.stringify(tags),now,now)];
+      unique.forEach((child,position)=>operations.push(statement(env,'INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES(?,?,?,?)',uid(),id,child,position)));
+      operations.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+      try{await env.DB.batch(operations);}catch(error){if(/unit_library_owner_title/i.test(String(error)))throw new HttpError('A Unit Library entry with this title already exists.',409);throw error;}
+      return json({id,revision:1},201);
+    }
+    if(entryId&&unitLibraryRoute[2]==='insert'&&req.method==='POST'){
+      const body=await req.json();let unitId=body.unit_id?text(body.unit_id,100):null;
+      const course=body.class_id?await first(env,'SELECT id FROM classes WHERE id=? AND owner_id=?',text(body.class_id,100),user.id):null;
+      if(body.class_id&&!course)throw new HttpError('This class is unavailable.',404);
+      const unit=unitId?await first(env,'SELECT u.* FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?',unitId,user.id):null;
+      const composition=await first(env,'SELECT * FROM unit_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      if((!unit&&!course)||!composition)throw new HttpError('The unit or Unit Library entry is unavailable.',404);
+      const children=await rows(statement(env,`SELECT i.position,t.* FROM unit_library_items i JOIN teaching_library_entries t ON t.id=i.child_entry_id WHERE i.unit_entry_id=? AND t.owner_id=? AND t.readiness='ready' ORDER BY i.position`,entryId,user.id));
+      if(!children.length)throw new HttpError('This Unit Library entry has no ready content.',409);
+      if(course)unitId=uid();
+      const ops=[];
+      if(course)ops.push(statement(env,'INSERT INTO units(id,class_id,title,position) SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM units WHERE class_id=?',unitId,course.id,composition.title,course.id));
+      let nextLesson=unit?(await first(env,'SELECT COALESCE(MAX(position),-1)+1 AS next FROM unit_lessons WHERE unit_id=? AND archived_at IS NULL',unit.id)).next:0;
+      let nextAssignment=unit?(await first(env,'SELECT COALESCE(MAX(position),-1)+1 AS next FROM assignments WHERE unit_id=? AND archived_at IS NULL',unit.id)).next:0;
+      for(const child of children){
+        const itemId=uid(),definition=parse(child.assignment_json||'{}');
+        if(child.library_type==='unit'){
+          ops.push(statement(env,`INSERT INTO unit_lessons(id,unit_id,base_title,base_description_json,base_asset_id,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,itemId,unitId,child.title,child.description_json||'[]',child.asset_id,nextLesson++,Date.now(),Date.now()));
+        }else{
+          ops.push(statement(env,`INSERT INTO assignments(id,unit_id,title,instructions,description_json,target,video_asset_id,extra_time_seconds,max_attempts,continuous_recording_only,text_response_required,video_response_required,position,release_at,schedule_starts_at,closes_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)`,itemId,unitId,child.title,'',child.description_json||'[]',definition.target||'',child.asset_id,definition.extra_time_seconds??null,definition.extra_time_seconds==null?(definition.max_attempts||1):1,Number(!!definition.continuous_recording_only),Number(!!definition.text_response_required),definition.questions?.length?0:Number(definition.video_response_required!==false),nextAssignment++));
+          for(const question of definition.questions||[])ops.push(statement(env,`INSERT INTO quiz_questions(id,assignment_id,at_seconds,question_type,prompt,options_json,correct_option,created_at) VALUES(?,?,?,?,?,?,?,?)`,uid(),itemId,question.at_seconds,question.question_type,question.prompt,JSON.stringify(question.options||[]),question.correct_option,Date.now()));
+        }
+      }
+      if(unit)ops.push(statement(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',unit.id));
+      ops.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+      await env.DB.batch(ops);
+      return json({inserted:children.length,unit_id:unitId});
+    }
+    if(entryId&&req.method==='PATCH'){
+      const body=await req.json(),current=await first(env,'SELECT * FROM unit_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      if(!current)throw new HttpError('Unit Library entry not found.',404);
+      if(Number(body.revision)!==Number(current.revision))throw new HttpError('This Unit Library entry changed in another window. Refresh and retry.',409);
+      const title=text(body.title??current.title,200),tags=body.tags===undefined?parse(current.tags_json):body.tags;
+      if(!Array.isArray(tags)||tags.length>12||tags.some(tag=>typeof tag!=='string'||tag.length>60))throw new HttpError('Choose up to 12 tags, each at most 60 characters.');
+      const items=body.items===undefined?null:body.items;
+      if(items&&(!Array.isArray(items)||items.length>500))throw new HttpError('A Unit Library entry can contain up to 500 items.');
+      if(items&&!items.length)throw new HttpError('Choose at least one lesson or assignment.');
+      const operations=[statement(env,'UPDATE unit_library_entries SET title=?,tags_json=?,favorite=COALESCE(?,favorite),revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?',title,JSON.stringify(tags),typeof body.favorite==='boolean'?Number(body.favorite):null,Date.now(),entryId,user.id,current.revision)];
+      if(items){const ids=items.map(item=>String(item?.id||''));if(ids.some(id=>!id)||new Set(ids).size!==ids.length)throw new HttpError('Each library child can appear only once in a unit.');
+        const found=ids.length?await rows(statement(env,'SELECT id,readiness FROM teaching_library_entries WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))',user.id,JSON.stringify(ids))):[];
+        if(found.length!==ids.length||found.some(row=>row.readiness!=='ready'))throw new HttpError('Wait until all Unit Library items are ready before saving.');
+        operations.push(statement(env,'DELETE FROM unit_library_items WHERE unit_entry_id=?',entryId));
+        ids.forEach((id,position)=>operations.push(statement(env,'INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES(?,?,?,?)',uid(),entryId,id,position)));
+      }
+      operations.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+      try{const result=await env.DB.batch(operations);if(!changes(result[0]))throw new HttpError('This Unit Library entry changed in another window. Refresh and retry.',409);}catch(error){if(/unit_library_owner_title/i.test(String(error)))throw new HttpError('A Unit Library entry with this title already exists.',409);throw error;}
+      return json({ok:true,revision:Number(current.revision)+1});
+    }
+    if(entryId&&req.method==='DELETE'){
+      const result=await run(env,'DELETE FROM unit_library_entries WHERE id=? AND owner_id=?',entryId,user.id);
+      if(!changes(result))throw new HttpError('Unit Library entry not found.',404);
+      await run(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id);return json({ok:true});
+    }
+    throw new HttpError('Unsupported Unit Library operation.',405);
+  }
   // Dedicated teaching libraries are independent of Studio feedback documents.
   // A committed entry is an explicit, permanent R2 reference; local cache
   // cleanup never consults this table.
@@ -1943,6 +2082,36 @@ export async function handleLms(req, env, user, path, ctx) {
     // Structured rich text deliberately excludes arbitrary HTML, remote image URLs,
     // scriptable attributes and other browser-executable payloads.
     const teachingDescription = value => validateLibraryDescription(value,message=>new HttpError(message));
+    const assignmentDefinition = value => {
+      const data=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+      const bool=(key,fallback)=>{const flag=data[key];if(flag===undefined)return fallback;if(flag===true||flag===1)return true;if(flag===false||flag===0)return false;throw new HttpError('Assignment options must be true or false.');};
+      const extra=data.extra_time_seconds==null?null:Number(data.extra_time_seconds);
+      if(extra!==null&&(!Number.isInteger(extra)||extra<0||extra>3600))throw new HttpError('Extra time must be from 0 to 3600 seconds.');
+      const attempts=Number(data.max_attempts??1);
+      if(!Number.isInteger(attempts)||attempts<1||attempts>100)throw new HttpError('Number of attempts must be from 1 to 100.');
+      const questions=Array.isArray(data.questions)?data.questions:[];
+      if(questions.length>200)throw new HttpError('A reusable quiz can have at most 200 questions.');
+      if(extra!==null&&questions.length)throw new HttpError('A quiz cannot also be a timed evaluation.');
+      const cleanQuestions=questions.map((q,index)=>{
+        const type=q?.question_type;
+        if(!['open_ended','multiple_choice'].includes(type))throw new HttpError('Choose a valid reusable quiz question type.');
+        const prompt=text(q?.prompt,2000,true);
+        const at=Number(q?.at_seconds||0);
+        if(!Number.isFinite(at)||at<0)throw new HttpError('Quiz question times must be zero or greater.');
+        const options=type==='open_ended'?[]:(Array.isArray(q?.options)?q.options:[]).map(option=>text(option,500,true));
+        if(type==='multiple_choice'&&(options.length<2||options.length>12))throw new HttpError('Multiple choice questions need 2 to 12 options.');
+        const correct=q?.correct_option==null?null:Number(q.correct_option);
+        if(type==='multiple_choice'&&(!Number.isInteger(correct)||correct<0||correct>=options.length))throw new HttpError('Choose a correct answer for each multiple choice question.');
+        return {id:String(q?.id||index),at_seconds:at,question_type:type,prompt,options,correct_option:correct};
+      });
+      const result=JSON.stringify({extra_time_seconds:extra,max_attempts:attempts,
+        continuous_recording_only:bool('continuous_recording_only',false),
+        text_response_required:bool('text_response_required',false),
+        video_response_required:questions.length?false:bool('video_response_required',true),
+        target:text(data.target||'',10000,false),questions:cleanQuestions});
+      if(new TextEncoder().encode(result).length>500000)throw new HttpError('The reusable assignment definition is too large.');
+      return result;
+    };
     // D1's unique index is the final guard against simultaneous requests.
     // Checking first also returns a clear 409 instead of leaking a SQL error.
     const ensureUniqueTeachingTitle = async (type,title,exceptId=null) => {
@@ -1959,11 +2128,11 @@ export async function handleLms(req, env, user, path, ctx) {
     };
     if (!entryId && req.method === 'GET') {
       const list = await rows(statement(env, `SELECT l.id,l.library_type,l.asset_id,l.title,l.tags_json,
-        l.description_json,l.favorite,l.created_at,l.updated_at,a.filename,a.mime,a.size
+        l.description_json,l.assignment_json,l.revision,l.readiness,l.favorite,l.created_at,l.updated_at,a.filename,a.mime,a.size
         FROM teaching_library_entries l LEFT JOIN assets a ON a.id=l.asset_id
         WHERE l.owner_id=? ORDER BY l.updated_at DESC,l.id DESC`,user.id));
       return json({entries:list.map(({tags_json,description_json,...entry})=>({
-        ...entry,favorite:!!entry.favorite,tags:parse(tags_json),description:parse(description_json)||[]
+        ...entry,favorite:!!entry.favorite,tags:parse(tags_json),description:parse(description_json)||[],assignment:parse(entry.assignment_json)
       }))});
     }
     if (!entryId && req.method === 'POST') {
@@ -1975,6 +2144,8 @@ export async function handleLms(req, env, user, path, ctx) {
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
       const description=teachingDescription(body.description || []);
+      const assignment=type==='assignment'?assignmentDefinition(body.assignment):'{}';
+      if(type==='assignment'&&JSON.parse(assignment).questions.length&&!assetId)throw new HttpError('A reusable video quiz needs an attached video.',409);
       if (!assetId && !description.hasContent)
         throw new HttpError('Add a video, a description, or both before saving.',400);
       const existingId=await first(env,
@@ -1992,10 +2163,10 @@ export async function handleLms(req, env, user, path, ctx) {
       const now = Date.now();
       try {
         await run(env, `INSERT INTO teaching_library_entries
-          (id,owner_id,library_type,asset_id,title,tags_json,description_json,favorite,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?)
+          (id,owner_id,library_type,asset_id,title,tags_json,description_json,assignment_json,favorite,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)
           `,
-          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,favorite,now,now);
+          id,user.id,type,assetId,title,JSON.stringify(tags),description.json,assignment,favorite,now,now);
       } catch(error) {translateTeachingTitleConflict(error);}
       const saved = await first(env,`SELECT id FROM teaching_library_entries
         WHERE owner_id=? AND library_type=? AND id=?`,user.id,type,id);
@@ -2021,6 +2192,8 @@ export async function handleLms(req, env, user, path, ctx) {
       const assetId = Object.prototype.hasOwnProperty.call(body,'asset_id')
         ? (body.asset_id == null ? null : text(body.asset_id,100))
         : current.asset_id;
+      const assignment=Object.hasOwn(body,'assignment')&&current.library_type==='assignment'?assignmentDefinition(body.assignment):null;
+      if(assignment&&JSON.parse(assignment).questions.length&&!assetId)throw new HttpError('A reusable video quiz needs an attached video.',409);
       if(!assetId && !description.hasContent)
         throw new HttpError('A Library entry must contain a video or a description.',400);
       await ensureUniqueTeachingTitle(current.library_type,title,entryId);
@@ -2035,8 +2208,8 @@ export async function handleLms(req, env, user, path, ctx) {
       let changed;
       try {
         changed = await run(env,`UPDATE teaching_library_entries
-          SET asset_id=?,title=?,tags_json=?,description_json=?,favorite=COALESCE(?,favorite),updated_at=? WHERE id=? AND owner_id=?`,
-          assetId,title,JSON.stringify(tags),description.json,favorite,Date.now(),entryId,user.id);
+          SET asset_id=?,title=?,tags_json=?,description_json=?,assignment_json=COALESCE(?,assignment_json),revision=revision+1,favorite=COALESCE(?,favorite),updated_at=? WHERE id=? AND owner_id=?`,
+          assetId,title,JSON.stringify(tags),description.json,assignment,favorite,Date.now(),entryId,user.id);
       } catch(error) {translateTeachingTitleConflict(error);}
       if (!changes(changed)) throw new HttpError('Library entry not found.',404);
       if(current.asset_id && assetId!==current.asset_id) {
@@ -2054,13 +2227,15 @@ export async function handleLms(req, env, user, path, ctx) {
         LEFT JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.owner_id=?`,entryId,user.id);
       if (!entry) throw new HttpError('Library entry not found.',404);
       const operations=[
+        statement(env,`UPDATE unit_library_entries SET revision=revision+1,updated_at=?
+          WHERE id IN (SELECT unit_entry_id FROM unit_library_items WHERE child_entry_id=?)`,Date.now(),entryId),
         statement(env,'DELETE FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id)
       ];
       if(entry.object_key) operations.push(
         statement(env,'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)',
           entry.object_key,Date.now()));
       const changed = await env.DB.batch(operations);
-      if (!changes(changed[0])) throw new HttpError('Library entry not found.',404);
+      if (!changes(changed[1])) throw new HttpError('Library entry not found.',404);
       return json({ok:true});
     }
     throw new HttpError('Unsupported teaching Library operation.',405);
@@ -2111,6 +2286,50 @@ export async function handleLms(req, env, user, path, ctx) {
     ]);
     const count = changes(results[0]);
     return json({removed:count});
+  }
+  const classConfiguration=path.match(/^\/api\/classes\/([^/]+)\/configuration$/);
+  if(classConfiguration&&req.method==='PUT'){
+    const body=await req.json(),classId=decodeURIComponent(classConfiguration[1]);
+    const current=await first(env,'SELECT id,name,owner_id,video_retention_days,archived_at,starts_at,ends_at,timing_revision,schedule_timezone,submission_deadline_time,submission_settings_configured FROM classes WHERE id=? AND owner_id=?',classId,user.id);
+    if(!current)throw new HttpError('This class is unavailable.',404);
+    if(Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);
+    const name=Object.hasOwn(body,'name')?text(body.name,200):current.name;
+    let retention=current.video_retention_days||60;
+    if(Object.hasOwn(body,'video_retention_days'))try{retention=normalizeVideoRetentionDays(body.video_retention_days);}catch(error){throw new HttpError(error.message);}
+    const settingsRequested=Object.hasOwn(body,'schedule_timezone')||Object.hasOwn(body,'submission_deadline_time');
+    const settings=settingsRequested?classSubmissionSettings(body):{timezone:current.schedule_timezone,deadline:current.submission_deadline_time};
+    const rebase=settingsRequested&&(!current.submission_settings_configured||settings.timezone!==current.schedule_timezone||settings.deadline!==current.submission_deadline_time);
+    const timingRequested=Object.hasOwn(body,'starts_at')||Object.hasOwn(body,'ends_at');
+    const startsAt=timingRequested?classDate(Object.hasOwn(body,'starts_at')?body.starts_at:scheduleDate(current.starts_at,current.schedule_timezone),rebase?settings.timezone:current.schedule_timezone):current.starts_at;
+    const endsAt=timingRequested?classDate(Object.hasOwn(body,'ends_at')?body.ends_at:scheduleDate(current.ends_at,current.schedule_timezone,true),rebase?settings.timezone:current.schedule_timezone,true,rebase?settings.deadline:current.submission_deadline_time):current.ends_at;
+    if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
+    if(startsAt!=null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
+    if((timingRequested||rebase)&& (startsAt!=null||endsAt!=null))requireSubmissionSettings(current.submission_settings_configured||settingsRequested);
+    const extraOps=[];
+    if(Object.hasOwn(body,'archived')){
+      if(typeof body.archived!=='boolean')throw new HttpError('Archived must be true or false.');
+      extraOps.push(statement(env,'UPDATE classes SET archived_at=? WHERE id=?',body.archived?(current.archived_at||Date.now()):null,classId));
+    }
+    if(body.add_emails!==undefined){
+      if(!Array.isArray(body.add_emails)||body.add_emails.length>500)throw new HttpError('Add up to 500 email addresses at once.');
+      const emails=[...new Set(body.add_emails.map(value=>{const email=String(value||'').trim().toLowerCase();if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new HttpError('Enter valid email addresses.');return email;}))];
+      if(emails.includes(String(user.email||'').toLowerCase()))throw new HttpError('The class creator cannot be added as a participant.');
+      for(const email of emails){const account=await first(env,'SELECT id FROM users WHERE email=? COLLATE NOCASE',email);extraOps.push(statement(env,'INSERT OR IGNORE INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)',uid(),classId,email,account?.id||null,Date.now()));}
+    }
+    if(body.remove_membership_ids!==undefined){
+      if(!Array.isArray(body.remove_membership_ids)||body.remove_membership_ids.length>500||body.remove_membership_ids.some(id=>typeof id!=='string'||!id))throw new HttpError('Select up to 500 class members to remove.');
+      extraOps.push(statement(env,'DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))',classId,JSON.stringify([...new Set(body.remove_membership_ids)])));
+    }
+    if(rebase){
+      const dateOverrides=timingRequested?{starts_at:startsAt,ends_at:endsAt}:null;
+      await rebaseClassSchedule(env,user,current,settings.timezone,settings.deadline,name,retention,extraOps,dateOverrides);
+      return json({ok:true,timing_revision:Number(current.timing_revision)+1});
+    }
+    if(timingRequested)await validateDescendantSchedules(env,classId,startsAt,endsAt);
+    const operations=[statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=?,ends_at=?,timing_revision=timing_revision+? WHERE id=? AND owner_id=? AND timing_revision=?',name,retention,startsAt,endsAt,Number(timingRequested),classId,user.id,current.timing_revision),...extraOps,
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()>=1',user.id)];
+    try{const result=await env.DB.batch(operations);if(!changes(result[0]))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);}catch(error){if(error instanceof HttpError)throw error;if(/CHECK constraint failed/i.test(String(error)))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);throw error;}
+    return json({ok:true,timing_revision:Number(current.timing_revision)+Number(timingRequested)});
   }
   const edit = path.match(/^\/api\/(classes|units|assignments)\/([^/]+)$/);
   if (edit && ['PATCH', 'DELETE'].includes(req.method)) {

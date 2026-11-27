@@ -52,6 +52,12 @@ Use **Import library folder** to select that subfolder in the matching library. 
 
 Use Node.js 22 or newer and current Chrome or Edge.
 
+### Class configuration and reusable Units
+
+Apply `migrations-personal/0123_reusable_teaching_definitions.sql` before deploying the reusable assignment and Unit Library workflows. Assignment Library entries keep response requirements, timed settings, target text, and quiz questions in a versioned definition; participant answers and attempt history remain attached only to class assignments. Portable teaching-library catalogs now use format version 2 for assignment definitions; version 1 catalogs remain accepted with regular-assignment defaults.
+
+`PUT /api/classes/:id/configuration` atomically saves class metadata, schedule/timezone rebasing, archival state, and roster additions/removals. It requires the current `timing_revision`; schedule changes continue to validate descendants and use the existing D1 batch transaction. `GET|POST /api/unit-library`, `PATCH|DELETE /api/unit-library/:id`, and `POST /api/unit-library/:id/insert` manage ordered compositions of ready child entries. `POST /api/unit-library/from-class/:unitId` reuses exact matching child definitions or stages new child records and the composition in one batch. Insertion creates independent class rows and leaves assignment releases and child dates in draft/inherited state. Deleting a child definition removes its composition occurrences while preserving already inserted class content.
+
 ```sh
 npm ci
 npm run build:cloudflare

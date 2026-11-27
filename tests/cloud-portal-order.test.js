@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderClassesNewestFirst} from '../web/cloud-portal-order.js';
+import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from '../web/cloud-portal-order.js';
 
 test('classes are ordered by creation time, not alphabetically', () => {
   const classes = [
@@ -59,4 +59,43 @@ test('the teacher mixed lesson and assignment sequence is preserved', () => {
   }]}]);
   assert.deepEqual(result[0].units[0].content_items,sequence);
   assert.deepEqual(sequence.map(item=>item.id),['lesson-first','assignment-second','lesson-third']);
+});
+
+
+test('class period preferences keep valid saved choices and allow all toggles off', () => {
+  assert.deepEqual([...readClassPeriods(null)],['current','future']);
+  assert.deepEqual([...readClassPeriods(['past','archived','obsolete'])],['past','archived']);
+  assert.deepEqual([...readClassPeriods([])],[]);
+  assert.deepEqual([...readClassPeriods(['obsolete'])],['current','future']);
+});
+test('nested search matches archived content only when archived is selected', () => {
+  const courses=[
+    {id:'a',name:'Current',status:'current',units:[{id:'u',title:'Week 1',content_items:[{id:'l',title:'Alphabet'}]}]},
+    {id:'b',name:'Old',status:'past',archived_at:123,units:[{id:'v',title:'Alphabet',content_items:[{id:'q',title:'Alphabet quiz'}]}]}
+  ];
+  const active=searchTeachingClasses(courses,new Set(['current','past']),' ALPHABET ');
+  assert.deepEqual(active.map(match=>match.course.id),['a']);
+  assert.deepEqual([...active[0].units.get('u').items],['l']);
+  assert.equal(active[0].count,1);
+  const archived=searchTeachingClasses(courses,new Set(['archived']),'alphabet');
+  assert.deepEqual(archived.map(match=>match.course.id),['b']);
+  assert.equal(archived[0].units.get('v').title,true);
+  assert.equal(archived[0].count,2);
+  assert.equal(searchTeachingClasses(courses,new Set(),'').length,0);
+  assert.deepEqual(courses[0].units[0].content_items,[{id:'l',title:'Alphabet'}]);
+});
+test('search expansion is temporary and independent ordinary branches survive it', () => {
+  const ordinary=new Set(['a','b']),overrides=new Map();
+  assert.equal(branchExpanded(ordinary,overrides,'c',true,true),true);
+  assert.equal(branchExpanded(ordinary,overrides,'a',true,false),false);
+  setBranchExpanded(ordinary,overrides,'c',true,false);
+  assert.equal(branchExpanded(ordinary,overrides,'c',true,true),false);
+  setBranchExpanded(ordinary,overrides,'d',true,true);
+  assert.equal(branchExpanded(ordinary,overrides,'d',true,false),true);
+  overrides.clear();
+  assert.equal(branchExpanded(ordinary,overrides,'a',false,false),true);
+  assert.equal(branchExpanded(ordinary,overrides,'b',false,false),true);
+  assert.equal(branchExpanded(ordinary,overrides,'d',false,false),false);
+  setBranchExpanded(ordinary,overrides,'a',false,false);
+  assert.deepEqual([...ordinary],['b']);
 });

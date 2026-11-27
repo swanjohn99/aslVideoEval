@@ -14,6 +14,7 @@ const server=read('cloudflare/lms.js');
 const shared=read('web/lesson-content-editor.js');
 const library=read('web/teaching-library.js');
 const css=read('web/cloud-portal.css');
+const accountMenu=read('web/account-menu.js');
 
 test('description-only, video-only and linked pending media are valid assignment lessons',()=>{
   assert.equal(hasAssignmentLessonContent(),false);
@@ -136,7 +137,7 @@ test('teacher class hierarchy uses mixed ordered content rows and deletes inside
   assert.match(unit,/if\(item\.id===deletedId\)continue/);
   assert.match(unit,/save\(\{deleteSelected:true\}\)/);
   assert.match(css,/\.teaching-unit-content/);
-  assert.match(portal,/function renderOrderedTeachingContent\(course,unit\)/);
+  assert.match(portal,/function renderOrderedTeachingContent\(course,unit(?:,searchMatch)?\)/);
   assert.match(portal,/for\(const item of unit\.content_items\|\|\[\]\)/);
   assert.match(portal,/Open submission/);
 });
@@ -145,12 +146,12 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
   assert.match(html,/id="class-search"/);
   assert.match(html,/id="add-class"/);
   assert.match(html,/class="teaching-menu"/);
-  assert.match(html,/id="toggle-archived-classes"/);
+  assert.match(html,/data-class-period="archived"/);
   assert.doesNotMatch(html,/CLASSES I’M TAKING|id="participating-classes"/);
   assert.doesNotMatch(html,/id="evaluation-attempts"/);
   assert.match(portal,/actionButton\('View access'/);
   assert.match(html,/id="class-access-remove"[^>]*>Remove Access/);
-  assert.match(portal,/membership_ids:\[\.\.\.teachingUI\.removeIds\]/);
+  assert.match(portal,/remove_membership_ids:\[\.\.\.teachingUI\.removeIds\]/);
   assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);
   assert.match(server,/UPDATE classes SET archived_at=\?/);
   assert.match(server,/DELETE FROM class_memberships WHERE class_id=\? AND id IN/);
@@ -164,7 +165,9 @@ test('classes header exposes compact back and account controls',()=>{
   assert.match(header,/id="class-search"/);
   assert.match(header,/id="add-class"/);
   assert.match(header,/>More\.\.<\/summary>/);
-  assert.match(header,/class="account-menu"[\s\S]*?id="logout"/);
+  assert.match(portal,/mountAccountMenu\(/);
+  assert.match(accountMenu,/menu\.className = 'account-menu'/);
+  assert.match(accountMenu,/signOutAccount/);
 });
 test('expanded class, unit, and lesson names are direct editable fields',()=>{
   assert.match(portal,/if\(expanded\)\{const value=teachingUI\.classNameDrafts/);

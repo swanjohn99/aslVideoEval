@@ -25,6 +25,7 @@ export async function setupLifecycle() {
   const app=await personalCloudflareFixture();
   const teacher=await app.account('lifecycle-teacher'),student=await app.account('lifecycle-student');
   const course=await app.ok('/api/classes',{cookie:teacher.cookie,body:{name:'Lifecycle'}},201);
+  await app.ok(`/api/classes/${course.id}/configuration`,{cookie:teacher.cookie,method:'PUT',body:{timing_revision:0,schedule_timezone:'UTC',submission_deadline_time:'00:00'}});
   const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
   const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Response',description:'Record'}},201);
   await app.ok(`/api/assignments/${assignment.id}/release`,{cookie:teacher.cookie,body:{schedule_starts_at:new Date(Date.now()-86400000).toISOString().slice(0,10),closes_at:new Date(Date.now()+86400000).toISOString().slice(0,10),expected_timing_revision:0,expected_video_asset_id:null}});

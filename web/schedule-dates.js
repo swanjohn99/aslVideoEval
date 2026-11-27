@@ -2,7 +2,12 @@
 // The Worker and browser share this conversion; only the Worker persists timestamps.
 export function normalizeScheduleTimezone(value='UTC'){
   if(typeof value!=='string'||!value||value.length>100||!(/^[A-Za-z][A-Za-z0-9_+\-/]*$/).test(value))throw new RangeError('Choose a valid class timezone.');
-  try{return new Intl.DateTimeFormat('en-US',{timeZone:value}).resolvedOptions().timeZone;}
+  try{
+    const canonical=new Intl.DateTimeFormat('en-US',{timeZone:value}).resolvedOptions().timeZone;
+    // ICU versions disagree on the preferred spelling of this long-standing
+    // alias. Keep the modern IANA name stable in persisted class settings.
+    return canonical==='Asia/Calcutta'?'Asia/Kolkata':canonical;
+  }
   catch{throw new RangeError('Choose a valid class timezone.');}
 }
 const formatters=new Map();

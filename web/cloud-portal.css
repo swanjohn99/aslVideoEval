@@ -491,3 +491,22 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 @media(max-width:850px){.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{grid-template-columns:60px minmax(0,1fr) auto;gap:.35rem}.ordered-content-row .schedule-controls{grid-row:2;grid-column:2/-1;grid-template-columns:minmax(0,178px) 84px}.ordered-content-row .content-badge{grid-column:3;grid-row:1}.shared-schedule-inline{width:100%}.class-accordion-row .schedule-controls{flex-wrap:wrap}}
 
 .teaching-menu>summary:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
+
+.unit-library-dialog{width:min(680px,calc(100% - 32px));max-height:min(88vh,900px);overflow:auto;border:1px solid #c7d6e2;border-radius:12px;padding:1rem;color:#17324d;background:#fff}
+.unit-library-dialog::backdrop{background:rgb(12 27 40 / .55)}
+.unit-library-dialog>form header{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.unit-library-dialog h2{margin:.1rem 0 .8rem}
+.unit-library-card{border:1px solid #d7e0e8;border-radius:8px;padding:.75rem;margin:.5rem 0}
+.unit-library-card h3{margin:0 0 .3rem}.unit-library-card>div{display:flex;gap:.5rem;flex-wrap:wrap}
+.unit-library-editor{border-top:1px solid #d7e0e8;margin-top:1rem;padding-top:.75rem}
+.unit-library-editor>label{display:block;margin:.65rem 0}
+.unit-library-child{display:flex;gap:.5rem;padding:.3rem 0}
+.unit-library-pending{border:1px solid #e2ba70;background:#fff9e9;border-radius:8px;padding:.75rem;margin:.5rem 0}
+.teaching-library-pending-row{display:flex;align-items:center;gap:.5rem;padding:.35rem 0}
+.teaching-library-pending-row span{flex:1}
+
+/* Search is a temporary projection; selected rows remain distinguishable without color alone. */
+.class-period-filters{flex-wrap:wrap;align-items:center}
+.cloud-portal .class-search-match{box-shadow:inset 4px 0 #0b609b;background:#edf6ff}
+.cloud-portal .class-search-match .accordion-name,.cloud-portal .class-search-match .content-title{font-weight:700}
+.cloud-portal .class-search:focus-within{outline:3px solid #075b9d;outline-offset:2px}
