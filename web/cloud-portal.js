@@ -1,4 +1,5 @@
 import {mountAccountMenu} from './account-menu.js';
+import {libraryUrl,legacyLibraryType} from './library-route.js';
 import {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';
 import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -1080,6 +1081,8 @@ async function boot() {
     return;
   }
   if (path === '/' || path === '/login') { location.replace('/studio'); return; }
+  const legacyType=legacyLibraryType(location.hash);
+  if(legacyType){location.replace(libraryUrl(legacyType));return;}
   await refresh();
   syncTeachingLibraryRoute();
 }
@@ -1270,8 +1273,7 @@ $('import-form').onsubmit = async event => {
   try { const imported=await parseLmsPackage(file,text=>{$('import-status').textContent=text;}); await request('/api/classes/import',{method:'POST',body:JSON.stringify(imported)}); $('import-dialog').close(); await refresh(); message('Classes imported.'); }
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
-$('open-unit-library').onclick=()=>teachingLibrary.open('unit');
-$('open-assignment-library').onclick=()=>teachingLibrary.open('assignment');
+// Standalone library links navigate normally, including Ctrl/Cmd-click.
 const assignmentLessonController=createLessonContentEditor({
   root:assignmentLessonRoot,storage:videoStorage,notify:(text,error)=>message(text,error),
   isOpen:()=> $('text-dialog').open || returnToLibraryEditor,
