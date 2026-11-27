@@ -1,3 +1,5 @@
+import {validAttachmentNode,isAttachmentId} from './rich-text-attachment.js';
+import {createAttachmentUploadAdapter} from './attachment-upload-adapter.js';
 import {trimVideo} from './video-trimmer.js';
 import {CloudCacheStorage} from './cloud-cache-storage.js';
 import {reviewFingerprint} from './review-version.js';
@@ -27,6 +29,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records = new Map();
     this.revokedMedia = new Set();
     this.mediaSession = null;
+    this.attachmentUploads=createAttachmentUploadAdapter(this);
     this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
     this.noAutoVideoDownload = false;
@@ -76,6 +79,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
+      this.attachmentUploads.start(this.mediaSession,user.id);
       // Queued uploads are recovered in the background; they do not interrupt
       // student or teacher workflows with global status banners or unload prompts.
       this.removePendingWarning = () => {};
@@ -264,9 +268,10 @@ export class CloudflareStorage extends CloudCacheStorage {
       // was revoked. Only a definitive denial removes the cached video.
       const denied = [401, 403, 404].includes(response.status);
       if (denied) await this.evictMedia(id);
+      const label=isAttachmentId(id)?'attachment':'video';
       const error = new Error(denied
-        ? 'This video is no longer available to this account. Refresh the assignment.'
-        : 'Could not verify access to this video. Retry when connected.');
+        ? 'This '+label+' is no longer available to this account. Refresh the assignment.'
+        : 'Could not verify access to this '+label+'. Retry when connected.');
       error.status = response.status;
       throw error;
     }
@@ -304,6 +309,24 @@ export class CloudflareStorage extends CloudCacheStorage {
   async backfillLibraryThumbnails(id) {
     if (String(id).startsWith('local:')) return;
     return this.thumbnailManager.backfillAfterPreview(id, () => this.videoBlob(id));
+  }
+  registerAttachment(node){
+    if(!validAttachmentNode(node))return false;
+    this.records.set(node.id,{id:node.id,filename:node.name,size:node.size,kind:'attachment',created_at:node.created_at,sourceKey:node.id});
+    return true;
+  }
+  saveAttachment(file){return this.attachmentUploads.save(file);}
+  async attachmentBlob(node){
+    if(!this.registerAttachment(node))throw new Error('Invalid attachment.');
+    const session=this.mediaSession,owner=this.user?.id;
+    await session?.ready;
+    if(!owner||session!==this.mediaSession||!session?.store)throw new Error('Sign in to download this file.');
+    const local=await session.store.getMedia(node.id,owner);
+    if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
+    // Unsynchronized files are only readable by the account that staged them.
+    if(local?.kind==='attachment-upload'&&local.blob)return local.blob;
+    if(!session.playbackManager)throw new Error('The file cache could not start. Reload and try again.');
+    return session.playbackManager.resolveBlob(session.describeAsset(node.id));
   }
   async videoBlob(id) {
     if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localBlob(id);
@@ -547,6 +570,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     return true;
   }
   dispose() {
+    this.attachmentUploads.stop();
     for (const lease of this.mediaLeases.values()) lease.release?.();
     this.mediaLeases.clear();
     super.dispose();

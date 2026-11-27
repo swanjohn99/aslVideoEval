@@ -647,7 +647,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     render();void refresh();resume();
   }
   const descriptionEditor=createTeachingDescriptionEditor({
-    editor:$('teaching-library-description'),
+    editor:$('teaching-library-description'),storage,
     imageInput:$('teaching-library-image-file'),
     toolbar:{formatButtons:document.querySelectorAll('[data-teaching-format]'),
       commandFor:button=>button.dataset.teachingFormat,imageButton:$('teaching-library-insert-image'),

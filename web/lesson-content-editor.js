@@ -103,7 +103,7 @@ export function createLessonContentEditor({
     }finally{if(active(version,id)){mediaBusy=false;updateControls();}}
   }
   const editor=createTeachingDescriptionEditor({
-    editor:desc,imageInput,notify,
+    editor:desc,imageInput,notify,storage,
     toolbar:{formatButtons:root.querySelectorAll('[data-unit-format]'),
       commandFor:button=>button.dataset.unitFormat,imageButton:f('insert-image'),
       canEdit:()=>!!selectedId&&!disabled},

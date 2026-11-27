@@ -54,7 +54,7 @@ export function mountUnitLesson(root,{lesson,entries,storage,onNavigate,onError}
   }
   if(hasTeachingDescription(lesson.description)){
     const area=make('article','unit-lesson-rich-description');
-    renderTeachingDescription(area,lesson.description);
+    renderTeachingDescription(area,lesson.description,{storage,notify:onError});
     section.append(area);
   }
   root.append(section);

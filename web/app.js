@@ -1984,7 +1984,7 @@ function renderStudentAssignmentLanding() {
     renderVideoTextContent(stage, {
       videoNodes: [stage.querySelector(':scope > .video-fit'), stage.querySelector(':scope > .transport')],
       hasVideo: true, manageVideoVisibility: false, textSection: landing, textBody: description,
-      nodes: context.assignment.description_rich, fallback: assignmentDescriptionFallback(context.assignment)
+      nodes: context.assignment.description_rich, storage, notify, fallback: assignmentDescriptionFallback(context.assignment)
     });
     return;
   }
@@ -2009,7 +2009,7 @@ function renderStudentAssignmentLanding() {
   const assignmentVideoNodes = [];
   const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{
     videoNodes: assignmentVideoNodes, hasVideo,
-    textSection: assignmentDescription, nodes: context.assignment.description_rich,
+    textSection: assignmentDescription, nodes: context.assignment.description_rich,storage,notify,
     fallback: assignmentDescriptionFallback(context.assignment)
   });
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
@@ -4417,7 +4417,7 @@ async function refreshStudentOfflineIndicator() {
         String(storage.user?.id || '')!==accountId || !isLmsStudent) return;
     badge.hidden=!result.ready;
     if (result.ready) {
-      badge.title=result.count+' automatically downloaded student videos are cached with valid offline permissions until '+
+      badge.title=result.count+' automatically downloaded student files are cached with valid offline permissions until '+
         new Date(result.expiresAt).toLocaleString()+'. Older videos excluded by your retention setting may still require internet.';
       offlineReadinessTimer=setTimeout(() => {
         badge.hidden=true;
@@ -4435,8 +4435,8 @@ function scheduleStudentMediaPrefetch() {
   studentOfflineTargetIds=collectStudentPrefetchAssets({
     classes: lmsClassTree?.classes || [],
     submissions: state.submissions || [],
-    unitVideos:unitLessons.filter(item=>item.asset_id),
-    knownAssetIds: new Set(assets.keys()),
+    unitVideos:unitLessons,
+    knownAssetIds: new Set(assets.keys()),registerAttachment:node=>storage.registerAttachment(node),
     selectedAssignmentId: state.session.assignment_id,
     selectedSubmissionId: state.session.submission_id,
     selectedUnitVideoId: selectedUnitLesson?.id,

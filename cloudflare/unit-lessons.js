@@ -1,3 +1,4 @@
+import {validAttachmentNode} from '../web/rich-text-attachment.js';
 import {scheduleTimestamp} from '../web/schedule-dates.js';
 // Unit lessons are metadata references. No unit/library operation copies R2 objects.
 // A null override inherits; [] and video_mode='remove' deliberately suppress content.
@@ -24,6 +25,9 @@ export function validateLessonDescription(value){
       }else if(node.type==='img'){
         if(++images>6||typeof node.src!=='string'||node.src.length>100000||
           !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(node.src))fail('Use up to six small inline JPEG images.');
+        hasContent=true;
+      } else if(node.type==='attachment') {
+        if(!validAttachmentNode(node))fail('Invalid attachment reference.');
         hasContent=true;
       }else if(node.type==='br'){
         if(node.children!==undefined)fail('Invalid line break.');

@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+
+test('private attachment uploads preserve bytes, download-only headers and class permission',async t=>{
+  const app=await personalCloudflareFixture();t.after(()=>app.close());
+  const teacher=await app.account('teacher'),student=await app.account('student'),outsider=await app.account('outsider');
+  const run=(sql,...args)=>app.db.prepare(sql).bind(...args).run();
+  await run('INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)','class','Class',teacher.id,Date.now());
+  await run('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)','unit','class','Unit',0);
+  await run('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)','member','class',student.email,student.id,Date.now());
+  const file={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:'example.html',size:4,created_at:Date.now()};
+  const upload='/api/rich-text-attachments/'+encodeURIComponent(file.id);
+  const media='/media/'+encodeURIComponent(file.id);
+  const permission='/api/media/cache-permission/'+encodeURIComponent(file.id)+'?version='+encodeURIComponent(file.id);
+  const headers={'Content-Type':'application/octet-stream','X-Attachment-Owner':teacher.id,
+    'X-Attachment-Name':encodeURIComponent(file.name),'X-Attachment-Size':String(file.size)};
+  const bytes=new Uint8Array([60,98,62,33]);
+  const put=actor=>app.api(upload,{cookie:actor.cookie,method:'PUT',headers,body:bytes});
+  assert.equal((await put(outsider)).status,403);
+  assert.equal((await put(teacher)).status,200);
+  assert.equal((await put(teacher)).status,200);
+  assert.equal((await app.api(media,{cookie:student.cookie})).status,403);
+  const description=JSON.stringify([{type:'p',children:[{type:'text',text:'Download this'},file]}]);
+  await run('INSERT INTO assignments(id,unit_id,title,position,description_json,release_at) VALUES(?,?,?,?,?,?)','assignment','unit','Assignment',0,description,Date.now()+60000);
+  assert.equal((await app.api(media,{cookie:student.cookie})).status,403);
+  await run('UPDATE assignments SET release_at=? WHERE id=?',Date.now()-1000,'assignment');
+  const response=await app.api(media,{cookie:student.cookie});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('Content-Type'),'application/octet-stream');
+  assert.match(response.headers.get('Content-Disposition'),/^attachment;/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),bytes);
+  const grant=await (await app.api(permission,{cookie:student.cookie})).json();
+  assert.equal(grant.grant?.assetId,file.id);
+  assert.equal(grant.grant?.accountId,student.id);
+  assert.equal((await app.api(media,{cookie:outsider.cookie})).status,403);
+  await run('DELETE FROM class_memberships WHERE id=?','member');
+  assert.equal((await app.api(media,{cookie:student.cookie})).status,403);
+  assert.equal((await app.api(permission,{cookie:student.cookie})).status,403);
+  assert.equal((await app.api(media,{cookie:teacher.cookie})).status,200);
+});

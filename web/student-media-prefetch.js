@@ -1,10 +1,12 @@
+import {collectAttachmentNodes} from './rich-text-attachment.js';
 // Prepare every video a student can reach, without browsing the teacher's
 // entire Library or unpublished feedback. The server supplies authorized IDs.
 export function collectStudentPrefetchAssets({
   classes = [], submissions = [], unitVideos = [], knownAssetIds = [],
   selectedAssignmentId = null, selectedSubmissionId = null, selectedUnitVideoId = null,
+  registerAttachment = () => {},
 } = {}) {
-  const known = knownAssetIds instanceof Set ? knownAssetIds : new Set(knownAssetIds);
+  const known = new Set(knownAssetIds);
   const buckets = [[], [], []], seen = new Set();
   function add(value, tier) {
     if (value == null) return;
@@ -12,6 +14,11 @@ export function collectStudentPrefetchAssets({
     if (!id || id.startsWith('local:') || !known.has(id) || seen.has(id)) return;
     seen.add(id);
     buckets[tier].push(id);
+  }
+  function addAttachments(nodes,tier){
+    for(const node of collectAttachmentNodes(nodes)){
+      registerAttachment(node);known.add(node.id);add(node.id,tier);
+    }
   }
   for (const submission of submissions) {
     const tier = submission.id === selectedSubmissionId ||
@@ -30,9 +37,12 @@ export function collectStudentPrefetchAssets({
       const tier = assignment.id === selectedAssignmentId ? 0 : 1;
       add(assignment.video_asset_id, tier);
       add(assignment.evaluation_attempt?.teacher_asset_id, tier);
+      if(!assignment.scheduled)addAttachments(assignment.description_rich,tier);
     }
-  for (const entry of unitVideos)
-    add(entry.asset_id, entry.id === selectedUnitVideoId ? 0 : 2);
+  for (const entry of unitVideos){
+    const tier=entry.id === selectedUnitVideoId ? 0 : 2;
+    add(entry.asset_id,tier);addAttachments(entry.description,tier);
+  }
   return buckets.flat();
 }
 
