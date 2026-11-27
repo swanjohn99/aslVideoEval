@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runGuardedLifecycleApp} from '../web/lifecycle-app-gate.js';
+import {libraryType,libraryUrl,legacyLibraryType} from '../web/library-route.js';
 import {createActiveAppSession} from '../web/active-app-session.js';
 
 const answer=(body,status=200)=>({status,ok:status>=200&&status<300,json:async()=>body});
@@ -76,9 +77,9 @@ test('Classes, library-hosting Classes tabs and other interfaces can coexist wit
   // Classes may already be open when Studio starts.
   assert.equal(await start('/classes'),'started');
   assert.equal(await start('/studio'),'started');
-  for(const path of ['/classes','/classes/','/quiz','/lms'])
+  for(const path of ['/classes','/classes/','/quiz','/lms','/library','/library/'])
     assert.equal(await start(path),'started',path);
-  assert.equal(boots,6);
+  assert.equal(boots,8);
   assert.equal(events.length,2); // Only Studio installs ownership lifecycle handlers.
   events[0]();await tick();
 });
@@ -91,4 +92,16 @@ test('non-Studio startup does not require Web Locks but still checks server poli
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',
     fetchImpl:async()=>answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
   assert.equal(boots,1);assert.equal(maintenance,1);
+});
+
+test('library URLs are independently bookmarkable and map to the existing library types',()=>{
+  for(const [type,url] of [['unit','/library?type=lesson'],['assignment','/library?type=assignment'],
+    ['response','/library?type=response'],['composition','/library?type=unit']]){
+    assert.equal(libraryUrl(type),url);
+    assert.equal(libraryType(url.split('?')[1]),type);
+  }
+  assert.equal(libraryType(''),'unit');
+  assert.equal(legacyLibraryType('#unit-lesson-library'),'unit');
+  assert.equal(legacyLibraryType('#assignment-library'),'assignment');
+  assert.equal(legacyLibraryType('#teacher-response-library'),'response');
 });

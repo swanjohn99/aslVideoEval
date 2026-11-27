@@ -7,7 +7,7 @@ import {actorFor, deleteSession, sessionCookie} from './session.js';
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/classes': '/cloud-portal.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
+  '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
@@ -78,6 +78,10 @@ export default {
       catch (error) { console.error('App gateway failure', error); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
+      const user=await actorFor(request,env.DB);
+      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
+    }
     if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
     if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
       const user = env.DB ? await actorFor(request, env.DB) : null;

@@ -501,8 +501,9 @@ export function createLifecycleClient(storage) {
       const {job_id,...safe}=entry;
       library.push({...safe,asset_id:committed.asset_id||committed.asset?.id});
     }
-    return json('/api/teacher/workspace-metadata',{protocol_version:2,client_request_id:crypto.randomUUID(),
+    const result=await json('/api/teacher/workspace-metadata',{protocol_version:2,client_request_id:crypto.randomUUID(),
       revision,state:{library,session:state.session}});
+    return {...result,library};
   }
   async function recover() {
     if(disposed||recovering||studioConnectivity.isOffline())return;recovering=true;

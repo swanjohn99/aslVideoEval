@@ -44,3 +44,27 @@ export function createResponseLibraryRequest({read,write,remove}) {
     const result=tail.then(run);tail=result.catch(()=>{});return result;
   };
 }
+
+// The standalone page must never save a stale Studio session or capture reviews.
+// Each mutation starts with the current account workspace and uses its revision.
+export function createStandaloneResponseRequest({request,requestId=()=>crypto.randomUUID(),onWorkspace=()=>{}}) {
+  let tail=Promise.resolve();
+  const load=()=>request('/api/state?view=teaching');
+  return (path,options={})=>{
+    const run=async()=>{
+      const data=await load();onWorkspace(data);
+      const adapter=createResponseLibraryRequest({
+        read:()=>data.state.library,
+        write:library=>request('/api/teacher/workspace-metadata',{
+          method:'POST',body:JSON.stringify({protocol_version:2,client_request_id:requestId(),
+            revision:data.revision,state:{library,session:data.state.session||{}}})
+        }),
+        remove:entry=>request('/api/library/'+encodeURIComponent(entry.id),{
+          method:'DELETE',body:JSON.stringify({revision:data.revision})
+        })
+      });
+      return adapter(path,options);
+    };
+    const result=tail.then(run);tail=result.catch(()=>{});return result;
+  };
+}

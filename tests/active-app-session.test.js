@@ -77,7 +77,7 @@ test('late asynchronous lock callbacks cannot resurrect an old account', async (
   assert.equal(gate.snapshot().state,'idle');
 });
 test('application routes are explicit; recorder and auth routes stay outside gate', () => {
-  for (const path of ['/studio','/studio/','/student','/classes','/quiz/session'])
+  for (const path of ['/studio','/studio/','/student','/classes','/library','/library/','/quiz/session'])
     assert.equal(isClipResponseAppPath(path),true,path);
   for (const path of ['/recorder','/auth/callback','/api/auth','/login','/slide-recorder','/'])
     assert.equal(isClipResponseAppPath(path),false,path);

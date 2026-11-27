@@ -14,7 +14,7 @@
         <div class="classes-title"><h1>Classes</h1></div>
         <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
         <button id="add-class" class="primary">Create class</button>
-        <details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><button id="open-unit-library" type="button">Lesson Library</button><button id="open-assignment-library" type="button">Assignment Library</button><button id="import-course" type="button">Import from LMS</button></nav></details>
+        <details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><button id="import-course" type="button">Import from LMS</button></nav></details>
       </div>
     <nav id="account-actions" class="account-actions" aria-label="Account" hidden><a class="button secondary" href="/studio">Review</a><div id="account-menu-host" hidden></div></nav>
     <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>

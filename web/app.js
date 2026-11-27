@@ -3,6 +3,7 @@ import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
+import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
@@ -596,6 +597,27 @@ function restorePendingLibrary() {
   }
   return added;
 }
+// Workspace metadata shares a revision with standalone response-library edits
+// and review writes. Merge against the latest library even when a review
+// receipt has already advanced our revision without updating the library.
+async function saveStudioMetadata(snapshot,baseLibrary) {
+  if(!cloudStorage)return storage.saveWorkspace(snapshot,revision);
+  for(let attempt=0;attempt<3;attempt++){
+    const latest=await storage.request('/api/state?view='+encodeURIComponent(storage.view));
+    const merged=rebaseMediaWorkspace({base:{library:baseLibrary},local:{library:snapshot.library},
+      remote:{library:latest.state.library},collections:['library']}).state.library;
+    try {
+      const result=await storage.saveWorkspace({...snapshot,library:merged},latest.revision);
+      const committed=result.library||merged;
+      state.library=rebaseMediaWorkspace({base:{library:snapshot.library},local:{library:state.library},
+        remote:{library:committed},collections:['library']}).state.library;
+      lastServerWorkspace={...clone(snapshot),library:clone(committed)};
+      return result;
+    }catch(error){
+      if(error.code!=='STALE_WORKSPACE'||attempt===2)throw error;
+    }
+  }
+}
 async function saveNow() {
   clearTimeout(saveTimer);
   if (cloudStorage && isLmsStudent) {savedCount = editCount; $('save-state').textContent = 'Saved in this browser'; return;}
@@ -610,19 +632,13 @@ async function saveNow() {
   if (cloudStorage && isLmsTeacher && state.library.some(entry => String(entry.asset_id).startsWith('local:'))) {
     keepOneSectionClip(state);
     const count = editCount, snapshot = clone(state);
+    const baseLibrary=clone(lastServerWorkspace?.library||snapshot.library);
     savedCount = count;
     persistPendingLibrary();
     $('save-state').textContent = 'Saved locally';
     $('save-state').classList.remove('failed');
     pendingLibrarySaves = pendingLibrarySaves.catch(() => {}).then(async () => {
-      let result;
-      try {result = await storage.saveWorkspace(snapshot,revision);}
-      catch (error) {
-        if (error.code !== 'STALE_WORKSPACE') throw error;
-        const latest = await storage.request('/api/state?view='+encodeURIComponent(storage.view));
-        revision = latest.revision;
-        result = await storage.saveWorkspace(snapshot,revision);
-      }
+      const result=await saveStudioMetadata(snapshot,baseLibrary);
       revision = result.revision;
       if (count === editCount) {
         try {localStorage.removeItem(pendingLibraryKey());} catch {}
@@ -635,21 +651,10 @@ async function saveNow() {
   if (savedCount === editCount) return;
   keepOneSectionClip(state);
   const count = editCount, snapshot = clone(state);
-  const saveMetadata = async () => {
-    try {return await storage.saveWorkspace(snapshot,revision);}
-    catch(error) {
-      if(!cloudStorage||error.code!=='STALE_WORKSPACE')throw error;
-      // The review Save advances the shared workspace revision independently.
-      // Refresh only that metadata revision, then retry the still-current local
-      // library/session snapshot without touching review documents.
-      const latest=await storage.request('/api/state?view='+encodeURIComponent(storage.view));
-      revision=latest.revision;
-      return storage.saveWorkspace(snapshot,revision);
-    }
-  };
+  const baseLibrary=clone(lastServerWorkspace?.library||snapshot.library);
+  const saveMetadata=()=>saveStudioMetadata(snapshot,baseLibrary);
   saving = saveMetadata().then(result => {
     revision = result.revision; savedCount = count;
-    if (cloudStorage) lastServerWorkspace = clone(snapshot);
     if (cloudStorage && isLmsTeacher) {
       // Acknowledged metadata can be restored from the server on the next load.
       try {
@@ -2309,7 +2314,10 @@ function selectUnitContext(course, unit) {
   const query = new URLSearchParams({view: storage.view || (isLmsStudent ? 'participating' : 'teaching'), class: course.id, unit: unit.id});
   historyReplace(`/studio?${query}`); render();
 }
-function historyReplace(url) {window.history.replaceState(null, '', url);}
+function historyReplace(url) {
+  if(responseLibraryReturnUrl){responseLibraryReturnUrl=url;return;}
+  window.history.replaceState(null, '', url);
+}
 function setSubmissionMode(enabled) {
   if (!isLmsTeacher) return;
   submissionMode = enabled;
@@ -3145,7 +3153,12 @@ async function importLibraryFolder(files) {
   else await work('Importing library folder…', importFiles);
 }
 
-let sharedResponseLibrary=null,sharedResponseAccount=null;
+let sharedResponseLibrary=null,sharedResponseAccount=null,responseLibraryReturnUrl=null;
+function leaveResponseLibraryRoute(){
+  if(!responseLibraryReturnUrl)return;
+  const url=responseLibraryReturnUrl;responseLibraryReturnUrl=null;
+  history.replaceState(null,'',url);
+}
 function openSharedResponseLibrary({select=false,initial=null}={}) {
   if(!state||!cloudStorage||!isLmsTeacher)return;
   const dialog=$('shared-response-library-dialog');
@@ -3175,8 +3188,14 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
         status.classList.toggle('error',error);notify(message,error);
       },
       canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
-      onOpen:()=>{openDialog('shared-response-library-dialog');},
-      onClose:()=>closeDialog(dialog),
+      onOpen:()=>{
+        if(!responseLibraryReturnUrl){
+          responseLibraryReturnUrl=location.pathname+location.search+location.hash;
+          history.replaceState(null,'',libraryUrl('response'));
+        }
+        openDialog('shared-response-library-dialog');
+      },
+      onClose:()=>{leaveResponseLibraryRoute();closeDialog(dialog);},
       onChoose:entry=>{
         if(reviewLocked()||!feedback()||!submission())return;
         const text=flattenLessonText(entry.description).trim();
@@ -3195,6 +3214,7 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
       }
     });
     dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
+    dialog.addEventListener('close',leaveResponseLibraryRoute);
   }
   if(sharedResponseAccount!==storage.user?.id) {
     sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
@@ -4505,6 +4525,7 @@ async function boot() {
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
     let data = await readWorkspace(); state = data.state; revision = data.revision; capabilities = data.capabilities; r2UsesLMS = !!data.r2_hierarchy;
+    if(cloudStorage)lastServerWorkspace=clone(state);
     ({unitLessons}=workspaceUnitEntries(data));
     selectedUnitLesson = requestedUnitLessonId ? unitLessons.find(item=>item.id===requestedUnitLessonId)||null : null;
     if (selectedUnitLesson) {
@@ -5007,7 +5028,7 @@ bindClick('feedback-save-library', () => {
 });
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
-bindClick('library-page-link', () => openLibrary(true, 'correction'));
+bindClick('library-page-link', event => {if(!cloudStorage){event.preventDefault();openLibrary(true,'correction');}});
 $('library-search').addEventListener('input', renderLibrary);
 $('library-favorites').addEventListener('click',()=>{libraryFilter=libraryFilter==='favorites'?'recent':'favorites';renderLibrary();});
 $('library-tag-filters').addEventListener('click',event=>{
@@ -5154,7 +5175,7 @@ async function refreshCloudWorkspace() {
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
     const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich]));
-    if (treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || shape(fresh.state.submissions) !== shape(state.submissions) ||
+    if (treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();
       applyWorkspace(fresh);
