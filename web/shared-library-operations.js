@@ -16,6 +16,7 @@ export function libraryDescriptionWithoutImages(description = []) {
       if(++count>3000 || !node || typeof node!=='object' || Array.isArray(node))
         throw new Error('Invalid description content.');
       if(node.type==='img')return [];
+      if(node.type==='attachment')throw new Error('Library folder transfer does not yet support attached files. Remove attachments or use the in-app Library copy feature.');
       if(node.type==='text' && typeof node.text==='string' && node.text.length<=10000)
         return [{type:'text',text:node.text}];
       if(node.type==='br')return [{type:'br'}];
@@ -28,7 +29,7 @@ export function libraryDescriptionWithoutImages(description = []) {
 }
 
 export const libraryDescriptionText = value => Array.isArray(value)
-  ? value.map(node=>node?.type==='text'?node.text:libraryDescriptionText(node?.children)).join(' ')
+  ? value.map(node=>node?.type==='text'?node.text:node?.type==='attachment'?node.name:libraryDescriptionText(node?.children)).join(' ')
   : typeof value==='string'?value:'';
 
 export function normalizedTags(entry) {

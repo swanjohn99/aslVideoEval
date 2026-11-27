@@ -97,6 +97,18 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
+  // Complete an immutable generic-file upload without duplicating its bytes.
+  function markAttachmentSynced(id,owner){
+    return transact(['media'],'readwrite',(tx,set,fail)=>{
+      const store=tx.objectStore('media'),request=store.get(makeKey(ownerOf(owner),id));
+      request.onsuccess=()=>{
+        const record=request.result;
+        if(!record||!record.metadata?.attachment){fail(new Error('Attachment cache record missing.'));return;}
+        record.status='synced';record.kind='download';record.disposable=true;record.updatedAt=now();
+        store.put(record);set(record);
+      };
+    });
+  }
   const readBlob = async (id, owner) => (await get('media', makeKey(ownerOf(owner), id)))?.blob || null;
   const getMedia = (id, owner) => get('media', makeKey(ownerOf(owner), id));
   const getJob = (id, owner) => get('jobs', makeKey(ownerOf(owner), id));
@@ -582,7 +594,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return imported;
   }
 
-  return { open, saveLocal, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, getAssetAlias,
     readBlob, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,

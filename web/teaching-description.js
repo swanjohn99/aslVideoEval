@@ -1,3 +1,4 @@
+import {validAttachmentNode,collectAttachmentNodes,attachmentSize} from './rich-text-attachment.js';
 // Safe, structured rich-text content for reusable teaching Library entries.
 // Never persist or render arbitrary HTML: only supported text styles, lists and
 // bounded inline JPEG data images are serialized into description_json.
@@ -18,6 +19,11 @@ function encode(nodes) {
     if(depth>12 || ++count>3000)throw new Error('Description is too complex.');
     if(node.nodeType===Node.TEXT_NODE)return {type:'text',text:node.textContent||''};
     if(node.nodeType!==Node.ELEMENT_NODE)return null;
+    if(node.dataset?.attachment){
+      let item;try{item=JSON.parse(node.dataset.attachment);}catch{throw new Error('Invalid attachment.');}
+      if(!validAttachmentNode(item))throw new Error('Invalid attachment.');
+      return item;
+    }
     if(node.tagName==='IMG') {
       const src=node.getAttribute('src')||'';
       if(!imagePattern.test(src)||src.length>MAX_IMAGE)
@@ -39,17 +45,53 @@ function encode(nodes) {
 export function hasTeachingDescription(nodes) {
   return Array.isArray(nodes)&&nodes.some(node=>{
     if(node?.type==='img')return true;
+    if(validAttachmentNode(node))return true;
     if(node?.type==='text')return !!node.text?.trim();
     return hasTeachingDescription(node?.children);
   });
 }
-function decode(nodes) {
+// A file is always a download, even when its bytes represent video/audio.
+function attachmentElement(node,{storage,editing=false,editor,notify=message=>console.warn(message)}={}){
+  const chip=document.createElement('span');
+  chip.className='rich-text-attachment';chip.contentEditable='false';
+  chip.dataset.attachment=JSON.stringify(node);
+  const button=document.createElement('button');
+  button.type='button';button.className='secondary rich-text-attachment-download';
+  button.textContent='↓ '+node.name+' · '+attachmentSize(node.size);
+  button.title='Download '+node.name;button.disabled=!storage?.attachmentBlob;
+  button.addEventListener('click',async event=>{
+    event.preventDefault();event.stopPropagation();button.disabled=true;
+    try{
+      const account=storage.user?.id,blob=await storage.attachmentBlob(node);
+      if(account!==storage.user?.id)throw new Error('Account changed.');
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=node.name;document.body.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch(error){notify(error.message,true);if(!editing)button.title=error.message;}
+    finally{button.disabled=false;}
+  });
+  chip.append(button);
+  if(editing){
+    const remove=document.createElement('button');remove.type='button';remove.className='quiet small rich-text-attachment-remove';
+    remove.textContent='×';remove.setAttribute('aria-label','Remove '+node.name);
+    remove.addEventListener('click',event=>{
+      event.preventDefault();event.stopPropagation();
+      if(editor?.contentEditable!=='true')return;
+      chip.remove();editor.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    chip.append(remove);
+  }
+  storage?.registerAttachment?.(node);
+  return chip;
+}
+function decode(nodes,options={}) {
   const fragment=document.createDocumentFragment();
   function append(parent,node) {
     if(!node||typeof node!=='object')return;
     if(node.type==='text') {
       parent.append(document.createTextNode(String(node.text||'')));return;
     }
+    if(validAttachmentNode(node)){parent.append(attachmentElement(node,options));return;}
     if(node.type==='img') {
       if(!imagePattern.test(node.src||'')||(node.src||'').length>MAX_IMAGE)return;
       const img=document.createElement('img');
@@ -69,10 +111,14 @@ function decode(nodes) {
 }
 // Read-only viewer for the exact node format used in the teacher editors.
 // Every element and image source is allowlisted by decode(); never use innerHTML.
-export function renderTeachingDescription(container,nodes,{fallback=''}={}){
+export function renderTeachingDescription(container,nodes,{fallback='',storage,notify}={}){
   container.replaceChildren();
   if(hasTeachingDescription(nodes)){
-    container.append(decode(nodes));
+    container.append(decode(nodes,{storage,notify}));
+    for(const node of collectAttachmentNodes(nodes)){
+      if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
+        void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
+    }
     return true;
   }
   if(typeof fallback==='string' && fallback.trim()){
@@ -95,10 +141,10 @@ export function placeContentPanel(parent, {nodes = [], present = true, manageVis
 // Shared read-only layout for a media panel followed by optional rich/plain text.
 export function renderVideoTextContent(parent, {
   videoNodes = [], hasVideo = false, manageVideoVisibility = true,
-  textSection, textBody = textSection, nodes, fallback = '',
+  textSection, textBody = textSection, nodes, fallback = '', storage, notify,
 }) {
   placeContentPanel(parent, {nodes: videoNodes, present: hasVideo, manageVisibility: manageVideoVisibility});
-  const hasText = renderTeachingDescription(textBody, nodes, {fallback});
+  const hasText = renderTeachingDescription(textBody, nodes, {fallback,storage,notify});
   textSection.hidden = !hasText;
   // Existing lesson sections stay mounted for subsequent selections. New,
   // empty assignment descriptions need not be inserted into the DOM at all.
@@ -125,9 +171,10 @@ export function bindRichTextToolbar({editor,imageInput,formatButtons=[],imageBut
   });
 }
 
-export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar}) {
+export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar, storage}) {
   if(toolbar)bindRichTextToolbar({editor,imageInput,...toolbar});
-  let currentId=null, saved=null, uploadInProgress=false;
+  let currentId=null, saved=null, uploadInProgress=false, selectionEpoch=0;
+  const decodeForEditor=nodes=>decode(nodes,{storage,editing:true,editor,notify});
   const value=()=>encode(editor.childNodes);
   function flush() {
     if(!currentId || uploadInProgress || editor.contentEditable==='false')return;
@@ -146,9 +193,9 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       try {previousDescription=value();}
       catch(error){notify(error.message,true);}
     }
-    currentId=id||null;
+    currentId=id||null;selectionEpoch++;
     editor.replaceChildren();
-    if(id && Array.isArray(description))editor.append(decode(description));
+    if(id && Array.isArray(description))editor.append(decodeForEditor(description));
     editor.contentEditable=String(!!id);
     editor.classList.toggle('is-disabled',!id);
     editor.dataset.empty=id?'false':'true';
@@ -161,7 +208,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     if(currentId!==id)return;
     clearTimeout(saved);
     editor.replaceChildren();
-    if(Array.isArray(description))editor.append(decode(description));
+    if(Array.isArray(description))editor.append(decodeForEditor(description));
   }
   function get() {return value();}
   const schedule=()=>{
@@ -173,22 +220,74 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   editor.addEventListener('blur',()=>{clearTimeout(saved);flush();});
   editor.addEventListener('paste',event=>{
     const files=[...event.clipboardData?.items||[]]
-      .filter(part=>part.kind==='file'&&part.type.startsWith('image/'))
+      .filter(part=>part.kind==='file')
       .map(part=>part.getAsFile()).filter(Boolean);
     event.preventDefault();
     if(editor.contentEditable==='false')return;
-    if(files.length)void insertImages(files);
+    if(files.length)void insertDroppedFiles(files);
     else document.execCommand('insertText',false,event.clipboardData?.getData('text/plain')||'');
   });
   editor.addEventListener('drop',event=>{
-    const files=[...event.dataTransfer?.files||[]].filter(file=>file.type.startsWith('image/'));
+    const files=[...event.dataTransfer?.files||[]];
     if(!files.length)return;
     event.preventDefault();
-    if(editor.contentEditable!=='false')void insertImages(files);
+    if(editor.contentEditable!=='false')void insertDroppedFiles(files);
   });
   editor.addEventListener('dragover',event=>{
     if([...event.dataTransfer?.types||[]].includes('Files'))event.preventDefault();
   });
+  function captureRange(){
+    const selection=window.getSelection();
+    const range=selection?.rangeCount?selection.getRangeAt(0):null;
+    return range&&editor.contains(range.commonAncestorContainer)?range.cloneRange():null;
+  }
+  const mayAttach=()=>!!currentId&&editor.contentEditable==='true'&&(!toolbar?.canEdit||toolbar.canEdit());
+  async function insertAttachments(files,range=captureRange(),epoch=selectionEpoch){
+    if(!storage?.saveAttachment){notify('File attachments require cloud storage.',true);return;}
+    for(const file of files){
+      if(epoch!==selectionEpoch||!mayAttach())return;
+      try{
+        const node=await storage.saveAttachment(file);
+        if(epoch!==selectionEpoch||!mayAttach())return;
+        const chip=attachmentElement(node,{storage,editing:true,editor,notify});
+        if(range&&editor.contains(range.commonAncestorContainer)){
+          range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);
+          const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);
+        }else editor.append(chip);
+        editor.dispatchEvent(new Event('input',{bubbles:true}));
+        flush();
+      }catch(error){notify(error.message,true);}
+    }
+  }
+  async function insertDroppedFiles(files){
+    const images=files.filter(file=>file.type.startsWith('image/'));
+    const other=files.filter(file=>!file.type.startsWith('image/'));
+    if(images.length)await insertImages(images);
+    if(other.length)await insertAttachments(other);
+  }
+  if(storage?.saveAttachment&&imageInput?.parentElement){
+    const parent=imageInput.parentElement;
+    for(const old of parent.querySelectorAll('[data-attachment-control]'))old.remove();
+    const button=document.createElement('button'),input=document.createElement('input');
+    button.type='button';button.className='secondary';button.textContent='Attach file';button.dataset.attachmentControl='true';
+    input.type='file';input.multiple=true;input.hidden=true;input.dataset.attachmentControl='true';
+    parent.append(button,input);
+    let range=null,epoch=0;
+    button.addEventListener('mousedown',event=>event.preventDefault());
+    button.addEventListener('click',()=>{
+      if(!mayAttach())return;
+      range=captureRange();epoch=selectionEpoch;input.click();
+    });
+    input.addEventListener('change',()=>{
+      const files=[...input.files||[]];input.value='';
+      void insertAttachments(files,range,epoch);
+    });
+    if(typeof MutationObserver==='function'){
+      const update=()=>{button.disabled=!mayAttach();};
+      new MutationObserver(update).observe(editor,{attributes:true,attributeFilter:['contenteditable']});
+      update();
+    }
+  }
   async function imageData(file) {
     if(!file?.type.startsWith('image/'))throw new Error('Choose an image file.');
     if(file.size>8*1024*1024)throw new Error('Choose an image smaller than 8 MB.');

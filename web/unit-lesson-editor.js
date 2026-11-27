@@ -10,6 +10,7 @@ const clone=value=>JSON.parse(JSON.stringify(value||[]));
 const plainText=nodes=>(nodes||[]).map(node=>{
   if(node.type==='text')return node.text||'';
   if(node.type==='img')return '[Image]';
+  if(node.type==='attachment')return '[File: '+node.name+']';
   return plainText(node.children);
 }).join(' ').replace(/\s+/g,' ').trim();
 
@@ -113,7 +114,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   inlineImageButton.className='secondary';inlineImageButton.textContent='Image';
   inlineToolbar.append(inlineImageButton,inlineImage);
   const inlineEditor=createTeachingDescriptionEditor({
-    editor:inlineDescription,imageInput:inlineImage,notify,
+    editor:inlineDescription,imageInput:inlineImage,notify,storage,
     toolbar:{formatButtons:inlineToolbar.querySelectorAll('[data-rich-text-format]'),
       imageButton:inlineImageButton,canEdit:()=>!!selectedId&&!saving},
     onChange:(id,value)=>syncDescription(id,value,'inline')

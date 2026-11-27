@@ -119,7 +119,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
     renderVideoTextContent($('.unit-watch'), {
       videoNodes: ['.unit-player','.unit-timeline','.unit-controls','.unit-markers'].map($),
       hasVideo, textSection: $('[data-description]'), textBody: $('[data-description-body]'),
-      nodes: next?.description
+      nodes: next?.description,storage,notify:say
     });
     $('.unit-comments').hidden=!canComment;
     root.classList.toggle('no-comments',!canComment);

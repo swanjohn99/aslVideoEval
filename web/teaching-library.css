@@ -101,3 +101,8 @@
 #shared-response-library-dialog .teaching-library-header h1 {color:#17324d;}
 #shared-response-library-dialog .teaching-library-tag-chip button {background:transparent;}
 #shared-response-library-dialog .teaching-library-error,#response-library-status.error {color:#b42318;}
+
+.rich-text-attachment{display:inline-flex;align-items:center;gap:.25rem;max-width:100%;vertical-align:middle;border:1px solid #aab8c5;border-radius:6px;padding:.15rem;margin:.2rem .1rem;background:transparent}
+.rich-text-attachment-download{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+[contenteditable="false"] .rich-text-attachment-remove{display:none}
+[contenteditable="true"] .rich-text-attachment-remove{display:inline-block}

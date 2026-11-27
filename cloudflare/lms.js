@@ -1,3 +1,5 @@
+import {isAttachmentId} from '../web/rich-text-attachment.js';
+import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
 import {submissionDefaults} from './submission-defaults.js';
 import {normalizeScheduleTimezone,scheduleTimestamp,scheduleDate,normalizeDeadlineTime} from '../web/schedule-dates.js';
 import {validateLibraryDescription} from './library-description.js';
@@ -129,6 +131,7 @@ function outlineText(nodes) {
   const walk=list=>list.map(node=>{
     if(node?.type==='text')return node.text||'';
     if(node?.type==='img')return '[Image]';
+    if(node?.type==='attachment')return '[File: '+node.name+']';
     if(node?.type==='br')return '\n';
     const value=walk(node?.children||[]);
     return ['li'].includes(node?.type)?'- '+value+'\n':value+(node?.type==='p'?'\n':'');
@@ -1459,6 +1462,7 @@ async function uploadRoute(req, env, user, path) {
 export async function serveMedia(req, env, user) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const id = decodeURIComponent(new URL(req.url).pathname.slice('/media/'.length));
+  if(isAttachmentId(id))return serveRichTextAttachment(req,env,user,id);
   const asset = await visibleAsset(env, user, id);
   // Workflow bytes stay private until the D1 destination commit, including to the uploader.
   const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
@@ -1547,6 +1551,13 @@ export async function serveThumbnail(req, env, user, path) {
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
 export async function handleLms(req, env, user, path, ctx) {
+  const uploadPrefix='/api/rich-text-attachments/';
+  if(path.startsWith(uploadPrefix))return uploadRichTextAttachment(req,env,user,decodeURIComponent(path.slice(uploadPrefix.length)));
+  const permissionPrefix='/api/media/cache-permission/';
+  if(path.startsWith(permissionPrefix)){
+    const id=decodeURIComponent(path.slice(permissionPrefix.length));
+    if(isAttachmentId(id))return attachmentPermission(req,env,user,id);
+  }
   // The additive v2 endpoints are inaccessible until the database policy
   // explicitly activates them. After activation, legacy writes fail closed
   // before they can bypass final-intent and review guards.
