@@ -2,7 +2,7 @@
 // Studio acquires this gate before controller or media-session initialization.
 // Web Locks, not timestamps, decide ownership; a hidden tab keeps its lock.
 export function isClipResponseAppPath(pathname = '') {
-  return /^\/(?:studio|student|classes|quiz|lms)(?:\/|$)/.test(pathname);
+  return /^\/(?:studio|student|classes|library|quiz|lms)(?:\/|$)/.test(pathname);
 }
 
 // /student serves the same Studio interface and shares its account lock.
