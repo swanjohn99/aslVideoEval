@@ -23,8 +23,8 @@
 .library-entry-name{min-width:0;display:grid;gap:.12rem}
 #teaching-library-page .teaching-library-item-title{display:block;text-align:left;width:100%;min-width:0;padding:.15rem .2rem;border:0;background:transparent;color:#17324d;font-weight:650;overflow-wrap:anywhere;white-space:normal;cursor:pointer}
 #teaching-library-page .teaching-library-item-title:hover{text-decoration:underline;color:#075b9d}
-.library-row-tags,.library-entry-type,.library-search-excerpt{font-size:.78rem;color:#52677b;overflow-wrap:anywhere}
-.library-entry-type{white-space:nowrap}
+.library-row-tags,.library-search-excerpt{font-size:.78rem;color:#52677b;overflow-wrap:anywhere}
+
 .library-result-heading{font-size:.82rem;color:#52677b;margin:.35rem 0 .05rem;padding:.3rem .2rem;font-weight:650}
 .library-search-excerpt mark{background:#fff1b8;color:#17324d}
 #teaching-library-page .teaching-library-favorite{min-height:34px;min-width:34px;padding:.25rem .4rem;font-size:1.2rem;line-height:1;background:transparent;color:#52677b;border:0}
@@ -60,7 +60,7 @@
 @media(max-width:760px){
  .teaching-library-header h1{flex:1} #teaching-library-search{order:5;flex-basis:100%}
  .library-entry-header{grid-template-columns:30px minmax(0,1fr) auto auto;gap:.35rem}
- .library-entry-type{grid-column:2;grid-row:2;white-space:normal}
+
  .library-entry-header>.teaching-library-favorite{grid-column:3;grid-row:1}
  .library-entry-header>.library-extra-menu{grid-column:4;grid-row:1}
  .library-editor-body{padding:.65rem} .teaching-library-preview-layout{grid-template-columns:1fr}
@@ -169,7 +169,7 @@
  #teaching-library-page .library-entry-header{
   grid-template-columns:34px minmax(0,1fr) 150px 34px 125px;
  }
- #teaching-library-page .library-entry-header>.library-entry-type{grid-column:3;grid-row:1;white-space:normal}
+
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:4;grid-row:1;width:34px;padding-inline:0}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:5;grid-row:1}
 }
@@ -196,14 +196,38 @@
 @media(min-width:1001px){
  #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) auto 110px 34px 125px}
  #teaching-library-page .library-entry-header>.library-row-media{grid-column:3;grid-row:1}
- #teaching-library-page .library-entry-header>.library-entry-type{grid-column:4;grid-row:1}
+
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:5;grid-row:1}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:6;grid-row:1}
 }
 @media(max-width:1000px){
  #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 108px}
  #teaching-library-page .library-entry-header>.library-row-media{grid-column:2/-1;grid-row:3}
- #teaching-library-page .library-entry-header>.library-entry-type{grid-column:2/-1;grid-row:2;white-space:normal}
+
+ #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:3;grid-row:1}
+ #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:4;grid-row:1}
+}
+
+/* Compact, content-sized title and inline rename controls shared by all libraries. */
+#teaching-library-page .library-title-line{display:flex;align-items:center;gap:.25rem;min-width:0}
+#teaching-library-page .teaching-library-item-title{width:auto;flex:0 1 auto;min-width:0;padding-inline:0}
+#teaching-library-page .library-content-icons{display:inline-flex;flex:none;align-items:center;gap:2px;color:#52677b}
+#teaching-library-page .library-content-icons[hidden]{display:none}
+#teaching-library-page .library-content-icons svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+#teaching-library-page .library-rename-trigger{flex:none;width:auto;min-width:26px;min-height:28px;padding:.15rem .3rem;color:#075b9d;border:0;background:transparent;font-size:1rem}
+#teaching-library-page #teaching-library-title{flex:0 1 auto;width:auto;min-width:2ch;max-width:100%;field-sizing:content}
+#teaching-library-page .library-inline-rename{display:flex;align-items:center;gap:.3rem;min-width:0;flex:1;flex-wrap:wrap}
+#teaching-library-page .library-inline-rename input{flex:1 1 100px;width:0;min-width:0;box-sizing:border-box;padding:.35rem;border:1px solid #9aafc0;border-radius:6px}
+#teaching-library-page .library-inline-rename button{min-height:28px;padding:.25rem .4rem;font-size:.78rem}
+@media(min-width:1001px){
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) auto 34px 125px}
+ #teaching-library-page .library-entry-header>.library-row-media{grid-column:3;grid-row:1}
+ #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:4;grid-row:1}
+ #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:5;grid-row:1}
+}
+@media(max-width:1000px){
+ #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) 34px 108px}
+ #teaching-library-page .library-entry-header>.library-row-media{grid-column:2/-1;grid-row:2}
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:3;grid-row:1}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:4;grid-row:1}
 }

@@ -96,15 +96,29 @@ test('shared library controls save stars, filter, export and import formatted le
       }
     }
     await page.setViewportSize({width:1360,height:1000});
+    assert.equal(await row.getByRole('img',{name:'Text only'}).count(),1);
+    await row.getByRole('button',{name:'Rename '+type+' lesson',exact:true}).click();
+    const renameInput=row.getByRole('textbox',{name:'Entry name'});
+    await renameInput.fill('Renamed '+type);
+    await row.getByRole('button',{name:'Save',exact:true}).click();
+    await row.getByRole('button',{name:'Renamed '+type,exact:true}).waitFor();
+    assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),false);
+    await row.getByRole('button',{name:'Rename Renamed '+type,exact:true}).click();
+    await row.getByRole('textbox',{name:'Entry name'}).fill(type+' lesson');
+    await row.getByRole('button',{name:'Save',exact:true}).click();
+    await row.getByRole('button',{name:type+' lesson',exact:true}).waitFor();
+    await row.getByRole('button',{name:'Edit',exact:true}).click();
+    assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),true);
+    await page.locator('#teaching-library-collapse').click();
     await row.locator('.library-extra-menu summary').click();
     assert.deepEqual(await row.locator('.library-extra-items button').allTextContents(),['Copy','Delete']);
     await row.getByRole('button',{name:'Copy',exact:true}).click();
     const copyTitle=page.locator('#teaching-library-title');
     assert.equal(await copyTitle.inputValue(),type+' lesson_copy');
     assert.equal(await copyTitle.evaluate(el=>el===document.activeElement),true);
-    assert.equal(await page.locator('#teaching-library-save').isVisible(),false);
-    assert.equal(await page.locator('#teaching-library-save-new').isEnabled(),true);
-    await page.locator('#teaching-library-save-new').click();
+    assert.equal(await page.locator('#teaching-library-save-new').count(),0);
+    assert.equal(await page.locator('#teaching-library-save').isEnabled(),true);
+    await page.locator('#teaching-library-save').click();
     const copiedRow=page.locator('.teaching-library-item').filter({has:page.getByRole('button',{name:type+' lesson_copy',exact:true})});
     await copiedRow.waitFor({state:'visible'});
     await copiedRow.locator('.library-extra-menu summary').click();
@@ -201,7 +215,7 @@ test('shared library controls save stars, filter, export and import formatted le
   assert.equal(await page.locator('.teaching-library-pending-row').filter({hasText:'Imported video'}).count(),1,'pending imported video survives in recovery after reload');
   await page.locator('#teaching-library-new-entry').click();
   assert.equal(await page.locator('#teaching-library-title').inputValue(),'');
-  assert.equal(await page.locator('#teaching-library-save-new').isDisabled(),true);
+  assert.equal(await page.locator('#teaching-library-save').isDisabled(),true);
   await page.locator('#teaching-library-clear').click();
   assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),false);
   await page.locator('[data-entry-id="unit"] .teaching-library-item-title').click();

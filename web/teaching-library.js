@@ -1,6 +1,6 @@
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
-import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-extra-options';
+import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-inline-library-rename';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -21,7 +21,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   let editorOpen = false, saving = false, favoritesOnly = false;
   const selectedTags=new Set();
   const togglingFavorites=new Set();
-  let tagTarget=null,tagDraft=[],mediaTarget=null;
+  let tagTarget=null,tagDraft=[],mediaTarget=null,renameDraft=null;
   const tagPopover=()=>$('teaching-library-tag-popover');
   const newEditor = () => ({
     editorKey:crypto.randomUUID(),id:null,library_type:currentType,
@@ -77,7 +77,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     accountHome=null;accountHost=null;
   }
   function hidePresentation(){
-    closeTagPicker();mediaTarget=null;
+    closeTagPicker();mediaTarget=null;renameDraft=null;
     page.hidden=true;previewKey=null;
     const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
@@ -146,7 +146,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const updateEditorState = () => {
     const match=duplicate(editor.title,editor.id);
     const isValid=complete(editor) && editor.title.trim().length<=200;
-    const existingTitle=duplicate(editor.title);
     const hint=$('teaching-library-title-help');
     hint.hidden=!match;
     $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
@@ -164,20 +163,17 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-insert-image').disabled=saving;
     $('teaching-library-import').disabled=saving;
     $('teaching-library-export').disabled=saving;
-    $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || !selectedId || !dirty() || !isValid || !!match;
-    $('teaching-library-save-new').disabled=saving || togglingFavorites.size>0 || !isValid || !!existingTitle;
-    $('teaching-library-save-new').title=existingTitle
-      ? 'Use a different title to create a new entry.'
-      : 'Create a separate entry without changing the selected one.';
+    $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || !dirty() || !isValid || !!match;
+    $('teaching-library-rename').disabled=saving;
+    $('teaching-library-edit').disabled=saving;
     $('teaching-library-new-entry').disabled=saving;
     $('teaching-library-collapse').disabled=saving;
     $('teaching-library-remove-video').hidden=!mediaExists(editor);
     $('teaching-library-remove-video').disabled=saving;
-    $('teaching-library-save').hidden=!selectedId;
-    $('teaching-library-save-new').classList.toggle('primary',!selectedId);
-    $('teaching-library-save-new').classList.toggle('secondary',!!selectedId);
+
     $('teaching-library-use').disabled=saving||dirty();
-    $('teaching-library-entry-type').textContent=contentType(editor);
+    renderContentIcons($('teaching-library-entry-type'),editor);
+    $('teaching-library-title').size=Math.max(1,Math.min(200,Array.from(editor.title||'').length+1));
     $('teaching-library-editor-favorite').disabled=saving||togglingFavorites.has(selectedId);
     $('teaching-library-duplicate').disabled=saving;
     $('teaching-library-sync-status').textContent=dirty()
@@ -254,7 +250,47 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
   }
   const resume = () => { for (const item of pending) void synchronize(item); };
-  const contentType = item => mediaExists(item)?(hasTeachingDescription(item.description)?'Video + text':'Video'):(hasTeachingDescription(item.description)?'Description only':'');
+  function renderContentIcons(host,item){
+    const video=mediaExists(item),description=hasTeachingDescription(item.description);
+    const label=video&&description?'Video and text':video?'Video only':description?'Text only':'No content yet';
+    if(host.getAttribute('aria-label')===label)return;
+    host.setAttribute('role','img');host.setAttribute('aria-label',label);host.title=label;
+    host.innerHTML=(video?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="m18 9 4-2v10l-4-2M9 9l5 3-5 3z"/></svg>':'')+
+      (description?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8"/></svg>':'');
+    host.hidden=!video&&!description;
+  }
+  function focusRename(id){
+    const row=[...$('teaching-library-rows').querySelectorAll('[data-entry-id]')].find(el=>el.dataset.entryId===id);
+    row?.querySelector('.library-inline-rename input')?.focus({preventScroll:true});
+  }
+  function renderInlineRename(host,item){
+    const form=document.createElement('form');form.className='library-inline-rename';
+    const input=document.createElement('input');input.value=renameDraft.value;input.required=true;input.maxLength=200;input.setAttribute('aria-label','Entry name');
+    const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent='Save';
+    const cancel=document.createElement('button');cancel.type='button';cancel.className='secondary';cancel.textContent='Cancel';
+    const sync=()=>{save.disabled=saving||!input.value.trim()||input.value.trim()===item.title;input.disabled=saving;cancel.disabled=saving;};
+    input.oninput=()=>{renameDraft.value=input.value;sync();};
+    cancel.onclick=()=>{renameDraft=null;render();[...$('teaching-library-rows').querySelectorAll('[data-entry-id]')].find(el=>el.dataset.entryId===item.id)?.querySelector('.library-rename-trigger')?.focus({preventScroll:true});};
+    input.onkeydown=event=>{if(event.key==='Escape'&&!saving){event.preventDefault();cancel.click();}};
+    form.onsubmit=async event=>{
+      event.preventDefault();if(saving||save.disabled)return;
+      const title=input.value.trim(),target=rowTarget(item,false);
+      if(duplicate(title,item.id)){notify(duplicateTitleError(),true);input.focus();return;}
+      saving=true;sync();updateEditorState();
+      try{
+        const local=pending.find(row=>row.id===item.id);
+        if(local){local.title=title;persist();}
+        else await request('/api/teaching-library/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({title})});
+        if(targetEntry(target)){
+          for(const row of serverEntries)if(row.id===item.id)row.title=title;
+          renameDraft=null;notify('Entry name updated.');
+          void refresh();
+        }
+      }catch(error){notify('Could not rename entry: '+error.message,true);}
+      finally{saving=false;render();if(renameDraft?.id===item.id)focusRename(item.id);}
+    };
+    form.append(input,save,cancel);host.append(form);sync();
+  }
   function scrollToEditor(){
     requestAnimationFrame(()=>{
       if(!editorOpen||panel.hidden||page.hidden)return;
@@ -281,8 +317,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const chevron=document.createElement('button');chevron.type='button';chevron.className='secondary library-chevron';chevron.textContent='›';
     chevron.setAttribute('aria-label','Expand '+displayTitle(item));chevron.setAttribute('aria-expanded','false');chevron.onclick=()=>toggleEntry(item);
     const titleArea=document.createElement('div');titleArea.className='library-entry-name';
-    const title=document.createElement('button');title.type='button';title.className='teaching-library-item-title';title.textContent=displayTitle(item);
-    title.setAttribute('aria-expanded','false');title.onclick=()=>toggleEntry(item);titleArea.append(title);
+    const titleLine=document.createElement('div');titleLine.className='library-title-line';
+    const icons=document.createElement('span');icons.className='library-content-icons';renderContentIcons(icons,item);titleLine.append(icons);
+    if(renameDraft?.id===item.id&&renameDraft.type===currentType)renderInlineRename(titleLine,item);
+    else{
+      const title=document.createElement('button');title.type='button';title.className='teaching-library-item-title';title.textContent=displayTitle(item);
+      title.setAttribute('aria-expanded','false');title.onclick=()=>toggleEntry(item);
+      const rename=document.createElement('button');rename.type='button';rename.className='library-rename-trigger';rename.textContent='✎';rename.disabled=saving;
+      rename.setAttribute('aria-label','Rename '+displayTitle(item));rename.title='Rename entry';
+      rename.onclick=()=>{if(saving)return;renameDraft={id:item.id,type:currentType,value:item.title||''};render();focusRename(item.id);};
+      titleLine.append(title,rename);
+    }
+    titleArea.append(titleLine);
     const tagRow=document.createElement('div');tagRow.className='library-tag-row';renderRowTags(tagRow,item,false);titleArea.append(tagRow);
     if(descriptionMatch){
       const text=libraryDescriptionText(item.description),term=$('teaching-library-search').value.trim().toLocaleLowerCase(),index=text.toLocaleLowerCase().indexOf(term);
@@ -290,7 +336,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         const excerpt=document.createElement('small');excerpt.className='library-search-excerpt';excerpt.append((start?'…':'')+text.slice(start,index));
         const mark=document.createElement('mark');mark.textContent=text.slice(index,index+term.length);excerpt.append(mark,text.slice(index+term.length,end)+(end<text.length?'…':''));titleArea.append(excerpt);}
     }
-    const meta=document.createElement('span');meta.className='library-entry-type';meta.textContent=contentType(item)+(item.job_id?' · Uploading':'');
     const favorite=document.createElement('button');favorite.type='button';favorite.className='secondary teaching-library-favorite';favorite.textContent=item.favorite?'★':'☆';
     favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite entry');favorite.setAttribute('aria-pressed',String(!!item.favorite));favorite.disabled=saving||togglingFavorites.has(item.id);favorite.onclick=()=>void toggleFavorite(item);
     const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='Extra Options';
@@ -301,11 +346,13 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
       const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
     }
-    extra.append(summary,menu);header.append(chevron,titleArea,media,meta,favorite,extra);
-    header.addEventListener('click',event=>{if(!event.target.closest('button,details,input,.library-tag-row,.library-row-media'))toggleEntry(item);});
+    const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='Edit';edit.disabled=saving;edit.setAttribute('aria-expanded','false');edit.onclick=()=>void preview(item);media.append(edit);
+    extra.append(summary,menu);header.append(chevron,titleArea,media,favorite,extra);
+    header.addEventListener('click',event=>{if(!event.target.closest('button,details,input,form,.library-tag-row,.library-row-media'))toggleEntry(item);});
     row.append(header);return row;
   };
   function render() {
+    const renameFocused=document.activeElement?.closest('.library-inline-rename')&&renameDraft?.id;
     const term=$('teaching-library-search').value.trim().toLocaleLowerCase();
     const inLibrary=entries().filter(item=>item.library_type===currentType&&!item.job_id&&item.readiness!=='pending').sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
     const localPending=pending.filter(item=>item.library_type===currentType),pendingHost=recoveryPanel.lastElementChild;pendingHost.replaceChildren();
@@ -348,6 +395,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-count').textContent=items.length+(term||favoritesOnly||selectedTags.size?' matching':'')+' '+(items.length===1?'entry':'entries');
     $('teaching-library-clear-filters').hidden=!term&&!favoritesOnly&&!selectedTags.size;$('teaching-library-heading').textContent=titleFor(currentType);
     renderEditor();
+    if(renameFocused)focusRename(renameFocused);
   }
   function renderEditor(){
     const hasVideo=mediaExists(editor);
@@ -578,23 +626,20 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   function startNewEntry(){
     if(!clearEditor())return;
-    editorOpen=true;render();scrollToEditor();$('teaching-library-title').focus({preventScroll:true});
+    renameDraft=null;editorOpen=true;render();scrollToEditor();$('teaching-library-title').focus({preventScroll:true});
   }
   function openExisting() {
     const match=duplicate(editor.title,editor.id);
     if(match)void preview(match);
   }
-  async function saveEntry(asNew) {
+  async function saveEntry() {
     if(saving||togglingFavorites.size)return;
     descriptionEditor.flush();
     try {editor.description=descriptionEditor.get();}
     catch(error){showTitleError(error.message);return;}
     editor.title=$('teaching-library-title').value.trim();
     if(!editorOpen)return;
-    if(!asNew&&!selectedId) {
-      showTitleError('Select an existing entry before using Save. Use Save New to create one.');
-      return;
-    }
+    const asNew=!selectedId;
     if(!editor.title || editor.title.length>200){
       showTitleError('Enter a title of at most 200 characters.');
       $('teaching-library-title').focus();return;
@@ -607,7 +652,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       showTitleError('Use up to 12 tags, each no longer than 60 characters.');
       return;
     }
-    const conflict=duplicate(editor.title,asNew?null:editor.id);
+    const conflict=duplicate(editor.title,editor.id);
     if(conflict){
       showTitleError(duplicateTitleError());
       updateEditorState();
@@ -679,7 +724,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(saving)return false;
     if(!copy&&editorOpen&&selectedId===item.id){scrollToEditor();return true;}
     if(!confirmDiscard())return false;
-    closeTagPicker();
+    closeTagPicker();renameDraft=null;
     if(copy){
       const draft={...item,id:null,title:copyTitle(displayTitle(item))};
       resetEditor(draft);
@@ -744,7 +789,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       }
     }catch(error){notify('Local video preview unavailable: '+error.message,true);}
     render();
-    notify('Video attached to editor only. Press Save or Save New to add it to the Library.');
+    notify('Video attached to editor only. Press Save to add it to the Library.');
   }
   async function saveFromEditor({type,assetId,jobId,localId,title,description=[],assignment={}}) {
     if(!validType(type))throw new Error('Invalid teaching library.');
@@ -815,7 +860,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       updateEditorState();
     }
   });
-  // Enable Save New immediately after typing; the description editor also
+  // Enable Save immediately after typing; the description editor also
   // flushes after a debounce, but button readiness must not lag behind input.
   $('teaching-library-description').addEventListener('input',()=>{
     if(saving)return;
@@ -826,8 +871,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       showTitleError(error.message);
     }
   });
-  $('teaching-library-save').addEventListener('click',()=>void saveEntry(false));
-  $('teaching-library-save-new').addEventListener('click',()=>void saveEntry(true));
+  $('teaching-library-save').addEventListener('click',()=>void saveEntry());
+  $('teaching-library-rename').addEventListener('click',()=>{const title=$('teaching-library-title');title.focus({preventScroll:true});title.select();});
+  $('teaching-library-edit').addEventListener('click',()=>{$('teaching-library-description').focus({preventScroll:true});});
   $('teaching-library-clear').addEventListener('click',()=>clearEditor());
   $('teaching-library-collapse').addEventListener('click',()=>clearEditor());
   $('teaching-library-new-entry').addEventListener('click',startNewEntry);
@@ -887,7 +933,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   function setUser() {
     const nextId=storage.user?.id;
     if(accountId!==nextId){
-      ++loadSequence;serverEntries=[];
+      ++loadSequence;serverEntries=[];renameDraft=null;
       if(!page.hidden){hidePresentation();onClose?.({navigate:false,selectingEntry:false});}
       editorOpen=false;resetEditor();render();
       accountId=nextId;
