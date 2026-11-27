@@ -2184,6 +2184,14 @@ export async function handleLms(req, env, user, path, ctx) {
         if (!changes(changed)) throw new HttpError('Library entry not found.',404);
         return json({ok:true});
       }
+      // Row-level tag edits must not overwrite concurrently edited media or descriptions.
+      if (Object.keys(body).length === 1 && Object.hasOwn(body,'tags')) {
+        const tags=libraryTags(body.tags);
+        const changed=await run(env,`UPDATE teaching_library_entries SET tags_json=?,revision=revision+1,updated_at=?
+          WHERE id=? AND owner_id=?`,JSON.stringify(tags),Date.now(),entryId,user.id);
+        if(!changes(changed))throw new HttpError('Library entry not found.',404);
+        return json({ok:true});
+      }
       const title = text(body.title);
       const tags = libraryTags(body.tags || []);
       const description=teachingDescription(body.description || []);
