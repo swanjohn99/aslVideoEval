@@ -313,7 +313,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
-    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',status:'current',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'00:00',starts_at:null,ends_at:null,members:[],units:[unit]}]});
+    if(path==='/api/lms/dashboard')return json({user,classes_teaching:[{id:'class-1',name:'Class A',status:'current',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'00:00',starts_at:null,ends_at:null,members:[],units:[unit]},{id:'class-2',name:'American Sign Language — Intermediate Communication, Conversational Skills, Deaf Culture and Advanced Vocabulary',status:'future',created_at:2,schedule_timezone:'America/New_York',submission_settings_configured:true,submission_deadline_time:'20:00',starts_at:1799996400000,ends_at:1811736000000,members:[{id:'member-1',email:'student@example.test',status:'pending'}],units:[]}]});
     if(path==='/api/media/replacement-lock')return lockRead===null?route.fulfill({status:503,json:{error:'Temporary read failure'}}):json({replacement_not_allowed:lockRead});
     if(path==='/api/teaching-library'&&method==='GET')return json({entries});
     if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}
@@ -333,12 +333,19 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   for(const width of [1360,375,320]){
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Classes must fit viewport at '+width);
-    const row=page.locator('.class-accordion-row');
+    const row=page.locator('.class-accordion-row').first();
     assert.equal(await row.evaluate(el=>getComputedStyle(el).display),'flex');
     await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
     await page.screenshot({path:resolve(import.meta.dirname,'../test-results/classes-layout-'+width+'.png'),fullPage:true});
   }
   await page.setViewportSize({width:1360,height:1000});
+  await page.getByRole('button',{name:'Rename Class A',exact:true}).click();
+  await page.getByRole('textbox',{name:'Class name',exact:true}).fill('Unsaved rename');
+  page.removeAllListeners('dialog');page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
+  assert.equal(await page.getByRole('textbox',{name:'Class name',exact:true}).inputValue(),'Unsaved rename');
+  await page.locator('.inline-rename').getByRole('button',{name:'Cancel',exact:true}).click();
+  page.on('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
   page.removeAllListeners('dialog');
   const settings=page.locator('#class-settings-dialog');
@@ -357,6 +364,12 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   page.on('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
   await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'expanded Classes fit '+width);
+    await page.screenshot({path:resolve(import.meta.dirname,'../test-results/classes-expanded-'+width+'.png'),fullPage:true});
+  }
+  await page.setViewportSize({width:1360,height:1000});
   for(const [kind,prefix,dialogId] of [['lesson','unit-lesson','unit-lessons-dialog'],['assignment','assignment','text-dialog']]){
     const isLesson=kind==='lesson';
     await page.getByRole('button',{name:'Expand '+kind+': Existing '+kind,exact:true}).click();
@@ -433,7 +446,8 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   await lockedEditor.waitFor({state:'hidden'});
   for(const field of ['name','description','description_rich'])assert.equal(Object.hasOwn(assignmentWrites.at(-1),field),false);
   // New lessons use the same inline editor as existing lessons.
-  await page.getByRole('button',{name:'Add lesson',exact:true}).click();
+  await page.getByLabel('Add lesson',{exact:true}).click();
+  await page.getByRole('button',{name:'Create new lesson',exact:true}).click();
   await page.locator('#unit-lessons-dialog').waitFor({state:'visible'});
   assert.equal(await page.locator('#unit-lessons-dialog').evaluate(el=>el.matches(':modal')),false);
   assert.equal(await page.locator('#unit-lesson-title').evaluate(el=>el.readOnly),false);

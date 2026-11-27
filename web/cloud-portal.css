@@ -521,38 +521,3 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-settings-dialog [role=alert]{margin:.5rem 1.2rem;color:#a32119}
 @media(max-width:850px){.class-accordion-row{grid-template-columns:32px minmax(0,1fr) 38px}.class-accordion-row .class-edit-settings{grid-column:2;grid-row:4;justify-self:start}.class-accordion-row .schedule-controls{grid-column:2;grid-row:2}.class-accordion-row .accordion-meta{grid-column:2;grid-row:3}.class-accordion-row .row-menu{grid-column:3;grid-row:1}}
 @media(max-width:600px){.class-settings-dialog{max-height:92dvh}.class-settings-dialog form{max-height:92dvh}.class-settings-pair{grid-template-columns:1fr;gap:0}.class-settings-head,.class-settings-footer{padding:.75rem}.class-settings-body{padding:0 .75rem}.class-settings-dialog [role=alert]{margin:.5rem .75rem}.class-settings-roster-head{align-items:flex-start;flex-direction:column}}
-
-/* Classes prototype: compact rows with a flexible, left-aligned title. */
-.cloud-classes-mode:not(.teaching-library-route) .cloud-main{box-sizing:border-box;width:100%;max-width:1500px;padding:16px 24px 48px}
-.cloud-classes-mode .class-accordion-row,.cloud-classes-mode .unit-accordion-row{display:flex;gap:6px;min-height:0;padding:10px;flex-wrap:wrap}
-.cloud-classes-mode .accordion-toggle{flex:0 0 30px;width:30px;height:32px;min-height:32px}
-.cloud-classes-mode .accordion-name{flex:1 1 160px;align-items:stretch}
-.cloud-classes-mode .accordion-name-button{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:14px;font-weight:650;padding:5px 2px;min-height:32px}
-.cloud-classes-mode .accordion-name>.inline-rename{max-width:none;width:100%}
-.cloud-classes-mode .inline-rename input{box-sizing:border-box;width:100%;min-width:0;font-size:14px}
-.cloud-classes-mode .class-accordion-row>.schedule-controls,.cloud-classes-mode .unit-accordion-row>.schedule-controls{flex:0 1 auto;gap:5px}
-.cloud-classes-mode .schedule-controls button{min-height:32px;min-width:0;padding:6px 9px;font-size:12px}
-.cloud-classes-mode .schedule-controls .class-timezone{min-height:32px;font-size:12px;padding:6px 9px}
-.cloud-classes-mode .class-edit-settings{min-height:32px;padding:6px 10px;font-size:12px}
-.cloud-classes-mode .accordion-meta{font-size:12px;white-space:normal}
-.cloud-classes-mode .row-menu{flex:0 0 32px}
-.cloud-classes-mode .row-menu>summary{min-width:32px;min-height:32px}
-.cloud-classes-mode .cloud-class{border-radius:9px}
-.cloud-classes-mode .class-period-filters{gap:5px;flex-wrap:wrap;margin-bottom:14px}
-.cloud-classes-mode .class-period-filters button{min-height:34px;padding:6px 10px;font-size:13px;border-radius:6px}
-.cloud-classes-mode .class-period-filters button[aria-pressed=true]{background:#e8efff;color:#174d76;border-color:#b9ccfa}
-.cloud-classes-mode .class-expanded-panel{padding:3px 10px 11px 28px}
-.cloud-classes-mode .teaching-unit{border-radius:7px;background:#fff;margin-top:7px}
-.cloud-classes-mode .unit-accordion-row{padding:7px 8px}
-.cloud-classes-mode .access-actions{display:flex;flex-wrap:wrap}
-@media(max-width:1000px){
- .cloud-classes-mode .class-accordion-row>.accordion-name,.cloud-classes-mode .unit-accordion-row>.accordion-name{flex-basis:calc(100% - 42px)}
- .cloud-classes-mode .class-accordion-row>.schedule-controls,.cloud-classes-mode .unit-accordion-row>.schedule-controls{flex:1 1 200px}
-}
-@media(max-width:600px){
- .cloud-classes-mode:not(.teaching-library-route) .cloud-main{padding:12px 10px 40px}
- .cloud-classes-mode .class-expanded-panel{padding-left:10px}
- .cloud-classes-mode .accordion-meta{flex:1 1 100%}
- .cloud-classes-mode .inline-rename{flex-wrap:wrap}
- .cloud-classes-mode .class-accordion-row>.schedule-controls{flex-basis:100%}
-}
