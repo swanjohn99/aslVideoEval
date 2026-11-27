@@ -25,7 +25,9 @@ async function boot(){
   account.setUser(status.user,{teacher:true});
   const response=type==='response';
   const library=createTeachingLibrary({
-    storage,request:response?createStandaloneResponseRequest({request}):request,
+    storage,request:response?createStandaloneResponseRequest({request,onWorkspace:data=>{
+      for(const asset of data.assets||[])storage.records.set(asset.id,asset);
+    }}):request,
     pendingNamespace:response?'response':'teaching',
     notify,
     onClose:({selectingEntry})=>{if(!selectingEntry)location.assign(response?'/studio?view=teaching':'/classes');}
@@ -46,6 +48,7 @@ async function boot(){
     });
     menu.prepend(link);
   }
+  window.addEventListener('focus',()=>void library.refresh());
   notify('');
 }
 void runGuardedLifecycleApp({initialize:boot,pathname:'/library'})
