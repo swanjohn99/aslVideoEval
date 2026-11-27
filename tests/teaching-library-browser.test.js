@@ -96,6 +96,7 @@ test('shared library controls save stars, filter, export and import formatted le
       }
     }
     await page.setViewportSize({width:1360,height:1000});
+    assert.equal(await row.getByRole('button',{name:'Select',exact:true}).count(),0,'management mode does not show Select');
     assert.equal(await row.getByRole('img',{name:'Text only'}).count(),1);
     await row.getByRole('button',{name:'Rename '+type+' lesson',exact:true}).click();
     const renameInput=row.getByRole('textbox',{name:'Entry name'});
@@ -273,8 +274,16 @@ test('shared library controls save stars, filter, export and import formatted le
   await reviewPage.locator('[data-entry-id="video-12"] .library-chevron').click();
   await reviewPage.waitForFunction(()=>window.previewRequests.length===1);
   assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),['asset-12']);
+  assert.deepEqual(await reviewPage.locator('[data-entry-id="video-12"] .library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
   await reviewPage.locator('#teaching-library-use').click();
   assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12']);
+  await reviewPage.evaluate(()=>window.library.open('response',{select:true}));
+  const directRow=reviewPage.locator('[data-entry-id="video-13"]');
+  await directRow.getByRole('button',{name:'Select',exact:true}).waitFor();
+  assert.deepEqual(await directRow.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+  await directRow.getByRole('button',{name:'Select',exact:true}).click();
+  assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12','video-13']);
+  assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),['asset-12'],'direct selection does not open a video preview');
   assert.equal(await dialog.isVisible(),false);
   assert.equal(await reviewPage.locator('.portal-topbar #account-menu-host').count(),1);
   await reviewPage.evaluate(()=>window.library.open('response'));
@@ -421,8 +430,8 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
       assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
       assert.equal(await page.locator('.portal-topbar').isVisible(),false);
       await row.locator('.library-extra-menu summary').click();
-      await row.locator('.library-chevron').click();
-      await page.locator('#teaching-library-use').click();
+      assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+      await row.getByRole('button',{name:'Select',exact:true}).click();
       await editor.waitFor({state:'visible'});
       assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
       assert.equal(await page.locator('.account-menu:visible').count(),1);

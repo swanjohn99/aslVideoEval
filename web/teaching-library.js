@@ -1,6 +1,6 @@
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
-import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-inline-library-rename';
+import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-library-select';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -343,6 +343,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>{extra.open=false;run();};menu.append(button);};
     action('Copy',()=>copyEntry(item));action('Delete',()=>void remove(item));
     const media=document.createElement('div');media.className='library-row-media';
+    if(isSelectable(item)){
+      const select=document.createElement('button');select.type='button';select.className='primary library-select-entry';select.textContent='Select';select.disabled=saving;
+      select.onclick=()=>{const latest=targetEntry(rowTarget(item,false));if(latest)choose(latest);};
+      media.append(select);
+    }
     for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
       const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
     }
@@ -406,7 +411,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title').disabled=false;
     $('teaching-library-new-tag-input').disabled=false;
     $('teaching-library-add-tag').disabled=false;
-    $('teaching-library-use').hidden=!selectedId||!choosing||(!mediaExists(editor)&&!hasTeachingDescription(editor.description))||!canChoose(selectedEntry()||editor);
+    $('teaching-library-use').hidden=!isSelectable(selectedEntry());
     $('teaching-library-delete').hidden=!selectedId;
     const star=$('teaching-library-editor-favorite');
     star.hidden=!selectedId;star.textContent=editor.favorite?'★':'☆';star.setAttribute('aria-label',editor.favorite?'Remove favorite':'Favorite entry');star.setAttribute('aria-pressed',String(!!editor.favorite));
@@ -717,8 +722,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     onClose?.({navigate,selectingEntry});
     return true;
   }
+  function isSelectable(item) {
+    return !!(choosing&&item?.id&&(mediaExists(item)||hasTeachingDescription(item.description))&&canChoose(item));
+  }
   function choose(item) {
-    if(canChoose(item)&&close({selectingEntry:true}))onChoose({...item});
+    if(!saving&&isSelectable(item)&&close({selectingEntry:true}))onChoose({...item});
   }
   async function preview(item,{copy=false}={}) {
     if(saving)return false;
@@ -844,7 +852,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const closeLabel=type==='response'?'Back to Review':'Back to Classes';
     $('teaching-library-close').setAttribute('aria-label',closeLabel);
     $('teaching-library-close').title=closeLabel;
-    $('teaching-library-use').textContent=type==='response'?'Attach to feedback':'Use this entry';
     render();void refresh();resume();
   }
   const descriptionEditor=createTeachingDescriptionEditor({
@@ -912,7 +919,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(event.key==='Enter'){event.preventDefault();addTag(event.target.value);}
   });
   $('teaching-library-use').addEventListener('click',()=>{
-    const item=selectedEntry();if(item && choosing) choose(item);
+    const item=selectedEntry();if(item&&!dirty())choose(item);
   });
   $('teaching-library-upload').addEventListener('click',()=>startRowUpload(editor,true));
   $('teaching-library-file').addEventListener('change',event=>{
