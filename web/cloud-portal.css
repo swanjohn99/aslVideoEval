@@ -346,9 +346,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .classes-toolbar .teaching-menu>summary{padding:0 .8rem;font-weight:600}
 .classes-title .eyebrow{margin:0;color:#52677b;font-size:.67rem;letter-spacing:.1em}
 .classes-title h1{margin:0;font-size:1.18rem;line-height:1.2;font-weight:700}
-.class-search,.access-search{display:flex;align-items:center;gap:.55rem;min-height:40px;padding:0 .75rem;border:1px solid #9aafc0;border-radius:9px;background:#fff;color:#52677b}
-.class-search{max-width:720px}.class-search>span:first-child,.access-search>span:first-child{font-size:1.25rem;line-height:1}
-.class-search input,.access-search input{flex:1;min-width:0;border:0!important;outline:0!important;box-shadow:none!important;padding:.5rem 0!important;background:transparent!important}
+.class-search{display:flex;align-items:center;gap:.55rem;min-height:40px;padding:0 .75rem;border:1px solid #9aafc0;border-radius:9px;background:#fff;color:#52677b}
+.class-search{max-width:720px}.class-search>span:first-child{font-size:1.25rem;line-height:1}
+.class-search input{flex:1;min-width:0;border:0!important;outline:0!important;box-shadow:none!important;padding:.5rem 0!important;background:transparent!important}
 .teaching-menu,.row-menu{position:relative}
 .teaching-menu>summary,.row-menu>summary{display:grid;place-items:center;min-width:40px;min-height:40px;border:1px solid #9aafc0;border-radius:9px;background:#fff;color:#174d76;cursor:pointer;list-style:none;font-weight:800}
 .teaching-menu>summary::-webkit-details-marker,.row-menu>summary::-webkit-details-marker{display:none}
@@ -391,20 +391,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .inline-rename input{width:min(380px,45vw);min-width:100px;padding:.4rem .5rem;border:1px solid #718ba2;border-radius:6px}
 .inline-rename button{min-height:32px;padding:.25rem .5rem;font-size:.78rem}
 .archived-classes-section{padding-top:.8rem}.archived-classes-section>#toggle-archived-classes{min-height:36px;margin-bottom:.5rem}
-.class-access-dialog{box-sizing:border-box;width:min(560px,calc(100vw - 24px));max-height:min(80dvh,720px);padding:1.1rem;border:1px solid #9aafc0;border-radius:14px;background:#fff;color:#17324d}
-.class-access-dialog[open]{display:flex;flex-direction:column}.access-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
-.access-dialog-head .eyebrow{margin:0;font-size:.68rem;letter-spacing:.08em}.access-dialog-head h2{margin:.15rem 0;font-size:1.2rem}
-.access-dialog-head .form-note{margin:.2rem 0 .6rem}.access-dialog-head>button{min-width:36px;min-height:36px;font-size:1.3rem}
-.access-search{flex:none}.access-bulk{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.55rem 0;color:#52677b;font-size:.82rem}
-.access-bulk label{display:flex;align-items:center;gap:.5rem}.access-bulk input,.access-member>input{width:18px;height:18px;accent-color:#075b9d}
-.access-list{min-height:50px;max-height:42dvh;overflow:auto;border-top:1px solid #dbe4ed;border-bottom:1px solid #dbe4ed}
-.access-member{display:flex;align-items:center;gap:.75rem;min-height:54px;padding:.35rem .45rem;border-bottom:1px solid #e8eef3;cursor:pointer}
-.access-member:last-child{border-bottom:0}.access-member-identity{display:grid;gap:.1rem;min-width:0}
-.access-member-identity strong{overflow-wrap:anywhere;font-size:.88rem}.access-member-identity small{color:#52677b;font-size:.76rem}
-.class-access-dialog .actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:.8rem}
-.class-access-dialog .actions .danger:not(:disabled){background:#a32119;border-color:#a32119;color:white}
-.class-access-dialog .actions .danger:not(:disabled):hover{background:#811b15;color:#fff}
-.cloud-portal .teaching-menu nav a:focus-visible,.cloud-portal .row-menu-options button:focus-visible,.cloud-portal .accordion-row button:focus-visible,.cloud-portal .access-member:focus-within{outline:3px solid #075b9d;outline-offset:2px}
+.cloud-portal .teaching-menu nav a:focus-visible,.cloud-portal .row-menu-options button:focus-visible,.cloud-portal .accordion-row button:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
 @media(max-width:700px){
  .cloud-portal:not(.landing-mode) .cloud-main{padding:0 .7rem 3rem}
  .cloud-classes-mode .portal-topbar{padding:5px 12px;flex-wrap:wrap;gap:.4rem}
@@ -417,7 +404,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
  .class-expanded-panel{padding:.25rem .6rem .75rem}.access-actions{grid-template-columns:1fr}.access-actions>button{justify-self:start}
  .unit-accordion-row{grid-template-columns:30px minmax(0,1fr) 32px}.unit-accordion-row>.row-menu{grid-column:3;grid-row:1}.unit-content-count{display:none}
  .unit-expanded-panel{padding:0 .4rem .5rem 1.8rem}.unit-content-actions{gap:.35rem}.ordered-content-row{gap:.3rem}.content-kind{flex-basis:60px;font-size:.68rem}
- .class-access-dialog{padding:.8rem}
 }
 
 /* Expanded names behave like the shared library title field. */
@@ -510,3 +496,28 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal .class-search-match{box-shadow:inset 4px 0 #0b609b;background:#edf6ff}
 .cloud-portal .class-search-match .accordion-name,.cloud-portal .class-search-match .content-title{font-weight:700}
 .cloud-portal .class-search:focus-within{outline:3px solid #075b9d;outline-offset:2px}
+
+.class-accordion-row{grid-template-columns:32px minmax(110px,250px) minmax(0,1fr) auto auto 38px}
+.class-edit-settings{min-height:36px;padding:.35rem .8rem;white-space:nowrap}
+.class-settings-dialog{box-sizing:border-box;width:min(720px,calc(100vw - 24px));max-height:min(88dvh,850px);padding:0;border:1px solid #9aafc0;border-radius:14px;background:#fff;color:#17324d;overflow:hidden}
+.class-settings-dialog::backdrop{background:rgb(16 32 48 / .5)}
+.class-settings-dialog form{display:flex;flex-direction:column;max-height:min(88dvh,850px)}
+.class-settings-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.2rem;border-bottom:1px solid #dbe4ed}
+.class-settings-head .eyebrow{margin:0 0 .2rem}.class-settings-head h2{margin:0;font-size:1.2rem}
+.class-settings-body{overflow:auto;padding:0 1.2rem;overscroll-behavior:contain}
+.class-settings-section{padding:1rem 0;border-bottom:1px solid #e3ebf1;scroll-margin-top:.6rem}
+.class-settings-section h3{margin:0 0 .8rem;font-size:1rem}
+.class-settings-section>label,.class-settings-pair>label{display:grid;gap:.35rem;margin:.55rem 0;color:#314961;font-weight:600}
+.class-settings-pair{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+.class-settings-section input,.class-settings-section select,.class-settings-section textarea{width:100%;min-height:40px;box-sizing:border-box}
+.class-settings-email-row{display:flex;gap:.5rem}.class-settings-email-row textarea{resize:vertical;min-height:56px}
+.class-settings-roster-head{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;margin:.9rem 0 .4rem;font-size:.82rem}.class-settings-roster-head span{color:#52677b;font-size:.75rem}
+.class-settings-roster-list{max-height:220px;overflow:auto;border:1px solid #dbe4ed;border-radius:8px}
+.class-settings-member{display:flex;align-items:center;gap:.65rem;padding:.55rem .7rem;border-bottom:1px solid #e8edf2;cursor:pointer}
+.class-settings-member:last-child{border-bottom:0}.class-settings-member input{width:18px;height:18px;flex:none;accent-color:#a32119}
+.class-settings-member-identity{display:grid;gap:.12rem;min-width:0}.class-settings-member-identity strong{overflow-wrap:anywhere}.class-settings-member-identity small{color:#647184}
+.class-settings-member.selected-for-removal .class-settings-member-identity{text-decoration:line-through;color:#647184}
+.class-settings-footer{display:flex;justify-content:flex-end;gap:.55rem;padding:.8rem 1.2rem;border-top:1px solid #dbe4ed;background:#f8fafc}
+.class-settings-dialog [role=alert]{margin:.5rem 1.2rem;color:#a32119}
+@media(max-width:850px){.class-accordion-row{grid-template-columns:32px minmax(0,1fr) 38px}.class-accordion-row .class-edit-settings{grid-column:2;grid-row:4;justify-self:start}.class-accordion-row .schedule-controls{grid-column:2;grid-row:2}.class-accordion-row .accordion-meta{grid-column:2;grid-row:3}.class-accordion-row .row-menu{grid-column:3;grid-row:1}}
+@media(max-width:600px){.class-settings-dialog{max-height:92dvh}.class-settings-dialog form{max-height:92dvh}.class-settings-pair{grid-template-columns:1fr;gap:0}.class-settings-head,.class-settings-footer{padding:.75rem}.class-settings-body{padding:0 .75rem}.class-settings-dialog [role=alert]{margin:.5rem .75rem}.class-settings-roster-head{align-items:flex-start;flex-direction:column}}
