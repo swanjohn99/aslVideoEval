@@ -2,7 +2,7 @@
 // A lesson with neither video nor description is removed from its unit, not its Library.
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js';
 import {probeVideo} from './cloudflare-storage.js';
-import {createLessonContentEditor,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261124-content-lock-v1';
+import {createLessonContentEditor,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 
 const $=id=>document.getElementById(id);
 const makeId=()=>crypto.randomUUID();
@@ -288,6 +288,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     if(inlineHost)inlineMount=mountInlineLessonEditor(dialog,inlineHost);
     const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;loaded=false;
     single=!!(addNew||lessonId);creating=addNew;
+    lessonContent.setLibraryImportVisible(!addNew);
     dialog.classList.toggle('single-lesson-editor',single);
     $('unit-lesson-management').hidden=single;
     $('unit-lessons-heading').textContent=addNew?'Add lesson':lessonId?'Edit lesson':'Manage lessons';

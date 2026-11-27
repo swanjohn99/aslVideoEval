@@ -104,6 +104,14 @@ test('both editors expose the same library actions; each saves to its own librar
   assert.match(portal,/onSaveLibrary:async\(\)=>\{[\s\S]*?type=form\.elements\.action\.value==='unit'\?'unit':'assignment'/);
 });
 
+test('new assignment and lesson editors hide library imports without removing edit or dropdown actions',()=>{
+  assert.match(shared,/function setLibraryImportVisible\(visible\)\{\s*for\(const key of \['from-unit','from-assignment'\]\)f\(key\)\.hidden=!visible;/);
+  assert.match(portal,/assignmentLessonContent\.setLibraryImportVisible\(!assignment \|\| !!current\?\.id\)/);
+  assert.match(unit,/lessonContent\.setLibraryImportVisible\(!addNew\)/);
+  assert.match(portal,/\['Add from assignment library',\(\)=>library\('assignment'\)\]/);
+  assert.match(portal,/\['Add from lesson library',\(\)=>library\('unit'\)\]/);
+});
+
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
   assert.match(library,/if\(canChoose\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
