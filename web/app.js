@@ -5193,7 +5193,8 @@ document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSof
 
 document.addEventListener('visibilitychange', () => {if (document.hidden) {pausePreview(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
 window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive) {event.preventDefault(); event.returnValue = '';}});
-void runGuardedLifecycleApp({initialize:boot,pathname:location.pathname})
+// Every Cloudflare entry to this Studio shell shares the same tab lock, including /index.html.
+void runGuardedLifecycleApp({initialize:boot,pathname:cloudStorage ? '/studio' : location.pathname})
   .catch(error=>notify('Unable to start the review studio: '+error.message,true));
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));

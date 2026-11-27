@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createActiveAppSession, isClipResponseAppPath} from '../web/active-app-session.js';
+import {createActiveAppSession, isClipResponseAppPath, isClipResponseStudioPath} from '../web/active-app-session.js';
 
 function lockManager() {
   const owners = new Map();
@@ -81,4 +81,11 @@ test('application routes are explicit; recorder and auth routes stay outside gat
     assert.equal(isClipResponseAppPath(path),true,path);
   for (const path of ['/recorder','/auth/callback','/api/auth','/login','/slide-recorder','/'])
     assert.equal(isClipResponseAppPath(path),false,path);
+});
+
+test('only Studio and its student alias share the exclusive tab lock',()=>{
+  for(const path of ['/studio','/studio/','/student','/student/'])
+    assert.equal(isClipResponseStudioPath(path),true,path);
+  for(const path of ['/classes','/classes/','/quiz','/lms','/library','/studio-other','/login','/'])
+    assert.equal(isClipResponseStudioPath(path),false,path);
 });

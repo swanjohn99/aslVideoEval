@@ -1,7 +1,7 @@
-// App startup must acquire the account's origin-local Web Lock BEFORE
-// CloudflareStorage.setUser() or any upload scheduler / media recovery starts.
+// Studio startup must acquire the account's origin-local Web Lock before
+// its controllers or media recovery start. Other app routes still check server policy.
 // The D1 capability endpoint, not a browser feature flag, decides activation.
-import {createActiveAppSession,isClipResponseAppPath,mountActiveAppNotice} from './active-app-session.js';
+import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
 
 function showBlockedNotice({session,accountId,onReady,document,window}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
@@ -27,8 +27,8 @@ function maintenance({document,window}){
 }
 /**
  * Starts the supplied application exactly once. Authentication and capabilities
- * are fetched before the existing controller boots. A duplicate tab never
- * constructs a media session; blocked Retry acquires the exact same account.
+ * are fetched before the existing controller boots. A duplicate Studio tab
+ * never starts its controllers; blocked Retry acquires the same account.
  *
  * @returns {Promise<'started'|'blocked'|'maintenance'>}
  */
@@ -58,7 +58,9 @@ export async function runGuardedLifecycleApp({
   const authResponse=await fetchImpl('/api/auth/status',{credentials:'same-origin',cache:'no-store'});
   if(!authResponse.ok)throw new Error('Authentication state could not be verified.');
   const identity=(await authResponse.json()).user;
-  if(!identity?.id){await initialize();return 'started';} // Auth pages own login state.
+  if(!identity?.id || !isClipResponseStudioPath(pathname)){
+    await initialize();return 'started';
+  }
   let started=false,closed=false;
   const session=createSession({locks,onChange:snapshot=>{
     if(started&&!closed&&snapshot.state==='lost') window?.location?.reload?.();
