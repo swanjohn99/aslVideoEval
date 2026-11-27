@@ -1,3 +1,4 @@
+import {libraryUrl} from './library-route.js';
 import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-extra-options';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
@@ -658,9 +659,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(page.hidden)return true;
     if(!confirmDiscard()) {
       // Browser Back has already changed the URL; restore the Library route.
-      if(!navigate)history.pushState({clipresponseTeachingLibrary:currentType},'',
-        location.pathname+location.search+
-        (currentType==='unit'?'#unit-lesson-library':currentType==='response'?'#teacher-response-library':'#assignment-library'));
+      if(!navigate)history.pushState({clipresponseTeachingLibrary:currentType},'',libraryUrl(currentType));
       return false;
     }
     hidePresentation();
