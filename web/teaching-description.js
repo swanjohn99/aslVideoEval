@@ -106,7 +106,27 @@ export function renderVideoTextContent(parent, {
   return {hasVideo: !!hasVideo, hasText};
 }
 
-export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify}) {
+// All rich-text surfaces use the same command and image-picker behavior.
+export function bindRichTextToolbar({editor,imageInput,formatButtons=[],imageButton,commandFor=button=>button.dataset.richTextFormat,canEdit=()=>true}) {
+  const editable=()=>editor.contentEditable==='true'&&canEdit();
+  const commands=new Set(['bold','italic','underline','insertUnorderedList','insertOrderedList']);
+  for(const button of formatButtons){
+    button.addEventListener('mousedown',event=>event.preventDefault());
+    button.addEventListener('click',()=>{
+      const command=commandFor(button);
+      if(button.disabled||!editable()||!commands.has(command))return;
+      editor.focus();
+      document.execCommand(command,false,null);
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+  }
+  imageButton?.addEventListener('click',()=>{
+    if(!imageButton.disabled&&editable()&&!imageInput.disabled)imageInput.click();
+  });
+}
+
+export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar}) {
+  if(toolbar)bindRichTextToolbar({editor,imageInput,...toolbar});
   let currentId=null, saved=null, uploadInProgress=false;
   const value=()=>encode(editor.childNodes);
   function flush() {

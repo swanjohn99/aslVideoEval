@@ -102,22 +102,14 @@ export function createLessonContentEditor({
       // Only actual recording/storage errors should reopen the recorder.
     }finally{if(active(version,id)){mediaBusy=false;updateControls();}}
   }
-  function format(button,command){
-    button.addEventListener('mousedown',event=>event.preventDefault());
-    button.addEventListener('click',()=>{
-      if(disabled)return;
-      desc.focus();document.execCommand(command,false,null);
-      desc.dispatchEvent(new Event('input',{bubbles:true}));
-    });
-  }
-  for(const button of root.querySelectorAll('[data-unit-format]'))
-    format(button,button.dataset.unitFormat);
   const editor=createTeachingDescriptionEditor({
     editor:desc,imageInput,notify,
+    toolbar:{formatButtons:root.querySelectorAll('[data-unit-format]'),
+      commandFor:button=>button.dataset.unitFormat,imageButton:f('insert-image'),
+      canEdit:()=>!!selectedId&&!disabled},
     onChange:(id,value)=>{if(id===selectedId&&!disabled)onDescription?.(id,value);}
   });
   title.addEventListener('input',()=>{if(selectedId&&!disabled)onTitle?.(title.value);});
-  f('insert-image').onclick=()=>{if(selectedId&&!disabled)imageInput.click();};
   f('clear-description').onclick=()=>{
     if(!selectedId||disabled)return;
     editor.restore(selectedId,[]);

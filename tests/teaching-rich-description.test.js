@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hasTeachingDescription} from '../web/teaching-description.js';
+import {hasTeachingDescription,bindRichTextToolbar} from '../web/teaching-description.js';
 import {readFileSync} from 'node:fs';
 
 test('empty formatted document does not qualify as a Library description',()=>{
@@ -61,4 +61,44 @@ test('lesson editing requires explicit Save or Save New and offers duplicate-tit
   assert.doesNotMatch(editor,/function newEntry\(/);
   assert.doesNotMatch(editor,/function saveMetadata\(/);
   assert.doesNotMatch(editor,/function addToLibrary\(/);
+});
+
+test('shared rich-text controls preserve focus, dispatch changes and respect locks',()=>{
+  const control=()=>({disabled:false,handlers:{},dataset:{},
+    addEventListener(name,fn){this.handlers[name]=fn;}});
+  const button=control(), imageButton=control(), imageInput=control();
+  button.dataset.richTextFormat='bold';
+  let focus=0,inputs=0,picks=0,prevented=0,allowed=true;
+  const calls=[];
+  const editor={contentEditable:'true',focus(){focus++;},dispatchEvent(event){
+    assert.equal(event.type,'input');assert.equal(event.bubbles,true);inputs++;
+  }};
+  imageInput.click=()=>picks++;
+  const original=globalThis.document;
+  globalThis.document={execCommand(...args){calls.push(args);}};
+  try{
+    bindRichTextToolbar({editor,imageInput,formatButtons:[button],imageButton,canEdit:()=>allowed});
+    button.handlers.mousedown({preventDefault(){prevented++;}});
+    button.handlers.click();imageButton.handlers.click();
+    assert.deepEqual(calls,[['bold',false,null]]);
+    assert.deepEqual([focus,inputs,picks,prevented],[1,1,1,1]);
+    editor.contentEditable='false';
+    button.handlers.click();imageButton.handlers.click();
+    editor.contentEditable='true';allowed=false;
+    button.handlers.click();imageButton.handlers.click();
+    allowed=true;button.disabled=true;imageInput.disabled=true;
+    button.handlers.click();imageButton.handlers.click();
+    button.disabled=false;button.dataset.richTextFormat='insertHTML';
+    button.handlers.click();
+    assert.deepEqual([focus,inputs,picks],[1,1,1]);
+  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+});
+
+test('all teaching rich-text editors delegate toolbar commands to the common editor',()=>{
+  for(const file of ['lesson-content-editor.js','unit-lesson-editor.js','teaching-library.js']){
+    const source=readFileSync(new URL('../web/'+file,import.meta.url),'utf8');
+    assert.match(source,/createTeachingDescriptionEditor\(/);
+    assert.match(source,/toolbar:\s*\{/);
+    assert.doesNotMatch(source,/document\.execCommand\(/);
+  }
 });
