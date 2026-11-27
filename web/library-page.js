@@ -1,3 +1,4 @@
+import {createUnitLibrary} from './unit-library.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {getAccountStatus} from './submission-settings.js';
@@ -23,6 +24,11 @@ async function boot(){
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   storage.setUser(status.user);
   account.setUser(status.user,{teacher:true});
+  if(type==='composition'){
+    document.title='Unit Library · ClipResponse';
+    const unitLibrary=createUnitLibrary({request,notify,onClose:()=>location.assign('/classes')});
+    await unitLibrary.open({});notify('');return;
+  }
   const response=type==='response';
   const library=createTeachingLibrary({
     storage,request:response?createStandaloneResponseRequest({request,onWorkspace:data=>{
@@ -37,7 +43,7 @@ async function boot(){
   document.title=$('teaching-library-heading').textContent+' · ClipResponse';
   // Provide normal links so any of the libraries can be opened in a new tab.
   const menu=$('teaching-library-import').parentElement;
-  for(const [kind,label] of [['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library']]){
+  for(const [kind,label] of [['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library'],['composition','Unit Library']]){
     if(kind===type)continue;
     const link=document.createElement('a');link.href=libraryUrl(kind);link.textContent=label;
     link.className='button secondary';
