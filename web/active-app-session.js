@@ -1,8 +1,13 @@
-// One active ClipResponse application per authenticated account, origin and browser profile.
-// PR9 mounts this gate *before* application or media-session initialization.
+// One active ClipResponse Studio per authenticated account, origin and browser profile.
+// Studio acquires this gate before controller or media-session initialization.
 // Web Locks, not timestamps, decide ownership; a hidden tab keeps its lock.
 export function isClipResponseAppPath(pathname = '') {
   return /^\/(?:studio|student|classes|quiz|lms)(?:\/|$)/.test(pathname);
+}
+
+// /student serves the same Studio interface and shares its account lock.
+export function isClipResponseStudioPath(pathname = '') {
+  return /^\/(?:studio|student)(?:\/|$)/.test(pathname);
 }
 
 export function createActiveAppSession({
@@ -124,8 +129,8 @@ export function mountActiveAppNotice({host, session, accountId, onReady} = {}) {
       message.textContent = state === 'unsupported'
         ? 'This browser does not support Web Locks. Use a current Chrome or Edge browser.'
         : state === 'error' || state === 'lost'
-          ? 'The active-tab lock could not be held. Retry before opening ClipResponse.'
-          : 'ClipResponse is already open in another tab.';
+          ? 'The active-tab lock could not be held. Retry before opening Studio.'
+          : 'Studio is already open in another tab. Close the other Studio tab, then select Retry.';
       retry.disabled = false;
     }
     starting = false;
