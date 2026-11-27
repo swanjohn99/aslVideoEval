@@ -871,19 +871,27 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
   if(!list.childElementCount)list.append(empty('No lessons or assignments yet. Use the buttons above to add content.'));
   return list;
 }
-function openNewAssignmentFromLibrary(unit,type){
-  if($('text-dialog').open)return;
-  openText('assignment',unit.id,'Add assignment',true);
-  if(!$('text-dialog').open)return;
-  pickingUnitLesson=false;
-  teachingLibrary.open(type,{select:true});
-}
-async function openNewLessonFromLibrary(unit,type){
-  if(unitLessonEditor.isOpen())return;
-  await unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true});
-  if(!unitLessonEditor.isOpen()||$('unit-lessons-save').disabled)return;
-  pickingUnitLesson=true;
-  teachingLibrary.open(type,{select:true});
+function openNewContent(unit,unitBox,kind,type=null){
+  let host=unitBox.querySelector('.unit-expanded-panel > .inline-assignment-host');
+  if(!host){
+    unitBox.querySelector('.accordion-toggle')?.click();
+    const row=[...document.querySelectorAll('.unit-accordion-row')].find(row=>row.dataset.accordionId===unit.id);
+    host=row?.parentElement.querySelector('.unit-expanded-panel > .inline-assignment-host');
+  }
+  if(!host)return;
+  if(kind==='assignment'){
+    openText('assignment',unit.id,'Add assignment',true,null,host);
+    if(!$('text-dialog').open)return;
+    pickingUnitLesson=false;
+    if(type)teachingLibrary.open(type,{select:true});
+    else $('assignment-lesson-title').focus();
+  }else{
+    void (async()=>{
+      await unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true,inlineHost:host});
+      if(!unitLessonEditor.isOpen()||$('unit-lessons-save').disabled)return;
+      if(type){pickingUnitLesson=true;teachingLibrary.open(type,{select:true});}
+    })();
+  }
 }
 function hierarchyAddMenu(kind,create,library){
   const menu=document.createElement('details');menu.className='row-menu hierarchy-add-menu';
@@ -957,7 +965,7 @@ function renderTeachingClass(course,match,expandedClassId){
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';
-    for(const unit of course.units){const unitBox=document.createElement('section');unitBox.className='teaching-unit';const unitRow=document.createElement('div');unitRow.className='accordion-row unit-accordion-row';unitRow.dataset.accordionId=unit.id;const unitMatch=match.units.get(unit.id);const unitOpen=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,Boolean(unitMatch?.items.size));const toggleUnit=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!unitOpen);renderDashboard();restoreClassFocus('unit:'+unit.id);};const unitToggle=focusKey(actionButton('',toggleUnit),'unit:'+unit.id);unitToggle.className='accordion-toggle';unitToggle.setAttribute('aria-expanded',String(unitOpen));unitToggle.innerHTML='<span class="chevron" aria-hidden="true">›</span>';unitToggle.setAttribute('aria-label',`${unitOpen?'Collapse':'Expand'} ${unit.title}`);const unitTitle=document.createElement('div');unitTitle.className='accordion-name';if(teachingUI.unitNameDrafts.has(unit.id))unitTitle.append(unitRenameEditor(unit));else{const unitStrong=actionButton(unit.title,toggleUnit);unitStrong.classList.add('accordion-name-button');unitStrong.setAttribute('aria-expanded',String(unitOpen));unitTitle.append(unitStrong);const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.unitNameDrafts.set(unit.id,unit.title);renderDashboard();});rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+unit.title);unitTitle.append(rename);}const unitCount=document.createElement('span');unitCount.className='unit-content-count';unitCount.textContent=`${(unit.content_items||[]).length} item${(unit.content_items||[]).length===1?'':'s'}`;const unitActions=document.createElement('div');unitActions.className='hierarchy-row-actions';const unitEdit=actionButton('Edit',()=>openUnitSettings(course,unit));unitEdit.className='primary';unitActions.append(unitEdit,hierarchyAddMenu('Assignment',()=>openText('assignment',unit.id,'Add assignment',true),type=>openNewAssignmentFromLibrary(unit,type)),hierarchyAddMenu('Lesson',()=>{const host=unitBox.querySelector('.inline-assignment-host');if(host)openInlineLesson(unit,host);else void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true});},type=>openNewLessonFromLibrary(unit,type)),teachingMenu(course,unit));unitRow.append(unitToggle,unitTitle,scheduleControls('unit',course,unit),unitActions);markSearchMatch(unitRow,unitMatch?.title);unitRow.addEventListener('click',event=>{if(!event.target.closest('button,input,.row-menu,.inline-rename,.schedule-controls'))toggleUnit();});unitBox.append(unitRow);
+    for(const unit of course.units){const unitBox=document.createElement('section');unitBox.className='teaching-unit';const unitRow=document.createElement('div');unitRow.className='accordion-row unit-accordion-row';unitRow.dataset.accordionId=unit.id;const unitMatch=match.units.get(unit.id);const unitOpen=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,Boolean(unitMatch?.items.size));const toggleUnit=()=>{if(!dismissInlineEditor(false))return;setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!unitOpen);renderDashboard();restoreClassFocus('unit:'+unit.id);};const unitToggle=focusKey(actionButton('',toggleUnit),'unit:'+unit.id);unitToggle.className='accordion-toggle';unitToggle.setAttribute('aria-expanded',String(unitOpen));unitToggle.innerHTML='<span class="chevron" aria-hidden="true">›</span>';unitToggle.setAttribute('aria-label',`${unitOpen?'Collapse':'Expand'} ${unit.title}`);const unitTitle=document.createElement('div');unitTitle.className='accordion-name';if(teachingUI.unitNameDrafts.has(unit.id))unitTitle.append(unitRenameEditor(unit));else{const unitStrong=actionButton(unit.title,toggleUnit);unitStrong.classList.add('accordion-name-button');unitStrong.setAttribute('aria-expanded',String(unitOpen));unitTitle.append(unitStrong);const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.unitNameDrafts.set(unit.id,unit.title);renderDashboard();});rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+unit.title);unitTitle.append(rename);}const unitCount=document.createElement('span');unitCount.className='unit-content-count';unitCount.textContent=`${(unit.content_items||[]).length} item${(unit.content_items||[]).length===1?'':'s'}`;const unitActions=document.createElement('div');unitActions.className='hierarchy-row-actions';const unitEdit=actionButton('Edit',()=>openUnitSettings(course,unit));unitEdit.className='primary';unitActions.append(unitEdit,hierarchyAddMenu('Assignment',()=>openNewContent(unit,unitBox,'assignment'),type=>openNewContent(unit,unitBox,'assignment',type)),hierarchyAddMenu('Lesson',()=>openNewContent(unit,unitBox,'lesson'),type=>openNewContent(unit,unitBox,'lesson',type)),teachingMenu(course,unit));unitRow.append(unitToggle,unitTitle,scheduleControls('unit',course,unit),unitActions);markSearchMatch(unitRow,unitMatch?.title);unitRow.addEventListener('click',event=>{if(!event.target.closest('button,input,.row-menu,.inline-rename,.schedule-controls'))toggleUnit();});unitBox.append(unitRow);
       if(unitOpen){const contents=document.createElement('div');contents.className='unit-expanded-panel';const newAssignmentHost=document.createElement('div');newAssignmentHost.className='inline-assignment-host';newAssignmentHost.hidden=true;contents.append(newAssignmentHost,renderOrderedTeachingContent(course,unit,unitMatch));unitBox.append(contents);}units.append(unitBox);
     }
     if(!course.units.length)units.append(empty('No units yet. Add a unit to organize lessons and assignments.'));
