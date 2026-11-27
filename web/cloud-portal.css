@@ -521,3 +521,8 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-settings-dialog [role=alert]{margin:.5rem 1.2rem;color:#a32119}
 @media(max-width:850px){.class-accordion-row{grid-template-columns:32px minmax(0,1fr) 38px}.class-accordion-row .class-edit-settings{grid-column:2;grid-row:4;justify-self:start}.class-accordion-row .schedule-controls{grid-column:2;grid-row:2}.class-accordion-row .accordion-meta{grid-column:2;grid-row:3}.class-accordion-row .row-menu{grid-column:3;grid-row:1}}
 @media(max-width:600px){.class-settings-dialog{max-height:92dvh}.class-settings-dialog form{max-height:92dvh}.class-settings-pair{grid-template-columns:1fr;gap:0}.class-settings-head,.class-settings-footer{padding:.75rem}.class-settings-body{padding:0 .75rem}.class-settings-dialog [role=alert]{margin:.5rem .75rem}.class-settings-roster-head{align-items:flex-start;flex-direction:column}}
+
+/* Keep the rename pencil next to the natural-width class/unit title. */
+.cloud-portal .class-accordion-row .accordion-name,.cloud-portal .unit-accordion-row .accordion-name{flex-direction:row;align-items:center;gap:.25rem}
+.cloud-portal .accordion-name>.accordion-name-button{flex:0 1 auto;width:auto;min-width:0;max-width:100%}
+.cloud-portal .accordion-name>.rename-trigger{flex:none;width:auto;min-width:26px;padding:.15rem .3rem}

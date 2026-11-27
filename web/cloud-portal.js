@@ -9,7 +9,7 @@ import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExp
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-select';
 import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';
 import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 import {hasTeachingDescription} from './teaching-description.js';
