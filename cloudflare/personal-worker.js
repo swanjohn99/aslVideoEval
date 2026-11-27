@@ -78,6 +78,10 @@ export default {
       catch (error) { console.error('App gateway failure', error); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
+      const user=await actorFor(request,env.DB);
+      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
+    }
     if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
     if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
       const user = env.DB ? await actorFor(request, env.DB) : null;
