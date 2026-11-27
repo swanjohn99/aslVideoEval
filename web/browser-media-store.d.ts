@@ -73,6 +73,7 @@ export interface BrowserMediaStore {
     attemptMetadata?: Record<string, unknown> | null; recordingSource?: string | null;
     submitIntent?: { accepted?: boolean; [key: string]: unknown } | null;
   }): Promise<{ media: LocalMedia; job?: MediaJob }>;
+  markAttachmentSynced(id:string,owner?:string):Promise<LocalMedia>;
   acceptMedia(options: {mediaId:string;destination:Record<string,unknown>;target:Record<string,unknown>;
     mutation:Record<string,unknown>;owner?:string}):Promise<{mediaId:string;jobId:string;localRevision:number}>;
   saveDraft(identity:Record<string,unknown>,value:unknown):Promise<unknown>;

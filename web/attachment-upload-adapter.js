@@ -3,20 +3,23 @@
 // attachments have immutable IDs and need no video probing or thumbnails.
 import {ATTACHMENT_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
 export function createAttachmentUploadAdapter(storage){
-  let session=null,owner=null,controller=null,running=null,timer=null;
+  let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
   const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
   function stop(){
     clearTimeout(timer);timer=null;controller?.abort();
     globalThis.window?.removeEventListener('online',wake);
-    session=null;owner=null;controller=null;running=null;
+    session=null;owner=null;controller=null;running=null;requested=false;
   }
   function start(s,o){
     stop();session=s;owner=String(o);controller=new AbortController();
     globalThis.window?.addEventListener('online',wake);wake();
   }
   function wake(){
-    if(!session||running)return;
+    if(!session)return;
+    if(running){requested=true;return;}
+    requested=false;
+    let retry=false;
     const s=session,o=owner,signal=controller.signal;
     clearTimeout(timer);timer=null;
     const work=(async()=>{
@@ -38,14 +41,16 @@ export function createAttachmentUploadAdapter(storage){
             if(!active(s,o)||signal.aborted)return;
             await s.store.markAttachmentSynced(node.id,o);changed();
           },{name:node.name,type:'attachment'});
-        }catch(e){if(!signal.aborted)console.warn('Attachment synchronization will retry:',e.message);}
+        }catch(e){if(!signal.aborted){retry=true;console.warn('Attachment synchronization will retry:',e.message);}}
       }
     })();
     running=work;
-    void work.catch(e=>console.warn('Attachment queue recovery:',e.message)).finally(()=>{
+    void work.catch(e=>{retry=true;console.warn('Attachment queue recovery:',e.message);}).finally(()=>{
       if(running!==work)return;
       running=null;
-      if(active(s,o))timer=setTimeout(wake,20000);
+      if(active(s,o)){
+        if(requested)wake();else if(retry)timer=setTimeout(wake,20000);
+      }
     });
   }
   async function save(file){

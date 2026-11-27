@@ -325,6 +325,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
     // Unsynchronized files are only readable by the account that staged them.
     if(local?.kind==='attachment-upload'&&local.blob)return local.blob;
+    if(!session.playbackManager)throw new Error('The file cache could not start. Reload and try again.');
     return session.playbackManager.resolveBlob(session.describeAsset(node.id));
   }
   async videoBlob(id) {

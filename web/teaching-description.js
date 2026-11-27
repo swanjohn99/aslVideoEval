@@ -206,6 +206,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   function restore(id,description) {
     if(currentId!==id)return;
+    selectionEpoch++;
     clearTimeout(saved);
     editor.replaceChildren();
     if(Array.isArray(description))editor.append(decodeForEditor(description));
@@ -260,10 +261,11 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     }
   }
   async function insertDroppedFiles(files){
+    const epoch=selectionEpoch;
     const images=files.filter(file=>file.type.startsWith('image/'));
     const other=files.filter(file=>!file.type.startsWith('image/'));
     if(images.length)await insertImages(images);
-    if(other.length)await insertAttachments(other);
+    if(other.length&&epoch===selectionEpoch)await insertAttachments(other,captureRange(),epoch);
   }
   if(storage?.saveAttachment&&imageInput?.parentElement){
     const parent=imageInput.parentElement;
@@ -308,13 +310,13 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   async function insertImages(files) {
     if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
     uploadInProgress=true;
-    const originallySelected=currentId;
+    const originallySelected=currentId,epoch=selectionEpoch;
     try {
       const existing=JSON.stringify(value()).match(/"type":"img"/g)?.length||0;
       if(existing+files.length>MAX_IMAGES)throw new Error('Use no more than six inline images.');
       for(const file of files) {
         const src=await imageData(file);
-        if(currentId!==originallySelected||editor.contentEditable==='false')return;
+        if(epoch!==selectionEpoch||currentId!==originallySelected||editor.contentEditable==='false')return;
         const img=document.createElement('img');
         img.src=src;img.alt='Inline illustration';img.className='teaching-description-image';
         const selection=window.getSelection();

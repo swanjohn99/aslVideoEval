@@ -6,7 +6,7 @@ export function collectStudentPrefetchAssets({
   selectedAssignmentId = null, selectedSubmissionId = null, selectedUnitVideoId = null,
   registerAttachment = () => {},
 } = {}) {
-  const known = knownAssetIds instanceof Set ? knownAssetIds : new Set(knownAssetIds);
+  const known = new Set(knownAssetIds);
   const buckets = [[], [], []], seen = new Set();
   function add(value, tier) {
     if (value == null) return;
