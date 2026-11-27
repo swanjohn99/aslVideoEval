@@ -321,7 +321,20 @@ const teachingLibrary = createTeachingLibrary({
   request, storage:videoStorage, notify:message, onChoose:useTeachingLibraryVideo,
   onOpen:enterTeachingLibrary, onClose:leaveTeachingLibrary
 });
-const unitLibrary=createUnitLibrary({request,notify:message,onInsert:()=>refresh()});
+let unitLibraryReturnUrl=null;
+const unitLibrary=createUnitLibrary({request,notify:message,onInsert:()=>refresh(),
+  onOpen:()=>{
+    if(!unitLibraryReturnUrl){
+      unitLibraryReturnUrl=location.pathname+location.search+location.hash;
+      history.replaceState(history.state,'',libraryUrl('composition'));
+    }
+  },
+  onClose:()=>{
+    if(unitLibraryReturnUrl){
+      history.replaceState(history.state,'',unitLibraryReturnUrl);unitLibraryReturnUrl=null;
+    }
+  }
+});
 const unitLessonEditor = createUnitLessonEditor({
   request,storage:videoStorage,notify:message,
   pickLibrary:type=>{
