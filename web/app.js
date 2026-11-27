@@ -4,7 +4,7 @@ import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261127-library-select';
+import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';

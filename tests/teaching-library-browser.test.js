@@ -96,7 +96,10 @@ test('shared library controls save stars, filter, export and import formatted le
       }
     }
     await page.setViewportSize({width:1360,height:1000});
-    assert.equal(await row.getByRole('button',{name:'Select',exact:true}).count(),0,'management mode does not show Select');
+    const select=row.getByRole('button',{name:'Select',exact:true});
+    assert.equal(await select.isVisible(),true,'management mode keeps Select visible');
+    assert.equal(await select.isDisabled(),true,'no receiving editor in management mode');
+    assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
     assert.equal(await row.getByRole('img',{name:'Text only'}).count(),1);
     await row.getByRole('button',{name:'Rename '+type+' lesson',exact:true}).click();
     const renameInput=row.getByRole('textbox',{name:'Entry name'});
@@ -110,6 +113,9 @@ test('shared library controls save stars, filter, export and import formatted le
     await row.getByRole('button',{name:type+' lesson',exact:true}).waitFor();
     await row.getByRole('button',{name:'Edit',exact:true}).click();
     assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),true);
+    assert.equal(await page.locator('#teaching-library-use').isVisible(),true);
+    assert.equal(await page.locator('#teaching-library-use').isDisabled(),true);
+    assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
     await page.locator('#teaching-library-collapse').click();
     await row.locator('.library-extra-menu summary').click();
     assert.deepEqual(await row.locator('.library-extra-items button').allTextContents(),['Copy','Delete']);
@@ -280,6 +286,7 @@ test('shared library controls save stars, filter, export and import formatted le
   await reviewPage.evaluate(()=>window.library.open('response',{select:true}));
   const directRow=reviewPage.locator('[data-entry-id="video-13"]');
   await directRow.getByRole('button',{name:'Select',exact:true}).waitFor();
+  assert.equal(await directRow.getByRole('button',{name:'Select',exact:true}).isEnabled(),true);
   assert.deepEqual(await directRow.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
   await directRow.getByRole('button',{name:'Select',exact:true}).click();
   assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12','video-13']);
@@ -431,6 +438,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
       assert.equal(await page.locator('.portal-topbar').isVisible(),false);
       await row.locator('.library-extra-menu summary').click();
       assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+      assert.equal(await row.getByRole('button',{name:'Select',exact:true}).isEnabled(),true);
       await row.getByRole('button',{name:'Select',exact:true}).click();
       await editor.waitFor({state:'visible'});
       assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);

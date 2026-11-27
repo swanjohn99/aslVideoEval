@@ -1,6 +1,6 @@
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
-import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-library-select';
+import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-visible-select';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -171,7 +171,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-remove-video').hidden=!mediaExists(editor);
     $('teaching-library-remove-video').disabled=saving;
 
-    $('teaching-library-use').disabled=saving||dirty();
+    updateSelectButton($('teaching-library-use'),selectedEntry(),{draft:true});
     renderContentIcons($('teaching-library-entry-type'),editor);
     $('teaching-library-title').size=Math.max(1,Math.min(200,Array.from(editor.title||'').length+1));
     $('teaching-library-editor-favorite').disabled=saving||togglingFavorites.has(selectedId);
@@ -343,11 +343,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>{extra.open=false;run();};menu.append(button);};
     action('Copy',()=>copyEntry(item));action('Delete',()=>void remove(item));
     const media=document.createElement('div');media.className='library-row-media';
-    if(isSelectable(item)){
-      const select=document.createElement('button');select.type='button';select.className='primary library-select-entry';select.textContent='Select';select.disabled=saving;
-      select.onclick=()=>{const latest=targetEntry(rowTarget(item,false));if(latest)choose(latest);};
-      media.append(select);
-    }
+    const select=document.createElement('button');select.type='button';select.className='primary library-select-entry';select.textContent='Select';
+    updateSelectButton(select,item);
+    const selectionTarget=rowTarget(item,false);
+    select.onclick=()=>{const latest=targetEntry(selectionTarget);if(latest)choose(latest);};
+    media.append(select);
     for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
       const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
     }
@@ -411,7 +411,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title').disabled=false;
     $('teaching-library-new-tag-input').disabled=false;
     $('teaching-library-add-tag').disabled=false;
-    $('teaching-library-use').hidden=!isSelectable(selectedEntry());
     $('teaching-library-delete').hidden=!selectedId;
     const star=$('teaching-library-editor-favorite');
     star.hidden=!selectedId;star.textContent=editor.favorite?'★':'☆';star.setAttribute('aria-label',editor.favorite?'Remove favorite':'Favorite entry');star.setAttribute('aria-pressed',String(!!editor.favorite));
@@ -724,6 +723,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   function isSelectable(item) {
     return !!(choosing&&item?.id&&(mediaExists(item)||hasTeachingDescription(item.description))&&canChoose(item));
+  }
+  function updateSelectButton(button,item,{draft=false}={}){
+    // Visibility is independent of whether there is a receiving editor.
+    // Never deliver a selection to a stale or nonexistent destination.
+    button.hidden=false;
+    const reason=saving?'Wait for the current save to finish.'
+      :!item?.id?'Save the entry before selecting it.'
+      :!choosing?'Open the library from a lesson, assignment, or feedback editor to select an entry.'
+      :draft&&dirty()?'Save or discard your changes before selecting this entry.'
+      :!isSelectable(item)?'This entry cannot be used in the current editor.':'';
+    button.disabled=!!reason;
+    button.title=reason||'Select this entry';
   }
   function choose(item) {
     if(!saving&&isSelectable(item)&&close({selectingEntry:true}))onChoose({...item});
