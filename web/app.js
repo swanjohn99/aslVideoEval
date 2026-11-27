@@ -988,7 +988,7 @@ function renderProgress(view = buildSubmissionView()) {
   const moveSelectedAssignmentToTop = teacherSidebar && !lessonsActive && resetTeacherSidebarScroll && !studioRestoringScroll;
   if (moveSelectedAssignmentToTop) resetTeacherSidebarScroll = false;
   const focusedId = moveSelectedAssignmentToTop ? null : document.activeElement?.closest('[data-entry-id]')?.dataset.entryId;
-  const restoreListPosition = () => {
+  const restoreSidebarPosition = () => {
     if(tabbed && savedPosition && (!moveSelectedAssignmentToTop || studioRestoringScroll)) restoreListPosition(list,savedPosition);
     else list.scrollTop = moveSelectedAssignmentToTop ? 0 : scrollTop;
     if(studioRestoringScroll){lastSidebarSelectionId=list.querySelector('.selected[data-entry-id]')?.dataset.entryId||null;return;}
@@ -1082,7 +1082,7 @@ function renderProgress(view = buildSubmissionView()) {
   }
   if (!actual.length && !placeholders.length)
     list.append(element('p', 'muted', tabbed?(lessonsActive?'No lessons available.':'No assignments or submissions yet.'):allParticipating ? 'No classes or submissions yet.' : 'No lessons or videos in this folder.'));
-  restoreListPosition();
+  restoreSidebarPosition();
   if(tabbed && lessonsActive)$('review-progress').textContent='';else updateProgressLabel(view);
 }
 function emptyHierarchyCard(path, status) {
