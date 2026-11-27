@@ -12,6 +12,8 @@ test('login destination cannot become an external redirect', () => {
   assert.equal(safeNext('/recorder?tab=1'), '/recorder?tab=1');
   assert.equal(safeNext('/slide-recorder/?tab=1'), '/slide-recorder/?tab=1');
   assert.equal(safeNext('/slide-recorder-evil'), null);
+  assert.equal(safeNext('/library?type=response'),'/library?type=response');
+  assert.equal(safeNext('/library-evil'),null);
   for (const value of ['//evil.test', '/%2f/evil', 'https://evil.test', '/studio', '/recorder\\evil']) {
     assert.equal(safeNext(value), null);
   }
