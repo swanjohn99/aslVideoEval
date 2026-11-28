@@ -505,13 +505,17 @@ async function classTree(env, user, view) {
       }), content_items: []}));
     for(const unit of course.units){
       unit.effective_starts_at=effectiveUnitStart(course,unit);
+      // An unset unit start inherits the class schedule; never turn it into an explicit override.
+      unit.status=classCategory({starts_at:unit.effective_starts_at,ends_at:course.ends_at});
       for(const lesson of unit.lessons)lesson.effective_starts_at=effectiveLessonStart(course,unit,lesson);
       if(view==='participating'){
         unit.assignments=unit.assignments.filter(item=>item.released);
         unit.lessons=unit.lessons.filter(item=>item.effective_starts_at===null||Date.now()>=item.effective_starts_at);
       }
     }
-    if(view==='participating')course.units=course.units.filter(unit=>unit.lessons.length||unit.assignments.length);
+    // Current units are available even before content is added. Preserve the existing
+    // navigation for released assignments and historical content outside the current period.
+    if(view==='participating')course.units=course.units.filter(unit=>unit.status==='current'||unit.lessons.length||unit.assignments.length);
     if (view === 'teaching' && course.units.length) {
       for (const unit of course.units) {
         const lessonById = new Map(unit.lessons.map(item => [item.id,item]));
