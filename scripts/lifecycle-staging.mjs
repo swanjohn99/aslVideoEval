@@ -1,16 +1,14 @@
 import {readFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {assertStaging, resourceNames, schemaFingerprint} from './select-staging-schema.mjs';
 import {lifecycleBackfillSql} from '../cloudflare/lifecycle-cutover.js';
 
 const mode=process.argv[2]||'status';
 if(!['activate','maintenance','status'].includes(mode))throw new Error('Use activate, maintenance or status.');
 const config=JSON.parse(await readFile('.wrangler.deploy.jsonc','utf8'));
-if(config.name!=='clipresponse-staging'||config.d1_databases?.[0]?.database_name!=='clipresponse-staging'||
-  config.d1_databases[0].database_id!=='e0b812c4-fc75-44b8-9b90-0358877c88c9'||
-  config.r2_buckets?.[0]?.bucket_name!=='clipresponse-videos-staging'||
-  config.vars?.APP_ORIGIN!=='https://clipresponse-staging.michelle-boruah.workers.dev')
-  throw new Error('Refusing lifecycle changes outside the isolated staging resources.');
+const names = resourceNames(await schemaFingerprint('migrations-personal'));
+assertStaging(config, names);
 if(mode==='activate') {
   // Verify the deployed v2 client actually includes the current local-first
   // review workflow. The former storage.lifecycle.done(active) marker was
@@ -33,7 +31,7 @@ if(mode==='activate') {
 }
 const stamp=Date.now();
 function execute(sql) {
-  const result=spawnSync(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'d1','execute','clipresponse-staging',
+  const result=spawnSync(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'d1','execute',config.d1_databases[0].database_name,
     '--remote','--config','.wrangler.deploy.jsonc','--command',sql,'--json'],{encoding:'utf8',env:process.env});
   if(result.status!==0)throw new Error(result.stderr||result.stdout||'Could not update staging policy.');
   return JSON.parse(result.stdout);

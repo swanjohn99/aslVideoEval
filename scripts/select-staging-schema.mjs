@@ -1,0 +1,85 @@
+import {createHash} from 'node:crypto';
+import {readFile, readdir, writeFile, appendFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const baseDb = 'clipresponse-staging';
+const baseBucket = 'clipresponse-videos-staging';
+const stagingOrigin = 'https://clipresponse-staging.michelle-boruah.workers.dev';
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function schemaFingerprint(dir) {
+  const files = (await readdir(dir)).filter(name => name.endsWith('.sql')).sort();
+  if (!files.length) throw new Error('No D1 migrations found; refusing staging resource selection.');
+  const hash = createHash('sha256');
+  for (const name of files) {
+    const content = await readFile(join(dir, name));
+    hash.update(JSON.stringify([name, content.length]) + '\n');
+    hash.update(content);
+  }
+  return hash.digest('hex').slice(0, 24);
+}
+
+export function resourceNames(fingerprint) {
+  if (!/^[0-9a-f]{24}$/.test(fingerprint)) throw new Error('Invalid schema fingerprint.');
+  return {database: baseDb + '-' + fingerprint, bucket: baseBucket + '-' + fingerprint};
+}
+
+export function assertStaging(config, names = {database: baseDb, bucket: baseBucket}) {
+  const db = config.d1_databases?.[0];
+  const bucket = config.r2_buckets?.[0];
+  if (config.name !== baseDb || config.vars?.APP_ORIGIN !== stagingOrigin ||
+      config.d1_databases.length !== 1 || config.r2_buckets.length !== 1 ||
+      db?.binding !== 'DB' || db.database_name !== names.database ||
+      !uuid.test(db.database_id) || db.migrations_dir !== 'migrations-personal' ||
+      bucket?.binding !== 'VIDEOS' || bucket.bucket_name !== names.bucket)
+    throw new Error('Refusing resource changes outside isolated ClipResponse staging.');
+}
+
+export async function selectResources(config, api, fingerprint) {
+  assertStaging(config);
+  const names = resourceNames(fingerprint);
+  const original = await api('/d1/database/' + config.d1_databases[0].database_id);
+  if (original.name !== baseDb) throw new Error('Configured staging D1 ID does not belong to the staging database.');
+  const databases = await api('/d1/database?name=' + encodeURIComponent(names.database));
+  if (!Array.isArray(databases)) throw new Error('Unexpected D1 list response.');
+  let database = databases.find(item => item.name === names.database);
+  if (!database) database = await api('/d1/database', {method:'POST', body:JSON.stringify({name:names.database})});
+  if (database.name !== names.database || !uuid.test(database.uuid))
+    throw new Error('Unexpected staging database identity.');
+  const listed = await api('/r2/buckets?name_contains=' + encodeURIComponent(names.bucket));
+  if (!Array.isArray(listed.buckets)) throw new Error('Unexpected R2 list response.');
+  if (!listed.buckets.some(item => item.name === names.bucket))
+    await api('/r2/buckets', {method:'POST', body:JSON.stringify({name:names.bucket})});
+  const next = structuredClone(config);
+  next.d1_databases[0].database_name = names.database;
+  next.d1_databases[0].database_id = database.uuid;
+  next.r2_buckets[0].bucket_name = names.bucket;
+  assertStaging(next, names);
+  return next;
+}
+
+async function main() {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!token || !/^[a-f0-9]{32}$/i.test(account || '')) throw new Error('Staging Cloudflare credentials are required.');
+  const configPath = '.wrangler.deploy.jsonc';
+  const config = JSON.parse(await readFile(configPath,'utf8'));
+  assertStaging(config);
+  const fingerprint = await schemaFingerprint(config.d1_databases[0].migrations_dir);
+  const api = async (path, options = {}) => {
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + path, {
+      ...options, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error('Staging resource selection failed (' + response.status + '): ' + (result.errors || []).map(error => error.message).join('; '));
+    return result.result;
+  };
+  const next = await selectResources(config, api, fingerprint);
+  await writeFile(configPath, JSON.stringify(next,null,2) + '\n');
+  if (process.env.GITHUB_OUTPUT)
+    await appendFile(process.env.GITHUB_OUTPUT, 'database_name=' + next.d1_databases[0].database_name + '\nbucket_name=' + next.r2_buckets[0].bucket_name + '\n');
+  console.log('Selected staging schema ' + fingerprint + ': ' + next.d1_databases[0].database_name + ' / ' + next.r2_buckets[0].bucket_name + '. Previous resources are retained.');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
