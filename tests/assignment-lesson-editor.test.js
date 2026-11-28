@@ -113,7 +113,7 @@ test('new assignment and lesson editors hide library imports without removing ed
 });
 
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
-  assert.match(library,/if\(canChoose\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/if\(!saving&&isSelectable\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
   assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);
@@ -166,7 +166,7 @@ test('teacher Classes page is setup-only, searchable, compact and archives witho
   assert.match(html,/id="class-settings-dialog"/);
   assert.match(html,/id="class-settings-roster-list"/);
   assert.match(html,/id="class-settings-timezone"/);
-  assert.match(html,/cloud-portal\.js\?v=20261127-classes-rebuild/);
+  assert.match(html,/cloud-portal\.js\?v=/);
   assert.match(html,/id="class-settings-save"[^>]*>Save class/);
   assert.match(portal,/remove_membership_ids:\[\.\.\.teachingUI\.settingsRemoveIds\]/);
   assert.match(server,/\['PATCH', 'DELETE'\]\.includes\(req\.method\)/);

@@ -2,9 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
+
+async function launchChromium(){
+  try{return await chromium.launch({headless:true});}
+  catch(error){
+    const installed='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    if(process.platform==='win32'&&existsSync(installed))
+      return chromium.launch({headless:true,executablePath:installed});
+    throw error;
+  }
+}
 
 const root=resolve(import.meta.dirname,'../web');
 const boot=`<script type="module">
@@ -66,7 +77,7 @@ test('shared library controls save stars, filter, export and import formatted le
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchChromium();t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1360,height:1000}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   let acceptDialogs=true;page.on('dialog',dialog=>acceptDialogs?dialog.accept():dialog.dismiss());
@@ -340,7 +351,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchChromium();t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1360,height:1000}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   page.on('dialog',dialog=>dialog.accept());
@@ -377,7 +388,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Classes must fit viewport at '+width);
     const row=page.locator('.class-accordion-row').first();
-    assert.equal(await row.evaluate(el=>getComputedStyle(el).display),'flex');
+    assert.equal(await row.evaluate(el=>getComputedStyle(el).display),'grid');
     await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
     await page.screenshot({path:resolve(import.meta.dirname,'../test-results/classes-layout-'+width+'.png'),fullPage:true});
   }
@@ -491,6 +502,17 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
   await lockedEditor.waitFor({state:'hidden'});
   for(const field of ['name','description','description_rich'])assert.equal(Object.hasOwn(assignmentWrites.at(-1),field),false);
+  // Creating an assignment uses the same inline host and remains a draft until Save.
+  const assignmentCount=assignmentWrites.length;
+  await page.getByLabel('Add assignment',{exact:true}).click();
+  await page.getByRole('button',{name:'Create new assignment',exact:true}).click();
+  await lockedEditor.waitFor({state:'visible'});
+  assert.equal(await lockedEditor.evaluate(el=>el.matches(':modal')),false);
+  assert.equal(await lockedEditor.evaluate(el=>el.parentElement.classList.contains('inline-assignment-host')),true);
+  assert.equal(await lockedEditor.locator('#assignment-lesson-title').evaluate(el=>document.activeElement===el),true);
+  await lockedEditor.getByRole('button',{name:'Cancel',exact:true}).click();
+  await lockedEditor.waitFor({state:'hidden'});
+  assert.equal(assignmentWrites.length,assignmentCount);
   // New lessons use the same inline editor as existing lessons.
   await page.getByLabel('Add lesson',{exact:true}).click();
   await page.getByRole('button',{name:'Create new lesson',exact:true}).click();

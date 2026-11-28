@@ -58,7 +58,7 @@ export function mountInlineLessonEditor(dialog,host){
   dialog.before(home);host.append(dialog);host.hidden=false;
   dialog.classList.add('inline-content-editor');
   return {
-    show(){dialog.show();dialog.scrollIntoView({block:'nearest'});},
+    show(){dialog.show();dialog.scrollIntoView({block:'start',inline:'nearest'});},
     close(){dialog.close();host.hidden=true;dialog.classList.remove('inline-content-editor');home.replaceWith(dialog);}
   };
 }

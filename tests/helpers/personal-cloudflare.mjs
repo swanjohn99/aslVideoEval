@@ -14,7 +14,7 @@ async function passwordHash(password, salt) {
   return [...new Uint8Array(bits)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export async function personalCloudflareFixture({bindings = {}, outboundService} = {}) {
+export async function personalCloudflareFixture({bindings = {}, outboundService, sharedContent = false} = {}) {
   const bundle = await build({entryPoints: [resolve(root, 'cloudflare/personal-worker.js')], bundle: true, format: 'esm', write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-05',
     cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1', bindings,
@@ -30,6 +30,10 @@ export async function personalCloudflareFixture({bindings = {}, outboundService}
   const db = await mf.getD1Database('DB');
   const migrations = (await readdir(resolve(root, 'migrations-personal'))).filter(name => name.endsWith('.sql')).sort();
   for (const file of migrations) {
+      // The current client stays on the pre-reset schema until the coordinated PR 4 rollout.
+      if(file.endsWith('_shared_content.sql')) {
+        if(!sharedContent) continue;
+      }
     await db.exec((await readFile(resolve(root, 'migrations-personal', file), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
   }
   const origin = String(await mf.ready).replace(/\/$/, '');

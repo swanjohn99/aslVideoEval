@@ -5,7 +5,7 @@ import {createLifecycleServerServices} from '../../cloudflare/lifecycle-services
 const root = resolve(import.meta.dirname,'../..');
 
 /** D1-only service fixture. Hooks run before the named migration. */
-export async function lifecycleMiniflareFixture({beforeFoundation,beforeReset,beforeScheduling}={}) {
+export async function lifecycleMiniflareFixture({beforeFoundation,beforeReset,beforeScheduling,sharedContent=false,beforeSharedContent}={}) {
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules:true,script:'export default {async fetch(){return new Response("ok");}}',
     compatibilityDate:'2026-11-05',cf:false,host:'127.0.0.1',d1Databases:['DB']
@@ -14,6 +14,11 @@ export async function lifecycleMiniflareFixture({beforeFoundation,beforeReset,be
     const db=await mf.getD1Database('DB');
     const migrations=(await readdir(resolve(root,'migrations-personal'))).filter(x=>x.endsWith('.sql')).sort();
     for(const file of migrations){
+      // The current client stays on the pre-reset schema until the coordinated PR 4 rollout.
+      if(file.endsWith('_shared_content.sql')) {
+        if(!sharedContent) continue;
+        if(beforeSharedContent) await beforeSharedContent(db);
+      }
       if(file.startsWith('0102_') && beforeFoundation) await beforeFoundation(db);
       if(file.startsWith('0112_') && beforeReset) await beforeReset(db);
       if(file.startsWith('0117_') && beforeScheduling) await beforeScheduling(db);
