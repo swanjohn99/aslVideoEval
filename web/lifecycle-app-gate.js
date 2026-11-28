@@ -30,7 +30,7 @@ function maintenance({document,window}){
  * are fetched before the existing controller boots. A duplicate Studio tab
  * never starts its controllers; blocked Retry acquires the same account.
  *
- * @returns {Promise<'started'|'blocked'|'maintenance'>}
+ * @returns {Promise<'started'|'blocked'|'maintenance'|'sign-in'>}
  */
 export async function runGuardedLifecycleApp({
   initialize,
@@ -46,7 +46,22 @@ export async function runGuardedLifecycleApp({
     await initialize();return 'started';
   }
   if(!fetchImpl)throw new Error('Cannot verify lifecycle capabilities.');
-  const response=await fetchImpl('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
+  const requestOptions={credentials:'same-origin',cache:'no-store'};
+  const signIn=()=>{
+    const destination=(window?.location?.pathname||pathname)+(window?.location?.search||'')+(window?.location?.hash||'');
+    window.location.replace('/login?next='+encodeURIComponent(destination));
+    return 'sign-in';
+  };
+  // Capabilities are authenticated. A D1 reset or expired cookie must send
+  // the visitor to the unguarded login shell before any app controllers boot.
+  const authResponse=await fetchImpl('/api/auth/status',requestOptions);
+  if(authResponse.status===401)return signIn();
+  if(!authResponse.ok)throw new Error('Authentication state could not be verified.');
+  const identity=(await authResponse.json()).user;
+  if(!identity?.id)return signIn();
+  const response=await fetchImpl('/api/lifecycle/capabilities',requestOptions);
+  // A session may expire or be revoked between the two requests.
+  if(response.status===401)return signIn();
   if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
   const caps=await response.json();
   if(caps.protocol_version!==2||!caps.required_capabilities?.manifest_sha256||
@@ -55,10 +70,7 @@ export async function runGuardedLifecycleApp({
   if(!caps.writes_available){
     onMaintenance({document,window});return 'maintenance';
   }
-  const authResponse=await fetchImpl('/api/auth/status',{credentials:'same-origin',cache:'no-store'});
-  if(!authResponse.ok)throw new Error('Authentication state could not be verified.');
-  const identity=(await authResponse.json()).user;
-  if(!identity?.id || !isClipResponseStudioPath(pathname)){
+  if(!isClipResponseStudioPath(pathname)){
     await initialize();return 'started';
   }
   let started=false,closed=false;
