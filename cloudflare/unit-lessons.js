@@ -1,3 +1,4 @@
+import {sharedContentEnvironment,resolveAuthoredRevision} from './shared-content.js';
 import {validAttachmentNode} from '../web/rich-text-attachment.js';
 import {scheduleTimestamp} from '../web/schedule-dates.js';
 // Unit lessons are metadata references. No unit/library operation copies R2 objects.
@@ -79,7 +80,8 @@ async function listUnitLessons(env,unit){
     const entry=await prepare(env,'SELECT * FROM teaching_library_entries WHERE id=? AND owner_id=?',id,unit.owner_id).first();
     if(entry)sources.set(id,entry);
   }
-  const items=persisted.filter(item=>!item.hidden).map(item=>present(item,sources.get(item.source_library_id)));
+  const items=await Promise.all(persisted.filter(item=>!item.hidden).map(async item=>({...present(item,sources.get(item.source_library_id)),...(env.sharedContent?await resolveAuthoredRevision(env,item,'lesson'): {})})));
+  if(env.sharedContent)return {items,feedback:[],persisted};
   // Existing unit discussion videos predate Lesson Entities. Project them into
   // the editor once, without moving/duplicating their underlying media.
   const existingFeedback=new Set(persisted.map(item=>item.source_feedback_id).filter(Boolean));
@@ -102,6 +104,7 @@ async function verifiedAsset(env,user,assetId){
   return asset.id;
 }
 export async function unitLessonsRoute(req,env,user,path){
+  env=await sharedContentEnvironment(env);
   const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media|schedule))?)?$/.exec(path);
   if(!route)return null;
   try{
@@ -291,6 +294,7 @@ const effectiveAssetSQL=`CASE
   ELSE COALESCE(t.asset_id,l.base_asset_id)
 END`;
 export async function unitLessonWorkspace(env,user,view){
+  env=await sharedContentEnvironment(env);
   const permission=view==='teaching'?'c.owner_id=?'
     :'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)';
   const list=await rows(prepare(env,`SELECT
@@ -308,12 +312,13 @@ export async function unitLessonWorkspace(env,user,view){
     WHERE l.hidden=0 AND l.archived_at IS NULL AND ${permission}
     ${view==='participating'?'AND (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))=0 OR MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?)':''}
     ORDER BY u.position,l.position,l.id`,user.id,...(view==='participating'?[Date.now()]:[])));
-  return list.map(row=>{
+  return Promise.all(list.map(async row=>{
     const title=row.title_override??row.library_title??row.base_title;
     const description=parse(row.description_override_json??row.library_description_json??row.base_description_json);
     const assetId=row.effective_asset_id||null;
     const details=assetId?parse(row.metadata_json):{};
     return {
+      ...(env.sharedContent?await resolveAuthoredRevision(env,row,'lesson'):{}),
       id:row.id,unit_id:row.unit_id,class_id:row.class_id,
       unit_title:row.unit_title,course_name:row.course_name,title,
       position:row.position,pending_job_id:row.pending_job_id,
@@ -325,9 +330,10 @@ export async function unitLessonWorkspace(env,user,view){
       ...details,
       asset:assetId?{id:assetId,filename:row.filename,mime:row.mime,size:row.size,kind:'unit_feedback'}:null
     };
-  });
+  }));
 }
 export async function authorizedUnitLessonAsset(env,user,assetId) {
+  env=await sharedContentEnvironment(env);
   return !!await prepare(env,`SELECT 1 FROM unit_lessons l
     JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
     LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id

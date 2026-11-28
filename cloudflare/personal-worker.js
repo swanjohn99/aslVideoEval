@@ -1,3 +1,4 @@
+import {SharedContentError} from './shared-content.js';
 import {submissionDefaults,persistSubmissionDefaults} from './submission-defaults.js';
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
@@ -41,7 +42,7 @@ async function handleApi(req, env, path) {
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
-    if (error instanceof HttpError) return json({error:error.message,...(error.code?{code:error.code}:{})},error.status);
+    if (error instanceof HttpError || error instanceof SharedContentError) return json({error:error.message,...(error.code?{code:error.code}:{})},error.status);
     if (error instanceof SyntaxError) return json({error: 'The request contains invalid JSON.'}, 400);
     if (String(error).includes('UNIQUE constraint')) return json({error: 'This account cannot be linked to that email address. Contact your class creator.'}, 409);
     if (/no such table|no such column|D1_ERROR.*table/i.test(String(error))) { console.error('D1 schema failure', error); return json({error: 'Database setup is incomplete. Apply the personal-account migrations and try again.'}, 503); }

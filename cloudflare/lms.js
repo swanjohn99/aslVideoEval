@@ -1,3 +1,4 @@
+import {sharedContentEnvironment,sharedContentRoute,resolveAuthoredRevision,revisionFence,contentBatch,prepareAuthoredRevision,assertContentStatement} from './shared-content.js';
 import {isAttachmentId} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
 import {submissionDefaults} from './submission-defaults.js';
@@ -207,6 +208,7 @@ async function assignmentFor(env, user, id, access = 'either') {
   }
   if (!owner && !assignmentVisibility({starts_at:assignment.class_starts_at},assignment).visible)
     throw new HttpError('This assignment has not been released.', 404);
+  if(env.sharedContent)Object.assign(assignment,await resolveAuthoredRevision(env,assignment,'assignment',!owner));
   return assignment;
 }
 async function unitFor(env, user, id, ownerOnly = false) {
@@ -436,16 +438,18 @@ async function classTree(env, user, view) {
        (SELECT COUNT(*) FROM unit_feedback_videos f WHERE f.unit_id=u.id AND f.archived_at IS NOT NULL)) AS archived_content_count
     FROM units u
     WHERE class_id IN (SELECT value FROM json_each(?)) ORDER BY position,title`, classIds));
-  const assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.archived_at IS NULL AND a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
-  const lessons = await rows(statement(env, `SELECT l.id,l.unit_id,COALESCE(l.title_override,l.base_title) AS title,l.position,l.created_at,l.starts_at FROM unit_lessons l
+  let assignments = (await rows(statement(env, `SELECT a.*,(SELECT 1 FROM media_replacement_locks l WHERE l.destination_key='assignment:' || a.id LIMIT 1) AS replacement_not_allowed,v.filename AS video_filename,(SELECT COUNT(*) FROM quiz_questions q WHERE q.assignment_id=a.id) AS quiz_question_count FROM assignments a LEFT JOIN assets v ON v.id=a.video_asset_id WHERE a.archived_at IS NULL AND a.unit_id IN (SELECT value FROM json_each(?)) ORDER BY a.position,a.title`, JSON.stringify(units.map(unit => unit.id))))).map(assignment => ({...assignment, description: assignment.instructions || '', description_rich: parse(assignment.description_json || '[]')}));
+  let lessons = await rows(statement(env, `SELECT l.*,COALESCE(l.title_override,l.base_title) AS title FROM unit_lessons l
     WHERE l.archived_at IS NULL AND l.hidden=0 AND l.unit_id IN (SELECT value FROM json_each(?))
     ORDER BY l.position,l.id`, JSON.stringify(units.map(unit => unit.id))));
+  if(env.sharedContent)assignments=await Promise.all(assignments.map(async a=>({...a,...await resolveAuthoredRevision(env,a,'assignment',view==='participating')})));
+  if(env.sharedContent)lessons=await Promise.all(lessons.map(async l=>({...l,...await resolveAuthoredRevision(env,l,'lesson')})));
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,
     `SELECT q.assignment_id,MAX(qa.answered_at) AS latest_answer_at,
       COUNT(DISTINCT qa.participant_id) AS respondent_count
-      FROM quiz_questions q JOIN quiz_answers qa ON qa.question_id=q.id
+      FROM quiz_questions q JOIN quiz_answers qa ON qa.question_id=q.id${env.sharedContent?' AND qa.assignment_id=q.assignment_id':''}
       WHERE q.assignment_id IN (SELECT value FROM json_each(?))
       GROUP BY q.assignment_id`, JSON.stringify(assignments.map(row => row.id)))) : [];
   const quizStatsByAssignment = new Map(quizStats.map(row => [row.assignment_id, row]));
@@ -531,11 +535,13 @@ async function preferredStudioView(env, user) {
   return row?.studio_view === 'participating' ? 'participating' : 'teaching';
 }
 export async function dashboard(env, user) {
+  env=await sharedContentEnvironment(env);
   return {studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
     classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating'),
     pending_media: await projectPendingMedia(env, user)};
 }
 export async function workspace(env, user, view) {
+  env=await sharedContentEnvironment(env);
   const tree = await classTree(env, user, view);
   if(view==='teaching')for(const course of tree)for(const unit of course.units)unit.assignments=unit.assignments.filter(item=>item.released);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
@@ -734,6 +740,7 @@ async function validateWorkflowIntent(env, user, body, requestId) {
   return {assignmentId, expectedAssetId, destinationKey, teacherId};
 }
 export async function beginMediaWorkflow(env, user, body) {
+  env=await sharedContentEnvironment(env);
   if (body?.protocol_version===2 && body.kind==='submission') {
     const result=await reserveStudentDraftWorkflow(env,user,{protocol_version:2,
       client_request_id:body.client_request_id,assignment_id:body.assignment_id,
@@ -789,7 +796,7 @@ export async function beginMediaWorkflow(env, user, body) {
   // instructional media in the SAME D1 batch that accepts the new workflow;
   // students must never keep playing the superseded instructional video while
   // R2 bytes are uploading slowly. Accepted workflows may finish after a lock.
-  if (body.kind === 'assignment' && intent.expectedAssetId) {
+  if (!env.sharedContent && body.kind === 'assignment' && intent.expectedAssetId) {
     statements.push(statement(env, `UPDATE assignments SET video_asset_id=NULL
       WHERE id=? AND video_asset_id IS ?
       AND EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.generation>0)`,
@@ -799,7 +806,8 @@ export async function beginMediaWorkflow(env, user, body) {
       AND EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.generation>0)`,
       now,intent.expectedAssetId,id));
   }
-  await env.DB.batch(statements);
+  if(env.sharedContent&&body.kind==='assignment')await contentBatch(env,[revisionFence(env,body.assignment_id,body.content_revision_id),...statements]);
+  else await env.DB.batch(statements);
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, requestId);
   if (!row) workflowFail(body.kind==='assignment'?'REPLACEMENT_NOT_ALLOWED':'STALE_DESTINATION','This video destination no longer accepts new media.');
   if (row.request_fingerprint !== requestJson)
@@ -1124,6 +1132,7 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt, com
   await env.DB.batch(statements);
 }
 export async function commitMediaWorkflow(env, user, workflowId) {
+  env=await sharedContentEnvironment(env);
   let workflow = await getMediaWorkflow(env, user, workflowId);
   if (workflow.kind === 'unit_feedback')
     workflowFail('DESTINATION_LOCKED','Legacy unit videos are archived.',409);
@@ -1152,7 +1161,13 @@ export async function commitMediaWorkflow(env, user, workflowId) {
     const committed = "EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed' AND w.commit_token=?)";
     const statements = [];
     let destinationGuard = '1=1', destinationArgs = [];
-    if (workflow.kind === 'assignment') {
+    if (workflow.kind === 'assignment' && env.sharedContent) {
+      const current=await assignmentFor(env,user,workflow.assignment_id,'owner');
+      const authored=await prepareAuthoredRevision(env,user,{...current.content,asset_id:upload.asset_id},'assignment');
+      statements.push(assertContentStatement(env,fence,fargs),revisionFence(env,current.id,JSON.parse(workflow.request_json).content_revision_id),assertContentStatement(env,replacementAllowedSQL('?'),['assignment:'+current.id]),...authored.statements,
+        statement(env,'UPDATE assignments SET library_id=NULL,pinned_revision_id=?,reuse_library_id=NULL,reuse_library_type=\'assignment\' WHERE id=?',authored.revision,current.id));
+      destinationGuard='EXISTS(SELECT 1 FROM assignments WHERE id=? AND pinned_revision_id=?)';destinationArgs=[current.id,authored.revision];
+    } else if (workflow.kind === 'assignment') {
       statements.push(statement(env, `UPDATE assignments SET video_asset_id=? WHERE id=? AND video_asset_id IS NULL
         AND ${fence}`, upload.asset_id,workflow.assignment_id,...fargs));
       destinationGuard = 'EXISTS(SELECT 1 FROM assignments WHERE id=? AND video_asset_id=?)';
@@ -1192,7 +1207,9 @@ export async function commitMediaWorkflow(env, user, workflowId) {
     statements.push(statement(env, `UPDATE media_destination_heads SET committed_workflow_id=?,committed_asset_id=?,updated_at=?
       WHERE destination_key=? AND latest_workflow_id=? AND generation=? AND ${committed}`,
       workflow.id,upload.asset_id,now,...fargs,workflow.id,commitToken));
-    await env.DB.batch(statements);
+    if(env.sharedContent&&workflow.kind==='assignment')await contentBatch(env,statements);
+    else if(env.sharedContent&&workflow.kind==='assignment_inbox')await contentBatch(env,[revisionFence(env,workflow.assignment_id,JSON.parse(workflow.request_json).content_revision_id),...statements]);
+    else await env.DB.batch(statements);
   }
   workflow = await getMediaWorkflow(env, user, workflow.id);
   if (workflow.status !== 'committed') workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
@@ -1282,6 +1299,13 @@ async function attachPrivateMedia(env, user, body) {
     if (!['reference','assignment'].includes(asset.kind) && !reusable)
       throw new HttpError('This video is already attached elsewhere.', 409);
     const assignment = await assignmentFor(env, user, body.assignment_id, 'owner');
+    if(env.sharedContent){
+      const authored=await prepareAuthoredRevision(env,user,{...assignment.content,asset_id:assetId},'assignment');
+      await contentBatch(env,[revisionFence(env,assignment.id,body.content_revision_id),assertContentStatement(env,replacementAllowedSQL('?'),['assignment:'+assignment.id]),...authored.statements,
+        statement(env,'UPDATE assignments SET library_id=NULL,pinned_revision_id=?,reuse_library_id=NULL,reuse_library_type=\'assignment\' WHERE id=?',authored.revision,assignment.id),
+        statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+      return {asset_id:assetId,kind:'assignment',attached:true,content_revision_id:authored.revision};
+    }
     const destinationKey=replacementDestination('assignment',assignment.id);
     const expected = body.expected_asset_id || null;
     if (assignment.video_asset_id === assetId) return {asset_id:assetId,kind:'assignment',attached:true};
@@ -1461,6 +1485,7 @@ async function uploadRoute(req, env, user, path) {
   throw new HttpError('Unsupported upload action.', 405);
 }
 export async function serveMedia(req, env, user) {
+  env=await sharedContentEnvironment(env);
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const id = decodeURIComponent(new URL(req.url).pathname.slice('/media/'.length));
   if(isAttachmentId(id))return serveRichTextAttachment(req,env,user,id);
@@ -1498,6 +1523,7 @@ export async function serveMedia(req, env, user) {
 // Thumbnails are separate private R2 objects; the existing D1 asset record
 // supplies stable identity and ownership, so no second image database is needed.
 export async function serveThumbnail(req, env, user, path) {
+  env=await sharedContentEnvironment(env);
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const match = /^\/api\/thumbnails\/([^/]+)\/(small|large)$/.exec(path);
   if (!match) throw new HttpError('Thumbnail not found.', 404);
@@ -1552,6 +1578,9 @@ export async function serveThumbnail(req, env, user, path) {
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
 export async function handleLms(req, env, user, path, ctx) {
+  env=await sharedContentEnvironment(env);
+  const shared=await sharedContentRoute(req.clone(),env,user,path);
+  if(shared)return shared;
   const uploadPrefix='/api/rich-text-attachments/';
   if(path.startsWith(uploadPrefix))return uploadRichTextAttachment(req,env,user,decodeURIComponent(path.slice(uploadPrefix.length)));
   const permissionPrefix='/api/media/cache-permission/';
@@ -1743,9 +1772,9 @@ export async function handleLms(req, env, user, path, ctx) {
     const section = quizRoute[2] || '';
     const questionId = quizRoute[3] || '';
     if (!section && req.method === 'GET') {
-      const found = await rows(statement(env, 'SELECT q.*,(SELECT COUNT(*) FROM quiz_answers a WHERE a.question_id=q.id) AS answer_count FROM quiz_questions q WHERE q.assignment_id=? ORDER BY q.at_seconds,q.created_at,q.id', assignment.id));
-      const answers = owner ? [] : await rows(statement(env, 'SELECT a.question_id FROM quiz_answers a JOIN quiz_questions q ON q.id=a.question_id WHERE q.assignment_id=? AND a.participant_id=?', assignment.id, user.id));
-      return json({assignment_id: assignment.id, video_asset_id: assignment.video_asset_id,
+      const found = await rows(statement(env, `SELECT q.*,(SELECT COUNT(*) FROM quiz_answers a WHERE a.question_id=q.id ${env.sharedContent?'AND a.assignment_id=q.assignment_id':''}) AS answer_count FROM quiz_questions q WHERE q.assignment_id=? ORDER BY q.at_seconds,${env.sharedContent?'q.position':'q.created_at'},q.id`, assignment.id));
+      const answers = owner ? [] : await rows(statement(env, `SELECT a.question_id FROM quiz_answers a JOIN quiz_questions q ON q.id=a.question_id ${env.sharedContent?'AND a.assignment_id=q.assignment_id':''} WHERE q.assignment_id=? AND a.participant_id=?`, assignment.id, user.id));
+      return json({assignment_id: assignment.id, content_revision_id:assignment.content_revision_id, video_asset_id: assignment.video_asset_id,
         questions: found.map(row => ({id: row.id, at_seconds: row.at_seconds,
           question_type: row.question_type, prompt: row.prompt, options: parse(row.options_json),
           ...(owner ? {correct_option: row.correct_option, answer_count: row.answer_count} : {})})),
@@ -1755,7 +1784,7 @@ export async function handleLms(req, env, user, path, ctx) {
       if (!owner) throw new HttpError('Only the class teacher can view the answer sheet.', 403);
       const questions = await rows(statement(env, 'SELECT id,at_seconds,prompt,question_type,options_json,correct_option FROM quiz_questions WHERE assignment_id=? ORDER BY at_seconds,created_at,id', assignment.id));
       const submitted = await rows(statement(env, `SELECT qa.question_id,qa.participant_id,qa.answer,qa.answered_at,u.display_name,u.email
-        FROM quiz_answers qa JOIN quiz_questions q ON q.id=qa.question_id
+        FROM quiz_answers qa JOIN quiz_questions q ON q.id=qa.question_id ${env.sharedContent?'AND qa.assignment_id=q.assignment_id':''}
         JOIN users u ON u.id=qa.participant_id WHERE q.assignment_id=? ORDER BY u.display_name,qa.answered_at`, assignment.id));
       const participants = new Map();
       const byQuestion = new Map(questions.map(q => [q.id, q]));
@@ -1779,6 +1808,7 @@ export async function handleLms(req, env, user, path, ctx) {
       })),students:[...participants.values()]});
     }
     if (section === 'questions') {
+      if(env.sharedContent)throw new HttpError('Save the complete quiz in assignment content with content_revision_id.',409);
       if (!owner) throw new HttpError('Only the class teacher can edit quiz questions.', 403);
       const previous = questionId ? await first(env, 'SELECT * FROM quiz_questions WHERE id=? AND assignment_id=?', questionId, assignment.id) : null;
       if (questionId && !previous) throw new HttpError('Quiz question not found.', 404);
@@ -1822,7 +1852,7 @@ export async function handleLms(req, env, user, path, ctx) {
       const availability=studentResponsePolicy({ends_at:assignment.class_ends_at},assignment);
       if(!availability.can_submit)throw new HttpError(availability.closed?'Submissions are closed for this assignment.':'This assignment has not been released.',409);
       const body = await req.json();
-      const next = await first(env, 'SELECT q.* FROM quiz_questions q WHERE q.assignment_id=? AND NOT EXISTS(SELECT 1 FROM quiz_answers a WHERE a.question_id=q.id AND a.participant_id=?) ORDER BY q.at_seconds,q.created_at,q.id LIMIT 1', assignment.id, user.id);
+      const next = await first(env, `SELECT q.* FROM quiz_questions q WHERE q.assignment_id=? AND NOT EXISTS(SELECT 1 FROM quiz_answers a WHERE a.question_id=q.id ${env.sharedContent?'AND a.assignment_id=q.assignment_id':''} AND a.participant_id=?) ORDER BY q.at_seconds,${env.sharedContent?'q.position':'q.created_at'},q.id LIMIT 1`, assignment.id, user.id);
       if (!next || next.id !== body.question_id) throw new HttpError('Answer the next unanswered question before continuing.', 409);
       let answer;
       if (next.question_type === 'multiple_choice') {
@@ -1834,9 +1864,11 @@ export async function handleLms(req, env, user, path, ctx) {
         answer = text(body.answer, 3000);
       }
       const now=Date.now();
-      const result = await run(env, `INSERT OR IGNORE INTO quiz_answers(question_id,participant_id,answer,answered_at)
-        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
-          WHERE a.id=? AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND (MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at)) IS NULL OR MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at))>?))`, next.id, user.id, answer, now,assignment.id,now,now);
+      const answerSQL = `INSERT OR IGNORE INTO quiz_answers(${env.sharedContent?'assignment_id,':''}question_id,participant_id,answer,answered_at)
+        SELECT ${env.sharedContent?'?,':''}?,?,?,? WHERE EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+          WHERE a.id=? AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND (MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at)) IS NULL OR MIN(COALESCE(a.closes_at,c.ends_at),COALESCE(c.ends_at,a.closes_at))>?))`;
+      const answerArgs=[...(env.sharedContent?[assignment.id]:[]),next.id,user.id,answer,now,assignment.id,now,now];
+      const result=env.sharedContent?(await contentBatch(env,[revisionFence(env,assignment.id,body.content_revision_id),statement(env,answerSQL,...answerArgs)]))[1]:await run(env,answerSQL,...answerArgs);
       if (!changes(result)) throw new HttpError('This question was already answered.', 409);
       return json({ok: true, question_id: next.id}, 201);
     }
@@ -2459,6 +2491,7 @@ export async function handleLms(req, env, user, path, ctx) {
   if (path === '/api/classes/import') {
     if (!Array.isArray(body.courses) || !body.courses.length || body.courses.length > 1000) throw new HttpError('Import between 1 and 1,000 classes.');
     const {timezone,deadline,configured}=classSubmissionSettings(body,await first(env,'SELECT * FROM users WHERE id=?',user.id));
+    const authoredImportStatements=[];
     const classRows = [], unitRows = [], assignmentRows = []; let unitCount = 0, assignmentCount = 0;
     for (const course of body.courses) {
       if (!Array.isArray(course.units) || !course.units.length) throw new HttpError('Each class needs at least one unit.');
@@ -2470,13 +2503,15 @@ export async function handleLms(req, env, user, path, ctx) {
         unitRows.push({id: unitId, class_id: classId, title: text(unit.title), position});
         for (const [assignmentPosition, assignment] of unit.assignments.entries()) {
           assignmentCount++;
-          assignmentRows.push({id: uid(), unit_id: unitId, title: text(assignment.title),
+          let authored=null;
+          if(env.sharedContent){authored=await prepareAuthoredRevision(env,user,assignment.content||{title:assignment.title,description:assignment.description_rich||[{type:'text',text:assignment.instructions||''}],asset_id:assignment.asset_id||null,assignment:assignment.assignment||assignment},'assignment');authoredImportStatements.push(...authored.statements);}
+          assignmentRows.push({...(authored?{pinned_revision_id:authored.revision}:{}),id: uid(), unit_id: unitId, title: text(assignment.title),
             instructions: text(assignment.instructions || '', 10000, false), target: text(assignment.target || '', 10000, false), position: assignmentPosition});
         }
       }
     }
     if (unitCount > 10000 || assignmentCount > 10000) throw new HttpError('Import at most 10,000 units and assignments.');
-    const batch = [...jsonInserts(env, 'classes', classRows), ...jsonInserts(env, 'units', unitRows), ...jsonInserts(env, 'assignments', assignmentRows)];
+    const batch = [...authoredImportStatements,...jsonInserts(env, 'classes', classRows), ...jsonInserts(env, 'units', unitRows), ...jsonInserts(env, 'assignments', assignmentRows)];
     if (batch.length > 35) throw new HttpError('Import a smaller course package.');
     await teacherState(env, user.id);
     batch.push(statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id));
@@ -2574,6 +2609,7 @@ async function processQueuedObjectDeletions(env, limit = 20) {
 }
 
 export async function scheduledCleanup(env) {
+  env=await sharedContentEnvironment(env);
   if (!env.DB) return;
   const now = Date.now();
   const v2=Number((await policyFor(env)).active_protocol)===2;

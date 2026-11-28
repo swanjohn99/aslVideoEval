@@ -1,3 +1,4 @@
+import {sharedContentEnvironment} from './shared-content.js';
 import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 
@@ -11,6 +12,7 @@ const contains=(column)=>"EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid("+
 // attachment referenced by currently released class content owned by its uploader.
 // A copied/guessed ID from a different account grants no access.
 export async function authorizedAttachment(env,user,id){
+  env=await sharedContentEnvironment(env);
   if(!isAttachmentId(id))return null;
   const now=Date.now();
   return first(env,"SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND (f.owner_id=? OR "+

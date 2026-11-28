@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
+import {handleLms,dashboard,workspace} from '../cloudflare/lms.js';
+import {sharedContentEnvironment,revisionFence,contentBatch} from '../cloudflare/shared-content.js';
+import {authorizedAttachment} from '../cloudflare/rich-text-attachments.js';
+import {isInstructionalObject,isLibraryObject} from '../cloudflare/video-retention.js';
+import {startStudentTimedAttempt} from '../cloudflare/student-submissions.js';
+async function fixture(t){
+ const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());const db=app.db;
+ const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
+ for(const who of ['teacher','student','other'])await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',who,who+'@example.test',who,'s','h',1,1);
+ await run("INSERT INTO classes(id,name,owner_id,created_at) VALUES('class','Class','teacher',1)");
+ await run("INSERT INTO units(id,class_id,title,position) VALUES('unit','class','Unit',0)");
+ await run("INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES('member','class','student@example.test','student',1)");
+ await run("INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at) VALUES('media','teacher','assignment','media-key','video.mp4','video/mp4',10,'{\"duration\":10}',1)");
+ const env={DB:db},teacher={id:'teacher'},student={id:'student'};
+ const send=async(method,path,body,actor=teacher)=>handleLms(new Request('https://test.example'+path,{method,...(body?{body:JSON.stringify(body),headers:{'Content-Type':'application/json'}}:{})}),env,actor,path);
+ const content=(title='Original',assignment={})=>({title,description:[{type:'text',text:title}],asset_id:'media',assignment:{extra_time_seconds:null,max_attempts:1,questions:[],...assignment}});
+ const library=async(name='library',type='assignment',data=content())=>(await (await send('POST','/api/teaching-library',{id:name,library_type:type,content:data})).json());
+ const create=async(key,source,extra={})=>(await (await send('POST','/api/assignments',{unit_id:'unit',client_creation_id:key,...(source?{source}:{content:content()}),...extra})).json());
+ return {db,run,env,send,teacher,student,content,library,create};
+}
+test('effective revisions, cross-type contracts, atomic creation retries and destination ownership',async t=>{
+ const f=await fixture(t);const {db,send,content,library,create}=f;
+ const source=await library('library','assignment',content('Original',{questions:[{at_seconds:0,question_type:'open_ended',prompt:'Question'}]})),selection={mode:'link',library_id:source.id,revision_id:source.content_revision_id};
+ const linked=await create('linked',selection),copied=await create('copy',{...selection,mode:'copy'});
+ assert.equal(linked.reuse_mode,'link');assert.equal(copied.reuse_mode,'copy');assert.equal(copied.library_id,source.id);
+ assert.equal((await create('linked',selection)).id,linked.id);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM assignments').first()).n,2);
+ await assert.rejects(create('linked',null),{status:409});
+ const edited=await (await send('PATCH','/api/teaching-library/library',{content:content('New'),content_revision_id:source.content_revision_id})).json();
+ assert.equal((await (await send('GET','/api/assignments/'+linked.id)).json()).content.title,'New');
+ assert.equal((await (await send('GET','/api/assignments/'+copied.id)).json()).content.title,'Original');
+ await assert.rejects(create('stale',selection),{status:409});
+ await assert.rejects(send('PATCH','/api/teaching-library/library',{content:content('stale'),content_revision_id:source.content_revision_id}),{status:409});
+ await db.prepare('INSERT INTO teaching_library_entries(id,owner_id,library_type,current_revision_id,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind('projected-lesson','teacher','unit',source.content_revision_id,1,1).run();
+ const projected=await create('projected-assignment',{mode:'copy',library_id:'projected-lesson',revision_id:source.content_revision_id});
+ assert.equal(projected.content.assignment.extra_time_seconds,null);assert.deepEqual(projected.content.assignment.questions,[]);
+ const lessonLibrary=await library('lesson-source','unit',content('Lesson',{extra_time_seconds:10,questions:[{at_seconds:0,question_type:'open_ended',prompt:'Ignored'}]}));
+ const asAssignment=await create('lesson-as-assignment',{mode:'link',library_id:lessonLibrary.id,revision_id:lessonLibrary.content_revision_id});
+ assert.equal(asAssignment.content.assignment.extra_time_seconds,null);assert.deepEqual(asAssignment.content.assignment.questions,[]);
+ const saved=await (await send('PUT','/api/units/unit/lessons',{revision:0,lessons:[{id:'lesson',source:{mode:'link',library_id:'library',revision_id:edited.content_revision_id}}]})).json();
+ assert.equal(saved.lessons[0].content.title,'New');assert.equal(saved.lessons[0].content.assignment,undefined);
+ await assert.rejects(send('PUT','/api/units/unit/lessons',{revision:0,lessons:[]}),{status:409});
+ await send('POST','/api/unit-library/from-class/unit',{id:'captured'});
+ const captured=await (await send('GET','/api/unit-library')).json();
+ const projectedChild=captured.entries[0].items.find(item=>item.library_type==='assignment'&&item.title==='Original'&&item.current_revision_id!==source.content_revision_id);
+ assert.ok(projectedChild);assert.deepEqual(projectedChild.content.assignment.questions,[]);
+ await assert.rejects(send('POST','/api/assignments',{unit_id:'unit',client_creation_id:'foreign',source:{mode:'link',library_id:'library',revision_id:edited.content_revision_id}},{id:'other'}),{status:403});
+ const before=(await db.prepare('SELECT COUNT(*) n FROM authored_revisions').first()).n;
+ await assert.rejects(create('invalid',null,{content:content('Bad',{questions:[{at_seconds:0,question_type:'multiple_choice',prompt:'Bad',options:['one'],correct_option:0}]})}),{status:400});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM authored_revisions').first()).n,before);
+ await db.prepare('UPDATE assignments SET archived_at=1 WHERE id=?').bind(copied.id).run();
+ await assert.rejects(send('GET','/api/assignments/'+copied.id),{status:403});
+ await db.prepare('UPDATE classes SET starts_at=1,ends_at=?').bind(Date.now()+86400000).run();
+ await db.prepare('UPDATE assignments SET release_at=?,schedule_starts_at=? WHERE id=?').bind(Date.now()+60000,Date.now()+60000,linked.id).run();
+ await assert.rejects(send('GET','/api/assignments/'+linked.id,null,{id:'student'}),{status:403});
+});
+test('quiz response fences roll back failures, accepted answers lock links, Save pins only locked assignments',async t=>{
+ const {db,run,send,student,content,library,create}=await fixture(t);
+ const quiz=title=>content(title,{questions:[{at_seconds:0,question_type:'open_ended',prompt:'Explain'}]});
+ const original=await library('quiz','assignment',quiz('First'));
+ const selection={mode:'link',library_id:'quiz',revision_id:original.content_revision_id};
+ const locked=await create('locked',selection),unlocked=await create('unlocked',selection);
+ await run('UPDATE classes SET starts_at=1,ends_at=?',Date.now()+86400000);await run('UPDATE assignments SET release_at=-1');
+ const getQuiz=async a=>(await (await send('GET','/api/assignments/'+a.id+'/quiz',null,student)).json());
+ const oldQuiz=await getQuiz(locked);
+ const edited=await (await send('PATCH','/api/teaching-library/quiz',{content:quiz('Second'),content_revision_id:original.content_revision_id})).json();
+ await assert.rejects(send('POST','/api/assignments/'+locked.id+'/quiz/answers',{question_id:oldQuiz.questions[0].id,answer:'old',content_revision_id:oldQuiz.content_revision_id},student),{status:409});
+ assert.equal(await db.prepare("SELECT * FROM media_replacement_locks WHERE destination_key=?").bind('assignment:'+locked.id).first(),null);
+ const current=await getQuiz(locked);
+ await assert.rejects(send('POST','/api/assignments/'+locked.id+'/quiz/answers',{question_id:current.questions[0].id,answer:'',content_revision_id:current.content_revision_id},student),{status:400});
+ await send('POST','/api/assignments/'+locked.id+'/quiz/answers',{question_id:current.questions[0].id,answer:'accepted',content_revision_id:current.content_revision_id},student);
+ assert.equal((await db.prepare('SELECT library_id FROM assignments WHERE id=?').bind(locked.id).first()).library_id,'quiz');
+ await send('PATCH','/api/teaching-library/quiz',{tags:['changed'],favorite:true});
+ assert.equal((await db.prepare('SELECT library_id FROM assignments WHERE id=?').bind(locked.id).first()).library_id,'quiz');
+ await send('PATCH','/api/teaching-library/quiz',{content:quiz('Third'),content_revision_id:edited.content_revision_id});
+ const pinned=await db.prepare('SELECT * FROM assignments WHERE id=?').bind(locked.id).first();
+ assert.equal(pinned.library_id,null);assert.equal(pinned.pinned_revision_id,edited.content_revision_id);
+ assert.equal((await (await send('GET','/api/assignments/'+unlocked.id)).json()).content.title,'Third');
+ assert.equal((await getQuiz(unlocked)).answered_question_ids.length,0);
+ assert.equal((await getQuiz(locked)).answered_question_ids.length,1);
+});
+test('Library deletion pins locked placements, deletes linked lessons and discussions, and returns actual counts',async t=>{
+ const {db,run,send,content,library,create}=await fixture(t);
+ const source=await library(),selection={mode:'link',library_id:'library',revision_id:source.content_revision_id};
+ const locked=await create('locked',selection),unlocked=await create('unlocked',selection);
+ await run("INSERT INTO media_replacement_locks VALUES(?,1,'test','student')",'assignment:'+locked.id);
+ await send('PUT','/api/units/unit/lessons',{revision:0,lessons:[{id:'lesson',source:selection}]});
+ await run("INSERT INTO unit_lesson_comments(id,lesson_id,author_id,body,created_at) VALUES('comment','lesson','student','Discussion',1)");
+ await run("INSERT INTO unit_library_entries(id,owner_id,title,created_at,updated_at) VALUES('composition','teacher','Unit',1,1)");
+ await run("INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES('item','composition','library',0)");
+ const impact=await (await send('GET','/api/teaching-library/library/impact')).json();assert.deepEqual(impact,{pinned_assignments:1,deleted_assignments:1,deleted_lessons:1});
+ const result=await (await send('DELETE','/api/teaching-library/library')).json();assert.deepEqual(result,{ok:true,...impact});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM unit_lesson_comments').first()).n,0);
+ assert.equal((await db.prepare("SELECT revision FROM unit_library_entries WHERE id='composition'").first()).revision,2);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM unit_library_items').first()).n,0);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM unit_content_order WHERE item_id IN (?,?)').bind(unlocked.id,'lesson').first()).n,0);
+ assert.equal((await (await send('GET','/api/assignments/'+locked.id)).json()).content.title,'Original');
+});
+test('Unit Library and class copies share revisions, documents, questions and media with independent placements',async t=>{
+ const {db,run,send,library,create}=await fixture(t);
+ const source=await library(),selection={mode:'link',library_id:'library',revision_id:source.content_revision_id};const original=await create('linked',selection);
+ await send('PUT','/api/units/unit/lessons',{revision:0,lessons:[{id:'lesson',source:selection}]});
+ await run("INSERT INTO unit_library_entries(id,owner_id,title,created_at,updated_at) VALUES('composition','teacher','Unit',1,1)");
+ await run("INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES('item','composition','library',0)");
+ await send('POST','/api/unit-library/composition/insert',{unit_id:'unit'});
+ const independent=await db.prepare('SELECT * FROM assignments WHERE id<>?').bind(original.id).first();assert.equal(independent.library_id,null);assert.equal(independent.pinned_revision_id,source.content_revision_id);
+ const copied=await (await send('POST','/api/classes/class/copy',{client_request_id:'copy',name:'Copied class'})).json();
+ const copies=(await db.prepare('SELECT a.* FROM assignments a JOIN units u ON u.id=a.unit_id WHERE u.class_id=?').bind(copied.id).all()).results;
+ assert.equal(copies.length,2);assert.ok(copies.every(a=>a.library_id===null&&a.pinned_revision_id===source.content_revision_id));
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM authored_revisions').first()).n,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM rich_text_documents').first()).n,1);
+});
+test('timed start rejects stale revisions without a lock or attempt and locks successful acceptance',async t=>{
+ const {db,run,env,student,content,library,create,send}=await fixture(t);
+ const source=await library('timed','assignment',content('Timed',{extra_time_seconds:5,max_attempts:2}));
+ const placement=await create('timed',{mode:'link',library_id:'timed',revision_id:source.content_revision_id});await run('UPDATE classes SET starts_at=1,ends_at=?',Date.now()+86400000);await run('UPDATE assignments SET release_at=-1');
+ const next=await (await send('PATCH','/api/teaching-library/timed',{content:content('New timed',{extra_time_seconds:10,max_attempts:2}),content_revision_id:source.content_revision_id})).json();
+ const body={protocol_version:2,client_request_id:'attempt',assignment_id:placement.id,content_revision_id:source.content_revision_id};
+ await assert.rejects(startStudentTimedAttempt(env,student,body),{status:409});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM evaluation_attempts').first()).n,0);assert.equal((await db.prepare('SELECT COUNT(*) n FROM media_replacement_locks').first()).n,0);
+ await startStudentTimedAttempt(env,student,{...body,content_revision_id:next.content_revision_id});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM media_replacement_locks').first()).n,1);
+});
+
+test('resolved dashboard, Studio, attachment authorization and retention follow heads and preserve copies',async t=>{
+ const {db,run,env,send,teacher,student,content,library,create}=await fixture(t);
+ await run("INSERT INTO rich_text_attachments(id,owner_id,object_key,filename,size,created_at,ready) VALUES('attachment:11111111-1111-4111-8111-111111111111','teacher','attachment-key','file.txt',1,1,1)");
+ const data=content();data.description=[{type:'attachment',id:'attachment:11111111-1111-4111-8111-111111111111',name:'file.txt',size:1,created_at:1}];
+ const source=await library('library','assignment',data),selection={mode:'link',library_id:'library',revision_id:source.content_revision_id};
+ const linked=await create('linked',selection),copy=await create('copy',{...selection,mode:'copy'});
+ await run('UPDATE classes SET starts_at=1,ends_at=?',Date.now()+86400000);await run('UPDATE assignments SET release_at=-1');
+ assert.ok(await authorizedAttachment(env,student,'attachment:11111111-1111-4111-8111-111111111111'));
+ const next=content('New');next.asset_id=null;
+ await send('PATCH','/api/teaching-library/library',{content:next,content_revision_id:source.content_revision_id});
+ const portal=await dashboard(env,teacher),assignments=portal.classes_teaching[0].units[0].assignments;
+ assert.equal(assignments.find(a=>a.id===linked.id).content.title,'New');assert.equal(assignments.find(a=>a.id===copy.id).content.title,'Original');
+ const studio=await workspace(env,student,'participating');assert.equal(studio.state.assignments.find(a=>a.id===linked.id).content.title,'New');
+ assert.ok(await authorizedAttachment(env,student,'attachment:11111111-1111-4111-8111-111111111111'));assert.equal(await isLibraryObject(env,'media-key'),false);assert.equal(await isInstructionalObject(env,'media-key'),true);
+ await send('DELETE','/api/assignments/'+copy.id);
+ assert.equal(await authorizedAttachment(env,student,'attachment:11111111-1111-4111-8111-111111111111'),null);assert.equal(await isInstructionalObject(env,'media-key'),false);
+});
+test('simultaneous creation retries make one placement and response versus Library Save has one revision winner',async t=>{
+ const {db,run,env,send,student,content,library,create}=await fixture(t);
+ const retries=await Promise.all([create('same'),create('same')]);assert.equal(retries[0].id,retries[1].id);
+ const source=await library('race','assignment',content('Old',{questions:[{at_seconds:0,question_type:'open_ended',prompt:'Explain'}]}));
+ const placement=await create('race',{mode:'link',library_id:'race',revision_id:source.content_revision_id});
+ await run('UPDATE classes SET starts_at=1,ends_at=?',Date.now()+86400000);await run('UPDATE assignments SET release_at=-1');
+ const quiz=await (await send('GET','/api/assignments/'+placement.id+'/quiz',null,student)).json();
+ const [answer,save]=await Promise.allSettled([
+  send('POST','/api/assignments/'+placement.id+'/quiz/answers',{question_id:quiz.questions[0].id,answer:'response',content_revision_id:quiz.content_revision_id},student),
+  send('PATCH','/api/teaching-library/race',{content:content('New'),content_revision_id:source.content_revision_id})
+ ]);
+ assert.equal(save.status,'fulfilled');
+ const row=await db.prepare('SELECT * FROM assignments WHERE id=?').bind(placement.id).first(),answers=await db.prepare('SELECT COUNT(*) n FROM quiz_answers WHERE assignment_id=?').bind(placement.id).first();
+ if(answer.status==='fulfilled'){assert.equal(row.library_id,null);assert.equal(row.pinned_revision_id,source.content_revision_id);assert.equal(answers.n,1);}
+ else {assert.equal(answer.reason.status,409);assert.equal(row.library_id,'race');assert.equal(answers.n,0);assert.equal(await db.prepare('SELECT 1 FROM media_replacement_locks WHERE destination_key=?').bind('assignment:'+placement.id).first(),null);}
+ // A failed guarded imported-response transaction cannot leave a response lock.
+ const shared=await sharedContentEnvironment(env);
+ await assert.rejects(contentBatch(shared,[revisionFence(shared,placement.id,'stale'),db.prepare("INSERT INTO media_replacement_locks VALUES(?,1,'import','teacher')").bind('assignment:failed')]),{status:409});
+ assert.equal(await db.prepare("SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:failed'").first(),null);
+});
+test('direct assignment content saves quiz settings atomically and media attachments advance revision under the lock fence',async t=>{
+ const {db,run,env,send,content,create}=await fixture(t);
+ const data=content('Imported quiz',{questions:[{at_seconds:1,question_type:'multiple_choice',prompt:'Choose',options:['A','B'],correct_option:1}]});
+ const created=await create('quiz-save',null,{content:data});assert.equal(created.content.assignment.questions.length,1);assert.equal(created.content.assignment.video_response_required,false);
+ assert.equal((await create('quiz-save',null,{content:data})).id,created.id);
+ const regular=await create('regular');
+ await run("INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at) VALUES('media2','teacher','reference','media2-key','video.mp4','video/mp4',10,'{\"duration\":10}',1)");
+ env.VIDEOS={head:async()=>({size:10})};
+ const result=await (await send('POST','/api/media/attachments',{kind:'assignment',assignment_id:regular.id,asset_id:'media2',content_revision_id:regular.content_revision_id})).json();
+ assert.notEqual(result.content_revision_id,regular.content_revision_id);
+ const saved=await (await send('GET','/api/assignments/'+regular.id)).json();assert.equal(saved.content.asset_id,'media2');
+ await assert.rejects(send('POST','/api/media/attachments',{kind:'assignment',assignment_id:regular.id,asset_id:'media',content_revision_id:regular.content_revision_id}),{status:409});
+ await run("INSERT INTO media_replacement_locks VALUES(?,1,'test','student')",'assignment:'+regular.id);
+ await assert.rejects(send('POST','/api/media/attachments',{kind:'assignment',assignment_id:regular.id,asset_id:'media',content_revision_id:saved.content_revision_id}),{status:409});
+});
+test('teacher-imported response insertion locks only a successful revision-fenced acceptance',async t=>{
+ const {db,run,env,content,library,create,send}=await fixture(t);
+ const source=await library(),placement=await create('import',{mode:'link',library_id:'library',revision_id:source.content_revision_id});
+ await run("INSERT INTO uploads(id,owner_id,kind,assignment_id,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,created_at) VALUES('inbox','teacher','assignment_inbox',?,'media','inbox-key','multipart','response.mp4','video/mp4',10,'{}',1)",placement.id);
+ const edited=await (await send('PATCH','/api/teaching-library/library',{content:content('Edited'),content_revision_id:source.content_revision_id})).json();
+ const shared=await sharedContentEnvironment(env),response=()=>db.prepare("INSERT INTO assignment_inbox_reviews(id,assignment_id,teacher_id,filename,asset_id,render_key,created_at) VALUES('inbox',?,'teacher','response.mp4','media','initial',1)").bind(placement.id);
+ await assert.rejects(contentBatch(shared,[revisionFence(shared,placement.id,source.content_revision_id),response()]),{status:409});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM assignment_inbox_reviews').first()).n,0);assert.equal((await db.prepare('SELECT COUNT(*) n FROM media_replacement_locks').first()).n,0);
+ await contentBatch(shared,[revisionFence(shared,placement.id,edited.content_revision_id),response()]);
+ assert.equal((await db.prepare('SELECT library_id FROM assignments WHERE id=?').bind(placement.id).first()).library_id,'library');
+ await send('PATCH','/api/teaching-library/library',{content:content('After import'),content_revision_id:edited.content_revision_id});
+ assert.equal((await db.prepare('SELECT pinned_revision_id FROM assignments WHERE id=?').bind(placement.id).first()).pinned_revision_id,edited.content_revision_id);
+});

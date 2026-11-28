@@ -1,3 +1,4 @@
+import {sharedContentEnvironment,revisionFence,contentBatch} from './shared-content.js';
 /*
  * Lifecycle v2 student backend (PR 2). This file is deliberately unmounted:
  * PR 9 must route EVERY student begin/complete/commit/discard, timed Start,
@@ -24,7 +25,9 @@ const st = (env, sql, ...params) => env.DB.prepare(sql).bind(...params);
 const first = (env, sql, ...params) => st(env, sql, ...params).first();
 const all = async (env, sql, ...params) => (await st(env, sql, ...params).all()).results;
 const run = (env, sql, ...params) => st(env, sql, ...params).run();
-const batch = (env, statements) => env.DB.batch(statements);
+const batch = async (env, statements) => env.contentAcceptance
+ ? (await contentBatch(env,[revisionFence(env,env.contentAcceptance.id,env.contentAcceptance.revision),...statements])).slice(1)
+ : env.DB.batch(statements);
 const changes = result => Number(result?.meta?.changes || 0);
 const id = () => crypto.randomUUID();
 const keyFor = (assignmentId, studentId) => 'submission:' + assignmentId + ':' + studentId;
@@ -229,11 +232,13 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
 }
 
 export async function finalizeStudentSubmission(env, student, body, source = 'manual') {
+  env=await sharedContentEnvironment(env);
   protocol(body);
   const assignmentId = requireId(body.assignment_id, 'assignment_id');
   if (!Number.isSafeInteger(body.workflow_generation) || body.workflow_generation < 1)
     fail('MEDIA_REFERENCE_INVALID', 'A current workflow generation is required.', 400);
   const assignment = await assignmentFor(env, student, assignmentId, 'student');
+  if(env.sharedContent)env={...env,contentAcceptance:{id:assignmentId,revision:body.content_revision_id||body.request?.content_revision_id}};
   const fingerprint = await lifecycleRequestFingerprint(body);
   const seen = await lookupOperation(env, student, body.client_request_id, 'student_submit', fingerprint);
   if (seen) return seen;
@@ -345,9 +350,11 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
 }
 
 export async function reserveStudentDraftWorkflow(env, student, body) {
+  env=await sharedContentEnvironment(env);
   protocol(body);
   const assignmentId = requireId(body.assignment_id,'assignment_id');
   const assignment = await assignmentFor(env,student,assignmentId,'student');
+  if(env.sharedContent)env={...env,contentAcceptance:{id:assignmentId,revision:body.content_revision_id||body.request?.content_revision_id}};
   const priorIntent=await intentFor(env,assignmentId,student.id);
   if(priorIntent && !await canReplaceRegularIntent(env,assignment,priorIntent))
     fail('SUBMISSION_LOCKED','The teacher has locked this review or the timed attempt is final.');
@@ -456,6 +463,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
 }
 
 export async function registerStudentDraftWorkflow(env, student, body) {
+  env=await sharedContentEnvironment(env);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -491,13 +499,14 @@ export async function registerStudentDraftWorkflow(env, student, body) {
   if(!changes(claimed)) fail('STALE_DESTINATION','A different recording won this timed take.');
   if(Number(attempt.attempt_count)>=(Number(assignment.max_attempts)||1))
     return finalizeStudentSubmission(env,student,{
-      protocol_version:2,client_request_id:'auto:'+wf.id,assignment_id:assignment.id,
+      protocol_version:2,client_request_id:'auto:'+wf.id,assignment_id:assignment.id,...(env.sharedContent?{content_revision_id:payload.content_revision_id}:{}),
       workflow_id:wf.id,workflow_generation:wf.generation
     },'last_attempt');
   return {workflow_id:wf.id,final:false,attempt_count:attempt.attempt_count,take_id:take.id};
 }
 
 export async function commitStudentDraftMedia(env, student, body) {
+  env=await sharedContentEnvironment(env);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -570,9 +579,11 @@ export async function discardStudentDraftWorkflow(env, student, wfId) {
   return {workflow_id:wfId,status:'discarded'};
 }
 export async function startStudentTimedAttempt(env,student,body) {
+  env=await sharedContentEnvironment(env);
   protocol(body);
   const assignmentId=requireId(body.assignment_id,'assignment_id');
   const assignment=await assignmentFor(env,student,assignmentId,'student');
+  if(env.sharedContent)env={...env,contentAcceptance:{id:assignmentId,revision:body.content_revision_id||body.request?.content_revision_id}};
   ensureAccepting(assignment);
   if(assignment.extra_time_seconds===null || !assignment.video_asset_id)
     fail('NOT_TIMED','This assignment is not a timed evaluation.');
@@ -643,6 +654,7 @@ async function takeReceipt(env,attempt,assignment) {
 }
 
 export async function resetStudentTimedAttempt(env,teacher,body) {
+  env=await sharedContentEnvironment(env);
   const assignmentId=requireId(body?.assignment_id,'assignment_id');
   const evalId=requireId(body?.attempt_id,'attempt_id');
   const assignment=await assignmentFor(env,teacher,assignmentId,'teacher');
@@ -693,6 +705,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
 }
 
 export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
+  env=await sharedContentEnvironment(env);
   const teacher=view==='teaching';
   const rows=await all(env,[
     'SELECT i.*,s.id AS review_id,s.published,s.in_progress_locked,s.submission_locked,',
@@ -720,6 +733,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
   }));
 }
 export async function teacherCanPlayFinalMedia(env,teacher,assetId) {
+  env=await sharedContentEnvironment(env);
   return Boolean(await first(env,[
     'SELECT 1 FROM submission_intents i',
     "JOIN submissions s ON s.id=i.id AND s.asset_id=? AND i.status='ready'",

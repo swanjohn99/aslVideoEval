@@ -163,7 +163,7 @@ CREATE TRIGGER unit_library_item_update BEFORE UPDATE ON unit_library_items BEGI
  (SELECT owner_id FROM unit_library_entries WHERE id=NEW.unit_entry_id) !=
  (SELECT owner_id FROM teaching_library_entries WHERE id=NEW.child_entry_id);
 END;
-CREATE TRIGGER unit_library_child_delete AFTER DELETE ON teaching_library_entries BEGIN
+CREATE TRIGGER unit_library_child_delete BEFORE DELETE ON teaching_library_entries BEGIN
  UPDATE unit_library_entries SET revision=revision+1,updated_at=CAST(strftime('%s','now') AS INTEGER)*1000
  WHERE id IN (SELECT unit_entry_id FROM unit_library_items WHERE child_entry_id=OLD.id);
  DELETE FROM unit_library_items WHERE child_entry_id=OLD.id;
@@ -177,3 +177,76 @@ PRAGMA foreign_key_check;
 INSERT INTO rate_limits(scope,subject,window_start,count)
 SELECT json('shared content foreign key check failed'), '', 0, 0
 WHERE EXISTS(SELECT 1 FROM pragma_foreign_key_check);
+
+ALTER TABLE assignments ADD COLUMN reuse_library_id TEXT;
+ALTER TABLE assignments ADD COLUMN reuse_library_type TEXT NOT NULL DEFAULT 'assignment' CHECK(reuse_library_type IN ('assignment','unit'));
+ALTER TABLE unit_lessons ADD COLUMN reuse_library_id TEXT;
+-- Effective authored reads. Common content is shared across destination types.
+CREATE VIEW effective_library_entries AS
+SELECT l.*,r.title,r.video_asset_id AS asset_id,d.content_json AS description_json,
+ json_set(r.assignment_settings_json,'$.questions',json(COALESCE((SELECT json_group_array(json_object(
+ 'id',q.id,'at_seconds',q.at_seconds,'question_type',q.question_type,'prompt',q.prompt,
+ 'options',json(q.options_json),'correct_option',q.correct_option)) FROM
+ (SELECT * FROM quiz_questions WHERE quiz_set_id=r.quiz_set_id ORDER BY position,id) q),'[]'))) AS assignment_json,
+ r.id AS revision,r.quiz_set_id
+FROM teaching_library_entries l JOIN authored_revisions r ON r.id=l.current_revision_id
+JOIN rich_text_documents d ON d.id=r.rich_text_document_id;
+CREATE VIEW effective_assignments AS
+SELECT COALESCE(r.title,a.title) AS title,
+ CASE WHEN r.id IS NULL THEN a.description_json ELSE d.content_json END AS description_json,
+ CASE WHEN r.id IS NULL THEN a.instructions ELSE '' END AS instructions,
+ CASE WHEN r.id IS NULL THEN a.video_asset_id ELSE r.video_asset_id END AS video_asset_id,
+ CASE WHEN r.id IS NULL THEN a.extra_time_seconds WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN NULL ELSE json_extract(r.assignment_settings_json,'$.extra_time_seconds') END AS extra_time_seconds,
+ CASE WHEN r.id IS NULL THEN a.max_attempts WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN 1 ELSE COALESCE(json_extract(r.assignment_settings_json,'$.max_attempts'),1) END AS max_attempts,
+ CASE WHEN r.id IS NULL THEN a.continuous_recording_only WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN 0 ELSE COALESCE(json_extract(r.assignment_settings_json,'$.continuous_recording_only'),0) END AS continuous_recording_only,
+ CASE WHEN r.id IS NULL THEN a.text_response_required WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN 0 ELSE COALESCE(json_extract(r.assignment_settings_json,'$.text_response_required'),0) END AS text_response_required,
+ CASE WHEN r.id IS NULL THEN a.video_response_required WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN 1 WHEN r.quiz_set_id IS NOT NULL THEN 0 ELSE COALESCE(json_extract(r.assignment_settings_json,'$.video_response_required'),1) END AS video_response_required,
+ CASE WHEN r.id IS NULL THEN a.target WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN '' ELSE COALESCE(json_extract(r.assignment_settings_json,'$.target'),'') END AS target,
+ r.id AS content_revision_id,CASE WHEN COALESCE(l.library_type,a.reuse_library_type)='unit' THEN NULL ELSE r.quiz_set_id END AS quiz_set_id,a.id,a.unit_id,a.position,a.has_submissions,a.archived_at,a.release_at,a.closes_at,a.timing_revision,a.schedule_starts_at,a.content_revision,a.library_id,a.pinned_revision_id,a.reuse_library_id,a.reuse_library_type
+FROM assignments a LEFT JOIN teaching_library_entries l ON l.id=a.library_id
+LEFT JOIN authored_revisions r ON r.id=COALESCE(l.current_revision_id,a.pinned_revision_id)
+LEFT JOIN rich_text_documents d ON d.id=r.rich_text_document_id;
+CREATE VIEW effective_unit_lessons AS
+SELECT COALESCE(r.title,l.base_title) AS base_title,
+ CASE WHEN r.id IS NULL THEN l.base_description_json ELSE d.content_json END AS base_description_json,
+ CASE WHEN r.id IS NULL THEN l.base_asset_id ELSE r.video_asset_id END AS base_asset_id,
+ CASE WHEN r.id IS NULL THEN l.title_override ELSE NULL END AS title_override,
+ CASE WHEN r.id IS NULL THEN l.description_override_json ELSE NULL END AS description_override_json,
+ CASE WHEN r.id IS NULL THEN l.video_mode ELSE 'inherit' END AS video_mode,
+ r.id AS content_revision_id,l.id,l.unit_id,l.source_library_id,l.source_feedback_id,l.asset_override_id,l.pending_job_id,l.position,l.hidden,l.created_at,l.updated_at,l.committed_job_id,l.archived_at,l.starts_at,l.comments_private,l.library_id,l.pinned_revision_id,l.reuse_library_id
+FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.library_id
+LEFT JOIN authored_revisions r ON r.id=COALESCE(t.current_revision_id,l.pinned_revision_id)
+LEFT JOIN rich_text_documents d ON d.id=r.rich_text_document_id;
+CREATE TABLE assignment_creation_requests (
+ owner_id TEXT NOT NULL REFERENCES users(id),client_creation_id TEXT NOT NULL,
+ assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+ request_json TEXT NOT NULL, PRIMARY KEY(owner_id,client_creation_id)
+);
+-- SQL assertions turn a lost compare-and-swap into a batch rollback.
+CREATE TABLE content_transition_guards (token TEXT PRIMARY KEY, valid INTEGER NOT NULL CHECK(valid=1));
+-- Response writes and their locks are one transaction, including imported responses.
+CREATE TRIGGER shared_quiz_answer_lock AFTER INSERT ON quiz_answers BEGIN
+ INSERT OR IGNORE INTO media_replacement_locks VALUES('assignment:'||NEW.assignment_id,NEW.answered_at,'quiz_answer',NEW.participant_id);
+END;
+CREATE TRIGGER shared_timed_start_lock AFTER INSERT ON evaluation_attempts BEGIN
+ INSERT OR IGNORE INTO media_replacement_locks VALUES('assignment:'||NEW.assignment_id,NEW.started_at,'timed_attempt_start',NEW.participant_id);
+END;
+CREATE TRIGGER shared_timed_retake_lock AFTER UPDATE OF attempt_count ON evaluation_attempts WHEN NEW.attempt_count>OLD.attempt_count BEGIN
+ INSERT OR IGNORE INTO media_replacement_locks VALUES('assignment:'||NEW.assignment_id,NEW.started_at,'timed_attempt_start',NEW.participant_id);
+END;
+CREATE TRIGGER shared_imported_response_lock AFTER INSERT ON assignment_inbox_reviews BEGIN
+ INSERT OR IGNORE INTO media_replacement_locks VALUES('assignment:'||NEW.assignment_id,NEW.created_at,'teacher_imported_response',NEW.teacher_id);
+END;
+CREATE TRIGGER shared_final_response_lock AFTER INSERT ON submission_intents BEGIN
+ INSERT OR IGNORE INTO media_replacement_locks VALUES('assignment:'||NEW.assignment_id,NEW.created_at,'final_submission',NEW.student_id);
+END;
+
+CREATE VIEW effective_quiz_questions AS SELECT q.*,a.id AS assignment_id FROM quiz_questions q JOIN effective_assignments a ON a.quiz_set_id=q.quiz_set_id;
+
+CREATE TRIGGER shared_lesson_order_delete AFTER DELETE ON unit_lessons BEGIN DELETE FROM unit_content_order WHERE item_kind='lesson' AND item_id=OLD.id; END;
+CREATE TRIGGER shared_assignment_order_delete AFTER DELETE ON assignments BEGIN DELETE FROM unit_content_order WHERE item_kind='assignment' AND item_id=OLD.id; END;
+
+CREATE TRIGGER shared_assignment_history AFTER INSERT ON media_replacement_locks
+WHEN NEW.destination_key LIKE 'assignment:%' BEGIN
+ UPDATE assignments SET has_submissions=1 WHERE 'assignment:'||id=NEW.destination_key;
+END;
