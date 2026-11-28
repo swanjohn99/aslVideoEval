@@ -86,13 +86,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply ${{ steps.staging_schema.outputs.database_name }} --remote --config .wrangler.deploy.jsonc
-      - name: Upload staging Google OAuth secret (manual only)
-        if: ${{ inputs.configure_infrastructure }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-        run: printf '%s' "$GOOGLE_CLIENT_SECRET" | npx wrangler secret put GOOGLE_CLIENT_SECRET --config .wrangler.deploy.jsonc
       - name: Configure shared application signing key (manual only)
         if: ${{ inputs.configure_infrastructure && vars.RECORDER_WORKER_NAME != '' }}
         env:
@@ -102,15 +95,39 @@ jobs:
         run: |
           test "${#APP_GATEWAY_SECRET}" -ge 32 || { echo "APP_GATEWAY_SECRET must be at least 32 characters"; exit 1; }
           printf '%s' "$APP_GATEWAY_SECRET" | npx wrangler secret put APP_GATEWAY_SECRET --config .wrangler.deploy.jsonc
-      - name: Deploy staging Worker
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config .wrangler.deploy.jsonc
+      - name: Deploy staging Worker with required Google OAuth secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          test -n "$GOOGLE_CLIENT_SECRET" || { echo "Missing staging GOOGLE_CLIENT_SECRET"; exit 1; }
+          umask 077
+          secret_file="$(mktemp "$RUNNER_TEMP/clipresponse-oauth.XXXXXX.json")"
+          trap 'rm -f "$secret_file"' EXIT
+          node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET}))' "$secret_file"
+          npx --no-install wrangler deploy --config .wrangler.deploy.jsonc --secrets-file "$secret_file"
       - name: Verify and activate staging lifecycle
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'activate' }}
         run: node scripts/lifecycle-staging.mjs "$LIFECYCLE_MODE"
+      - name: Verify deployed Google sign-in configuration
+        env:
+          CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
+        run: |
+          node --input-type=module <<'NODE'
+          const url = new URL('/api/auth/status', process.env.CLIPRESPONSE_APP_ORIGIN);
+          for (let attempt = 0; attempt < 6; attempt++) {
+            try {
+              const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+              if (response.ok && (await response.json()).google_configured === true) {
+                console.log('Google sign-in configuration is available.');
+                process.exit(0);
+              }
+            } catch {}
+            if (attempt < 5) await new Promise(resolve => setTimeout(resolve, 3000));
+          }
+          throw new Error('Staging Google sign-in configuration could not be verified.');
+          NODE
