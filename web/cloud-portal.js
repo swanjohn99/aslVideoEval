@@ -10,7 +10,7 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261128-shared-lesson-save';
 import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
