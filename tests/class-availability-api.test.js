@@ -86,3 +86,42 @@ test('release, projection, outline and class copy preserve availability rules',a
   assert.equal(copiedAssignment.release_at,null);assert.equal(copiedAssignment.closes_at,null);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM class_memberships WHERE class_id=?').bind(copied.id).first()).n,0);
 });
+
+test('new units inherit current, ongoing and future class availability without an explicit override',async t=>{
+  const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
+  const db=app.db,now=Date.now(),teacher={id:'teacher'},student={id:'student'};
+  const date=n=>scheduleDate(now+n*86400000,'UTC');
+  const start=n=>scheduleTimestamp(date(n),'UTC');
+  const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
+  for(const actor of [teacher,student])await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',actor.id,actor.id+'@example.test',actor.id,'s','h',now,now);
+  await run('INSERT INTO workspace_states(user_id) VALUES(?)',teacher.id);
+  const send=(actor,method,path,body)=>handleLms(new Request('https://test.example'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})}),{DB:db},actor,path);
+  const cases=[['current',start(-2),start(9),'current'],['ongoing',null,null,'current'],['future',start(2),start(9),'future']];
+  const ids=new Map();
+  for(const [name,starts,ends] of cases){
+    await run('INSERT INTO classes(id,name,owner_id,created_at,starts_at,ends_at) VALUES(?,?,?,?,?,?)',name,name,teacher.id,now,starts,ends);
+    await run('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)','member-'+name,name,'student@example.test',student.id,now);
+    const response=await send(teacher,'POST','/api/units',{class_id:name,title:'New unit'});
+    assert.equal(response.status,201);
+    const {id}=await response.json();ids.set(name,id);
+    assert.equal((await db.prepare('SELECT starts_at FROM units WHERE id=?').bind(id).first()).starts_at,null);
+  }
+  const dashboard=await (await send(teacher,'GET','/api/lms/dashboard')).json();
+  for(const [name,starts,,status] of cases){
+    const unit=dashboard.classes_teaching.find(c=>c.id===name).units.find(u=>u.id===ids.get(name));
+    assert.equal(unit.effective_starts_at,starts);
+    assert.equal(unit.status,status);
+  }
+  const participating=await (await send(student,'GET','/api/lms/dashboard')).json();
+  for(const name of ['current','ongoing']){
+    const unit=participating.classes_participating.find(c=>c.id===name).units.find(u=>u.id===ids.get(name));
+    assert.equal(unit.status,'current');
+    assert.deepEqual(unit.lessons,[]);
+    assert.deepEqual(unit.assignments,[]);
+  }
+  assert.equal(participating.classes_participating.find(c=>c.id==='future').units.length,0);
+  const override=await send(teacher,'PATCH','/api/units/'+ids.get('current'),{starts_at:date(2)});
+  assert.equal(override.ok,true);
+  const updated=await (await send(student,'GET','/api/lms/dashboard')).json();
+  assert.equal(updated.classes_participating.find(c=>c.id==='current').units.length,0);
+});
