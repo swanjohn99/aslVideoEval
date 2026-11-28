@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: still-cloudflare-staging
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -49,6 +49,12 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
         run: node scripts/prepare-cloudflare-config.mjs
+      - name: Select staging resources for the migration fingerprint
+        id: staging_schema
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/select-staging-schema.mjs
       # Idempotent one-time migration on push. Only the obsolete Archive/
       # lifecycle rule may be removed; no unrelated bucket setting is changed.
       - name: Retire obsolete seven-day Archive R2 lifecycle
@@ -56,7 +62,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+          CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs --retire-obsolete-archive
       # After cleanup, ordinary pushes verify bucket privacy and retention.
       - name: Verify private staging R2 bucket
@@ -64,7 +70,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+          CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs --verify-only
       # Reapply Cloudflare infrastructure settings only on explicit manual dispatch.
       - name: Configure private staging R2 bucket
@@ -72,14 +78,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+          CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs
       - name: Apply staging D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }} --remote --config .wrangler.deploy.jsonc
+          command: d1 migrations apply ${{ steps.staging_schema.outputs.database_name }} --remote --config .wrangler.deploy.jsonc
       - name: Upload staging Google OAuth secret (manual only)
         if: ${{ inputs.configure_infrastructure }}
         env:
