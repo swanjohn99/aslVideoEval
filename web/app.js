@@ -1,3 +1,4 @@
+import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
@@ -1036,7 +1037,7 @@ function renderProgress(view = buildSubmissionView()) {
         if (!lessonsActive && !unit.assignments.length && !unitLessons.some(item => item.unit_id === unit.id))
           placeholders.push(emptyHierarchyCard(course.name + ' › ' + unit.title, 'No assignments yet'));
         for (const assignment of unit.assignments) {
-          if (!submittedAssignmentIds.has(assignment.id)) {
+          if (!submittedAssignmentIds.has(assignment.id)&&!assignment.response_policy?.history_only) {
             placeholderAssignmentIds.push(assignment.id);
             if(!lessonsActive)placeholders.push(emptySubmissionCard(assignment.id, placeholders.length));
           }
@@ -1061,7 +1062,7 @@ function renderProgress(view = buildSubmissionView()) {
   const unitEntries=tabbed?studioLessons():unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   const assignmentEntries=teacherSidebar?teacherEntries:[...videos.filter(item=>!item.notSubmitted).map(item=>({type:'submission',item})),...videos.filter(item=>item.notSubmitted).map(item=>({type:'missing',item}))];
   const actual=tabbed?(lessonsActive?unitEntries:assignmentEntries):(teacherSidebar?[...teacherEntries,...unitEntries]:[...assignmentEntries.filter(row=>row.type==='submission'),...unitEntries,...assignmentEntries.filter(row=>row.type==='missing')]);
-  if(tabbed)updateStudioTabs(unitEntries.length,new Set([...placeholderAssignmentIds,...assignmentEntries.map(row=>row.type==='quiz'?row.item.id:row.item.assignment_id).filter(Boolean)]).size);
+  if(tabbed)updateStudioTabs(unitEntries.length,new Set([...placeholderAssignmentIds,...assignmentEntries.map(row=>row.type==='quiz'?row.item.id:row.item.assignment_id).filter(Boolean)].map(id=>lmsAssignmentContext(id)?.assignment.replacement_group_id||id)).size);
 
   const leadingPlaceholders = teacherSidebar || lessonsActive ? [] : placeholders;
   const cards = actual.map(({type, item}, index) => {
@@ -1087,6 +1088,18 @@ function renderProgress(view = buildSubmissionView()) {
   }
   if (!actual.length && !placeholders.length)
     list.append(element('p', 'muted', tabbed?(lessonsActive?'No lessons available.':'No assignments or submissions yet.'):allParticipating ? 'No classes or submissions yet.' : 'No lessons or videos in this folder.'));
+  if(cloudStorage&&!lessonsActive){
+    const groups=new Map();
+    for(const tile of [...list.children]){
+      const entry=tile.dataset.entryId||'';
+      const concrete=entry.startsWith('assignment:')?entry.slice(11):state.submissions.find(row=>row.id===entry||'submission:'+row.id===entry)?.assignment_id;
+      const context=lmsAssignmentContext(concrete);const groupId=context?.assignment.replacement_group_id;
+      if(!groupId)continue;
+      let group=groups.get(groupId);
+      if(!group){group=element('section','assignment-chain');const root=lmsAssignmentContext(groupId)?.assignment||context.assignment;group.append(element('h3','assignment-chain-title',root.title));list.insertBefore(group,tile);groups.set(groupId,group);}
+      tile.classList.add('assignment-chain-child');group.append(tile);
+    }
+  }
   restoreSidebarPosition();
   if(tabbed && lessonsActive)$('review-progress').textContent='';else updateProgressLabel(view);
 }
@@ -1104,7 +1117,7 @@ function emptySubmissionCard(assignmentId, index = 0) {
   const details = element('span', 'video-list-details');
   const context = lmsAssignmentContext(assignmentId);
   const isQuiz = Number(context?.assignment.quiz_question_count || 0) > 0;
-  details.append(element('span', 'video-list-status', isQuiz ? 'Quiz' : 'No submission yet'));
+  details.append(element('span', 'video-list-status', isQuiz ? 'Quiz' : context?.assignment.text_response_required?'Written responses':'No submission yet'));
   if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
   const openAssignment = () => {
     if(studioTabbed()){void navigateStudioAssignment(assignmentId);return;}
@@ -1523,7 +1536,7 @@ async function renderPendingStudentUpload() {
     const file = await storage.pendingSubmission(assignmentId);
     if (token !== pendingUploadRender || assignmentId !== currentAssignment()?.id) return;
     const currentAttempt = lmsAssignmentContext(assignmentId)?.assignment.evaluation_attempt;
-    if (file?.evaluationAttemptId && (currentAttempt?.id !== file.evaluationAttemptId || currentAttempt.status !== 'started')) {
+    if (!lmsAssignmentContext(assignmentId)?.assignment.response_policy?.history_only && file?.evaluationAttemptId && (currentAttempt?.id !== file.evaluationAttemptId || currentAttempt.status !== 'started')) {
       await storage.clearPendingEvaluation(assignmentId);
       return;
     }
@@ -1542,6 +1555,7 @@ function isTimedStudentAssignment() {
 function studentReviewClosed(assignmentId, original) {
   // No selected assignment means there is no replacement destination to lock.
   if (!assignmentId) return false;
+  if(lmsAssignmentContext(assignmentId)?.assignment.response_policy?.can_respond===false)return true;
   // Submission intent/finalization is not the teacher's Done lock.
   if (checkedStudentReview && checkedStudentReview.assignmentId === assignmentId)
     return checkedStudentReview.replacementNotAllowed;
@@ -1941,6 +1955,7 @@ function assignmentDescriptionFallback(assignment) {
   return [assignment.instructions, assignment.description].find(value => typeof value === 'string' && value.trim()) || '';
 }
 function renderStudentAssignmentLanding() {
+  const next=lmsAssignmentContext(state?.session.assignment_id)?.assignment.response_policy?.next_change_at;clearTimeout(policyTimer);if(next)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,next-Date.now()+250)));
   const stage = $('review-stage');
   // Move the existing submission controls; their IDs, handlers and lock state
   // remain unchanged. Restore them before rebuilding the assignment landing.
@@ -1992,6 +2007,12 @@ function renderStudentAssignmentLanding() {
     });
     return;
   }
+  if(context.assignment.response_policy){
+    const policy=context.assignment.response_policy;
+    if(policy.history_only){const notice=element('p','assignment-update-notice','This assignment is historical. Your previous work has been retained.');landing.append(notice);if(policy.applicable_assignment_id)landing.append(button('Open current assignment',()=>applyAssignmentSelection(policy.applicable_assignment_id)));}
+    else if(context.assignment.replacement_group_id)landing.append(element('p','assignment-update-notice',context.assignment.replaces_assignment_id?'Your teacher updated this assignment. Complete these instructions.':policy.complete?'Your original submission still satisfies this assignment. No updated submission is required.':'Your teacher updated this assignment. You can continue the original instructions.'));
+    if(policy.complete)landing.append(element('p','muted','Required response components submitted.'));
+  }
   const originalHeading = combined ? element('h2', '', 'Original assignment') : null;
   if (originalHeading) {
     landing.append(originalHeading);
@@ -2009,6 +2030,7 @@ function renderStudentAssignmentLanding() {
     return;
   }
   submissionActions.hidden=false;
+  if(context.assignment.text_response_required||context.assignment.quiz_question_count>0){const writing=element('section','written-response');landing.append(writing);void mountWrittenResponse(writing,{assignment:context.assignment,accountId:storage.user.id,request:(...args)=>storage.request(...args)});}
   const assignmentDescription=element('div','assignment-description student-rich-description');
   const assignmentVideoNodes = [];
   const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{
@@ -2084,7 +2106,7 @@ function renderStudentAssignmentLanding() {
       return;
     }
     const attempt = context.assignment.evaluation_attempt;
-    if (!attempt) {
+    if (!attempt&&!context.assignment.response_policy?.history_only) {
       // A teacher reset invalidates any pending recording from the previous attempt.
       const assignmentId = context.assignment.id;
       void storage.pendingSubmission(assignmentId).then(file => {
@@ -2143,7 +2165,24 @@ function emptyClassesMode() {
   if (isLmsStudent && lmsDashboard.classes_participating?.length === 0) return 'student';
   return null;
 }
+function syncWrittenReviewPanel(){
+  let pane=$('written-review-panel');
+  const context=lmsAssignmentContext(state?.session.assignment_id);
+  const show=cloudStorage&&isLmsTeacher&&context&&(!studioTabbed()||studioKind==='assignments')&&!unitDiscussionContext;
+  const writtenOnly=!!(show&&context.assignment.text_response_required&&!context.assignment.video_response_required&&!Number(context.assignment.quiz_question_count)&&!state.submissions.some(row=>row.assignment_id===context.assignment.id&&row.asset_id));
+  document.body.classList.toggle('written-only-review',writtenOnly);
+  if(!show){if(pane)pane.hidden=true;return;}
+  if(!pane){pane=element('section','written-review-panel');pane.id='written-review-panel';document.querySelector('.workspace').after(pane);}
+  pane.hidden=false;
+  const workspace=document.querySelector('.workspace');if(writtenOnly&&pane.parentNode!==workspace)workspace.append(pane);else if(!writtenOnly&&pane.parentNode===workspace)workspace.after(pane);
+  const key=String(context.assignment.id);
+  if(pane.dataset.assignmentId===key)return;
+  pane.dataset.assignmentId=key;pane.replaceChildren();
+  const refresh=button('Refresh written responses',()=>{pane.dataset.assignmentId='';syncWrittenReviewPanel();});pane.append(refresh);
+  void mountWrittenReviews(pane,{assignmentId:key,accountId:storage.user.id,request:(...args)=>storage.request(...args)});
+}
 function render() {
+  syncWrittenReviewPanel();
   const emptyMode = emptyClassesMode();
   $('studio-empty-content').hidden=true;
   const welcome = $('teacher-empty-classes');
@@ -2977,8 +3016,9 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (studentReviewClosed(assignmentId, existing) ||
       (isTimedStudentAssignment() && (existing?.submission_locked || existing?.evaluated_asset_id))) {
-    // A lock can change while the file picker or recorder is open; handle it silently.
-    return true;
+    await storage.savePendingEvaluation(assignmentId,file);
+    notify('This assignment is now read-only. Your recording was saved on this device.',true);
+    return false;
   }
   // A regular student may freely replace their own saved recording until the
   // teacher's first Done; the server rechecks that lock atomically.
@@ -5145,6 +5185,26 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace();});
+let policyRefreshFlight=null,policyTimer=null;
+async function refreshResponsePermissions(){
+  if(!cloudStorage||!isLmsStudent||!state||document.hidden||studioConnectivity.isOffline())return;
+  if(policyRefreshFlight)return policyRefreshFlight;
+  const id=state.session.assignment_id;if(!id)return;
+  policyRefreshFlight=(async()=>{
+    try{const result=await storage.request('/api/student/assignments/'+encodeURIComponent(id)+'/final',{method:'GET'});if(state.session.assignment_id!==id)return;
+      const policy=result.response_policy;if(!policy)return;
+      const context=lmsAssignmentContext(id);if(context)context.assignment.response_policy=policy;
+      const assignment=state.assignments.find(a=>a.id===id);if(assignment)assignment.response_policy=policy;
+      checkedStudentReview=null;lastRequestedStudentReviewAssignment=null;syncStudentUploadControls();
+      for(const pane of document.querySelectorAll('.written-response>section'))void pane.refreshWriting?.();
+      if(policy.can_respond===false){const pane=$('student-assignment-landing');if(pane){for(const input of pane.querySelectorAll('.written-response textarea'))input.readOnly=true;for(const control of pane.querySelectorAll('.written-response [data-written-submit],.student-quiz-panel input,.student-quiz-panel textarea,.student-quiz-panel button'))control.disabled=true;}}
+      clearTimeout(policyTimer);if(policy.next_change_at)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,policy.next_change_at-Date.now()+250)));
+    }catch{}finally{policyRefreshFlight=null;}
+  })();return policyRefreshFlight;
+}
+window.addEventListener('focus',()=>void refreshResponsePermissions());
+window.addEventListener('online',()=>void refreshResponsePermissions());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions();});
 let refreshingCloudWorkspace = false;
 async function refreshLmsNavigation() {
   if (!cloudStorage) return;
@@ -5170,11 +5230,11 @@ async function refreshCloudWorkspace() {
     if(studioTransition)return;
     const fresh = await storage.loadWorkspace();
     if (studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
-    const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at]));
+    const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at,item.written_response_submission_revision]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
-    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich]));
+    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich,item.response_policy]));
     if (treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();

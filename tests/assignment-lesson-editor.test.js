@@ -85,7 +85,7 @@ test('assignment options remain underneath one lesson editor with lock protectio
     assert.ok(pos>prior,marker);
     prior=pos;
   }
-  assert.match(portal,/assignmentLessonContent\?\.setLocked\(!!locked\)/);
+  assert.match(portal,/assignmentLessonContent\?\.setLocked\(!!locked\|\|assignmentSource\?\.mode==='link'\)/);
   assert.match(portal,/refreshAssignmentVideoLock\(\)/);
   assert.match(portal,/\$\('assignment-extra-time-label'\)\.hidden = !timedAssignmentEnabled/);
   assert.match(portal,/\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
@@ -113,7 +113,7 @@ test('new assignment and lesson editors hide library imports without removing ed
 });
 
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
-  assert.match(library,/if\(!saving&&isSelectable\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/if\(!saving&&isSelectable\(item\)[^\n]*close\(\{selectingEntry:true\}\)\)onChoose/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
   assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);

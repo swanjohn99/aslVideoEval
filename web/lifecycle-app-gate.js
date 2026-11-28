@@ -3,13 +3,13 @@
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
 
-function showBlockedNotice({session,accountId,onReady,document,window}){
+function showBlockedNotice({session,accountId,onReady,document,window,surface}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
   const host=document.createElement('div');
   host.className='clipresponse-ownership-screen';
   host.style.cssText='position:fixed;inset:0;z-index:2147483600;background:Canvas;color:CanvasText;display:grid;place-items:center;padding:24px';
   document.body.append(host);
-  const notice=mountActiveAppNotice({host,session,accountId,onReady:async()=>{
+  const notice=mountActiveAppNotice({host,session,accountId,surface,onReady:async()=>{
     notice.dispose();host.remove();await onReady();
   }});
   void notice.start();
@@ -70,11 +70,12 @@ export async function runGuardedLifecycleApp({
   if(!caps.writes_available){
     onMaintenance({document,window});return 'maintenance';
   }
-  if(!isClipResponseStudioPath(pathname)){
+  const classesSurface=/^\/classes(?:\/|$)/.test(pathname);
+  if(!isClipResponseStudioPath(pathname)&&!classesSurface){
     await initialize();return 'started';
   }
   let started=false,closed=false;
-  const session=createSession({locks,onChange:snapshot=>{
+  const session=createSession({locks,...(classesSurface?{prefix:'clipresponse:classes:v1:'}:{}),onChange:snapshot=>{
     if(started&&!closed&&snapshot.state==='lost') window?.location?.reload?.();
   }});
   const close=()=>{closed=true;session.release();};
@@ -87,6 +88,6 @@ export async function runGuardedLifecycleApp({
     catch(error){close();throw error;}
   };
   if(await session.acquire(identity.id)){await begin();return 'started';}
-  onBlocked({session,accountId:identity.id,onReady:begin,document,window});
+  onBlocked({session,accountId:identity.id,onReady:begin,document,window,surface:classesSurface?'Classes':'Studio'});
   return 'blocked';
 }

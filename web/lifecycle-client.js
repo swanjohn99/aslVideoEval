@@ -93,7 +93,7 @@ export function createLifecycleClient(storage) {
   async function stageStudent(file,details) {
     details={...details,kind:'submission'};
     const controller=await student(details.assignment_id,{localOnly:!details.evaluation_attempt_id});
-    if(!controller.snapshot().canReplace)throw new Error('The teacher has locked this review or the timed attempt is final.');
+    if(!controller.snapshot().canReplace){await storage.savePendingEvaluation(details.assignment_id,file);throw new Error('This response is locked. Your recording is saved on this device.');}
     const takeId=file.timedTakeId||crypto.randomUUID();
     const saved=await session.saveLocal({blob:file,kind:'submission',context:{...details,takeId}});
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:details,
@@ -164,7 +164,7 @@ export function createLifecycleClient(storage) {
         // The explicit Save sends the complete local review (never Done).
         const local=await localReviews.read(item);
         if(!local)throw new Error('The review must be saved on this device first.');
-        const body={...payload,review_updated_at_ms:local.updatedAtMs};
+        const body={...payload,review_updated_at_ms:local.updatedAtMs,expected_written_revision:item.written_response_submission_revision||0};
         await session.requestDone({...target(item),payload:body});
         let receipt;
         try {receipt=await json(reviewPath(item)+'/save'+kindQuery(item),body);}
@@ -322,7 +322,7 @@ export function createLifecycleClient(storage) {
     const record=await localReviews.read(item);
     if(!record?.needsStart)return true;
     await json(reviewPath(item)+'/start'+kindQuery(item),
-      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id});
+      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,expected_written_revision:item.written_response_submission_revision||0});
     await localReviews.acknowledgeStart(item);
     return true;
   }

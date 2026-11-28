@@ -76,8 +76,9 @@ export async function prepareAuthoredRevision(env,user,input,destination){
  if(asset&&!await first(env,'SELECT 1 FROM assets WHERE id=? AND owner_id=? AND retention_deleted_at IS NULL AND archive_deleted_at IS NULL',asset,user.id))fail('Video unavailable to this teacher.',403);
  const assignment=destination==='assignment'?definition(input.assignment):null;
  if(assignment?.questions.length&&!asset)fail('A quiz requires a video.');
- const revision=id(),document=id(),quiz=assignment?.questions.length?id():null,stamp=Date.now();
- const statements=[st(env,'INSERT INTO rich_text_documents(id,owner_id,content_json,created_at) VALUES(?,?,?,?)',document,user.id,description.json,stamp)];
+ const previousDocument=await first(env,'SELECT id FROM rich_text_documents WHERE owner_id=? AND content_json=? LIMIT 1',user.id,description.json);
+ const revision=id(),document=previousDocument?.id||id(),quiz=assignment?.questions.length?id():null,stamp=Date.now();
+ const statements=previousDocument?[]:[st(env,'INSERT INTO rich_text_documents(id,owner_id,content_json,created_at) VALUES(?,?,?,?)',document,user.id,description.json,stamp)];
  if(quiz){statements.push(st(env,'INSERT INTO quiz_sets(id,owner_id,created_at) VALUES(?,?,?)',quiz,user.id,stamp));assignment.questions.forEach((q,position)=>statements.push(st(env,'INSERT INTO quiz_questions(id,quiz_set_id,at_seconds,question_type,prompt,options_json,correct_option,position,created_at) VALUES(?,?,?,?,?,?,?,?,?)',q.id,quiz,q.at_seconds,q.question_type,q.prompt,JSON.stringify(q.options),q.correct_option,position,stamp)));}
  const {questions,...settings}=assignment||{};
  statements.push(st(env,'INSERT INTO authored_revisions(id,owner_id,title,rich_text_document_id,video_asset_id,assignment_settings_json,quiz_set_id,created_at) VALUES(?,?,?,?,?,?,?,?)',revision,user.id,title,document,asset,JSON.stringify(settings),quiz,stamp));

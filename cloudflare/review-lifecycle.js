@@ -1,3 +1,4 @@
+import {assertContentStatement} from './shared-content.js';
 import {validateLibraryDescription} from './library-description.js';
 // Opt-in review lifecycle service. Routes are wired by the integration PR.
 // Requires the review_done_receipts, review_media_bindings and review_publications
@@ -199,6 +200,13 @@ async function acknowledgement(env, actor, requestId) {
 function ackResult(receipt) {
   return json(receipt.acknowledgement_json);
 }
+async function writtenSourceGuard(env,source,kind,body){
+ if(kind!=='submission'||!env.sharedContent)return null;
+ const current=await one(env,'SELECT submission_revision FROM written_responses WHERE assignment_id=? AND student_id=? AND submitted_at IS NOT NULL',source.assignment_id,source.participant_id);
+ const expected=body.expected_written_revision??0;
+ if(expected!==(current?.submission_revision||0))reject('SOURCE_CHANGED','The submitted writing changed. Refresh the response before reviewing.',409);
+ return assertContentStatement(env,'COALESCE((SELECT submission_revision FROM written_responses WHERE assignment_id=? AND student_id=? AND submitted_at IS NOT NULL),0)=?',[source.assignment_id,source.participant_id,expected]);
+}
 /** Legacy Done and explicit destructive cloud Save share review validation/bindings. */
 export async function saveReviewDone(env, user, body) {
   const teacherId = requireId(user?.id, 'teacher');
@@ -214,8 +222,8 @@ export async function saveReviewDone(env, user, body) {
   if (!Number.isSafeInteger(updatedAt) || updatedAt < 0 || updatedAt > 99999999999999)
     reject('BAD_REQUEST', 'Invalid review last-updated timestamp', 400);
   const fingerprint = await requestHash(overwrite
-    ? {reviewId,kind,assetId,overwrite,updatedAt,document:body.review}
-    : {reviewId,kind,assetId,expected:submittedRevision,document:body.review});
+    ? {reviewId,kind,assetId,overwrite,updatedAt,document:body.review,...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})}
+    : {reviewId,kind,assetId,expected:submittedRevision,document:body.review,...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})});
   const previous = await acknowledgement(env, teacherId, requestId);
   if (previous) {
     if (previous.operation !== 'review_done' || previous.canonical_request_sha256 !== fingerprint)
@@ -284,6 +292,8 @@ export async function saveReviewDone(env, user, body) {
     reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_done',stamp:now,
     writeToken,revision:expected + 1
   }));
+  const writingGuard=await writtenSourceGuard(env,source,kind,body);
+  if(writingGuard)batch.push(writingGuard,stmt(env,'DELETE FROM content_transition_guards'));
   const results = await env.DB.batch(batch);
   if (!count(results[0])) {
     const replay = await acknowledgement(env, teacherId, requestId);
@@ -312,10 +322,12 @@ export async function markReviewStarted(env,user,body) {
   if(kind==='inbox')return {started:true,review_id:reviewId};
   const frozen=await one(env,"SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",kind,reviewId);
   if(frozen)reject('PUBLICATION_PENDING','Publication freezes edits',409);
+  const writingGuard=await writtenSourceGuard(env,source,kind,body);
   const results=await env.DB.batch([
     stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
       reviewId,assetId,teacherId),
-    createVideoLifecycleService(env).reviewLockStatement({reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_started'})
+    createVideoLifecycleService(env).reviewLockStatement({reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_started'}),
+    ...(writingGuard?[writingGuard,stmt(env,'DELETE FROM content_transition_guards')]:[])
   ]);
   if(!count(results[0]))reject('SOURCE_CHANGED','The student replaced this video. Reload the review.',409);
   return {started:true,review_id:reviewId};

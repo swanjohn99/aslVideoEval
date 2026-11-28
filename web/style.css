@@ -304,3 +304,18 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .studio-empty-content{grid-column:2/-1;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);min-height:0}
 .workspace.sidebar-collapsed .studio-empty-content{grid-column:1/-1}
 @media(max-width:800px){.video-list-panel.studio-tabbed{align-self:stretch;height:calc(100vh - 140px)}.studio-content-tabs button{flex-basis:100%}.studio-empty-content{grid-column:2;grid-row:1}}
+
+.written-response textarea,.written-review textarea{display:block;width:100%;max-width:100%;box-sizing:border-box}.written-review-panel{padding:20px;max-width:1100px;margin:auto}.written-review{padding:16px;border:1px solid var(--line,#888);margin-block:16px;white-space:pre-wrap}.written-review button{margin:4px}
+
+.assignment-chain{border-inline-start:2px solid var(--line,#888);padding-inline-start:8px;margin-block:10px}.assignment-chain-title{font-size:1rem;padding:6px;margin:0;overflow-wrap:anywhere}.assignment-chain-child{margin-inline-start:4px}.assignment-update-notice{padding:10px;border:1px solid var(--line,#888);border-radius:6px}.written-review-panel{box-sizing:border-box;width:100%;overflow-wrap:anywhere}
+
+/* Written-only evaluation occupies the review area without video controls. */
+body.written-only-review .workspace,body.written-only-review .workspace.with-feedback{grid-template-columns:220px minmax(0,1fr)}
+body.written-only-review #review-stage,body.written-only-review #feedback-panel,body.written-only-review #assignment-inbox{display:none!important}
+body.written-only-review #written-review-panel{grid-column:2;grid-row:1;margin:0;min-width:0}
+body.written-only-review #video-list-panel{grid-column:1;grid-row:1}
+body.written-only-review .workspace.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}
+body.written-only-review .workspace.sidebar-collapsed #written-review-panel{grid-column:1}
+@media(max-width:600px){body.written-only-review .workspace,body.written-only-review .workspace.with-feedback{grid-template-columns:minmax(0,1fr)}body.written-only-review #video-list-panel{grid-column:1;grid-row:1;max-height:35vh;overflow:auto}body.written-only-review #written-review-panel{grid-column:1;grid-row:2}}
+
+body.written-only-review .bottom-bar{display:none}

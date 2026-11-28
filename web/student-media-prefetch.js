@@ -34,6 +34,7 @@ export function collectStudentPrefetchAssets({
   }
   for (const course of classes) for (const unit of course.units || [])
     for (const assignment of unit.assignments || []) {
+      if(assignment.response_policy?.history_only&&assignment.id!==selectedAssignmentId)continue;
       const tier = assignment.id === selectedAssignmentId ? 0 : 1;
       add(assignment.video_asset_id, tier);
       add(assignment.evaluation_attempt?.teacher_asset_id, tier);

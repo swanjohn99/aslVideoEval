@@ -42,7 +42,7 @@ window.requests=[];window.previewRequests=[];window.selectedEntries=[];
 const request=async(path,options={})=>{
   const rows=JSON.parse(localStorage.getItem('server')||JSON.stringify(initial));
   if(!options.method)return {entries:rows};
-  const body=options.body?JSON.parse(options.body):null;window.requests.push(body);
+  const body=options.body?JSON.parse(options.body):null;window.requests.push(body);if(body?.content){Object.assign(body,body.content);delete body.content;}
   if(options.method==='PATCH')Object.assign(rows.find(row=>row.id===decodeURIComponent(path.split('/').at(-1))),body);
   else if(options.method==='DELETE')rows.splice(rows.findIndex(row=>row.id===decodeURIComponent(path.split('/').at(-1))),1);
   else rows.push(body);
@@ -110,7 +110,7 @@ test('shared library controls save stars, filter, export and import formatted le
     const select=row.getByRole('button',{name:'Select',exact:true});
     assert.equal(await select.isVisible(),true,'management mode keeps Select visible');
     assert.equal(await select.isDisabled(),true,'no receiving editor in management mode');
-    assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+    assert.deepEqual(await row.locator('.library-row-media button:visible').allTextContents(),['Select','Record video','Upload video','Edit']);
     assert.equal(await row.getByRole('img',{name:'Text only'}).count(),1);
     await row.getByRole('button',{name:'Rename '+type+' lesson',exact:true}).click();
     const renameInput=row.getByRole('textbox',{name:'Entry name'});
@@ -126,7 +126,7 @@ test('shared library controls save stars, filter, export and import formatted le
     assert.equal(await page.locator('#teaching-library-preview-panel').isVisible(),true);
     assert.equal(await page.locator('#teaching-library-use').isVisible(),true);
     assert.equal(await page.locator('#teaching-library-use').isDisabled(),true);
-    assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+    assert.deepEqual(await row.locator('.library-row-media button:visible').allTextContents(),['Select','Record video','Upload video','Edit']);
     await page.locator('#teaching-library-collapse').click();
     await row.locator('.library-extra-menu summary').click();
     assert.deepEqual(await row.locator('.library-extra-items button').allTextContents(),['Copy','Delete']);
@@ -291,14 +291,14 @@ test('shared library controls save stars, filter, export and import formatted le
   await reviewPage.locator('[data-entry-id="video-12"] .library-chevron').click();
   await reviewPage.waitForFunction(()=>window.previewRequests.length===1);
   assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),['asset-12']);
-  assert.deepEqual(await reviewPage.locator('[data-entry-id="video-12"] .library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+  assert.deepEqual(await reviewPage.locator('[data-entry-id="video-12"] .library-row-media button:visible').allTextContents(),['Select','Record video','Upload video','Edit']);
   await reviewPage.locator('#teaching-library-use').click();
   assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12']);
   await reviewPage.evaluate(()=>window.library.open('response',{select:true}));
   const directRow=reviewPage.locator('[data-entry-id="video-13"]');
   await directRow.getByRole('button',{name:'Select',exact:true}).waitFor();
   assert.equal(await directRow.getByRole('button',{name:'Select',exact:true}).isEnabled(),true);
-  assert.deepEqual(await directRow.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
+  assert.deepEqual(await directRow.locator('.library-row-media button:visible').allTextContents(),['Select','Record video','Upload video','Edit']);
   await directRow.getByRole('button',{name:'Select',exact:true}).click();
   assert.deepEqual(await reviewPage.evaluate(()=>window.selectedEntries),['video-12','video-13']);
   assert.deepEqual(await reviewPage.evaluate(()=>window.previewRequests),['asset-12'],'direct selection does not open a video preview');
@@ -360,7 +360,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   const lesson={id:'lesson-1',base_title:'Existing lesson',base_description:description,title_override:null,description_override:null,video_mode:'inherit',base_asset_id:null};
   const unit={id:'unit-1',title:'Unit A',lessons_revision:0,assignments:[assignment],content_items:[{id:lesson.id,kind:'lesson',title:lesson.base_title},assignment]};
   const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'00:00',submission_defaults_pending:false};
-  const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[]}));
+  const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[],content_revision_id:'library-rev-'+type}));
   const libraryWrites=[],lessonWrites=[],assignmentWrites=[];
   let lockRead=null,lockOnPatch=false;
   await page.route('**/api/**',async route=>{
@@ -375,7 +375,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     if(path==='/api/units/unit-1/lessons'&&method==='PUT'){lessonWrites.push(request.postDataJSON());return json({revision:1});}
     if(path==='/api/assignments/assignment-1'&&method==='PATCH'){
       if(lockOnPatch){lockOnPatch=false;lockRead=true;assignment.replacement_not_allowed=true;
-        return json({ok:true,content_locked:true,assignment:{title:assignment.title,instructions:assignment.instructions,description_rich:[],video_asset_id:null}});}
+        return route.fulfill({status:409,json:{error:'Student participation locked this assignment.',code:'CONTENT_CHANGED'}});}
       assignmentWrites.push(request.postDataJSON());return json({id:assignment.id});
     }
     return route.fulfill({status:404,json:{error:'Unexpected fixture route: '+path}});
@@ -448,9 +448,9 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
       assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
       assert.equal(await page.locator('.portal-topbar').isVisible(),false);
       await row.locator('.library-extra-menu summary').click();
-      assert.deepEqual(await row.locator('.library-row-media button').allTextContents(),['Select','Record video','Upload video','Edit']);
-      assert.equal(await row.getByRole('button',{name:'Select',exact:true}).isEnabled(),true);
-      await row.getByRole('button',{name:'Select',exact:true}).click();
+      assert.deepEqual(await row.locator('.library-row-media button:visible').allTextContents(),['Use as is','Create a copy','Record video','Upload video','Edit']);
+      assert.equal(await row.getByRole('button',{name:'Use as is',exact:true}).isEnabled(),true);
+      await row.getByRole('button',{name:'Create a copy',exact:true}).click();
       await editor.waitFor({state:'visible'});
       assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
       assert.equal(await page.locator('.account-menu:visible').count(),1);
@@ -473,7 +473,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   }
   assert.equal(lessonWrites[0].lessons[0].title_override,'Saved lesson');
   assert.equal(lessonWrites[0].lessons[0].pending_job_id,'job-2');
-  assert.equal(assignmentWrites[0].name,'Saved assignment');
+  assert.equal(assignmentWrites[0].content.title,'Saved assignment');
   assert.equal(await page.evaluate(()=>window.recordCalls.length),2);
   // A lock may win between the client check and the server's content PATCH.
   lockRead=false;lockOnPatch=true;
@@ -486,8 +486,8 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   const notice=lockedEditor.locator('#assignment-lock-notice');
   assert.equal(await notice.isVisible(),true);
   assert.equal(await notice.textContent(),'Student submission already started. Modification no longer possible');
-  assert.equal(await lockedEditor.locator('#assignment-lesson-title').inputValue(),assignment.title);
-  assert.equal(await lockedEditor.locator('#assignment-lesson-description').textContent(),assignment.instructions);
+  assert.equal(await lockedEditor.locator('#assignment-lesson-title').inputValue(),'Unsaved title');
+  assert.equal(await lockedEditor.locator('#assignment-lesson-description').textContent(),'Unsaved instructions');
   assert.equal(await lockedEditor.locator('#assignment-lesson-description').getAttribute('contenteditable'),'false');
   for(const id of ['assignment-video-record','assignment-video-upload','assignment-video-library','assignment-video-assignment-library','assignment-lesson-insert-image','assignment-lesson-clear-description'])
     assert.equal(await lockedEditor.locator('#'+id).isDisabled(),true,id);
@@ -495,13 +495,14 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   assert.equal(assignmentWrites.length,1,'racing content was not saved');
   await lockedEditor.getByRole('button',{name:'Cancel',exact:true}).click();
   await lockedEditor.waitFor({state:'hidden'});
-  // Open an assignment already locked; settings-only saves omit immutable content.
+  // Reopening locked content does not permit authored or settings changes.
   await page.getByRole('button',{name:'Expand assignment: Existing assignment',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#assignment-lesson-title').readOnly);
   assert.equal(await notice.isVisible(),true);
+  const writesBefore=assignmentWrites.length;
   await lockedEditor.getByRole('button',{name:'Save',exact:true}).click();
-  await lockedEditor.waitFor({state:'hidden'});
-  for(const field of ['name','description','description_rich'])assert.equal(Object.hasOwn(assignmentWrites.at(-1),field),false);
+  assert.equal(assignmentWrites.length,writesBefore);
+  await lockedEditor.getByRole('button',{name:'Cancel',exact:true}).click();await lockedEditor.waitFor({state:'hidden'});
   // Creating an assignment uses the same inline host and remains a draft until Save.
   const assignmentCount=assignmentWrites.length;
   await page.getByLabel('Add assignment',{exact:true}).click();

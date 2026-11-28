@@ -117,7 +117,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
       field.required=true;field.maxLength=3000;field.placeholder='Write your answer…';
     }
     const button = document.createElement('button');button.type='submit';button.textContent='Submit answer';
-    button.className='primary';form.append(field,button);
+    button.className='primary';form.append(field,button);if(assignment.response_policy?.can_respond===false){for(const control of form.querySelectorAll('input,textarea,button'))control.disabled=true;}
     form.addEventListener('submit',async event => {
       event.preventDefault();if(answering)return;
       const answer = pending.question_type==='multiple_choice'
@@ -125,7 +125,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
       if (answer === undefined || answer === '') {message('Please answer the question.',true);return;}
       button.disabled=true;answering=true;
       try {
-        await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify({question_id:pending.id,answer})});
+        await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify({question_id:pending.id,answer,content_revision_id:payload.content_revision_id})});
         if(!root.isConnected)return;
         answered.add(pending.id);displayList();showing='';
         message('Answer saved. Continue playing when you are ready.');

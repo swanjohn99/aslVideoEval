@@ -32,7 +32,8 @@ export function searchTeachingClasses(courses,periods,search='') {
     let count=Number(title);
     if(query)for(const unit of course.units||[]){
       const unitTitle=matches(unit.title);
-      const items=new Set((unit.content_items||[]).filter(item=>matches(item.title)).map(item=>item.id));
+      const items=new Set((unit.content_items||[]).flatMap(item=>[item,...(item.replacement_children||[])]).filter(item=>matches(item.title)).map(item=>item.id));
+      for(const item of unit.content_items||[])if(item.replacement_children?.some(child=>items.has(child.id)))items.add(item.id);
       if(unitTitle||items.size)units.set(unit.id,{title:unitTitle,items});
       count+=Number(unitTitle)+items.size;
     }

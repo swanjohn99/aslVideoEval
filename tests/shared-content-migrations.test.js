@@ -7,7 +7,7 @@ const sql=(await readFile(new URL('../migrations-personal/'+migration,import.met
 
 test('reset migration is last and refuses populated targets before changing schema',async t=>{
  const files=(await readdir(new URL('../migrations-personal/',import.meta.url))).filter(x=>x.endsWith('.sql')).sort();
- assert.equal(files.at(-1),migration);
+ assert.ok(files.indexOf(migration)<files.indexOf('9999_zzzzzzzzzz_assignment_replacements.sql'));
  const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
  await app.db.exec("INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES('owner','o@example.test','Owner','s','h',1,1)");
  await assert.rejects(app.db.exec(sql),/malformed JSON/);

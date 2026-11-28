@@ -190,3 +190,21 @@ test('teacher-imported response insertion locks only a successful revision-fence
  await send('PATCH','/api/teaching-library/library',{content:content('After import'),content_revision_id:edited.content_revision_id});
  assert.equal((await db.prepare('SELECT pinned_revision_id FROM assignments WHERE id=?').bind(placement.id).first()).pinned_revision_id,edited.content_revision_id);
 });
+
+
+test('unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices',async t=>{
+ const {send,content,library,create}=await fixture(t);
+ const original=await library('document-source','assignment',content('Original'));
+ const savedContent={...content('Renamed'),description:original.content.description,assignment:{max_attempts:2}};
+ const renamed=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:original.content_revision_id,content:savedContent})).json();
+ assert.equal(renamed.rich_text_document_id,original.rich_text_document_id);
+ const changed=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:renamed.content_revision_id,content:content('Changed')})).json();
+ assert.notEqual(changed.rich_text_document_id,original.rich_text_document_id);
+ const undone=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:changed.content_revision_id,content:savedContent})).json();
+ assert.equal(undone.rich_text_document_id,original.rich_text_document_id);
+ const options=Array.from({length:12},(_,i)=>'Choice '+i);
+ const quiz=content('Quiz',{questions:[{at_seconds:0,question_type:'multiple_choice',prompt:'Choose',options,correct_option:11}]});
+ const assignment=await create('twelve-choices',null,{content:quiz});
+ assert.equal(assignment.content.assignment.questions[0].options.length,12);
+ await assert.rejects(create('too-many',null,{content:{...quiz,assignment:{questions:[{...quiz.assignment.questions[0],options:[...options,'extra']}]}}}),{status:400});
+});
