@@ -22,7 +22,7 @@ test('application paths reject protocol one and missing capability endpoints',as
   let boots=0;
   for(const response of [answer(v1),answer({},404)]) {
     await assert.rejects(runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/studio',
-      fetchImpl:async()=>response}));
+      fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):response}));
   }
   assert.equal(boots,0);
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/login',
@@ -61,7 +61,7 @@ test('v2 without Web Locks fails closed and never starts controllers',async()=>{
 
 test('maintenance does not boot or acquire a lock',async()=>{
   let boots=0,maintenance=0;
-  const fetchImpl=async()=>answer({...v2,writes_available:false});
+  const fetchImpl=async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({...v2,writes_available:false});
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/lms',
     fetchImpl,onMaintenance:()=>maintenance++}),'maintenance');
   assert.equal(boots,0);assert.equal(maintenance,1);
@@ -90,7 +90,7 @@ test('non-Studio startup does not require Web Locks but still checks server poli
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',
     fetchImpl,locks:null}),'started');
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',
-    fetchImpl:async()=>answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
+    fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
   assert.equal(boots,1);assert.equal(maintenance,1);
 });
 
@@ -104,4 +104,34 @@ test('library URLs are independently bookmarkable and map to the existing librar
   assert.equal(legacyLibraryType('#unit-lesson-library'),'unit');
   assert.equal(legacyLibraryType('#assignment-library'),'assignment');
   assert.equal(legacyLibraryType('#teacher-response-library'),'response');
+});
+
+test('missing or expired session redirects to login before checking protected policy',async()=>{
+  for(const pathname of ['/studio','/student','/classes','/library','/quiz','/lms']){
+    const calls=[],redirects=[];
+    const result=await runGuardedLifecycleApp({pathname,
+      initialize:async()=>assert.fail('Unauthenticated app must not boot'),
+      window:{location:{pathname,search:'',hash:'',replace:url=>redirects.push(url)}},
+      fetchImpl:async path=>{calls.push(path);return answer({user:null,google_configured:true});},
+      createSession:()=>assert.fail('Unauthenticated app must not acquire ownership')});
+    assert.equal(result,'sign-in');
+    assert.deepEqual(calls,['/api/auth/status']);
+    assert.deepEqual(redirects,['/login?next='+encodeURIComponent(pathname)]);
+  }
+});
+test('session revoked during startup redirects instead of showing a lifecycle error',async()=>{
+  const calls=[],redirects=[];
+  const result=await runGuardedLifecycleApp({pathname:'/library',
+    initialize:async()=>assert.fail('Revoked session must not boot'),
+    window:{location:{pathname:'/library',search:'?type=assignment',hash:'',replace:url=>redirects.push(url)}},
+    fetchImpl:async path=>{calls.push(path);return path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({},401);}});
+  assert.equal(result,'sign-in');
+  assert.deepEqual(calls,['/api/auth/status','/api/lifecycle/capabilities']);
+  assert.deepEqual(redirects,['/login?next='+encodeURIComponent('/library?type=assignment')]);
+});
+test('real policy failures remain blocking for authenticated users',async()=>{
+  await assert.rejects(runGuardedLifecycleApp({pathname:'/classes',
+    initialize:async()=>assert.fail('Unavailable policy must not boot'),
+    fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({},503)}),
+    /Cannot verify server lifecycle policy/);
 });
