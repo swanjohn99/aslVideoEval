@@ -237,3 +237,16 @@
 .assignment-draft-controls textarea { width:100%; min-width:0; }
 .assignment-draft-controls input { max-width:100%; }
 .assignment-draft-controls fieldset { min-width:0; display:grid; gap:.5rem; }
+.library-choice-dialog,.library-impact-dialog{width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;border:1px solid #cbd9e5;border-radius:12px;background:#fff;color:#102943;padding:24px;box-shadow:0 18px 50px #10294333}
+.library-choice-dialog::backdrop,.library-impact-dialog::backdrop{background:#10294380}
+.library-choice-dialog form,.library-impact-dialog form{display:grid;gap:15px}
+.library-choice-dialog h2,.library-impact-dialog h2{margin:0;font-size:1.4rem}
+.library-choice-dialog p,.library-impact-dialog p{margin:0}
+.library-choice-card{display:flex;align-items:flex-start;gap:14px;padding:16px;border:1px solid #9ab0c3;border-radius:10px;cursor:pointer}
+.library-choice-card:has(input:checked){border:2px solid #075b9d;background:#edf6fd;padding:15px}
+.library-choice-card input{margin-top:4px;accent-color:#075b9d}
+.library-choice-card span{display:grid;gap:7px}
+.library-choice-card strong{font-size:1.08rem}
+.library-choice-card small{font-size:.9rem;color:#405a70;line-height:1.4}
+.library-choice-actions{display:flex;justify-content:flex-end;gap:10px;padding-top:16px;border-top:1px solid #d5e1eb}
+.library-impact-list{margin:0;padding-left:24px;display:grid;gap:8px}

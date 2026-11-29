@@ -105,15 +105,16 @@ test('both editors expose the same library actions; each saves to its own librar
 });
 
 test('new assignment and lesson editors hide library imports without removing edit or dropdown actions',()=>{
-  assert.match(shared,/function setLibraryImportVisible\(visible\)\{\s*for\(const key of \['from-unit','from-assignment'\]\)f\(key\)\.hidden=!visible;/);
+  assert.match(shared,/function setLibraryImportVisible\(visible\)\{\s*f\(libraryKind==='unit'\?'from-unit':'from-assignment'\)\.hidden=!visible;/);
   assert.match(portal,/assignmentLessonContent\.setLibraryImportVisible\(!assignment \|\| !!current\?\.id\)/);
   assert.match(unit,/lessonContent\.setLibraryImportVisible\(!addNew\)/);
-  assert.match(portal,/\['Add from assignment library',\(\)=>library\('assignment'\)\]/);
-  assert.match(portal,/\['Add from lesson library',\(\)=>library\('unit'\)\]/);
+  assert.match(portal,/kind==='Assignment'\?'assignment':'lesson'/);
+  assert.match(portal,/library\(kind==='Assignment'\?'assignment':'unit'\)/);
 });
 
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
-  assert.match(library,/if\(!saving&&isSelectable\(item\)[^\n]*close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/if\(!saving&&isSelectable\(item\)\)/);
+  assert.match(library,/openChoice\(item\)/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
   assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);

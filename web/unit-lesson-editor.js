@@ -136,6 +136,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     sourceNotice.replaceChildren();
     const linked=item?.source?.mode==='link';lessonContent.setLocked(linked);
     if(item?.source?.library_id){const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+item.source.library_id;sourceNotice.append(label);
+      if(linked){const edit=document.createElement('a');edit.href='/library?type=lesson';edit.textContent='Edit original in Lesson Library';sourceNotice.append(edit);}
       if(linked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{item.source={...item.source,mode:'copy'};renderPreview();};sourceNotice.append(copy);}}
     privateComments.checked=!!item?.comments_private;
     privateComments.disabled=!item;

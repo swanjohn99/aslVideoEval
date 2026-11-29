@@ -18,6 +18,7 @@ const validType = type => !!titleFor(type);
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
   const legacyRequest=request;
   request=async(path,options={})=>{
+    let metadataRequest=null;
     if(options.body&&['POST','PATCH'].includes(options.method)&&path.startsWith('/api/teaching-library')){
       const body=JSON.parse(options.body);
       let item=serverEntries.find(row=>path.endsWith('/'+encodeURIComponent(row.id)));
@@ -28,14 +29,37 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         options={...options,body:JSON.stringify({...metadata,content_revision_id:item?.content_revision_id,
           content:{title,description:description??item?.description??[],asset_id:asset_id===undefined?(item?.asset_id??null):asset_id,assignment:assignment??item?.assignment}})};
         if(item){const parsed=JSON.parse(options.body);delete parsed.tags;delete parsed.favorite;options.body=JSON.stringify(parsed);
-          if(Object.hasOwn(body,'tags')||Object.hasOwn(body,'favorite'))await legacyRequest(path,{method:'PATCH',body:JSON.stringify({tags:body.tags,favorite:body.favorite})});}
+          if(Object.hasOwn(body,'tags')||Object.hasOwn(body,'favorite'))metadataRequest={method:'PATCH',body:JSON.stringify({tags:body.tags,favorite:body.favorite})};}
 
       }
     }
-    return legacyRequest(path,options);
+    if(options.method==='PATCH'&&/^\/api\/teaching-library\/[^/]+$/.test(path)){
+      const body=JSON.parse(options.body||'{}');
+      if(body.content){
+        const impact=await legacyRequest(path+'/edit-impact');
+        if(impact.conflicts?.length){const affected=impact.assignments.filter(row=>impact.conflicts.includes(row.assignment_id)).map(row=>row.unit_title+' ('+row.class_name+')');throw new Error('Resolve pending assignment replacements in '+affected.join(', ')+' before saving this entry.');}
+        if(impact.assignments?.length){
+          if(options.skipImpactDialog)throw new Error('Review this Library change: students have started the assignment. Open the pending entry and save it to confirm a new version.');
+          const confirmed=await confirmLibraryImpact(impact);
+          if(!confirmed)throw new Error('Save canceled. Your changes are still here.');
+          body.edit_impact_token=impact.token;
+          options={...options,body:JSON.stringify(body)};
+        }
+      }
+    }
+    const result=await legacyRequest(path,options);
+    if(metadataRequest)await legacyRequest(path,metadataRequest);
+    return result;
   };
   if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
+  const impactDialog=document.createElement('dialog');impactDialog.className='library-impact-dialog';
+  impactDialog.innerHTML='<form method="dialog"><h2>Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form>';
+  document.body.append(impactDialog);
+  function confirmLibraryImpact(impact){
+    impactDialog.querySelector('ul').replaceChildren(...impact.assignments.map(row=>{const li=document.createElement('li');li.textContent=row.assignment_title+' · '+row.unit_title+' · '+row.class_name;return li;}));
+    return new Promise(resolve=>{impactDialog.returnValue='cancel';impactDialog.addEventListener('close',()=>resolve(impactDialog.returnValue==='confirm'),{once:true});impactDialog.showModal();});
+  }
   let previewKey = null, selectedId = null, loadSequence = 0;
   let editorOpen = false, saving = false, favoritesOnly = false;
   const selectedTags=new Set();
@@ -54,8 +78,24 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     item.asset_id||null, item.job_id||null, item.local_id||null,item.assignment||null
   ]);
   let baseline = snapshot(editor);
-  const chooseCopy=document.createElement('button');chooseCopy.type='button';chooseCopy.className='secondary';chooseCopy.textContent='Create a copy';$('teaching-library-use').after(chooseCopy);
-  chooseCopy.onclick=()=>{const item=selectedEntry();if(item&&!dirty()&&isSelectable(item)&&close({selectingEntry:true}))onChoose({...item,reuse_mode:'copy'});};
+  const choiceDialog=document.createElement('dialog');choiceDialog.className='library-choice-dialog';choiceDialog.innerHTML='<form method="dialog"><h2 data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form>';
+  document.body.append(choiceDialog);
+  let choiceEntry=null;
+  choiceDialog.querySelector('[data-choice-cancel]').onclick=()=>choiceDialog.close();
+  choiceDialog.addEventListener('close',()=>{choiceEntry=null;});
+  choiceDialog.querySelector('form').onsubmit=event=>{event.preventDefault();const item=choiceEntry,mode=choiceDialog.querySelector('input[name="reuse"]:checked').value;choiceDialog.close();if(item&&close({selectingEntry:true}))onChoose({...item,reuse_mode:mode});};
+  function openChoice(item){
+    if(!item||!isSelectable(item)||!item.content_revision_id||item.job_id)return;
+    choiceEntry=item;const assignment=currentType==='assignment',noun=assignment?'assignment':'lesson';
+    choiceDialog.querySelector('[data-choice-title]').textContent='Add from '+(assignment?'Assignment':'Lesson')+' Library';
+    choiceDialog.querySelector('[data-choice-entry]').textContent=item.title;
+    choiceDialog.querySelector('[data-choice-question]').textContent='How would you like to add this '+noun+'?';
+    choiceDialog.querySelector('[data-choice-copy]').textContent='Customize this '+noun+' without changing the original or other classes.';
+    choiceDialog.querySelector('[data-choice-students]').hidden=!assignment;
+    choiceDialog.querySelector('[data-choice-submit]').textContent='Add '+noun;
+    choiceDialog.querySelector('input[value="link"]').checked=true;
+    choiceDialog.showModal();
+  }
   const assignmentControls=createAssignmentDraftControls({host:$('teaching-library-editor-body'),getDraft:()=>editor.assignment,
     onChange:()=>updateEditorState(),isLocked:()=>saving,hasVideo:()=>mediaExists(editor)});
 
@@ -189,7 +229,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-insert-image').disabled=saving;
     $('teaching-library-import').disabled=saving;
     $('teaching-library-export').disabled=saving;
-    $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || !dirty() || !isValid || !!match;
+    $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || (!dirty()&&!editor.needs_review) || !isValid || !!match;
     $('teaching-library-rename').disabled=saving;
     $('teaching-library-edit').disabled=saving;
     $('teaching-library-new-entry').disabled=saving;
@@ -198,7 +238,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-remove-video').disabled=saving;
 
     updateSelectButton($('teaching-library-use'),selectedEntry(),{draft:true});
-    chooseCopy.hidden=!choosing||currentType==='response';chooseCopy.disabled=saving||dirty()||!isSelectable(selectedEntry());
     renderContentIcons($('teaching-library-entry-type'),editor);
     $('teaching-library-title').size=Math.max(1,Math.min(200,Array.from(editor.title||'').length+1));
     $('teaching-library-editor-favorite').disabled=saving||togglingFavorites.has(selectedId);
@@ -231,16 +270,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   async function synchronize(entry) {
     if (!entry?.job_id || syncing.has(entry.id)) return;
     syncing.add(entry.id);
+    let syncedAssetId=null;
     try {
       await storage.mediaSession?.ready;
       const result = await storage.mediaSession.awaitSynced(entry.job_id);
       const assetId = result?.asset_id || result?.asset?.id || result?.receipt?.asset_id;
+      syncedAssetId=assetId;
       if (!assetId) throw new Error('The upload has not committed an asset.');
       const latest=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if (!latest) return;
       const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId,favorite:!!latest.favorite,assignment:latest.assignment||{}};
       const patch=body=>request('/api/teaching-library/'+encodeURIComponent(latest.id),{
-        method:'PATCH',body:JSON.stringify(body)
+        method:'PATCH',body:JSON.stringify(body),skipImpactDialog:true
       });
       if (latest.replace) {
         await patch(payload);
@@ -268,6 +309,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       await refresh();
     } catch (error) {
       console.warn('Teaching Library will retry video synchronization:',error.message);
+      if(/Review this Library change/.test(error.message||'')&&syncedAssetId){
+        const local=pending.find(item=>item.id===entry.id&&item.job_id===entry.job_id);
+        if(local){local.asset_id=syncedAssetId;local.job_id=null;local.local_id=null;local.needs_review=true;persist();}
+        notify(error.message,true);
+      }
       if (/title already exists|unique constraint/i.test(error.message||''))
         showTitleError(duplicateTitleError()+' Choose a different title and press Save.');
     } finally {
@@ -376,10 +422,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const selectionTarget=rowTarget(item,false);
     select.onclick=()=>{const latest=targetEntry(selectionTarget);if(latest)choose(latest);};
     media.append(select);
-    if(choosing&&currentType!=='response'){
-      const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.disabled=saving||!isSelectable(item);
-      copy.onclick=()=>{if(close({selectingEntry:true}))onChoose({...item,reuse_mode:'copy'});};media.append(copy);
-    }
     for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
       const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
     }
@@ -393,7 +435,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const term=$('teaching-library-search').value.trim().toLocaleLowerCase();
     const inLibrary=entries().filter(item=>item.library_type===currentType&&!item.job_id&&item.readiness!=='pending').sort((a,b)=>(b.updated_at||b.created_at||0)-(a.updated_at||a.created_at||0));
     const localPending=pending.filter(item=>item.library_type===currentType),pendingHost=recoveryPanel.lastElementChild;pendingHost.replaceChildren();
-    for(const item of localPending){const row=document.createElement('div');row.className='teaching-library-pending-row';const title=document.createElement('span');title.textContent=(item.title||'Untitled entry')+' · '+(syncing.has(item.id)?'Preparing video…':'Needs video sync');const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Review';open.onclick=()=>void preview(item);const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent=syncing.has(item.id)?'Working…':'Retry sync';retry.disabled=syncing.has(item.id);retry.onclick=()=>void synchronize(item);row.append(title,open,retry);pendingHost.append(row);}
+    for(const item of localPending){const row=document.createElement('div');row.className='teaching-library-pending-row';const title=document.createElement('span');title.textContent=(item.title||'Untitled entry')+' · '+(item.needs_review?'Review new version':syncing.has(item.id)?'Preparing video…':'Needs video sync');const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Review';open.onclick=()=>void preview(item);const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent=syncing.has(item.id)?'Working…':'Retry sync';retry.disabled=syncing.has(item.id);retry.hidden=!!item.needs_review;retry.onclick=()=>void synchronize(item);row.append(title,open,retry);pendingHost.append(row);}
     recoveryPanel.hidden=!localPending.length;
     const counts=libraryTagCounts(inLibrary),knownTags=new Set(counts.map(item=>item.tag.toLocaleLowerCase()));
     for(const tag of selectedTags)if(!knownTags.has(tag))selectedTags.delete(tag);
@@ -760,7 +802,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     // Visibility is independent of whether there is a receiving editor.
     // Never deliver a selection to a stale or nonexistent destination.
     button.hidden=false;
-    button.textContent=choosing&&currentType!=='response'?'Use as is':'Select';
+    button.textContent=choosing&&currentType!=='response'?'Add to class…':'Select';
     const reason=saving?'Wait for the current save to finish.'
       :!item?.id?'Save the entry before selecting it.'
       :!choosing?'Open the library from a lesson, assignment, or feedback editor to select an entry.'
@@ -770,7 +812,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     button.title=reason||'Select this entry';
   }
   function choose(item) {
-    if(!saving&&isSelectable(item)&&(currentType==='response'||(item.content_revision_id&&!item.job_id))&&close({selectingEntry:true}))onChoose({...item,reuse_mode:currentType==='response'?undefined:'link'});
+    if(!saving&&isSelectable(item)){if(currentType==='response'){if(close({selectingEntry:true}))onChoose(item);}else openChoice(item);}
   }
   async function preview(item,{copy=false}={}) {
     if(saving)return false;

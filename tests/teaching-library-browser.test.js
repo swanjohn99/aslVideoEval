@@ -445,16 +445,19 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     await record.waitFor({state:'visible'});
     assert.equal(await editor.locator('#assignment-extras').count(),isLesson?0:1);
     if(!isLesson)assert.equal(await editor.locator('#assignment-lock-notice').isVisible(),false);
-    for(const [button,type] of [[fromUnit,'unit'],[fromAssignment,'assignment']]){
+    assert.equal(await (isLesson?fromAssignment:fromUnit).isVisible(),false);
+    for(const [button,type] of [[isLesson?fromUnit:fromAssignment,isLesson?'unit':'assignment']]){
       await button.click();
       const row=page.locator('[data-entry-id="library-'+type+'"]');
       await row.locator('.library-extra-menu summary').click();
       assert.equal(await page.locator('.library-account-slot #account-menu-host').count(),1);
       assert.equal(await page.locator('.portal-topbar').isVisible(),false);
       await row.locator('.library-extra-menu summary').click();
-      assert.deepEqual(await row.locator('.library-row-media button:visible').allTextContents(),['Use as is','Create a copy','Record video','Upload video','Edit']);
-      assert.equal(await row.getByRole('button',{name:'Use as is',exact:true}).isEnabled(),true);
-      await row.getByRole('button',{name:'Create a copy',exact:true}).click();
+      assert.deepEqual(await row.locator('.library-row-media button:visible').allTextContents(),['Add to class…','Record video','Upload video','Edit']);
+      await row.getByRole('button',{name:'Add to class…'}).click();
+      const chooser=page.locator('.library-choice-dialog');
+      await chooser.getByText('Make a separate copy').click();
+      await chooser.getByRole('button',{name:isLesson?'Add lesson':'Add assignment'}).click();
       await editor.waitFor({state:'visible'});
       assert.equal(await page.locator('.portal-topbar #account-menu-host').count(),1);
       assert.equal(await page.locator('.account-menu:visible').count(),1);

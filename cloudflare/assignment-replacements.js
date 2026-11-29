@@ -44,6 +44,7 @@ export async function replacementRoutes(req,env,user,path){
   return json({assignments,group_revision:revision,counts:{submitted:Number(counts.submitted||0),in_progress:Number(counts.started||0)-Number(counts.submitted||0),not_started:Number(counts.total||0)-Number(counts.started||0)}});
  }
  if(req.method!=='POST')conflict('Method not allowed.','INVALID_REQUEST',405);
+ if(original.library_id)conflict('Edit this linked assignment in the Assignment Library.','LIBRARY_MANAGED',409);
  const body=await req.json(),op=await operation(env,user,body,'replacement_create',original.id);if(op.replay)return json(op.replay);
  const resolved=await resolveAuthoredRevision(env,original),id=crypto.randomUUID();
  const receipt={id,group_id:group};

@@ -59,6 +59,7 @@ function renderAssignmentSource(){
   assignmentSourceNotice.replaceChildren();
   if(assignmentSource?.library_id){
     const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+assignmentSource.library_id;assignmentSourceNotice.append(label);
+    if(linked){const edit=document.createElement('a');edit.href=libraryUrl('assignment');edit.textContent='Edit original in Assignment Library';assignmentSourceNotice.append(edit);}
     if(linked&&!locked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{assignmentSource={...assignmentSource,mode:'copy'};renderAssignmentSource();};assignmentSourceNotice.append(copy);}
   }
   assignmentLessonContent?.setLocked(linked||locked);assignmentDraftControls.render();
@@ -79,7 +80,7 @@ function setAssignmentVideoLock(locked) {
   $('assignment-lock-notice').hidden = !locked;
   let create=$('locked-create-replacement');
   if(!create){create=actionButton('Create replacement',async()=>{const id=form.dataset.editId;if(!id)return;try{await request('/api/assignments/'+encodeURIComponent(id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();message('Replacement draft created. Close this editor to open it.');}catch(error){message(error.message,true);}});create.id='locked-create-replacement';$('assignment-lock-notice').after(create);}
-  create.hidden=!locked;
+  create.hidden=!locked||assignmentSource?.mode==='link';
 
   assignmentLessonContent?.setLocked(!!locked||assignmentSource?.mode==='link');
   renderAssignmentSource();
@@ -617,7 +618,7 @@ function assignmentRows(course, unit, view, rowTag = 'div') {
       }));
       edit.classList.add('teaching-content-button');
       edit.title='Edit assignment: '+assignment.title;
-      if(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
+      if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';
       sync.dataset.assignmentUploadId=assignment.id;
       item.append(edit,sync);fragment.append(item);
@@ -947,7 +948,7 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
     edit.classList.add('content-title');edit.setAttribute('aria-label','Expand '+item.kind+': '+item.title+(searchMatch?.items.has(item.id)?' (search match)':''));focusKey(edit,'content:'+item.id);row.append(type,edit,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
     if(item.kind==='assignment'){
       const badge=document.createElement('span');badge.className='content-badge';badge.textContent=!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';if(badge.textContent)row.append(badge);
-      if(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
+      if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';sync.dataset.assignmentUploadId=item.id;row.append(sync);
     }
     group.append(row,host);if(item.replacement_children?.length){const children=renderOrderedTeachingContent(course,{...unit,content_items:item.replacement_children},searchMatch);children.style.marginInlineStart='20px';children.setAttribute('aria-label','Assignment replacements');group.append(children);}list.append(group);
@@ -977,7 +978,7 @@ function hierarchyAddMenu(kind,create,library){
   const options=document.createElement('div');options.className='row-menu-options';
   const choices=kind==='Unit'
     ? [['Create new unit',create],['Add from library',library]]
-    : [[`Create new ${kind.toLowerCase()}`,create],['Add from assignment library',()=>library('assignment')],['Add from lesson library',()=>library('unit')]];
+    : [[`Create new ${kind.toLowerCase()}`,create],['Add from '+(kind==='Assignment'?'assignment':'lesson')+' library',()=>library(kind==='Assignment'?'assignment':'unit')]];
   for(const [label,run] of choices)options.append(actionButton(label,()=>{if(!dismissInlineEditor(false))return;menu.open=false;run();}));
   menu.append(trigger,options);return menu;
 }
@@ -1416,7 +1417,7 @@ $('import-form').onsubmit = async event => {
   catch(error){$('import-status').textContent=error.message;} finally{button.disabled=false;}
 };
 // Standalone library links navigate normally, including Ctrl/Cmd-click.
-const assignmentLessonController=createLessonContentEditor({
+const assignmentLessonController=createLessonContentEditor({libraryKind:'assignment',
   root:assignmentLessonRoot,storage:videoStorage,notify:(text,error)=>message(text,error),
   isOpen:()=> $('text-dialog').open || returnToLibraryEditor,
   recordTitle:'Record assignment video',

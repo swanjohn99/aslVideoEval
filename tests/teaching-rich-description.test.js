@@ -40,7 +40,8 @@ test('teaching Libraries use a navigable full page instead of a modal',()=>{
   assert.match(portal,/skipNextEditorClose/);
   assert.match(library,/page\.hidden\s*=\s*false/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
-  assert.doesNotMatch(library,/showModal\(\)/);
+  assert.doesNotMatch(library,/page\.showModal\(\)/);
+  assert.match(library,/choiceDialog\.showModal\(\)/);
 });
 
 test('lesson editing requires explicit Save or Copy and offers duplicate-title recovery',()=>{

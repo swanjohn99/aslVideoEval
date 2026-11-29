@@ -73,7 +73,7 @@ export function libraryLessonContent(entry){
 export function createLessonContentEditor({
   root,storage,notify,onTitle,onDescription,onFile,onRemoveVideo,onRemoveDescription,
   onLibrary,onSaveLibrary,onBeforeMedia=()=>true,isOpen=()=>true,
-  recordTitle='Record a lesson video',canRemoveVideo=()=>true
+  recordTitle='Record a lesson video',canRemoveVideo=()=>true,libraryKind='unit'
 }){
   if(!root)throw new Error('Lesson editor root is unavailable.');
   for(const el of root.querySelectorAll('[id]')){
@@ -159,6 +159,7 @@ export function createLessonContentEditor({
     title.setAttribute('aria-readonly',String(disabled));
     for(const key of ['record','upload','video-file','from-unit','from-assignment','remove-video'])
       f(key).disabled=!has||disabled||mediaBusy;
+    f(libraryKind==='unit'?'from-assignment':'from-unit').hidden=true;
     f('remove-video').disabled=!has||disabled||mediaBusy||!canRemoveVideo()||
       !(mediaValue?.localId||mediaValue?.assetId||mediaValue?.pendingJobId);
     for(const key of ['insert-image','clear-description','image-file'])
@@ -179,7 +180,7 @@ export function createLessonContentEditor({
   function refreshMedia(item){showMedia(item||null);updateControls();}
   function setLocked(value){disabled=!!value;updateControls();}
   function setLibraryImportVisible(visible){
-    for(const key of ['from-unit','from-assignment'])f(key).hidden=!visible;
+    f(libraryKind==='unit'?'from-unit':'from-assignment').hidden=!visible;
   }
   return {select,refreshMedia,showMedia,stopPreview,setLocked,setLibraryImportVisible,isMediaBusy:()=>mediaBusy,flush:()=>editor.flush(),
     restoreDescription:(id,value)=>editor.restore(id,value),editor,getDescription:()=>editor.get()};

@@ -90,6 +90,7 @@ export async function preparePlacement(env,user,body,destination){
  if(!['link','copy'].includes(source.mode))fail('Choose link or copy.');
  const library=await first(env,'SELECT * FROM teaching_library_entries WHERE id=? AND owner_id=?',source.library_id,user.id);
  if(!library||library.current_revision_id!==source.revision_id)fail('The Library source changed. Reload and select it again.',409);
+ if((destination==='lesson'?'unit':'assignment')!==library.library_type)fail('Choose an entry from the matching Library.',400);
  return {origin:library.id,originType:library.library_type,revision:source.mode==='copy'?source.revision_id:null,library:source.mode==='link'?library.id:null,statements:[assertContentStatement(env,'EXISTS(SELECT 1 FROM teaching_library_entries WHERE id=? AND owner_id=? AND current_revision_id=?)',[library.id,user.id,source.revision_id])]};
 }
 const touch=(env,user)=>st(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id);
@@ -98,7 +99,7 @@ export async function sharedContentRoute(req,env,user,path){
  if(!env.sharedContent)return null;
  const placementResponse=await sharedPlacementRoute(req.clone(),env,user,path);if(placementResponse)return placementResponse;
  if(/^\/api\/units\/[^/]+\/lessons\/[^/]+$/.test(path)&&req.method==='PATCH')fail('Save lesson content through the unit revision-checked save.',409);
- const libraryRoute=/^\/api\/teaching-library(?:\/([^/]+)(?:\/(impact))?)?$/.exec(path);
+ const libraryRoute=/^\/api\/teaching-library(?:\/([^/]+)(?:\/(impact|edit-impact))?)?$/.exec(path);
  if(libraryRoute){
   const entryId=libraryRoute[1]?decodeURIComponent(libraryRoute[1]):null;
   const current=entryId?await first(env,'SELECT * FROM teaching_library_entries WHERE id=? AND owner_id=?',entryId,user.id):null;
@@ -107,7 +108,21 @@ export async function sharedContentRoute(req,env,user,path){
    (SELECT COUNT(*) FROM assignments a WHERE library_id=? AND EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||a.id)) AS pinned_assignments,
    (SELECT COUNT(*) FROM assignments a WHERE library_id=? AND NOT EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||a.id)) AS deleted_assignments,
    (SELECT COUNT(*) FROM unit_lessons WHERE library_id=?) AS deleted_lessons`,entryId,entryId,entryId);
-  if(libraryRoute[2]&&req.method==='GET')return json(await impact());
+  const editImpact=async()=>{
+   const now=Date.now();
+   const rows=current.library_type==='assignment'?await all(env,`SELECT a.id AS assignment_id,a.title AS assignment_title,a.unit_id,a.replacement_group_id,a.replacement_sequence,a.release_at,a.closes_at,a.schedule_starts_at,a.timing_revision,a.position,
+    u.title AS unit_title,c.name AS class_name,
+    EXISTS(SELECT 1 FROM assignments next WHERE next.replaces_assignment_id=a.id AND (next.release_at IS NULL OR next.replacement_effective_at>?)) AS pending
+    FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE a.library_id=? AND a.archived_at IS NULL AND c.archived_at IS NULL
+    AND EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||a.id)
+    AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=?
+    AND MIN(COALESCE(a.closes_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>?
+    ORDER BY c.name,u.title,a.id`,now,entryId,now,now):[];
+   return {content_revision_id:current.current_revision_id,assignments:rows.map(({assignment_id,assignment_title,unit_id,unit_title,class_name})=>({assignment_id,assignment_title,unit_id,unit_title,class_name})),conflicts:rows.filter(row=>row.pending).map(row=>row.assignment_id),token:JSON.stringify([current.current_revision_id,rows.map(row=>[row.assignment_id,row.replacement_group_id,row.replacement_sequence,row.pending])])};
+  };
+  if(libraryRoute[2]==='edit-impact'&&req.method==='GET')return json(await editImpact());
+  if(libraryRoute[2]==='impact'&&req.method==='GET')return json(await impact());
   if(req.method==='GET'){
    const entries=entryId?[current]:await all(env,'SELECT * FROM teaching_library_entries WHERE owner_id=? ORDER BY updated_at DESC,id',user.id);
    const resolved=await Promise.all(entries.map(async entry=>{const result=await resolveAuthoredRevision(env,{library_id:entry.id},entry.library_type==='assignment'?'assignment':'lesson');return {...entry,...result,title:result.content.title,description:result.content.description,asset_id:result.content.asset_id,assignment:result.content.assignment||{},revision:result.content_revision_id,tags:parse(entry.tags_json),favorite:!!entry.favorite};}));
@@ -140,7 +155,28 @@ export async function sharedContentRoute(req,env,user,path){
   const prepared=await prepareAuthoredRevision(env,user,content,type==='assignment'?'assignment':'lesson'),statements=[];
   if(current){
    if(body.content_revision_id!==current.current_revision_id)fail('The Library content changed. Reload and retry.',409);
-   statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM teaching_library_entries WHERE id=? AND owner_id=? AND current_revision_id=?)',[entryId,user.id,body.content_revision_id]),st(env,`UPDATE assignments SET pinned_revision_id=?,reuse_library_id=library_id,library_id=NULL WHERE library_id=? AND EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||assignments.id)`,current.current_revision_id,entryId));
+   const effects=await editImpact();
+   if(effects.conflicts.length)fail('Resolve pending assignment replacements before editing this Library entry.',409);
+   if(effects.assignments.length&&body.edit_impact_token!==effects.token)fail('Assignment impact changed. Review affected units and try again.',409);
+   statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM teaching_library_entries WHERE id=? AND owner_id=? AND current_revision_id=?)',[entryId,user.id,body.content_revision_id]));
+   if(type==='assignment')statements.push(assertContentStatement(env,`(SELECT COUNT(*) FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+    WHERE a.library_id=? AND a.archived_at IS NULL AND c.archived_at IS NULL
+    AND EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||a.id)
+    AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=CAST(strftime('%s','now') AS INTEGER)*1000
+    AND MIN(COALESCE(a.closes_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>CAST(strftime('%s','now') AS INTEGER)*1000)=?`,[entryId,effects.assignments.length]));
+   // Students on a started placement keep the revision they began. Open
+   // placements receive a released successor; closed placements stay pinned.
+   statements.push(st(env,`UPDATE assignments SET pinned_revision_id=?,reuse_library_id=library_id,library_id=NULL WHERE library_id=? AND EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||assignments.id)`,current.current_revision_id,entryId));
+   for(const affected of effects.assignments){
+    const old=await first(env,'SELECT * FROM assignments WHERE id=?',affected.assignment_id),group=old.replacement_group_id||old.id,next=id(),now=Date.now();
+    statements.push(assertContentStatement(env,"EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='assignment:'||?)",[old.id]),
+     assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_active_heads WHERE id=?)',[old.id]),
+     assertContentStatement(env,'NOT EXISTS(SELECT 1 FROM assignments WHERE replacement_group_id=? AND (release_at IS NULL OR replacement_effective_at>?))',[group,now]),
+     st(env,'INSERT OR IGNORE INTO assignment_groups(id,unit_id) VALUES(?,?)',group,old.unit_id),
+     st(env,'UPDATE assignments SET replacement_group_id=? WHERE id=?',group,old.id),
+     st(env,`INSERT INTO assignments(id,unit_id,title,library_id,position,replacement_group_id,replacement_sequence,replaces_assignment_id,closes_at,schedule_starts_at,release_at,replacement_policy,replacement_effective_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,next,old.unit_id,content.title,entryId,old.position,group,old.replacement_sequence+1,old.id,old.closes_at,old.schedule_starts_at,old.release_at,'accept_existing',now),
+     st(env,'UPDATE assignment_groups SET revision=revision+1 WHERE id=?',group));
+   }
   }
   statements.push(...prepared.statements);
   if(current)statements.push(st(env,'UPDATE teaching_library_entries SET current_revision_id=?,updated_at=? WHERE id=? AND owner_id=?',prepared.revision,Date.now(),entryId,user.id));
@@ -165,6 +201,7 @@ export async function sharedContentRoute(req,env,user,path){
   }
   if(req.method==='GET')return json({id:assignmentId,...await resolveAuthoredRevision(env,existing,'assignment',existing.owner_id!==user.id)});
   const body=await req.json();if(existing&&!body.content&&!body.source)fail('Send authored edits in content with content_revision_id.',409);
+  if(existing?.library_id&&body.content)fail('Edit this linked assignment in the Assignment Library.',409);
   const unit=await ownedUnit(env,user,existing?.unit_id||body.unit_id);
   const creation=existing?null:requiredText(body.client_creation_id||body.client_request_id,100);
   const fingerprint=JSON.stringify({unit_id:unit.id,content:body.content,source:body.source});
