@@ -190,3 +190,61 @@ test('teacher-imported response insertion locks only a successful revision-fence
  await send('PATCH','/api/teaching-library/library',{content:content('After import'),content_revision_id:edited.content_revision_id});
  assert.equal((await db.prepare('SELECT pinned_revision_id FROM assignments WHERE id=?').bind(placement.id).first()).pinned_revision_id,edited.content_revision_id);
 });
+
+test('new lessons save authored content, unchanged placements and privacy, and pending media attaches to a revision',async t=>{
+ const {db,send,library}=await fixture(t);
+ const route='/api/units/unit/lessons';
+ const source=await library('linked-source','unit');
+ const description=[{type:'text',text:'Read this'}];
+ const saved=await (await send('PUT',route,{revision:0,lessons:[
+  {id:'text',content:{title:'Text lesson',description,asset_id:null}},
+  {id:'video',content:{title:'Video lesson',description:[],asset_id:null},pending_job_id:'queued-video'},
+  {id:'linked',source:{mode:'link',library_id:source.id,revision_id:source.content_revision_id}}
+ ]})).json();
+ assert.equal(saved.revision,1);
+ const read=await (await send('GET',route)).json();
+ const [textLesson,videoLesson,linkedLesson]=read.lessons;
+ assert.equal(textLesson.content.title,'Text lesson');
+ assert.deepEqual(textLesson.content.description,description);
+ assert.equal(videoLesson.pending_job_id,'queued-video');
+ assert.equal(linkedLesson.reuse_mode,'link');
+ const edited=await (await send('PUT',route,{revision:1,lessons:[
+  {id:'text',content_revision_id:textLesson.content_revision_id,content:{...textLesson.content,title:'Renamed'}},
+  {id:'video',content_revision_id:videoLesson.content_revision_id,comments_private:true},
+  {id:'linked',content_revision_id:linkedLesson.content_revision_id}
+ ]})).json();
+ assert.equal(edited.lessons[0].content.title,'Renamed');
+ assert.equal(edited.lessons[1].content_revision_id,videoLesson.content_revision_id);
+ assert.equal(edited.lessons[2].reuse_mode,'link');
+ assert.equal(edited.lessons[2].content_revision_id,linkedLesson.content_revision_id);
+ const synced=await (await send('PATCH',route+'/video/media',{job_id:'queued-video',asset_id:'media'})).json();
+ assert.notEqual(synced.content_revision_id,videoLesson.content_revision_id);
+ const after=await (await send('GET',route)).json();
+ assert.equal(after.unit.revision,3);
+ assert.equal(after.lessons[1].asset_id,'media');
+ assert.equal(after.lessons[1].content.asset_id,'media');
+ assert.equal(after.lessons[1].pending_job_id,null);
+ assert.equal(after.lessons[1].comments_private,true);
+ const retry=await (await send('PATCH',route+'/video/media',{job_id:'queued-video',asset_id:'media'})).json();
+ assert.equal(retry.already_synced,true);
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM assets').first()).n,1);
+ await assert.rejects(send('PATCH',route+'/video/media',{job_id:'superseded',asset_id:'media'}),{status:409});
+ await assert.rejects(send('PUT',route,{revision:2,lessons:[]}),{status:409});
+});
+
+test('unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices',async t=>{
+ const {send,content,library,create}=await fixture(t);
+ const original=await library('document-source','assignment',content('Original'));
+ const savedContent={...content('Renamed'),description:original.content.description,assignment:{max_attempts:2}};
+ const renamed=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:original.content_revision_id,content:savedContent})).json();
+ assert.equal(renamed.rich_text_document_id,original.rich_text_document_id);
+ const changed=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:renamed.content_revision_id,content:content('Changed')})).json();
+ assert.notEqual(changed.rich_text_document_id,original.rich_text_document_id);
+ const undone=await (await send('PATCH','/api/teaching-library/document-source',{content_revision_id:changed.content_revision_id,content:savedContent})).json();
+ assert.equal(undone.rich_text_document_id,original.rich_text_document_id);
+ const options=Array.from({length:12},(_,i)=>'Choice '+i);
+ const quiz=content('Quiz',{questions:[{at_seconds:0,question_type:'multiple_choice',prompt:'Choose',options,correct_option:11}]});
+ const assignment=await create('twelve-choices',null,{content:quiz});
+ assert.equal(assignment.content.assignment.questions[0].options.length,12);
+ await assert.rejects(create('too-many',null,{content:{...quiz,assignment:{questions:[{...quiz.assignment.questions[0],options:[...options,'extra']}]}}}),{status:400});
+});

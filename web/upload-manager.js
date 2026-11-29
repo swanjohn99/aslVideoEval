@@ -43,7 +43,7 @@ const validMetadata = value => ['duration', 'width', 'height'].every(key =>
 const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
   .map(byte => byte.toString(16).padStart(2, '0')).join('');
 const retryable = error => {
-  if (['CLIENT_UPDATE_REQUIRED','SUBMISSION_FINALIZED','IDEMPOTENCY_KEY_REUSED',
+  if (['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','CLIENT_UPDATE_REQUIRED','SUBMISSION_FINALIZED','IDEMPOTENCY_KEY_REUSED',
     'REVIEW_CONFLICT','PUBLICATION_PENDING','SOURCE_CHANGED',
     'FORBIDDEN', 'SUPERSEDED', 'STALE_DESTINATION', 'CONTENT_MISMATCH',
     'INVALID_MEDIA', 'INVALID_MANIFEST', 'BAD_REQUEST', 'ALREADY_SUBMITTED'].includes(error?.code)) return false;

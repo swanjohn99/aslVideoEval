@@ -80,7 +80,7 @@ function setOptions(values) {
     line.append(input, remove); $('question-options').append(line);
   }
   syncCorrectChoices();
-  $('add-option').disabled = values.length >= 6;
+  $('add-option').disabled = values.length >= 12;
 }
 function toggleType() {
   const multiple = $('question-type').value === 'multiple_choice';
@@ -171,7 +171,7 @@ $('quiz-play').onclick = () => {if (video.paused) void video.play().catch(e=>sta
 $('add-quiz').onclick = () => {video.pause();openQuestion();};
 $('cancel-question').onclick = () => {$('question-form').hidden = true;editing = null;};
 $('question-type').onchange = toggleType;
-$('add-option').onclick = () => {if(choiceInputs().length < 6)setOptions([...choiceInputs(), '']);};
+$('add-option').onclick = () => {if(choiceInputs().length < 12)setOptions([...choiceInputs(), '']);};
 $('question-form').onsubmit = async event => {
   event.preventDefault();
   const body = {at_seconds:Number($('question-time').value),prompt:$('question-prompt').value,

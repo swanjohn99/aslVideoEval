@@ -1,4 +1,5 @@
-import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,resolveAuthoredRevision} from './shared-content.js';
+import {selectedTaskDefinition} from './assignment-replacements.js';
+import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,prepareAuthoredRevision,resolveAuthoredRevision} from './shared-content.js';
 const st=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 const first=(env,sql,...args)=>st(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await st(env,sql,...args).all()).results;
@@ -26,16 +27,40 @@ export async function sharedPlacementRoute(req,env,user,path){
   for(const [position,input] of body.lessons.entries()){
    if(typeof input.id!=='string'||!input.id||input.id.length>100||seen.has(input.id))fail('Each lesson needs a unique ID.');seen.add(input.id);
    const previous=byId.get(input.id),elsewhere=await first(env,'SELECT id FROM unit_lessons WHERE id=? AND (unit_id<>? OR archived_at IS NOT NULL)',input.id,unit.id);if(elsewhere)fail('Lesson unavailable.',409);
-   if(previous&&!input.content&&!input.source){statements.push(st(env,'UPDATE unit_lessons SET position=? WHERE id=? AND unit_id=?',position,input.id,unit.id));continue;}
+   if(previous&&!input.content&&!input.source){
+    statements.push(st(env,'UPDATE unit_lessons SET position=?,comments_private=? WHERE id=? AND unit_id=?',position,Number(input.comments_private??previous.comments_private),input.id,unit.id));continue;
+   }
+   const pending=input.pending_job_id??null;
+   if(pending!==null&&(typeof pending!=='string'||!pending||pending.length>120||input.source||input.content?.asset_id))fail('Invalid pending lesson video.');
    if(previous)statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM effective_unit_lessons WHERE id=? AND content_revision_id=?)',[input.id,input.content_revision_id||'']));
    const prepared=await preparePlacement(env,user,input,'lesson');statements.push(...prepared.statements);
-   if(previous)statements.push(st(env,'UPDATE unit_lessons SET library_id=?,pinned_revision_id=?,reuse_library_id=?,position=?,comments_private=?,updated_at=? WHERE id=?',prepared.library,prepared.revision,prepared.origin,position,Number(input.comments_private??previous.comments_private),Date.now(),input.id));
-   else statements.push(st(env,'INSERT INTO unit_lessons(id,unit_id,base_title,library_id,pinned_revision_id,reuse_library_id,position,created_at,updated_at,comments_private) VALUES(?,?,?,?,?,?,?,?,?,?)',input.id,unit.id,input.content?.title||'Lesson',prepared.library,prepared.revision,prepared.origin,position,Date.now(),Date.now(),Number(!!input.comments_private)));
+   if(previous)statements.push(st(env,'UPDATE unit_lessons SET library_id=?,pinned_revision_id=?,reuse_library_id=?,pending_job_id=?,committed_job_id=NULL,position=?,comments_private=?,updated_at=? WHERE id=?',prepared.library,prepared.revision,prepared.origin,pending,position,Number(input.comments_private??previous.comments_private),Date.now(),input.id));
+   else statements.push(st(env,'INSERT INTO unit_lessons(id,unit_id,base_title,library_id,pinned_revision_id,reuse_library_id,pending_job_id,position,created_at,updated_at,comments_private) VALUES(?,?,?,?,?,?,?,?,?,?,?)',input.id,unit.id,input.content?.title||'Lesson',prepared.library,prepared.revision,prepared.origin,pending,position,Date.now(),Date.now(),Number(!!input.comments_private)));
   }
   for(const previous of existing)if(!seen.has(previous.id))statements.push(st(env,'DELETE FROM unit_lessons WHERE id=? AND unit_id=?',previous.id,unit.id));
   statements.push(st(env,'UPDATE units SET title=?,lessons_revision=lessons_revision+1 WHERE id=?',body.title||unit.title,unit.id),touch(env,user));await contentBatch(env,statements);
   const saved=await all(env,'SELECT * FROM unit_lessons WHERE unit_id=? AND archived_at IS NULL ORDER BY position,id',unit.id);
   return json({ok:true,revision:body.revision+1,lessons:await Promise.all(saved.map(async l=>({id:l.id,...await resolveAuthoredRevision(env,l,'lesson')})))});
+ }
+ // A queued local-first upload must advance the immutable authored revision,
+ // rather than writing legacy media columns ignored by the effective view.
+ const media=/^\/api\/units\/([^/]+)\/lessons\/([^/]+)\/media$/.exec(path);
+ if(media&&req.method==='PATCH'){
+  const unit=await ownedUnit(env,user,decodeURIComponent(media[1]));if(!unit)fail('Unit unavailable.',403);
+  const lessonId=decodeURIComponent(media[2]),body=await req.json();
+  const row=await first(env,'SELECT * FROM unit_lessons WHERE id=? AND unit_id=? AND hidden=0 AND archived_at IS NULL',lessonId,unit.id);
+  if(!row||typeof body.job_id!=='string'||!body.job_id||typeof body.asset_id!=='string'||!body.asset_id)fail('This upload is no longer linked to the lesson.',409);
+  const resolved=await resolveAuthoredRevision(env,row,'lesson');
+  if(!row.pending_job_id&&row.committed_job_id===body.job_id&&resolved.content.asset_id===body.asset_id)
+   return json({ok:true,asset_id:body.asset_id,already_synced:true,content_revision_id:resolved.content_revision_id});
+  if(row.pending_job_id!==body.job_id||row.library_id)fail('This upload is no longer linked to the lesson.',409);
+  const prepared=await prepareAuthoredRevision(env,user,{...resolved.content,asset_id:body.asset_id},'lesson');
+  const statements=[assertContentStatement(env,'EXISTS(SELECT 1 FROM unit_lessons WHERE id=? AND unit_id=? AND pending_job_id=? AND pinned_revision_id=? AND archived_at IS NULL AND hidden=0)',[lessonId,unit.id,body.job_id,resolved.content_revision_id]),
+   ...prepared.statements,
+   st(env,'UPDATE unit_lessons SET pinned_revision_id=?,pending_job_id=NULL,committed_job_id=?,updated_at=? WHERE id=? AND unit_id=?',prepared.revision,body.job_id,Date.now(),lessonId,unit.id),
+   st(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',unit.id),touch(env,user)];
+  await contentBatch(env,statements);
+  return json({ok:true,asset_id:body.asset_id,content_revision_id:prepared.revision});
  }
  const capture=/^\/api\/unit-library\/from-class\/([^/]+)$/.exec(path);
  if(capture&&req.method==='POST'){
@@ -46,7 +71,8 @@ export async function sharedPlacementRoute(req,env,user,path){
   const statements=[st(env,'INSERT INTO unit_library_entries(id,owner_id,title,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',body.id,user.id,body.title||unit.title,JSON.stringify(body.tags||[]),stamp,stamp)];
   let count=0;
   for(const item of order){
-   const assignment=item.item_kind==='assignment',row=await first(env,'SELECT * FROM '+(assignment?'assignments':'unit_lessons')+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+   const assignment=item.item_kind==='assignment';let row=await first(env,'SELECT * FROM '+(assignment?'assignments':'unit_lessons')+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+   if(assignment){row=await selectedTaskDefinition(env,row);if(!row)continue;}
    const resolved=await resolveAuthoredRevision(env,row,assignment?'assignment':'lesson'),child=id();
    let revision=resolved.content_revision_id;
    if(assignment&&row.reuse_library_type==='unit'){
@@ -93,7 +119,8 @@ export async function sharedPlacementRoute(req,env,user,path){
    const order=await all(env,'SELECT * FROM unit_content_order WHERE unit_id=? ORDER BY ordinal',unit.id);
    for(const item of order){
     const assignment=item.item_kind==='assignment',table=assignment?'assignments':'unit_lessons';
-    const row=await first(env,'SELECT * FROM '+table+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+    let row=await first(env,'SELECT * FROM '+table+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+    if(assignment){row=await selectedTaskDefinition(env,row);if(!row)continue;}
     const resolved=await resolveAuthoredRevision(env,row,assignment?'assignment':'lesson');
     statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM '+(assignment?'effective_assignments':'effective_unit_lessons')+' WHERE id=? AND content_revision_id=?)',[row.id,resolved.content_revision_id]),placementInsert(env,item.item_kind,id(),unitId,resolved.content_revision_id,row.library_id||row.reuse_library_id||null,row.position,row.comments_private||0,row.reuse_library_type||'assignment'));
    }

@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
+import {replacementPolicy} from '../cloudflare/assignment-replacements.js';
+test('mandatory floor survives a subsequent accept-existing replacement',async t=>{
+ const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());const db=app.db;
+ const run=(q,...a)=>db.prepare(q).bind(...a).run();
+ for(const id of ['teacher','student'])await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',id,id+'@example.test',id,'s','h',1,1);
+ await run("INSERT INTO classes(id,name,owner_id,created_at) VALUES('c','Class','teacher',1)");
+ await run("INSERT INTO units(id,class_id,title,position) VALUES('u','c','Unit',0)");
+ await run("INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES('m','c','student@example.test','student',1)");
+ await run("INSERT INTO assignments(id,unit_id,title,release_at) VALUES('root','u','Original',1)");
+ await run("INSERT INTO assignment_groups(id,unit_id) VALUES('root','u')");
+ await run("UPDATE assignments SET replacement_group_id='root' WHERE id='root'");
+ await run("INSERT INTO assignment_participation VALUES('root','student',1,'writing')");
+ for(const [id,seq,policy] of [['a',1,'accept_existing'],['b',2,'require_updated'],['d',3,'accept_existing']])await run('INSERT INTO assignments(id,unit_id,title,release_at,replacement_group_id,replacement_sequence,replacement_policy,replacement_effective_at) VALUES(?,?,?,?,?,?,?,?)',id,'u',id,1,'root',seq,policy,1);
+ assert.equal((await replacementPolicy({DB:db},'root','student')).applicable_assignment_id,'d');
+ await run("INSERT INTO assignment_participation VALUES('b','student',2,'writing')");
+ assert.equal((await replacementPolicy({DB:db},'d','student')).applicable_assignment_id,'b');
+ await assert.rejects(run("DELETE FROM assignments WHERE id='root'"),/history|participation/);
+});

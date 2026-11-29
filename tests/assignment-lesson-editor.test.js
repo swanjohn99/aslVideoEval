@@ -85,7 +85,7 @@ test('assignment options remain underneath one lesson editor with lock protectio
     assert.ok(pos>prior,marker);
     prior=pos;
   }
-  assert.match(portal,/assignmentLessonContent\?\.setLocked\(!!locked\)/);
+  assert.match(portal,/assignmentLessonContent\?\.setLocked\(!!locked\|\|assignmentSource\?\.mode==='link'\)/);
   assert.match(portal,/refreshAssignmentVideoLock\(\)/);
   assert.match(portal,/\$\('assignment-extra-time-label'\)\.hidden = !timedAssignmentEnabled/);
   assert.match(portal,/\$\('assignment-attempts-label'\)\.hidden = !timedAssignmentEnabled/);
@@ -113,7 +113,7 @@ test('new assignment and lesson editors hide library imports without removing ed
 });
 
 test('library selection preserves lesson routing across close and imports direct lesson content',()=>{
-  assert.match(library,/if\(!saving&&isSelectable\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/);
+  assert.match(library,/if\(!saving&&isSelectable\(item\)[^\n]*close\(\{selectingEntry:true\}\)\)onChoose/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.match(portal,/function leaveTeachingLibrary\(\{navigate,selectingEntry=false\}\)/);
   assert.match(portal,/if\(!selectingEntry\)pickingUnitLesson = false/);
@@ -207,4 +207,28 @@ test('assignment editor is reused non-modally in an inline host',()=>{
   assert.match(portal,/if \(selecting && \$\('text-dialog'\)\.open && !inlineAssignmentHost\)/);
   assert.match(portal,/if \(selecting && \$\('unit-lessons-dialog'\)\.open && !unitLessonEditor\.isInline\(\)\)/);
   assert.match(css,/:is\(#text-dialog,#unit-lessons-dialog\)\.inline-content-editor\[open\]\{position:static/);
+});
+
+
+test('lesson serialization preserves shared links, unchanged revisions and explicit link-to-copy changes',()=>{
+  const helpers=unit.slice(unit.indexOf('  function effectiveTitle('),unit.indexOf('  function hasVideo('));
+  const serializer=unit.slice(unit.indexOf('  function serialize('),unit.indexOf('  function draftSnapshot('));
+  const serialize=new Function(helpers+serializer+'return serialize;')();
+  const content={title:'Lesson',description:[{type:'text',text:'Read'}],asset_id:null};
+  const existing={id:'lesson',content,content_revision_id:'revision',pending_job_id:'job',original_pending_job_id:'job'};
+  assert.equal(serialize(existing).content,undefined);
+  assert.equal(serialize(existing).pending_job_id,'job');
+  assert.equal(serialize({...existing,comments_private:true}).content,undefined);
+  assert.equal(serialize({...existing,title_override:'Renamed'}).content.title,'Renamed');
+  assert.equal(serialize({...existing,pending_job_id:'replacement'}).content.asset_id,null);
+  assert.deepEqual(serialize({id:'new',base_title:'New',base_description:content.description}).content,{...content,title:'New'});
+  const source={mode:'link',library_id:'library',revision_id:'revision'};
+  const linked={...existing,pending_job_id:null,original_pending_job_id:null,source,reuse_mode:'link'};
+  assert.deepEqual(serialize(linked).source,source);
+  assert.equal(serialize(linked).content,undefined);
+  assert.deepEqual(serialize({...linked,source:{...source,mode:'copy'}}).source,{...source,mode:'copy'});
+  const copy={...linked,reuse_mode:'copy',source:{...source,mode:'copy'}};
+  assert.equal(serialize(copy).source,undefined);
+  assert.equal(serialize(copy).content,undefined);
+  assert.equal(serialize({...copy,title_override:'Edited copy'}).content.title,'Edited copy');
 });

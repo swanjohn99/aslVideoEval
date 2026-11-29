@@ -15,6 +15,7 @@ export async function lifecycleMiniflareFixture({beforeFoundation,beforeReset,be
     const migrations=(await readdir(resolve(root,'migrations-personal'))).filter(x=>x.endsWith('.sql')).sort();
     for(const file of migrations){
       // The current client stays on the pre-reset schema until the coordinated PR 4 rollout.
+      if(file.endsWith('_assignment_replacements.sql')&&!sharedContent) continue;
       if(file.endsWith('_shared_content.sql')) {
         if(!sharedContent) continue;
         if(beforeSharedContent) await beforeSharedContent(db);

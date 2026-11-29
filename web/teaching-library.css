@@ -231,3 +231,9 @@
  #teaching-library-page .library-entry-header>.teaching-library-favorite{grid-column:3;grid-row:1}
  #teaching-library-page .library-entry-header>.library-extra-menu{grid-column:4;grid-row:1}
 }
+
+.assignment-draft-controls { min-width:0; display:grid; gap:.65rem; margin-block:1rem; }
+.assignment-draft-controls label { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.assignment-draft-controls textarea { width:100%; min-width:0; }
+.assignment-draft-controls input { max-width:100%; }
+.assignment-draft-controls fieldset { min-width:0; display:grid; gap:.5rem; }

@@ -35,7 +35,7 @@ export function studentSubmissionView({intent, server, error, timed=false, attem
   };
   const teacherLocked = !!(server?.published || server?.locked || server?.submission_locked ||
     server?.in_progress_locked || server?.status === 'In progress' || server?.status === 'Published');
-  return {state, label:labels[state], final, canReplace:!teacherLocked && !(timed && final),
+  return {state, label:labels[state], final, canReplace:server?.response_policy?.can_respond!==false && !teacherLocked && !(timed && final),
     canSubmit:false, canPlay:state === states.SUBMITTED ||
       state === states.IN_PROGRESS || state === states.PUBLISHED,
     attemptsUsed, maxAttempts, attemptsRemaining:Math.max(0,maxAttempts-attemptsUsed),

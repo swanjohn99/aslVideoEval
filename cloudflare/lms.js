@@ -1,3 +1,6 @@
+import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
+import {writtenResponseRoutes} from './written-responses.js';
+import {replacementRoutes,replacementPolicy,projectReplacementPolicies,onAssignmentReplacementReleased,selectedTaskDefinition} from './assignment-replacements.js';
 import {sharedContentEnvironment,sharedContentRoute,resolveAuthoredRevision,revisionFence,contentBatch,prepareAuthoredRevision,assertContentStatement} from './shared-content.js';
 import {isAttachmentId} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
@@ -532,6 +535,18 @@ async function classTree(env, user, view) {
       }
     }
   }
+  if(env.sharedContent)for(const course of classes)for(const unit of course.units){
+    if(view==='teaching'){
+      const heads=await rows(statement(env,"SELECT h.id,COALESCE(h.replacement_group_id,h.id) AS group_id,h.replacement_sequence,COALESCE((SELECT MAX(b.replacement_sequence) FROM assignments b WHERE b.replacement_group_id=h.replacement_group_id AND b.replacement_policy='require_updated' AND b.replacement_sequence<=h.replacement_sequence),0) AS mandatory_floor FROM assignment_active_heads h WHERE h.unit_id=?",unit.id));
+      const active=new Set(heads.map(a=>a.id));
+      for(const assignment of unit.assignments){assignment.group_revision=assignment.replacement_group_revision||0;const group=assignment.replacement_group_id||assignment.id;const head=heads.find(h=>h.group_id===group);assignment.participation_status=!assignment.release_at?'draft':assignment.replacement_effective_at>Date.now()?'scheduled':head&&assignment.replacement_sequence<head.mandatory_floor?'fully_closed':head&&assignment.replacement_sequence<head.replacement_sequence?'closed_to_new_participants':'open';assignment.can_create_replacement=!!assignment.replacement_not_allowed&&active.has(assignment.id)&&!unit.assignments.some(a=>a.replacement_group_id===group&&(a.release_at===null||a.replacement_effective_at>Date.now()));}
+    }
+    if(view==='participating'){const policies=await projectReplacementPolicies(env,unit.assignments.map(a=>a.id),user.id);for(const assignment of unit.assignments){assignment.response_policy=policies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}}
+    if(view==='teaching'){
+      const children=unit.assignments.filter(a=>a.replaces_assignment_id);
+      unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
+    }
+  }
   return classes;
 }
 async function preferredStudioView(env, user) {
@@ -593,6 +608,7 @@ export async function workspace(env, user, view) {
     source.review_json=JSON.stringify(doc);
   }
   const submissions = sources.map(source => submissionView(source, view));
+  if(env.sharedContent){const writing=await rows(statement(env,'SELECT assignment_id,student_id,submission_revision FROM written_responses WHERE submitted_at IS NOT NULL AND assignment_id IN (SELECT value FROM json_each(?))',JSON.stringify(assignments.map(a=>a.id))));for(const item of submissions)item.written_response_submission_revision=writing.find(w=>w.assignment_id===item.assignment_id&&w.student_id===item.student_id)?.submission_revision||0;}
   if(Number((await policyFor(env)).active_protocol)===2) {
     const finals=await projectFinalSubmissionTiles(env,user,view);
     for(const tile of finals) {
@@ -603,6 +619,7 @@ export async function workspace(env, user, view) {
         read_only:true,activity_at:tile.submitted_at});
     }
   }
+  if(env.sharedContent&&view==='participating'){const policies=await projectReplacementPolicies(env,assignments.map(a=>a.id),user.id);for(const assignment of assignments)assignment.response_policy=policies.get(assignment.id);}
   return {revision: saved?.revision || 0, unit_lessons: lessonItems, unit_videos: lessonItems,
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
     library: saved ? parse(saved.library_json) : [], session: {scale: 1, countdown: 3, gamepad: {}, shortcuts: {},
@@ -621,11 +638,12 @@ async function checkStudentReplace(env, user, assignmentId) {
   const inProgress = !!source?.in_progress_locked;
   const published = !!source?.published;
   const temporal=studentResponsePolicy({ends_at:assignment.class_ends_at},assignment);
-  const replacement_not_allowed = !temporal.can_submit || inProgress || published ||
+  const eligibility=await replacementPolicy(env,assignment.id,user.id);
+  const replacement_not_allowed = eligibility?.can_respond===false || !temporal.can_submit || inProgress || published ||
     await replacementNotAllowed(env,replacementDestination('submission',assignment.id,user.id));
   return json({in_progress: inProgress, in_progress_locked: inProgress, published,
     replacement_not_allowed, closed: replacement_not_allowed,temporally_closed:temporal.closed,
-    can_submit:temporal.can_submit,closes_at:temporal.closes_at});
+    can_submit:temporal.can_submit&&eligibility?.can_respond!==false,closes_at:temporal.closes_at});
 }
 async function deleteLibraryEntry(env, user, id, body) {
   const current = await teacherState(env, user.id);
@@ -1583,6 +1601,11 @@ export async function serveThumbnail(req, env, user, path) {
 }
 export async function handleLms(req, env, user, path, ctx) {
   env=await sharedContentEnvironment(env);
+  if(env.sharedContent&&(/\/replacements$/.test(path)||path.includes('/written-response'))){
+    if(req.method!=='GET'&&!(await policyFor(env)).writes_available) return json({error:'Writes are temporarily unavailable'},503);
+    const written=await writtenResponseRoutes(req.clone(),env,user,path);if(written)return written;
+    const replacement=await replacementRoutes(req,env,user,path);if(replacement)return replacement;
+  }
   const shared=await sharedContentRoute(req.clone(),env,user,path);
   if(shared)return shared;
   const uploadPrefix='/api/rich-text-attachments/';
@@ -1633,7 +1656,7 @@ export async function handleLms(req, env, user, path, ctx) {
       let itemIndex=0;
       for(const item of order){
         if(item.item_kind==='assignment'){
-          const row=await first(env,"SELECT title,instructions,description_json,video_asset_id FROM assignments WHERE id=? AND archived_at IS NULL",item.item_id);
+          let row=await first(env,"SELECT * FROM assignments WHERE id=? AND archived_at IS NULL",item.item_id);
           if(!row)continue; itemIndex++;
           lines.push(`  ${unitIndex+1}.${itemIndex} Assignment: ${row.title}`);
           const description=outlineText(parse(row.description_json||'[]'))||row.instructions||'';
@@ -1662,6 +1685,10 @@ export async function handleLms(req, env, user, path, ctx) {
     const assignment=await assignmentFor(env,user,releaseRoute[1],'owner'),body=await req.json();
     requireSubmissionSettings(assignment.submission_settings_configured);
     const expected=Number(body.expected_timing_revision);
+    const replacementRelease=env.sharedContent&&assignment.replaces_assignment_id&&releaseRoute[2]==='release';
+    const replacementOp=replacementRelease?await assignmentOperation(env,user,body,'replacement_release',assignment.id):null;
+    if(replacementOp?.replay)return json(replacementOp.replay);
+    if(replacementRelease&&!['accept_existing','require_updated'].includes(body.replacement_policy))throw new HttpError('Choose a replacement policy.',400);
     if(releaseRoute[2]==='release'&&await first(env,"SELECT 1 FROM media_workflows WHERE assignment_id=? AND owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>? LIMIT 1",assignment.id,user.id,Date.now()))throw new HttpError('The assignment video is still synchronizing. Release after it is saved.',409);
     if(!Number.isSafeInteger(expected))throw new HttpError('Refresh the assignment before changing dates.',409);
     if(Object.hasOwn(body,'expected_video_asset_id')&&(body.expected_video_asset_id||null)!==(assignment.video_asset_id||null))
@@ -1676,12 +1703,16 @@ export async function handleLms(req, env, user, path, ctx) {
     if(released&&(effectiveStart===null||effectiveEnd===null))throw new HttpError('Choose both start and end dates before releasing.');
     if(effectiveStart!==null&&effectiveEnd!==null&&effectiveEnd<=effectiveStart)throw new HttpError('End date must follow the start date.');
     const marker=released?(start??-1):null;
-    const result=await env.DB.batch([
-      statement(env,'UPDATE assignments SET schedule_starts_at=?,release_at=?,closes_at=?,timing_revision=timing_revision+1 WHERE id=? AND timing_revision=?',start,marker,end,assignment.id,expected),
-      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)
-    ]);
-    if(!changes(result[0]))throw new HttpError('Dates changed in another window. Refresh and try again.',409);
-    return json({ok:true,released,release_at:released?effectiveStart:null,closes_at:effectiveEnd,timing_revision:expected+1});
+    const writes=[
+      ...(replacementRelease?[assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_groups WHERE id=? AND revision=?)',[assignment.replacement_group_id,body.expected_group_revision]),assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_active_heads WHERE id=?)',[assignment.replaces_assignment_id]),revisionFence(env,assignment.id,body.content_revision_id)]:[]),
+      ...(env.sharedContent?[assertContentStatement(env,'EXISTS(SELECT 1 FROM assignments WHERE id=? AND timing_revision=?)',[assignment.id,expected])]:[]),
+      env.sharedContent ? statement(env,'UPDATE assignments SET schedule_starts_at=?,release_at=?,closes_at=?,replacement_policy=COALESCE(?,replacement_policy),timing_revision=timing_revision+1 WHERE id=? AND timing_revision=?',start,marker,end,body.replacement_policy||null,assignment.id,expected) : statement(env,'UPDATE assignments SET schedule_starts_at=?,release_at=?,closes_at=?,timing_revision=timing_revision+1 WHERE id=? AND timing_revision=?',start,marker,end,assignment.id,expected),
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)
+    ];
+    const ack={ok:true,released,release_at:released?effectiveStart:null,closes_at:effectiveEnd,timing_revision:expected+1};
+    if(replacementOp){await replacementOp.commit(writes,ack);if(replacementOp.committed)await onAssignmentReplacementReleased({assignment_id:assignment.id,group_id:assignment.replacement_group_id,policy:body.replacement_policy,client_request_id:body.client_request_id});}
+    else {const result=await env.DB.batch(writes);if(!env.sharedContent&&!changes(result[0]))throw new HttpError('Dates changed in another window. Refresh and try again.',409);}
+    return json(ack);
   }
   const copyRoute=path.match(/^\/api\/classes\/([^/]+)\/copy$/);
   if(copyRoute&&req.method==='POST'){
@@ -1837,8 +1868,8 @@ export async function handleLms(req, env, user, path, ctx) {
       if (!['multiple_choice', 'open_ended'].includes(type)) throw new HttpError('Choose a valid question type.');
       const prompt = text(body.prompt, 2000);
       const choices = type === 'multiple_choice' ? body.options : [];
-      if (type === 'multiple_choice' && (!Array.isArray(choices) || choices.length < 2 || choices.length > 6))
-        throw new HttpError('Multiple-choice questions need between two and six options.');
+      if (type === 'multiple_choice' && (!Array.isArray(choices) || choices.length < 2 || choices.length > 12))
+        throw new HttpError('Multiple-choice questions need between two and twelve options.');
       const options = type === 'multiple_choice' ? choices.map(choice => text(choice, 300)) : [];
       const correct = type === 'multiple_choice' ? Number(body.correct_option) : null;
       if (type === 'multiple_choice' && (!Number.isInteger(correct) || correct < 0 || correct >= options.length))
@@ -1918,7 +1949,7 @@ export async function handleLms(req, env, user, path, ctx) {
     let temporalClosed=false;
     if (kind === 'assignment' || kind === 'submission') {
       const assignment=await assignmentFor(env,user,resourceId,kind==='assignment'?'owner':'member');
-      if(kind==='submission')temporalClosed=!studentResponsePolicy({ends_at:assignment.class_ends_at},assignment).can_submit;
+      if(kind==='submission')temporalClosed=!studentResponsePolicy({ends_at:assignment.class_ends_at},assignment).can_submit||(await replacementPolicy(env,assignment.id,user.id))?.can_respond===false;
     } else if (kind === 'library') {
       const entry=await first(env, `SELECT 1 AS found FROM workspace_states w,
         json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
