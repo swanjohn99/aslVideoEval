@@ -737,7 +737,7 @@ function scheduleControls(kind,course,unit=null,item=null){
     });ongoing.className=course.starts_at?'secondary':'primary';ongoing.setAttribute('aria-pressed',String(!course.starts_at));wrap.append(ongoing);
   }
   const startLabel=displayScheduleDate(effectiveStart,spec.timezone),endLabel=displayScheduleDate(effectiveEnd,spec.timezone,true);
-  const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||'Start date');
+  const label=range?(startLabel||endLabel?((startLabel?startLabel.slice(0,6)+startLabel.slice(-2):'Set start')+' to '+(endLabel||'Set end')):kind==='class'?'Scheduled':'Schedule'):(startLabel||(entity.status==='current'?'Current':'Start date'));
   const button=actionButton(label,()=>openScheduleDialog(spec,false,wrap));button.classList.add('schedule-date-button');button.classList.toggle('custom-schedule',!!(startLabel||endLabel));
   if(kind==='unit')button.onclick=()=>openUnitSettings(course,unit);
   if(kind==='class'&&startLabel&&endLabel){button.classList.remove('secondary','custom-schedule');button.classList.add('primary');}
