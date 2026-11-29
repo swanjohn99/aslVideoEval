@@ -9,7 +9,7 @@ const time = value => {
 export function sortTeacherSidebarEntries({submissions = [], quizAssignments = [], activeAssignmentId = null, assignmentLabel = id => id} = {}) {
   const entries = [
     ...submissions.map(item => ({type: item.notSubmitted ? 'missing' : 'submission', item})),
-    ...quizAssignments.filter(item => Number(item.quiz_question_count || 0) > 0)
+    ...quizAssignments.filter(item => Number(item.quiz_question_count || 0) > 0 || item.text_response_required&&!submissions.some(row=>row.assignment_id===item.id))
       .map(item => ({type: 'quiz', item})),
   ];
   const assignmentId = entry => String(entry.type === 'quiz' ? entry.item.id : entry.item.assignment_id || '');

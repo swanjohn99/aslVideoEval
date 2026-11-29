@@ -1,3 +1,4 @@
+import {replacementPolicy} from './assignment-replacements.js';
 import {sharedContentEnvironment,revisionFence,contentBatch} from './shared-content.js';
 /*
  * Lifecycle v2 student backend (PR 2). This file is deliberately unmounted:
@@ -661,6 +662,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
   const attempt=await first(env,
     'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?',evalId,assignmentId);
   if(!attempt) fail('STALE_DESTINATION','The attempt no longer exists.');
+  if((await replacementPolicy(env,assignmentId,attempt.participant_id))?.history_only)fail('ASSIGNMENT_REPLACED','Historical attempts cannot be reset.');
   const token='reset:'+id(),stamp=Date.now();
   const claim='EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.id=? AND e.request_id=? AND e.assignment_id=? AND e.participant_id=?)';
   const args=[evalId,token,assignmentId,attempt.participant_id];

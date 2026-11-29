@@ -16,7 +16,7 @@ export function rebaseMediaWorkspace({base, local, remote, collections = ['libra
       const changedLocal = !same(foreground,before), changedRemote = !same(server,before);
       if (changedLocal && changedRemote && !same(foreground,server)) conflicts.push({collection:key,id});
       const choice = changedLocal && (preferLocal || !changedRemote) ? foreground : server;
-      if (choice !== undefined) output.push(copy(choice));
+      if (choice !== undefined){const row=copy(choice);if(server)for(const field of ['response_policy','replacement_group_id','replacement_sequence','replaces_assignment_id','replacement_policy','replacement_effective_at','replacement_not_allowed']){if(Object.hasOwn(server,field))row[field]=copy(server[field]);else delete row[field];}output.push(row);}
     }
     merged[key] = output;
   }

@@ -34,7 +34,7 @@ test('record and upload entry points save locally without awaiting R2',()=>{
   assert.match(portal,/videoStorage\.saveVideo\(file,\{/);
   // Existing assignments reserve their own logical video destination at OK/Save;
   // brand-new assignments continue to stage privately until an ID exists.
-  assert.match(portal,/kind:assignmentId \? 'assignment' : 'reference'/);
+  assert.match(portal,/kind:'reference'/);
   assert.match(portal,/\/api\/media\/attachments/);
   assert.match(discussion,/saveVideo\(file, \{kind: 'unit_comment'/);
   assert.doesNotMatch(discussion,/saveVideo\(file, \{kind: 'unit_feedback'/,

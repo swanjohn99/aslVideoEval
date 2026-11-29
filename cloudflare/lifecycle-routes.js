@@ -1,3 +1,4 @@
+import {replacementPolicy} from './assignment-replacements.js';
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
 import {validateLifecycleMutation} from '../web/lifecycle-contracts.js';
@@ -25,6 +26,9 @@ const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publica
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
 const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
+  if(/content_transition_guards/.test(String(cause)))return error('SOURCE_CHANGED','A submitted response component changed. Refresh before reviewing.',409);
+  const transition=['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','MISSING_REQUIRED_RESPONSE'].find(code=>String(cause).includes(code));
+  if(transition)return error(transition,transition==='ASSIGNMENT_REPLACED'?'Your teacher replaced this assignment. Your local work is retained.':transition==='MISSING_REQUIRED_RESPONSE'?'Required response components have not all been submitted.':'The teacher has locked this response.',409);
   const code=typeof cause?.code==='string'?cause.code:'LIFECYCLE_ERROR';
   const status=Number.isInteger(cause?.status)?cause.status:500;
   return error(code,status===500?'Lifecycle request could not be completed.':String(cause?.message||code),status);
@@ -108,7 +112,8 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
         const tiles=await projectFinalSubmissionTiles(env,user,'participating');
         const tile=tiles.find(x=>x.assignment_id===assignmentId);
         const intent=tile&&await first(env,'SELECT * FROM submission_intents WHERE id=?',tile.id);
-        return respond(tile?{...tile,final_intent:intent,media_ready:tile.media_ready}: {final_intent:null});
+        const response_policy=await replacementPolicy(env,assignmentId,user.id);
+        return respond(tile?{...tile,final_intent:intent,media_ready:tile.media_ready,response_policy}: {final_intent:null,response_policy});
       }
       if(req.method!=='POST')return error('BAD_REQUEST','Unsupported student lifecycle action.',405);
       const body=requireV2(await req.json());

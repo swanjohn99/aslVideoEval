@@ -1,4 +1,5 @@
-import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,resolveAuthoredRevision,prepareAuthoredRevision} from './shared-content.js';
+import {selectedTaskDefinition} from './assignment-replacements.js';
+import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,prepareAuthoredRevision,resolveAuthoredRevision} from './shared-content.js';
 const st=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 const first=(env,sql,...args)=>st(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await st(env,sql,...args).all()).results;
@@ -70,7 +71,8 @@ export async function sharedPlacementRoute(req,env,user,path){
   const statements=[st(env,'INSERT INTO unit_library_entries(id,owner_id,title,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',body.id,user.id,body.title||unit.title,JSON.stringify(body.tags||[]),stamp,stamp)];
   let count=0;
   for(const item of order){
-   const assignment=item.item_kind==='assignment',row=await first(env,'SELECT * FROM '+(assignment?'assignments':'unit_lessons')+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+   const assignment=item.item_kind==='assignment';let row=await first(env,'SELECT * FROM '+(assignment?'assignments':'unit_lessons')+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+   if(assignment){row=await selectedTaskDefinition(env,row);if(!row)continue;}
    const resolved=await resolveAuthoredRevision(env,row,assignment?'assignment':'lesson'),child=id();
    let revision=resolved.content_revision_id;
    if(assignment&&row.reuse_library_type==='unit'){
@@ -117,7 +119,8 @@ export async function sharedPlacementRoute(req,env,user,path){
    const order=await all(env,'SELECT * FROM unit_content_order WHERE unit_id=? ORDER BY ordinal',unit.id);
    for(const item of order){
     const assignment=item.item_kind==='assignment',table=assignment?'assignments':'unit_lessons';
-    const row=await first(env,'SELECT * FROM '+table+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+    let row=await first(env,'SELECT * FROM '+table+' WHERE id=? AND archived_at IS NULL'+(assignment?'':' AND hidden=0'),item.item_id);if(!row)continue;
+    if(assignment){row=await selectedTaskDefinition(env,row);if(!row)continue;}
     const resolved=await resolveAuthoredRevision(env,row,assignment?'assignment':'lesson');
     statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM '+(assignment?'effective_assignments':'effective_unit_lessons')+' WHERE id=? AND content_revision_id=?)',[row.id,resolved.content_revision_id]),placementInsert(env,item.item_kind,id(),unitId,resolved.content_revision_id,row.library_id||row.reuse_library_id||null,row.position,row.comments_private||0,row.reuse_library_type||'assignment'));
    }

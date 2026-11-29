@@ -67,31 +67,23 @@ test('maintenance does not boot or acquire a lock',async()=>{
   assert.equal(boots,0);assert.equal(maintenance,1);
 });
 
-test('Classes, library-hosting Classes tabs and other interfaces can coexist with Studio',async()=>{
-  const lock=locks(), events=[];
-  const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
-  const window={addEventListener:(name,fn)=>events.push(fn),location:{reload:()=>{throw Error('Unexpected reload');}}};
-  let boots=0;
-  const start=pathname=>runGuardedLifecycleApp({pathname,initialize:async()=>boots++,fetchImpl,locks:lock,window,
-    onBlocked:()=>{throw Error('Unexpected ownership block');}});
-  // Classes may already be open when Studio starts.
-  assert.equal(await start('/classes'),'started');
-  assert.equal(await start('/studio'),'started');
-  for(const path of ['/classes','/classes/','/quiz','/lms','/library','/library/'])
-    assert.equal(await start(path),'started',path);
-  assert.equal(boots,8);
-  assert.equal(events.length,2); // Only Studio installs ownership lifecycle handlers.
-  events[0]();await tick();
+test('Classes ownership is exclusive while Studio and Library remain independent',async()=>{
+ const lock=locks(),events=[],blocked=[];let boots=0;
+ const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
+ const window={addEventListener:(name,fn)=>events.push([name,fn]),location:{reload:()=>{}}};
+ const start=pathname=>runGuardedLifecycleApp({pathname,initialize:async()=>boots++,fetchImpl,locks:lock,window,onBlocked:entry=>blocked.push(entry)});
+ assert.equal(await start('/classes'),'started');assert.equal(await start('/studio'),'started');
+ assert.equal(await start('/classes/'),'blocked');assert.equal(await start('/library'),'started');
+ assert.equal(boots,3);assert.equal(blocked[0].surface,'Classes');
+ for(const [name,fn] of events)if(name==='pagehide')fn();await tick();
+ assert.equal(await blocked[0].session.acquire('account-1'),true);blocked[0].session.release();
 });
-
-test('non-Studio startup does not require Web Locks but still checks server policy',async()=>{
-  let boots=0,maintenance=0;
-  const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
-  assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',
-    fetchImpl,locks:null}),'started');
-  assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',
-    fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
-  assert.equal(boots,1);assert.equal(maintenance,1);
+test('Classes fails closed without Web Locks; maintenance still precedes ownership',async()=>{
+ let boots=0,blocked=0,maintenance=0;
+ const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
+ assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',fetchImpl,locks:null,window:{addEventListener(){}},onBlocked:()=>blocked++}),'blocked');
+ assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
+ assert.equal(boots,0);assert.equal(blocked,1);assert.equal(maintenance,1);
 });
 
 test('library URLs are independently bookmarkable and map to the existing library types',()=>{

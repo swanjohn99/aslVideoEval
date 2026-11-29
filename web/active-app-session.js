@@ -104,7 +104,7 @@ export function createActiveAppSession({
 
 // Optional UI used by PR9; the blocked page intentionally never starts a
 // recorder, upload scheduler, media recovery, or an application controller.
-export function mountActiveAppNotice({host, session, accountId, onReady} = {}) {
+export function mountActiveAppNotice({host, session, accountId, onReady, surface='Studio'} = {}) {
   if (!host || !session) throw new Error('A notice host and active session are required.');
   host.replaceChildren();
   const doc = host.ownerDocument;
@@ -129,8 +129,8 @@ export function mountActiveAppNotice({host, session, accountId, onReady} = {}) {
       message.textContent = state === 'unsupported'
         ? 'This browser does not support Web Locks. Use a current Chrome or Edge browser.'
         : state === 'error' || state === 'lost'
-          ? 'The active-tab lock could not be held. Retry before opening Studio.'
-          : 'Studio is already open in another tab. Close the other Studio tab, then select Retry.';
+          ? `The active-tab lock could not be held. Retry before opening ${surface}.`
+          : `${surface} is already open in another tab. Close the other ${surface} tab, then select Retry.`;
       retry.disabled = false;
     }
     starting = false;

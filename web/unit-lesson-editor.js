@@ -130,8 +130,13 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       pendingJobId:item.pending_job_id
     }:null);
   }
+  const sourceNotice=document.createElement('div');$('unit-lesson-preview').before(sourceNotice);
   function renderPreview(){
     const item=current();
+    sourceNotice.replaceChildren();
+    const linked=item?.source?.mode==='link';lessonContent.setLocked(linked);
+    if(item?.source?.library_id){const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+item.source.library_id;sourceNotice.append(label);
+      if(linked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{item.source={...item.source,mode:'copy'};renderPreview();};sourceNotice.append(copy);}}
     privateComments.checked=!!item?.comments_private;
     privateComments.disabled=!item;
     $('unit-lesson-selection-hint').textContent=item
@@ -160,6 +165,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       const position=document.createElement('span');position.className='unit-lesson-position';
       position.textContent=String(index+1)+'.';
       const name=document.createElement('input');name.value=effectiveTitle(item);
+      name.readOnly=item.source?.mode==='link';
       name.maxLength=200;name.placeholder='Lesson title';name.setAttribute('aria-label','Lesson '+(index+1)+' title');
       name.addEventListener('input',()=>{
         item.title_override=name.value;
@@ -181,7 +187,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       control('Remove',()=>remove(item));
       head.append(position,name,kind,controls);
       row.append(head,summary);
-      if(selected){
+      if(selected&&item.source?.mode!=='link'){
         const expanded=document.createElement('div');expanded.className='unit-lesson-row-expanded';
         const caption=document.createElement('strong');caption.textContent='Description — rich text';
         expanded.append(caption,inlineToolbar,inlineDescription);
@@ -235,14 +241,10 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     if(!single&&!current())add();
     let item=current();
     if(!item)return;
-    // Direct lesson content, just like assignments: preserve the existing R2
-    // asset or queued upload, not a source_library_id (rejected by the API).
-    if(!effectiveTitle(item).trim())item.title_override=imported.title;
-    if(hasTeachingDescription(imported.description))item.description_override=imported.description;
-    if(imported.assetId||imported.jobId||imported.localId){
-      item.video_mode='replace';item.asset_override_id=imported.assetId;
-      item.pending_job_id=imported.jobId;item.local_id=imported.localId;
-    }
+    item.source=entry.content_revision_id?{mode:entry.reuse_mode||'copy',library_id:entry.id,revision_id:entry.content_revision_id}:null;
+    item.title_override=imported.title;item.description_override=clone(imported.description);
+    item.video_mode='replace';item.asset_override_id=imported.assetId;
+    item.pending_job_id=imported.jobId;item.local_id=imported.localId;
     render();
     notify('Imported from '+(entry.library_type==='assignment'?'Assignment':'Lesson')+' Library.');
     if(creating&&inlineMount)$('unit-lesson-title').focus({preventScroll:true});
@@ -256,7 +258,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       (item.pending_job_id||null)!==(item.original_pending_job_id||null);
     return {
       ...(item.content_revision_id?{content_revision_id:item.content_revision_id}:{}),
-      ...(changed?{content}:{}),
+      ...(item.source?.mode==='link'||(item.source?.mode==='copy'&&item.reuse_mode==='link')?{source:item.source}:changed?{content}:{}),
       id:item.id,source_library_id:item.source_library_id||null,
       source_feedback_id:item.source_feedback_id||null,base_title:item.base_title||effectiveTitle(item),
       title_override:item.title_override,

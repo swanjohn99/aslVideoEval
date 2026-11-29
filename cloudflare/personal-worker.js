@@ -42,6 +42,9 @@ async function handleApi(req, env, path) {
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
+    if(error.code&&Number.isInteger(error.status))return json({error:{code:error.code,message:error.message}},error.status);
+    const responseCode=['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','GROUP_CHANGED','REPLACEMENT_POLICY_REQUIRED','MISSING_REQUIRED_RESPONSE'].find(code=>String(error).includes(code));
+    if(responseCode)return json({error:{code:responseCode,message:responseCode==='ASSIGNMENT_REPLACED'?'Your teacher replaced this assignment. Your local work has been retained.':responseCode==='MISSING_REQUIRED_RESPONSE'?'Required response components have not all been submitted.':'This response changed or is locked. Refresh before continuing.'}},409);
     if (error instanceof HttpError || error instanceof SharedContentError) return json({error:error.message,...(error.code?{code:error.code}:{})},error.status);
     if (error instanceof SyntaxError) return json({error: 'The request contains invalid JSON.'}, 400);
     if (String(error).includes('UNIQUE constraint')) return json({error: 'This account cannot be linked to that email address. Contact your class creator.'}, 409);
