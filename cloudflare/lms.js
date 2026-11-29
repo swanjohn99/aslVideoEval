@@ -100,7 +100,20 @@ async function rebaseClassSchedule(env,user,current,timezone,deadline,name,reten
   const units=await rows(statement(env,'SELECT id,starts_at FROM units WHERE class_id=?',id));
   const lessons=await rows(statement(env,'SELECT l.id,l.unit_id,l.starts_at FROM unit_lessons l JOIN units u ON u.id=l.unit_id WHERE u.class_id=? AND l.archived_at IS NULL AND l.hidden=0',id));
   const assignments=await rows(statement(env,'SELECT a.id,a.unit_id,a.schedule_starts_at,a.closes_at,a.release_at FROM assignments a JOIN units u ON u.id=a.unit_id WHERE u.class_id=? AND a.archived_at IS NULL',id));
-  const unitPlans=units.map(u=>({...u,next:convert(u.starts_at)}));
+  const oldStartDate=scheduleDate(current.starts_at,current.schedule_timezone);
+  const nextStartDate=scheduleDate(start,timezone);
+  const dayNumber=value=>Date.parse(value+'T00:00:00Z')/86400000;
+  const startDelta=oldStartDate&&nextStartDate?dayNumber(nextStartDate)-dayNumber(oldStartDate):null;
+  const unitPlans=units.map(u=>{
+    let next=convert(u.starts_at);
+    if(dateOverrides&&current.starts_at!==start){
+      if(u.starts_at!=null&&startDelta!=null){
+        const shifted=new Date((dayNumber(scheduleDate(u.starts_at,current.schedule_timezone))+startDelta)*86400000).toISOString().slice(0,10);
+        next=classDate(shifted,timezone);
+      }else if(u.starts_at==null&&current.starts_at==null&&start!=null)next=start;
+    }
+    return {...u,next};
+  });
   const parents=new Map(unitPlans.map(u=>[u.id,effectiveUnitStart({starts_at:start},{starts_at:u.next})]));
   for(const u of unitPlans)validateScheduleBounds(u.next,null,start,end);
   const lessonPlans=lessons.map(l=>({...l,next:convert(l.starts_at)}));
@@ -2395,7 +2408,7 @@ export async function handleLms(req, env, user, path, ctx) {
       if(!Array.isArray(body.remove_membership_ids)||body.remove_membership_ids.length>500||body.remove_membership_ids.some(id=>typeof id!=='string'||!id))throw new HttpError('Select up to 500 class members to remove.');
       extraOps.push(statement(env,'DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))',classId,JSON.stringify([...new Set(body.remove_membership_ids)])));
     }
-    if(rebase){
+    if(rebase||(timingRequested&&startsAt!==current.starts_at)){
       const dateOverrides=timingRequested?{starts_at:startsAt,ends_at:endsAt}:null;
       await rebaseClassSchedule(env,user,current,settings.timezone,settings.deadline,name,retention,extraOps,dateOverrides);
       return json({ok:true,timing_revision:Number(current.timing_revision)+1});
@@ -2468,6 +2481,10 @@ export async function handleLms(req, env, user, path, ctx) {
       if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
       if(startsAt!==null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
       if(timingRequested&&Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);
+      if(timingRequested&&startsAt!==current.starts_at){
+        await rebaseClassSchedule(env,user,current,timezone,deadline,name,retention,[],{starts_at:startsAt,ends_at:endsAt});
+        return json({ok:true});
+      }
       if(timingRequested)await validateDescendantSchedules(env,id,startsAt,endsAt);
       const changed=await env.DB.batch([statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=CASE WHEN ? THEN ? ELSE starts_at END,ends_at=CASE WHEN ? THEN ? ELSE ends_at END,timing_revision=timing_revision+? WHERE id=? AND (?=0 OR timing_revision=?)',name,retention,Number(timingRequested),startsAt,Number(timingRequested),endsAt,Number(timingRequested),id,Number(timingRequested),Number(current.timing_revision)),statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()=1',user.id)]);
       if(!changes(changed[0]))throw new HttpError('Class dates changed in another window. Refresh and try again.',409);

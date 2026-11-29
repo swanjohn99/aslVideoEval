@@ -125,3 +125,26 @@ test('new units inherit current, ongoing and future class availability without a
   const updated=await (await send(student,'GET','/api/lms/dashboard')).json();
   assert.equal(updated.classes_participating.find(c=>c.id==='current').units.length,0);
 });
+
+test('changing a class start moves dated units and starts ongoing units with the class',async t=>{
+  const app=await lifecycleMiniflareFixture();t.after(()=>app.close());
+  const db=app.db,teacher={id:'teacher'},now=Date.now();
+  const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
+  await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',teacher.id,'teacher@example.test','Teacher','s','h',now,now);
+  await run('INSERT INTO workspace_states(user_id) VALUES(?)',teacher.id);
+  const start=date=>scheduleTimestamp(date,'UTC');
+  await run('INSERT INTO classes(id,name,owner_id,created_at,starts_at,ends_at,submission_settings_configured) VALUES(?,?,?,?,?,?,1)','dated','Dated',teacher.id,now,start('2027-03-01'),scheduleTimestamp('2027-06-01','UTC',true));
+  await run('INSERT INTO units(id,class_id,title,position,starts_at) VALUES(?,?,?,?,?)','manual','dated','Manual',0,start('2027-03-10'));
+  await run('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)','inherited','dated','Inherited',1);
+  const send=(id,body)=>handleLms(new Request(`https://test.example/api/classes/${id}/configuration`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),{DB:db},teacher,`/api/classes/${id}/configuration`);
+  assert.equal((await send('dated',{starts_at:'2027-03-08',ends_at:'2027-06-01',timing_revision:0})).ok,true);
+  assert.equal((await db.prepare('SELECT starts_at FROM units WHERE id=?').bind('manual').first()).starts_at,start('2027-03-17'));
+  assert.equal((await db.prepare('SELECT starts_at FROM units WHERE id=?').bind('inherited').first()).starts_at,null);
+  const patch=await handleLms(new Request('https://test.example/api/classes/dated',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({starts_at:'2027-03-02',timing_revision:1})}),{DB:db},teacher,'/api/classes/dated');
+  assert.equal(patch.ok,true);
+  assert.equal((await db.prepare('SELECT starts_at FROM units WHERE id=?').bind('manual').first()).starts_at,start('2027-03-11'));
+  await run('INSERT INTO classes(id,name,owner_id,created_at,submission_settings_configured) VALUES(?,?,?,?,1)','ongoing','Ongoing',teacher.id,now);
+  await run('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)','ongoing-unit','ongoing','Ongoing unit',0);
+  assert.equal((await send('ongoing',{starts_at:'2027-04-01',ends_at:'2027-06-01',timing_revision:0})).ok,true);
+  assert.equal((await db.prepare('SELECT starts_at FROM units WHERE id=?').bind('ongoing-unit').first()).starts_at,start('2027-04-01'));
+});

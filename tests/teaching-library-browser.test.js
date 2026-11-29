@@ -403,6 +403,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   await page.getByRole('button',{name:'Edit Class A settings',exact:true}).click();
   page.removeAllListeners('dialog');
   const settings=page.locator('#class-settings-dialog');
+  assert.equal(await settings.locator('.schedule-calendar-trigger').count(),2,'class settings use the shared calendar controls');
   await page.locator('#class-settings-name').fill('Unsaved class');
   page.once('dialog',dialog=>dialog.dismiss());
   await page.locator('#class-settings-cancel').click();
@@ -418,6 +419,9 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   page.on('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Expand Class A',exact:true}).click();
   await page.getByRole('button',{name:'Expand Unit A',exact:true}).click();
+  await page.locator('.unit-accordion-row').first().getByRole('button',{name:'Edit',exact:true}).click();
+  assert.equal(await page.locator('.unit-settings-dialog .schedule-calendar-trigger').count(),1,'unit settings use the shared calendar control');
+  await page.locator('.unit-settings-dialog').getByRole('button',{name:'Cancel',exact:true}).click();
   for(const width of [1360,375,320]){
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'expanded Classes fit '+width);
