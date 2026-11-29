@@ -319,3 +319,11 @@ body.written-only-review .workspace.sidebar-collapsed #written-review-panel{grid
 @media(max-width:600px){body.written-only-review .workspace,body.written-only-review .workspace.with-feedback{grid-template-columns:minmax(0,1fr)}body.written-only-review #video-list-panel{grid-column:1;grid-row:1;max-height:35vh;overflow:auto}body.written-only-review #written-review-panel{grid-column:1;grid-row:2}}
 
 body.written-only-review .bottom-bar{display:none}
+
+/* Teacher Studio library navigation */
+.studio-library-menu{position:relative;flex:none}
+.studio-library-menu>button{white-space:nowrap}
+.studio-library-menu>nav{position:absolute;top:calc(100% + 4px);left:0;z-index:100;min-width:200px;max-width:calc(100vw - 24px);padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 20px #0003}
+.studio-library-menu>nav a{display:block;padding:8px 10px;border-radius:5px;color:var(--text);text-decoration:none;font-size:.82rem;white-space:nowrap}
+.studio-library-menu>nav a:hover,.studio-library-menu>nav a:focus-visible{background:var(--soft)}
+@media(max-width:800px){.studio-library-menu>nav{left:auto;right:0}}
