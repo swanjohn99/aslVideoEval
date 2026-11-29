@@ -33,7 +33,7 @@ test('switching views is explicit, avoids repeat requests, and saves account pre
 test('new OAuth accounts start in Student without overwriting returning users preferences', () => {
   for (const path of ['cloudflare/google-auth.js','cloudflare/microsoft-auth.js']) {
     const sql = source(path).match(/INSERT INTO users\([\s\S]*?ON CONFLICT\(id\) DO UPDATE SET[\s\S]*?`/)[0];
-    assert.match(sql, /studio_view\)[\s\S]*?'participating'/);
+    assert.match(sql, /studio_view(?:,submission_defaults_pending)?\)[\s\S]*?'participating'/);
     assert.doesNotMatch(sql.split('DO UPDATE SET')[1], /studio_view/);
   }
 });

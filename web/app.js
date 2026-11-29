@@ -160,7 +160,10 @@ const studioLessons = () => {
   return unitTeachingEntries({classes,lessons:unitLessons.filter(row=>classes.some(course=>course.id===row.class_id&&course.units.some(unit=>unit.id===row.unit_id)))});
 };
 function studioContext() {
-  if(studioEmptyContext)return studioEmptyContext;
+  if(studioEmptyContext){
+    const course=(lmsClassTree?.classes||[]).find(row=>row.id===studioEmptyContext.classId);
+    return {...studioEmptyContext,unitId:studioEmptyContext.unitId || visibleBreadcrumbUnits(course)[0]?.id || null};
+  }
   const current = unitDiscussionContext || lmsAssignmentContext(state?.session.assignment_id);
   if (current?.course) return {classId:current.course.id,unitId:current.unit?.id || null};
   const course=(lmsClassTree?.classes||[]).find(row=>row.id===lmsClassId) || (lmsClassTree?.classes||[])[0];
@@ -1397,7 +1400,7 @@ function renderTeacherClassPath() {
   select('Class', courseChoices, fallbackCourse.id, async classId => {
     const course = classes.find(item => item.id === classId);
     if (!course) return;
-    const unit = visibleBreadcrumbUnits(course).find(item => item.assignments.length);
+    const unit = visibleBreadcrumbUnits(course)[0];
     const assignmentId = unit?.assignments[0]?.id || null;
     if (course.relationship !== storage.view) {
       if (isLmsTeacher) {
@@ -1406,7 +1409,7 @@ function renderTeacherClassPath() {
       }
       lmsClassId = course.id;
       rememberLmsSelection(assignmentId);
-      const assignment = assignmentId ? `&assignment=${encodeURIComponent(assignmentId)}` : '';
+      const assignment = assignmentId ? `&assignment=${encodeURIComponent(assignmentId)}` : unit ? `&unit=${encodeURIComponent(unit.id)}` : '';
       location.assign(`/studio?view=${course.relationship}&class=${encodeURIComponent(course.id)}${assignment}`);
       return;
     }
@@ -1415,6 +1418,7 @@ function renderTeacherClassPath() {
     else {
       if (isLmsTeacher && teacherFeedbackOpen && !await requestTeacherAction({kind: 'close'})) return;
       state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
+      if(unit){selectUnitContext(course,unit);return;}
       viewChanged();
       window.history.replaceState(null, '', allParticipating ? '/studio?view=participating' : `/studio?view=${storage.view}&class=${encodeURIComponent(course.id)}`);
       render();
@@ -1432,21 +1436,27 @@ function renderTeacherClassPath() {
   if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
   join();
   const visibleUnits=visibleBreadcrumbUnits(course);
-  const units = visibleUnits.filter(unit => unit.assignments.length);
+  const units = visibleUnits;
   const fallbackUnit = units[0];
   if (!fallbackUnit) {
-    box.append(element('span', 'muted', !visibleUnits.length && course.units.length ? 'No visible units' : course.units.length ? 'No assignments yet' : 'No units yet'));
+    box.append(element('span', 'muted', course.units.length ? 'No visible units' : 'No units yet'));
     updateTeacherUploadVisibility();
     return;
   }
-  select('Unit', units.map(unit => [unit.id, unit.title]), activeUnit?.id || fallbackUnit?.id, unitId => {
+  select('Unit', units.map(unit => [unit.id, unit.title]), activeUnit?.id || fallbackUnit?.id, async unitId => {
     const unit = units.find(item => item.id === unitId);
     if (unit?.assignments[0]) changeAssignment(unit.assignments[0].id);
+    else if(unit){
+      if (isLmsTeacher && teacherFeedbackOpen && !await requestTeacherAction({kind: 'close'})) return;
+      state.session.assignment_id = state.session.submission_id = state.session.feedback_id = null;
+      selectUnitContext(course,unit);
+    }
   });
   if (activeUnit && !units.some(item=>item.id===activeUnit.id)) {updateTeacherUploadVisibility();return;}
   join();
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
+  if(!assignments.length){box.append(element('span','muted','No assignments yet'));updateTeacherUploadVisibility();return;}
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
   updateTeacherUploadVisibility();
 }
@@ -3454,6 +3464,8 @@ function applyWorkspace(data) {
   if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
   const preserveEmpty = cloudStorage && isLmsStudent && !state.session.submission_id && !!lmsAssignmentContext(state.session.assignment_id);
   if (!submission() && !preserveEmpty) state.session.submission_id = submissions()[0]?.id || null;
+  // Loading a workspace must not select unrelated content behind an empty unit.
+  if(studioTabbed() && studioEmptyContext)setStudioEmpty(studioKind,studioContext());
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data);
   selectedAsset = assetId === submission()?.asset_id ? assetId : null;
@@ -5214,6 +5226,9 @@ async function refreshLmsNavigation() {
   if(studioTransition)return;
   lmsDashboard=dashboard;
   lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+  if(studioTabbed() && studioEmptyContext && !studioEmptyContext.unitId && studioContext().unitId){
+    setStudioEmpty(studioKind,studioContext());
+  }
   if (isLmsStudent && state) cacheCurrentTeacherAssignment();
   if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
     location.assign('/studio');
