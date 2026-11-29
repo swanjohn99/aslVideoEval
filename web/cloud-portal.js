@@ -946,7 +946,7 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
       : openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich,video_asset_id:item.video_asset_id,extra_time_seconds:item.extra_time_seconds,max_attempts:item.max_attempts,continuous_recording_only:item.continuous_recording_only,quiz_question_count:item.quiz_question_count,video_filename:item.video_filename,replacement_not_allowed:item.replacement_not_allowed,has_submissions:item.has_submissions,release_at:item.release_at,closes_at:item.closes_at,timing_revision:item.timing_revision},host));
     edit.classList.add('content-title');edit.setAttribute('aria-label','Expand '+item.kind+': '+item.title+(searchMatch?.items.has(item.id)?' (search match)':''));focusKey(edit,'content:'+item.id);row.append(type,edit,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
     if(item.kind==='assignment'){
-      const badge=document.createElement('span');badge.className='content-badge';badge.textContent=!item.release_at?'Draft':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';if(badge.textContent)row.append(badge);
+      const badge=document.createElement('span');badge.className='content-badge';badge.textContent=!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';if(badge.textContent)row.append(badge);
       if(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';sync.dataset.assignmentUploadId=item.id;row.append(sync);
     }
@@ -1323,11 +1323,12 @@ $('text-form').onsubmit = async event => {
       // An edited copy owns the authored fields. A link keeps the source revision.
       const source=assignmentSource?.mode==='link'?assignmentSource:null;
       const body={unit_id:values.parent,client_creation_id:form.dataset.localIdentity,content_revision_id:assignmentRevision,...(source?{source}:{content})};
+      const wasReleased=!!data?.classes_teaching?.some(course=>course.units.some(unit=>unit.assignments.some(assignment=>assignment.id===form.dataset.editId&&assignment.released)));
       const result=await request('/api/assignments'+(form.dataset.editId?'/'+encodeURIComponent(form.dataset.editId):''),{method:form.dataset.editId?'PATCH':'POST',body:JSON.stringify(body)});
       form.dataset.editId=result.id;assignmentRevision=result.content_revision_id;
       if(assignmentVideoFile)await queueAssignmentVideo(assignmentVideoFile,result.id);
       else if(selectedLibraryVideo?.job_id)await attachSelectedLibraryVideo({kind:'assignment',assignment_id:result.id});
-      closeTextEditor();message('Assignment saved.');void refresh().catch(error=>message(error.message,true));
+      closeTextEditor();message(wasReleased?'Assignment saved.':'Assignment saved as a draft. Select Release to make it available to students.');void refresh().catch(error=>message(error.message,true));
     }catch(error){
       if(error.status===409&&form.dataset.editId){try{const lock=await request('/api/media/replacement-lock?kind=assignment&resource_id='+encodeURIComponent(form.dataset.editId));if(lock.replacement_not_allowed){form.dataset.replacementNotAllowed='true';setAssignmentVideoLock(true);}}catch{}}
       message(error.message,true);
