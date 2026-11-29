@@ -250,9 +250,15 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     if(creating&&inlineMount)$('unit-lesson-title').focus({preventScroll:true});
   }
   function serialize(item){
+    const content={title:effectiveTitle(item).trim(),description:effectiveDescription(item),asset_id:effectiveAsset(item)};
+    const original=item.content;
+    const changed=!original||content.title!==original.title||
+      JSON.stringify(content.description)!==JSON.stringify(original.description)||
+      content.asset_id!==original.asset_id||
+      (item.pending_job_id||null)!==(item.original_pending_job_id||null);
     return {
-      ...(item.source?.mode==='link'?{source:item.source}:{content:{title:effectiveTitle(item),description:clone(effectiveDescription(item)),asset_id:effectiveAsset(item)}}),
-      content_revision_id:item.content_revision_id,
+      ...(item.content_revision_id?{content_revision_id:item.content_revision_id}:{}),
+      ...(item.source?.mode==='link'||(item.source?.mode==='copy'&&item.reuse_mode==='link')?{source:item.source}:changed?{content}:{}),
       id:item.id,source_library_id:item.source_library_id||null,
       source_feedback_id:item.source_feedback_id||null,base_title:item.base_title||effectiveTitle(item),
       title_override:item.title_override,
@@ -274,6 +280,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     const item=items.find(value=>value.id===lessonId);
     if(!item)throw new Error('This lesson is no longer available.');
     item.title_override=title;
+    for(const row of items)row.original_pending_job_id=row.pending_job_id||null;
     return request('/api/units/'+encodeURIComponent(id)+'/lessons',{
       method:'PUT',body:JSON.stringify({revision:result.unit.revision||0,title:result.unit.title,lessons:items.map(serialize)})
     });
@@ -317,7 +324,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       $('unit-lessons-unit-title').value=result.unit.title||title||'';
       const queue=pendingUploads();
       lessons=(result.lessons||[]).map(lesson=>({
-        ...lesson,source_title:lesson.source_title||null,
+        ...lesson,original_pending_job_id:lesson.pending_job_id||null,source_title:lesson.source_title||null,
         source_description:lesson.source_description||null,
         source_asset_id:lesson.source_asset_id||null,
         local_id:queue.find(upload=>upload.unitId===id&&upload.lessonId===lesson.id)?.localId||null
@@ -343,7 +350,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     const valid=[];
     for(const item of lessons){
       if(item.id===deletedId)continue;
-      if(isEmpty(item))continue; // Deleting all content removes the lesson association.
+      if(isEmpty(item)&&(!item.content_revision_id||serialize(item).content))continue; // Only remove a lesson if its content was actually cleared.
       if(!effectiveTitle(item).trim()){select(item.id);showError('Each lesson needs a title.');return;}
       valid.push(item);
     }
