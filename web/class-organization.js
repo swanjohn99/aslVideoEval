@@ -1,4 +1,4 @@
-import {matchesTagsAndFavorite} from './collection-tags.js';
+import {matchesTagsAndFavorite} from './collection-tag-model.js';
 import {scheduleDate} from './schedule-dates.js';
 
 export function organizationStatus(course, now=Date.now()) {
@@ -56,7 +56,7 @@ export function organizedClasses(courses,selection,memberships,now=Date.now(),fa
     const status=classFilterStatus(course,now);
     if(selection.statuses.length&&!selection.statuses.includes(status))return false;
     if(status!=='inactive'||!selection.statuses.includes('inactive')||selection.range==='all')return true;
-    const end=scheduleDate(course.ends_at,course.schedule_timezone);
+    const end=scheduleDate(course.ends_at,course.schedule_timezone,true);
     if(selection.range==='custom')return (!selection.from||end>=selection.from)&&(!selection.to||end<=selection.to);
     const today=scheduleDate(now,course.schedule_timezone);
     return end>=earliestDate(today,selection.range)&&end<=today;
