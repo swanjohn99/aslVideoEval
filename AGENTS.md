@@ -12,3 +12,9 @@ These instructions apply only to this repository and its subdirectories.
 - Use the repository's existing commit identity without changing global Git configuration. Do not rely on a completion hook to create the commit: create the detailed commit explicitly before ending the task.
 - If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
 - In the final response, briefly report the completed change, validation, commit hash, and push outcome.
+
+## Staging availability and disposable resources
+
+- Normal staging deployments must finish in `preview` with `writes_available=1`. Use `lifecycle_mode=preview` and verify the final remote state; a successful deployment alone does not establish availability.
+- Do not select or leave staging in maintenance unless the user explicitly requests it or rollout verification fails. Temporary maintenance during migrations is expected; restore preview after successful verification. Never bypass failed verification to enable writes.
+- Legacy code does not need preservation or backward compatibility for this rebuild. Project D1 and R2 resources and their data are disposable; reset or replace them when needed for the requested implementation, without adding preservation gates. Do not delete unrelated resources or reset data without a task-related reason.

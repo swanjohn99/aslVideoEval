@@ -3,8 +3,8 @@
 For content lifecycle version 1, use the superseding
 [PRD 7 rollout runbook](../lifecycle-rollout.md) and
 [owner acceptance record](../lifecycle-prds/07-acceptance.json). Both deployment
-workflows now default to maintenance; automatic staging activation/backfill has
-been retired. The following is historical media-v2 acceptance context, not the
+policies differ: staging defaults to verified preview, while production defaults
+to maintenance. Legacy staging activation/backfill has been retired. The following is historical media-v2 acceptance context, not the
 content activation procedure. No automated suites should be run for PRD 7.
 
 Use https://clipresponse-staging.michelle-boruah.workers.dev with separate teacher
@@ -13,7 +13,7 @@ Production and the browser-folder edition retain their existing protocol.
 
 The staging deployment builds the complete client, verifies resource identities,
 schema and deployed assets, then applies the explicitly selected policy.
-Select preview only when ready for owner acceptance. Check the deployment result before testing.
+Preview is the default for staging testing. Check the deployment result and verify writes are enabled before testing.
 Reload open staging tabs after deployment. The server capability response is
 the authority; browser storage flags cannot activate the protocol.
 

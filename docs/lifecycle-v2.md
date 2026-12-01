@@ -3,8 +3,8 @@
 The foundation and feature modules are now connected through the application
 integration. Activation remains server-authoritative in `lifecycle_policy`.
 Content lifecycle rollout now follows [the PRD 7 runbook](lifecycle-rollout.md).
-Both manual deployment workflows default to maintenance. Staging preview is
-explicit; production activation requires completed owner evidence for the exact
+Staging defaults to preview after release verification; maintenance must be explicitly
+selected. Production defaults to maintenance and requires completed owner evidence for the exact
 release. No automated acceptance suites run in these workflows. The older media
 protocol documentation below does not authorize content activation or override
 the manual-only acceptance instruction.

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       lifecycle_mode:
-        description: Staging lifecycle policy after successful deployment
+        description: Reopen verified staging for testing (maintenance only when explicitly needed)
         type: choice
-        default: maintenance
+        default: preview
         options: [maintenance, preview, resume, status]
       configure_infrastructure:
         description: Reconfigure private R2 and rotate staging Worker secrets (manual only)
@@ -121,7 +121,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'maintenance' }}
+          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'preview' }}
         run: node scripts/lifecycle-rollout.mjs "$LIFECYCLE_MODE" --environment staging
       - name: Verify deployed Google sign-in configuration
         env:

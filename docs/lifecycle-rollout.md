@@ -38,9 +38,12 @@ the workflow summary. Existing migration files are unchanged.
 ## Target and initialization
 
 Use the existing **Deploy Still to staging** and **Promote Still to production**
-manual workflows. Preserve their environment bindings and secrets. Both now
-default to maintenance, establish maintenance **before** applying migrations,
-deploy the complete browser/Worker and verify it before any explicit activation.
+manual workflows. Preserve their environment bindings and secrets. Both establish
+maintenance **before** applying migrations, deploy the complete browser/Worker
+and verify it before activation. Staging defaults to `preview` so successful
+deployments reopen for testing. Choose `maintenance` only to intentionally keep
+staging unavailable. Production still defaults to maintenance and requires owner
+acceptance before activation. Failed verification leaves maintenance enabled.
 Configuration preparation requires a current complete build. Build with
 `CLIPRESPONSE_MEDIA_V2_ENABLED=1` for this release in both environments.
 
