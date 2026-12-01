@@ -1,4 +1,4 @@
-import {organizedClasses,organizerSelection,organizationStatus,openAssignmentCount} from './class-organization.js';
+import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
@@ -68,7 +68,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       const node=tagFilterButton({tag:label.name,count,key:label.id,selected:selection.tagIds.includes(label.id),onToggle:()=>change({tagIds:toggle(selection.tagIds,label.id)})});
       node.dataset.organizerFocus='tag:'+label.id;tags.append(node);
     }
-    tags.append(button('Manage private labels',manage),button('Clear filters',()=>{if(!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'6m',from:'',to:''});}));host.append(tags);
+    tags.append(button('Manage private labels',manage),button('Clear filters',()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'6m',from:'',to:''});}));host.append(tags);
     if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
     if(focus)[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus)?.focus({preventScroll:true});
   }
@@ -122,10 +122,11 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       busy=metadataBusy=true;draw();
       try{await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags','PUT',{tags:draft,expected_labels:expected});busy=false;close();await reloadLabels();}
       catch(error){note.textContent=error.message;onError(error.message);}
-      finally{busy=metadataBusy=false;if(scope.isConnected)draw();}
+      finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}
     }
     draw();positionTagPopover(pop,anchor);
   }
+  function resetToReveal(){return change({statuses:[],tagIds:[],favoritesOnly:false});}
   function associations(course){
     const row=document.createElement('div');row.className='class-organization-scope library-tag-row class-label-associations';
     renderTagRow(row,assigned(course).map(l=>l.name),{disabled:metadataBusy,onEdit:anchor=>openTagPicker(course,anchor)});return row;
@@ -139,5 +140,5 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});
   }
-  return {load,associations,favorite,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=organizationStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,associations,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }
