@@ -7,7 +7,7 @@ The user explicitly authorizes wiping existing project D1 data for this lifecycl
 This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
 
 
-Status: Planned.
+Status: Partial implementation — inactive closure foundation; not ready for activation.
 Dependencies: [PRD 2](02-shared-lifecycle-backend.md), [PRD 3](03-ordinary-submission-and-drafts.md).
 Suggested branch: `codex/assignment-closure-review`.
 
@@ -72,3 +72,13 @@ Preserve timed limits, selected takes, early finalization, and final-take auto-f
 ## Completion and handoff
 
 Accepted source snapshots and closure history control access independently of UI/cron timing. Keep activation off until PR 7. The user manually tests; do not add/run automated suites. Review source and appropriate syntax/build checks; follow AGENTS.md for eligible commits/push. Record actual validation, contract changes, remaining issues, and next PR.
+
+## Implementation handoff — closure foundation only
+
+- New migration `9999_zzzzzzzzzzzzz_assignment_closure_cohorts.sql` captures accepted submission heads inside the closure insert, seals cohort membership, and excludes prior frozen students from later cohorts. Cutoff updates reconcile the elapsed window before replacement and advance the generation only when reopening. The database statement clock controls expiration, independently of a Worker preflight or maintenance job.
+- `assignment_frozen_submissions` is an internal read model for durable and elapsed-but-unmaterialized frozen revisions. Future callers must scope every use to an authorized assignment and actor. Head insertion/advancement/deletion is guarded against closure when content lifecycle is active; accepted byte attachment is not a head mutation.
+- The canonical scheduling service now delegates cohort capture/window advancement to the database and materializes elapsed closures on repeated Close. No activation flags were changed.
+- Dependency gap: the inspected main branch contains the PRD 2 schema/service, but no PRD 3 runtime atomic submission-bundle writer was located; the assignment submission capability is hardcoded inactive. Do not mistake the head-level protections for complete enforcement of legacy answer, draft, review, reset or media routes.
+- Remaining PRD 4 work after PRD 3 lands: standalone quiz final-answer atomic acceptance/idempotency and immutable answer snapshots; student-scoped historical review route and key redaction across all projections; accepted bundle evaluation CAS and warning; timed acceptance generations and reset integration; retained-source/media access audit; browser review behavior and end-to-end manual acceptance. PRD 5 and PRD 7 must not assume PRD 4 is complete.
+- Validation performed: new migration DDL and relevant trigger statements compiled in ephemeral SQLite against a minimal matching table schema; changed JavaScript parsed with module declarations removed; source review. No automated suites added or run; no full migration chain or application build available because the execution environment could not clone the repository. No remote reset, migration, deployment or activation performed.
+- Next: land/verify PRD 3, complete PRD 4 integration on this branch, then PRD 5 historical UI. Keep capabilities disabled until PRD 7 and manual acceptance.
