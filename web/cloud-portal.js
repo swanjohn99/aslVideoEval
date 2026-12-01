@@ -1203,6 +1203,7 @@ function openClassSettings(course,focus='details'){
   const refreshPeriodSettings=()=>classSettingsSchedule.setSettings(zoneSelect.value,$('class-settings-deadline').value);
   zoneSelect.onchange=refreshPeriodSettings;$('class-settings-deadline').oninput=refreshPeriodSettings;
   $('class-settings-deadline').value=course.submission_deadline_time||data?.user?.default_submission_deadline_time||'17:00';
+  refreshPeriodSettings();
   const retention=$('class-settings-retention'),retentionDays=String(course.video_retention_days||60);
   if(![...retention.options].some(option=>option.value===retentionDays)){const option=document.createElement('option');option.value=retentionDays;option.textContent=retentionDays+' days';retention.add(option);}
   retention.value=retentionDays;$('class-settings-add-emails').value='';$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
@@ -1536,7 +1537,7 @@ $('text-form').onsubmit = async event => {
       if(values.action==='class'){
         teachingUI.openClassId=assignmentId;organizerOpenClasses.add(assignmentId);
         if(!data.content_lifecycle_active){
-          const now=Date.now(),start=classCreationSchedule?.begin.effective(),end=classCreationSchedule?.finish.effective();
+          const now=Date.now(),start=payload.starts_at==null?null:classCreationSchedule?.begin.effective(),end=payload.ends_at==null?null:classCreationSchedule?.finish.effective();
           teachingUI.periods.add(payload.starts_at==null?'current':start>now?'future':end<=now?'past':'current');saveClassPeriods();
         }
       }else{teachingUI.openClassId=values.parent;organizerOpenClasses.add(values.parent);teachingUI.openUnits.add(assignmentId);}
