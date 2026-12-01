@@ -52,6 +52,8 @@ class Element {
     this.disabled = false; this.value = ''; this.listeners = {};
     this.attributes = {};
   }
+  get value() { return this._value; }
+  set value(value) { this._value = String(value); }
   append(...children) {
     for (const child of children) {
       if (child.tag === '#fragment') this.children.push(...child.children.splice(0));
