@@ -12,7 +12,7 @@ const contains=(column)=>"EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid("+
 // attachment referenced by currently released class content owned by its uploader.
 // A copied/guessed ID from a different account grants no access.
 export async function authorizedAttachment(env,user,id){
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   if(!isAttachmentId(id))return null;
   const now=Date.now();
   return first(env,"SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND (f.owner_id=? OR "+
@@ -22,7 +22,7 @@ export async function authorizedAttachment(env,user,id){
     "EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id "+
     "JOIN class_memberships m ON m.class_id=c.id LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id "+
     "WHERE c.owner_id=f.owner_id AND m.user_id=? AND l.hidden=0 AND l.archived_at IS NULL "+
-    "AND MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=? AND "+
+    (env.contentLifecycle?"AND ? IS NOT NULL AND ":"AND MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=? AND ")+
     contains('COALESCE(l.description_override_json,t.description_json,l.base_description_json)')+"))",
     id,user.id,user.id,now,user.id,now);
 }

@@ -27,6 +27,7 @@ const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publica
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
 const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
+  if(String(cause).includes('PARTICIPATION_CLOSED'))return error('PARTICIPATION_CLOSED','This participation window is closed.',409);
   if(/content_transition_guards/.test(String(cause)))return error('SOURCE_CHANGED','A submitted response component changed. Refresh before reviewing.',409);
   const transition=['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','MISSING_REQUIRED_RESPONSE'].find(code=>String(cause).includes(code));
   if(transition)return error(transition,transition==='ASSIGNMENT_REPLACED'?'Your teacher replaced this assignment. Your local work is retained.':transition==='MISSING_REQUIRED_RESPONSE'?'Required response components have not all been submitted.':'The teacher has locked this response.',409);

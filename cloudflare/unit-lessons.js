@@ -104,15 +104,16 @@ async function verifiedAsset(env,user,assetId){
   return asset.id;
 }
 export async function unitLessonsRoute(req,env,user,path){
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media|schedule))?)?$/.exec(path);
   if(!route)return null;
   try{
+    if(env.contentLifecycle&&route[3]==='schedule')fail('Use the shared content lifecycle Schedule action.',426);
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
     if(req.method==='GET'&&!route[2]){
       const {items:allItems}=await listUnitLessons(env,unit);
       const gate=Math.max(...[unit.class_starts_at,unit.starts_at].filter(Number.isFinite),0);
-      const items=unit.owner_id===user.id?allItems:allItems.filter(item=>{
+      const items=unit.owner_id===user.id||env.contentLifecycle?allItems:allItems.filter(item=>{
         const start=Math.max(gate,Number(item.starts_at)||0);
         return !start||Date.now()>=start;
       });
@@ -257,6 +258,8 @@ export async function unitLessonsRoute(req,env,user,path){
     }
     for(const item of persisted){
       if(seen.has(item.id))continue;
+      if(env.contentLifecycle&&item.deleted_at==null)fail('Use the lifecycle Delete action to remove lessons.',409);
+      if(env.contentLifecycle)continue;
       if(item.source_feedback_id)
         statements.push(prepare(env,`UPDATE unit_lessons SET hidden=1,pending_job_id=NULL
           WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));
@@ -294,7 +297,7 @@ const effectiveAssetSQL=`CASE
   ELSE COALESCE(t.asset_id,l.base_asset_id)
 END`;
 export async function unitLessonWorkspace(env,user,view){
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   const permission=view==='teaching'?'c.owner_id=?'
     :'EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)';
   const list=await rows(prepare(env,`SELECT
@@ -310,8 +313,8 @@ export async function unitLessonWorkspace(env,user,view){
     LEFT JOIN unit_feedback_videos f ON f.id=l.source_feedback_id
     LEFT JOIN assets a ON a.id=${effectiveAssetSQL}
     WHERE l.hidden=0 AND l.archived_at IS NULL AND ${permission}
-    ${view==='participating'?'AND (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))=0 OR MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?)':''}
-    ORDER BY u.position,l.position,l.id`,user.id,...(view==='participating'?[Date.now()]:[])));
+    ${view==='participating'&&!env.contentLifecycle?'AND (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))=0 OR MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?)':''}
+    ORDER BY u.position,l.position,l.id`,user.id,...(view==='participating'&&!env.contentLifecycle?[Date.now()]:[])));
   return Promise.all(list.map(async row=>{
     const title=row.title_override??row.library_title??row.base_title;
     const description=parse(row.description_override_json??row.library_description_json??row.base_description_json);
@@ -333,12 +336,12 @@ export async function unitLessonWorkspace(env,user,view){
   }));
 }
 export async function authorizedUnitLessonAsset(env,user,assetId) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   return !!await prepare(env,`SELECT 1 FROM unit_lessons l
     JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
     LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id AND t.owner_id=c.owner_id
     WHERE l.hidden=0 AND l.archived_at IS NULL AND ${effectiveAssetSQL}=? AND
-      (c.owner_id=? OR (MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=? AND EXISTS(
+      (c.owner_id=? OR ((${env.contentLifecycle?'1=1':'MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=?'}) AND EXISTS(
         SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?))
-      ) LIMIT 1`,assetId,user.id,Date.now(),user.id).first();
+      ) LIMIT 1`,assetId,user.id,...(env.contentLifecycle?[]:[Date.now()]),user.id).first();
 }

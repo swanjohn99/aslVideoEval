@@ -8,7 +8,7 @@ export async function projectReplacementPolicies(env,assignmentIds,studentId){
  if(!env.sharedContent&&!await first(env,"SELECT 1 FROM sqlite_master WHERE name='assignment_student_targets'"))return new Map();
  const rows=(await st(env,`SELECT a.id,COALESCE(a.replacement_group_id,a.id) AS group_id,g.revision AS group_revision,t.assignment_id AS applicable_assignment_id,
  EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='submission:'||a.id||':'||?) AS evaluation_locked,
- a.release_at,a.closes_at,c.ends_at,c.starts_at AS class_start,u.starts_at AS unit_start,
+ ${env.contentLifecycle?'a.closure_locked':'0'} AS closure_locked,a.release_at,a.closes_at,c.ends_at,c.starts_at AS class_start,u.starts_at AS unit_start,
  p.text_complete,p.video_complete,p.quiz_complete,
  (SELECT MIN(n.replacement_effective_at) FROM assignments n WHERE n.replacement_group_id=COALESCE(a.replacement_group_id,a.id) AND n.replacement_effective_at>CAST(strftime('%s','now') AS INTEGER)*1000) AS next_change_at
  FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
@@ -18,9 +18,9 @@ export async function projectReplacementPolicies(env,assignmentIds,studentId){
  WHERE a.id IN (SELECT value FROM json_each(?))`,studentId,studentId,studentId,JSON.stringify(assignmentIds)).all()).results;
  const now=Date.now();
  return new Map(rows.map(row=>{
-  const available=row.release_at!==null&&Math.max(row.release_at,row.class_start||0,row.unit_start||0)<=now&&Math.min(row.closes_at??Infinity,row.ends_at??Infinity)>now;
+  const available=row.release_at!==null&&Math.max(row.release_at,row.class_start||0,row.unit_start||0)<=now&&(env.contentLifecycle?(row.closes_at??Infinity):Math.min(row.closes_at??Infinity,row.ends_at??Infinity))>now;
   const history=row.applicable_assignment_id!==row.id;
-  return [row.id,{group_id:row.group_id,group_revision:row.group_revision||0,applicable_assignment_id:row.applicable_assignment_id||null,history_only:history,can_respond:!history&&!row.evaluation_locked&&available,reason:history?'assignment_replaced':row.evaluation_locked?'evaluation_locked':!available?'not_available':null,complete:!!row.text_complete&&!!row.video_complete&&!!row.quiz_complete,next_change_at:row.next_change_at||null}];
+  return [row.id,{group_id:row.group_id,group_revision:row.group_revision||0,applicable_assignment_id:row.applicable_assignment_id||null,history_only:history,can_respond:!history&&!row.evaluation_locked&&!row.closure_locked&&available,reason:history?'assignment_replaced':row.evaluation_locked?'evaluation_locked':row.closure_locked?'closure_locked':!available?'not_available':null,complete:!!row.text_complete&&!!row.video_complete&&!!row.quiz_complete,next_change_at:row.next_change_at||null}];
  }));
 }
 export async function replacementPolicy(env,assignmentId,studentId){return (await projectReplacementPolicies(env,[assignmentId],studentId)).get(assignmentId)||null;}

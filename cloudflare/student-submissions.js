@@ -72,7 +72,8 @@ async function assignmentFor(env, actor, assignmentId, role) {
   return row;
 }
 function ensureAccepting(assignment,now=Date.now()){
-  const ends=[assignment.closes_at,assignment.class_ends_at].filter(value=>value!=null).map(Number);
+  if(assignment.closure_locked)fail('SUBMISSION_LOCKED','A prior closure froze this submission.',409);
+  const ends=(assignment.content_lifecycle_active?[assignment.closes_at]:[assignment.closes_at,assignment.class_ends_at]).filter(value=>value!=null).map(Number);
   const close=ends.length?Math.min(...ends):null;
   if(close!==null&&close!==undefined&&now>=Number(close))
     fail('ASSIGNMENT_CLOSED','Submissions are closed for this assignment.',409);
@@ -233,7 +234,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
 }
 
 export async function finalizeStudentSubmission(env, student, body, source = 'manual') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id, 'assignment_id');
   if (!Number.isSafeInteger(body.workflow_generation) || body.workflow_generation < 1)
@@ -351,7 +352,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
 }
 
 export async function reserveStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id,'assignment_id');
   const assignment = await assignmentFor(env,student,assignmentId,'student');
@@ -464,7 +465,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
 }
 
 export async function registerStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -507,7 +508,7 @@ export async function registerStudentDraftWorkflow(env, student, body) {
 }
 
 export async function commitStudentDraftMedia(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -580,7 +581,7 @@ export async function discardStudentDraftWorkflow(env, student, wfId) {
   return {workflow_id:wfId,status:'discarded'};
 }
 export async function startStudentTimedAttempt(env,student,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId=requireId(body.assignment_id,'assignment_id');
   const assignment=await assignmentFor(env,student,assignmentId,'student');
@@ -655,7 +656,7 @@ async function takeReceipt(env,attempt,assignment) {
 }
 
 export async function resetStudentTimedAttempt(env,teacher,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   const assignmentId=requireId(body?.assignment_id,'assignment_id');
   const evalId=requireId(body?.attempt_id,'attempt_id');
   const assignment=await assignmentFor(env,teacher,assignmentId,'teacher');
@@ -707,7 +708,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
 }
 
 export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,actor);
   const teacher=view==='teaching';
   const rows=await all(env,[
     'SELECT i.*,s.id AS review_id,s.published,s.in_progress_locked,s.submission_locked,',
@@ -735,7 +736,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
   }));
 }
 export async function teacherCanPlayFinalMedia(env,teacher,assetId) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   return Boolean(await first(env,[
     'SELECT 1 FROM submission_intents i',
     "JOIN submissions s ON s.id=i.id AND s.asset_id=? AND i.status='ready'",

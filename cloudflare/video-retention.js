@@ -45,7 +45,7 @@ const classPeriodSql = `WITH class_assets AS (${CLASS_ASSET_REFERENCES})
  SELECT MAX(c.video_retention_days) AS days FROM class_assets ca JOIN classes c ON c.id=ca.class_id WHERE ca.asset_id=?`;
 
 export async function isLibraryObject(env, objectKey) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env.contentSystemEnv||env);
   return !!await env.DB.prepare(`SELECT 1 FROM assets a WHERE a.object_key=? AND (
     EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(
       CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
@@ -55,7 +55,7 @@ export async function isLibraryObject(env, objectKey) {
 }
 
 export async function isInstructionalObject(env, objectKey) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env.contentSystemEnv||env);
   return !!await env.DB.prepare(`SELECT 1 FROM assets source WHERE source.object_key=? AND (
     EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=source.id) OR
     EXISTS(SELECT 1 FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id
@@ -69,7 +69,7 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
   if (asset.retention_deleted_at || asset.archive_deleted_at)
     return {expired:true, library:false, expiresAt:0};
   try {
-    env=await sharedContentEnvironment(env);
+    env=await sharedContentEnvironment(env.contentSystemEnv||env);
     if (await isLibraryObject(env, asset.object_key))
       return {expired:false, library:true, instructional:false, expiresAt:null};
     if (await isInstructionalObject(env, asset.object_key))
@@ -91,7 +91,7 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
 }
 
 export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
-  try{env=await sharedContentEnvironment(env);}catch{return {deleted:0};}
+  try{env=await sharedContentEnvironment(env.contentSystemEnv||env);}catch{return {deleted:0};}
   if (!env.DB || !env.VIDEOS) return {deleted:0};
   // A single scheduled pass is bounded; pending uploads are never candidates.
   const candidates = (await env.DB.prepare(`SELECT * FROM assets a
