@@ -1275,8 +1275,7 @@ function renderDashboard() {
 async function refresh() {
   data = await request('/api/lms/dashboard');
   if(data.content_lifecycle_active){
-    const view=new URLSearchParams(location.search).get('view')==='participating'?'participating':'teaching';
-    await organizer.load(data.user.id,view,view==='teaching'?data.classes_teaching:data.classes_participating);
+    await organizer.load(data.user.id,'teaching',data.classes_teaching);
   }
   videoStorage.setUser(data.user);
   if (teachingLibraryAccount !== data.user.id) {
