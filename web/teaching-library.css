@@ -10,7 +10,7 @@
 .teaching-library-tag-filters,.teaching-library-existing-tags{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem}
 .teaching-library-tag-filters{max-height:28dvh;overflow:auto}
 .teaching-library-tag-filters button,.teaching-library-existing-tags button{font-size:.82rem;padding:.3rem .6rem;min-height:32px}
-#teaching-library-page .teaching-library-tag-filters button[aria-pressed="true"],#teaching-library-page .teaching-library-existing-tags button[aria-pressed="true"]{background:#075b9d;color:#fff;border-color:#075b9d}
+:is(#teaching-library-page,.class-organization-scope) .teaching-library-tag-filters button[aria-pressed="true"],:is(#teaching-library-page,.class-organization-scope) .teaching-library-existing-tags button[aria-pressed="true"]{background:#075b9d;color:#fff;border-color:#075b9d}
 .tag-count{margin-left:.35rem;opacity:.78;font-size:.78em}
 .teaching-library-search-row{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
 .teaching-library-count{font-size:.82rem;color:#52677b}
@@ -180,19 +180,19 @@
 
 /* Entry-level actions live in the accordion header, never in the editor body. */
 #teaching-library-page .library-tag-row{display:flex;align-items:center;flex-wrap:wrap;gap:.3rem;min-width:0;padding-left:.2rem;cursor:default}
-#teaching-library-page .library-tag-chip{background:#e8f1fb;color:#405d78;border-radius:6px;padding:.16rem .45rem;font-size:.78rem;overflow-wrap:anywhere;max-width:100%}
-#teaching-library-page .library-edit-tags{padding:.22rem .4rem;min-height:28px;font-size:.82rem;color:#075b9d;border:0;background:transparent;white-space:nowrap}
+:is(#teaching-library-page,.class-organization-scope) .library-tag-chip{background:#e8f1fb;color:#405d78;border-radius:6px;padding:.16rem .45rem;font-size:.78rem;overflow-wrap:anywhere;max-width:100%}
+:is(#teaching-library-page,.class-organization-scope) .library-edit-tags{padding:.22rem .4rem;min-height:28px;font-size:.82rem;color:#075b9d;border:0;background:transparent;white-space:nowrap}
 #teaching-library-page .library-row-media{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;cursor:default}
 #teaching-library-page .library-row-media button{white-space:nowrap;font-size:.82rem;padding:.45rem .65rem}
-#teaching-library-page .library-tag-popover{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(430px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:1rem;border:1px solid #c9d9e8;border-radius:12px;background:#fff;color:#17324d;box-shadow:0 12px 35px #17324d30}
-#teaching-library-page .library-tag-popover:popover-open{display:grid;gap:.7rem}
+:is(#teaching-library-page,.class-organization-scope) .library-tag-popover{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(430px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:1rem;border:1px solid #c9d9e8;border-radius:12px;background:#fff;color:#17324d;box-shadow:0 12px 35px #17324d30}
+:is(#teaching-library-page,.class-organization-scope) .library-tag-popover:popover-open{display:grid;gap:.7rem}
 .library-tag-popover-heading,.library-tag-popover-footer{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .library-tag-popover-heading span{font-size:.85rem;color:#52677b}
 .library-tag-popover>label{font-weight:600;font-size:.9rem}
 .library-tag-popover .form-note{margin:0}
 .library-tag-popover .form-note:empty{display:none}
 .library-tag-popover-footer{justify-content:flex-end;border-top:1px solid #d5e1eb;padding-top:.65rem}
-#teaching-library-page .library-tag-popover .teaching-library-existing-tags button[aria-pressed="true"]{background:#e8f1fb;color:#075b9d;border-color:#075b9d}
+:is(#teaching-library-page,.class-organization-scope) .library-tag-popover .teaching-library-existing-tags button[aria-pressed="true"]{background:#e8f1fb;color:#075b9d;border-color:#075b9d}
 @media(min-width:1001px){
  #teaching-library-page .library-entry-header{grid-template-columns:34px minmax(0,1fr) auto 110px 34px 125px}
  #teaching-library-page .library-entry-header>.library-row-media{grid-column:3;grid-row:1}

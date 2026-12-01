@@ -65,13 +65,13 @@ async function fixture(t,lifecycle=true){
 test('new class switches every organizer tab to Draft immediately and keeps its inline draft through refresh',async t=>{
   const f=await fixture(t),{page,writes}=f;
   const editor=page.locator('#text-dialog'),name=page.getByRole('textbox',{name:'Class name',exact:true});
-  for(const tab of ['Current','Inactive','ASL','Draft']){
-    await page.getByRole('tab',{name:tab,exact:true}).click();
+  for(const tab of ['Published','Inactive','ASL (1)','Draft']){
+    await page.getByRole('button',{name:tab,exact:true}).click();
     await page.locator('#class-search').fill('No match');
     let release;f.holdPreference(new Promise(done=>{release=done;}));
     await page.locator('#add-class').click();
     try{
-      assert.equal(await page.getByRole('tab',{name:'Draft',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await page.getByRole('button',{name:'Draft',exact:true}).getAttribute('aria-pressed'),'true');
       assert.equal(await page.locator('#class-search').inputValue(),'');
       assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
       assert.equal(await editor.evaluate(el=>el.closest('#teaching-classes')!==null),true);
@@ -91,9 +91,9 @@ test('new class switches every organizer tab to Draft immediately and keeps its 
   assert.ok(f.reads()>reads);
   assert.equal(await name.inputValue(),'Retained draft');
   page.once('dialog',dialog=>dialog.dismiss());
-  await page.getByRole('tab',{name:'Current',exact:true}).click();
+  await page.getByRole('button',{name:'Published',exact:true}).click();
   assert.equal(await name.inputValue(),'Retained draft');
-  assert.equal(await page.getByRole('tab',{name:'Draft',exact:true}).getAttribute('aria-selected'),'true');
+  assert.equal(await page.getByRole('button',{name:'Draft',exact:true}).getAttribute('aria-pressed'),'true');
   for(const width of [1360,375,320]){
     await page.setViewportSize({width,height:900});
     await page.locator('#class-creation-settings summary').click();
@@ -133,7 +133,7 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   const created=page.getByRole('button',{name:'Collapse New ASL class',exact:true});await created.waitFor();
   assert.equal(writes.length,2,'only the explicit retry sends a second create');
   assert.deepEqual(writes[1].body,{name:'New ASL class',video_retention_days:180,starts_at:'2030-02-02',ends_at:'2030-06-01',schedule_timezone:'UTC',submission_deadline_time:'17:00'});
-  assert.equal(f.preferences().tab,'draft');
+  assert.deepEqual(f.preferences().statuses,['draft']);
   await created.click();
   const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Expand New ASL class',exact:true})});
   await card.locator('.hierarchy-add-menu > summary').click();

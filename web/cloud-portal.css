@@ -547,3 +547,12 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-label-associations{max-width:18rem}
 .class-label-associations label{display:flex;align-items:center;gap:.4rem;overflow-wrap:anywhere}
 .class-label-associations input{width:auto}
+
+/* Class organization uses the same tag/favorite controls as the library. */
+.organizer-tabs [aria-pressed="true"]{background:#075b9d;color:#fff;border-color:#075b9d}
+.class-label-associations.library-tag-row{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;max-width:100%;min-width:0}
+.class-label-associations .library-tag-chip{max-width:100%;overflow-wrap:anywhere}
+.class-organization-scope .teaching-library-new-tag{display:flex;gap:.4rem;align-items:center}
+.class-organization-scope .teaching-library-new-tag input{min-width:0;flex:1}
+.class-accordion-row .teaching-library-favorite{flex:0 0 auto;min-width:32px;padding:.22rem .4rem;font-size:1rem}
+.class-accordion-row .teaching-library-favorite[aria-pressed="true"]{color:#946200}

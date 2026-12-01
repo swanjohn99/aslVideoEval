@@ -735,7 +735,7 @@ function breadcrumbVisibilityButton(kind,item) {
 const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
-const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true)});
+const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true)});
 function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
@@ -956,7 +956,7 @@ function teachingMenu(course,unit=null){
     add('Edit class settings',()=>openClassSettings(course));
     add('Add unit from Unit Library',()=>unitLibrary.open({id:'',classId:course.id}));
     add('Video retention',()=>openText('class','', 'Video retention',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days}));
-    add('Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
+    add('Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();if(data.content_lifecycle_active){organizer.resetToReveal();organizerOpenClasses.add(result.id);}await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
     if(!data.content_lifecycle_active)add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
     choices.append(breadcrumbVisibilityButton('classes',course));
@@ -1092,7 +1092,7 @@ function renderOrganizedParticipatingClass(match){
   const title=document.createElement('h2');title.textContent=course.name;
   const expanded=searchingClasses()?(teachingUI.searchClassId===undefined?match.units.size>0:teachingUI.searchClassId===course.id):organizerOpenClasses.has(course.id);
   const toggle=actionButton(expanded?'Collapse':'Expand',()=>{if(!dismissInlineEditor(false))return;if(searchingClasses())teachingUI.searchClassId=expanded?null:course.id;else if(expanded)organizerOpenClasses.delete(course.id);else organizerOpenClasses.add(course.id);renderDashboard();});toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);
-  card.append(title,toggle,organizer.badge(course),organizer.associations(course));
+  card.append(title,toggle,organizer.badge(course),organizer.favorite(course),organizer.associations(course));
   if(expanded)for(const unit of course.units){
     const section=document.createElement('section'),unitMatch=match.units.get(unit.id),open=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!!unitMatch?.items.size);
     const unitToggle=actionButton(unit.title,()=>{setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!open);renderDashboard();});unitToggle.setAttribute('aria-expanded',String(open));section.append(unitToggle);
@@ -1131,7 +1131,7 @@ function renderTeachingClass(course,match,expandedClassId){
   const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
   const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openNewInlineCreation('unit',course),()=>unitLibrary.open({id:'',classId:course.id})),teachingMenu(course));
   row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
-  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course));actions.append(organizer.associations(course));}
+  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course));name.append(organizer.favorite(course));actions.append(organizer.associations(course));}
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';
@@ -1256,7 +1256,7 @@ function renderDashboard() {
   const courses=orderClassesNewestFirst(activeOrganizer?organizer.classes():data.classes_teaching),query=teachingUI.query.trim();
   const results=searchTeachingClasses(courses,activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods,query);
   const teaching=$('teaching-classes'),active=document.activeElement;
-  if(activeOrganizer)teaching.setAttribute('role','tabpanel');else teaching.removeAttribute('role');
+  teaching.removeAttribute('role');
   teaching.closest('.classes-section').setAttribute('aria-label',activeOrganizer&&organizer.view==='participating'?'Classes you take':'Classes you teach');
   const key=teaching.contains(active)?active.dataset.classFocusKey:null;
   expandedClassTitleObserver.disconnect();
@@ -1268,8 +1268,8 @@ function renderDashboard() {
     expandedClassTitleObserver.observe(title);
   }
   const count=results.reduce((total,match)=>total+match.count,0);
-  $('class-search-status').textContent=query?`${results.length} ${results.length===1?'class':'classes'} found · ${count} matching ${count===1?'title':'titles'}.`:'';
-  if(!results.length)teaching.append(empty(!teachingUI.periods.size?'No categories selected. Choose a category or reset filters.':query?'No classes, units, lessons, or assignments match your search.':courses.length?'No classes in the selected categories.':'Create a class to start teaching.'));
+  $('class-search-status').textContent=activeOrganizer?`Showing ${results.length} of ${data.classes_teaching.length} classes${query?' · '+count+' matching titles':''}.`:query?`${results.length} ${results.length===1?'class':'classes'} found · ${count} matching ${count===1?'title':'titles'}.`:'';
+  if(!results.length)teaching.append(empty(!teachingUI.periods.size?'No categories selected. Choose a category or reset filters.':query?'No classes, units, lessons, or assignments match your search.':activeOrganizer&&data.classes_teaching.length?'No classes match the selected filters.':courses.length?'No classes in the selected categories.':'Create a class to start teaching.'));
   restoreClassFocus(key);
 }
 async function refresh() {

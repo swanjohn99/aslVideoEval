@@ -1,3 +1,4 @@
+import {matchesTagsAndFavorite} from './collection-tag-model.js';
 // Shared, UI-independent library operations for unit and assignment libraries.
 // These helpers never duplicate media: references remain references.
 export const LIBRARY_EXPORT_VERSION = 2;
@@ -39,12 +40,10 @@ export function normalizedTags(entry) {
 }
 
 export function rankLibraryEntries(entries, {query = '', tags = [], favoritesOnly = false} = {}) {
-  const needle=String(query).trim().toLocaleLowerCase(),selected=new Set(tags.map(tag=>String(tag).toLocaleLowerCase()));
+  const needle=String(query).trim().toLocaleLowerCase();
   const exact=[],partial=[],descriptionMatches=[];
   for(const entry of entries){
-    if(favoritesOnly&&!entry.favorite)continue;
-    const entryTags=normalizedTags(entry).map(tag=>tag.toLocaleLowerCase());
-    if(selected.size&&!entryTags.some(tag=>selected.has(tag)))continue;
+    if(!matchesTagsAndFavorite({...entry,tags:normalizedTags(entry)},{tags,favoritesOnly}))continue;
     const title=String(entry.title??'').trim().toLocaleLowerCase();
     if(!needle||title===needle)exact.push(entry);
     else if(title.includes(needle))partial.push(entry);
