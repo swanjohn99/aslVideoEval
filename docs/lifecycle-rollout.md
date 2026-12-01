@@ -1,8 +1,10 @@
 # Content lifecycle release operations (PRD 7)
 
 Implementation is ready for owner staging acceptance; release acceptance and
-activation are **pending**. No remote initialization, reset, migration, deployment,
-or activation has been performed by this change. The owner must complete
+activation are **pending**. Integrated scheduling/publication staging deployment
+and observed checks are recorded in
+[the integration verification log](manual-tests/scheduling-publication-integration.md).
+Staging preview does not authorize production activation. The owner must complete
 [the acceptance record](lifecycle-prds/07-acceptance.json). A build or migration
 file is not acceptance evidence. No automated suites should be added or run.
 

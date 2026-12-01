@@ -17,8 +17,8 @@ async function graph(env,user,kind,id){
       `SELECT c.* FROM classes c JOIN units u ON u.class_id=c.id JOIN ${table} x ON x.unit_id=u.id WHERE x.id=? AND c.owner_id=?`,id,user.id);
   if(!course)conflict('Content unavailable.','FORBIDDEN',403);
   const units=await rows(env,'SELECT * FROM units WHERE class_id=?',course.id);
-  const lessons=await rows(env,'SELECT l.* FROM unit_lessons l JOIN units u ON u.id=l.unit_id WHERE u.class_id=?',course.id);
-  const assignments=await rows(env,'SELECT a.* FROM assignments a JOIN units u ON u.id=a.unit_id WHERE u.class_id=?',course.id);
+  const lessons=await rows(env,'SELECT l.*,COALESCE(e.title_override,e.base_title) AS title FROM unit_lessons l JOIN effective_unit_lessons e ON e.id=l.id JOIN units u ON u.id=l.unit_id WHERE u.class_id=?',course.id);
+  const assignments=await rows(env,'SELECT a.*,e.title AS title FROM assignments a JOIN effective_assignments e ON e.id=a.id JOIN units u ON u.id=a.unit_id WHERE u.class_id=?',course.id);
   const nodes=[{...course,kind:'class'},...units.map(x=>({...x,kind:'unit'})),...lessons.map(x=>({...x,kind:'lesson'})),...assignments.map(x=>({...x,kind:'assignment',starts_at:x.schedule_starts_at,ends_at:x.closes_at}))];
   return {course,nodes,target:nodes.find(x=>x.kind===kind&&x.id===id)};
 }
