@@ -49,6 +49,7 @@ body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls) > 
 body.cloud-classes-mode .unit-accordion-row > .schedule-controls.content-lifecycle-controls { display:flex; grid-column:1/-1; grid-row:2; flex-wrap:wrap; min-width:0; }
 body.cloud-classes-mode .ordered-content-row:has(>.content-lifecycle-controls),
 body.cloud-classes-mode .ordered-content-group:has(>.inline-assignment-host:not([hidden])) > .ordered-content-row:has(>.content-lifecycle-controls) { display:flex; flex-wrap:wrap; }
+body.cloud-classes-mode .ordered-content-row:has(>.content-lifecycle-controls) > .content-title { flex:1 1 12rem; }
 body.cloud-classes-mode .ordered-content-row > .schedule-controls.content-lifecycle-controls { display:flex; flex:1 1 100%; order:2; min-width:0; }
 body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .assignment-upload-status { flex:1 1 100%; order:3; }
 body.cloud-classes-mode .content-lifecycle-controls .lifecycle-secondary-menu { position:relative; }
