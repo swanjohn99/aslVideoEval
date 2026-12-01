@@ -1,3 +1,4 @@
+import {matchesTagsAndFavorite} from './collection-tags.js';
 import {scheduleDate} from './schedule-dates.js';
 
 export function organizationStatus(course, now=Date.now()) {
@@ -17,23 +18,48 @@ export function semesterShortcuts(courses) {
   }
   return [...buckets.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([,bucket])=>bucket);
 }
-export function organizerSelection(value,labels,view) {
-  const tab=typeof value?.tab==='string'?value.tab:'current';
-  return {tab:['current','inactive',...(view==='teaching'?['draft']:[]),...labels.map(label=>'label:'+label.id)].includes(tab)?tab:'current',
-    period:['all','past','future'].includes(value?.period)?value.period:'all',
-    from:/^\d{4}-\d{2}-\d{2}$/.test(value?.from)?value.from:'',to:/^\d{4}-\d{2}-\d{2}$/.test(value?.to)?value.to:''};
+// Publication facet intentionally groups future published courses with published.
+export function classFilterStatus(course,now=Date.now()){
+  if(course.publication_state==='draft')return 'draft';
+  return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
-export function organizedClasses(courses,selection,memberships,now=Date.now()) {
+const ranges=['30d','3m','6m','12m','24m','all','custom'];
+const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:'';
+export function organizerSelection(value,labels,view){
+  const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
+  const legacy=value?.tab;
+  const legacyStatus=legacy==='current'?'published':legacy;
+  const raw=Array.isArray(value?.statuses)?value.statuses:allowed.includes(legacyStatus)?[legacyStatus]:view==='teaching'?['draft','published']:['published'];
+  const statuses=[...new Set(raw.filter(s=>allowed.includes(s)))];
+  const available=new Set(labels.map(label=>label.id));
+  const selected=Array.isArray(value?.tagIds)?value.tagIds:legacy?.startsWith?.('label:')?[legacy.slice(6)]:[];
+  return {statuses,tagIds:[...new Set(selected.filter(id=>available.has(id)))],favoritesOnly:value?.favoritesOnly===true,
+    range:ranges.includes(value?.range)?value.range:legacy==='inactive'?'all':'6m',from:date(value?.from),to:date(value?.to)};
+}
+function earliestDate(today,range){
+  const [year,month,day]=today.split('-').map(Number);
+  const d=new Date(Date.UTC(year,month-1,day));
+  if(range==='30d')d.setUTCDate(d.getUTCDate()-30);
+  else{
+    const count=Number(range.slice(0,-1));d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-count);
+    const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+    d.setUTCDate(Math.min(day,last));
+  }
+  return d.toISOString().slice(0,10);
+}
+export function organizedClasses(courses,selection,memberships,now=Date.now(),favorites=[]){
+  const favoriteIds=new Set(favorites),byClass=new Map();
+  for(const m of memberships){if(!byClass.has(m.class_id))byClass.set(m.class_id,[]);byClass.get(m.class_id).push(m.label_id);}
   return courses.filter(course=>{
     if(course.deleted_at!=null)return false;
-    const status=organizationStatus(course,now);
-    if(selection.tab.startsWith('label:'))return memberships.some(m=>m.label_id===selection.tab.slice(6)&&m.class_id===course.id);
-    if(status!==selection.tab)return false;
-    if(status!=='inactive')return true;
-    if(selection.period==='past'&&!(course.ends_at!=null&&course.ends_at<=now))return false;
-    if(selection.period==='future'&&!(course.starts_at!=null&&course.starts_at>now))return false;
-    const start=classStartDate(course);
-    return (!selection.from||start&&start>=selection.from)&&(!selection.to||start&&start<=selection.to);
+    if(!matchesTagsAndFavorite({tags:byClass.get(course.id)||[],favorite:favoriteIds.has(course.id)},{tags:selection.tagIds,favoritesOnly:selection.favoritesOnly}))return false;
+    const status=classFilterStatus(course,now);
+    if(selection.statuses.length&&!selection.statuses.includes(status))return false;
+    if(status!=='inactive'||!selection.statuses.includes('inactive')||selection.range==='all')return true;
+    const end=scheduleDate(course.ends_at,course.schedule_timezone);
+    if(selection.range==='custom')return (!selection.from||end>=selection.from)&&(!selection.to||end<=selection.to);
+    const today=scheduleDate(now,course.schedule_timezone);
+    return end>=earliestDate(today,selection.range)&&end<=today;
   }).sort((a,b)=>(Number(b.created_at)||0)-(Number(a.created_at)||0)||String(a.id).localeCompare(String(b.id)));
 }
 export function openAssignmentCount(course,now=Date.now()) {
