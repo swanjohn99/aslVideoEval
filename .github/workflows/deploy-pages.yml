@@ -2,6 +2,16 @@ name: Promote Still to production
 
 on:
   workflow_dispatch:
+    inputs:
+      lifecycle_mode:
+        description: Keep maintenance until owner staging acceptance is recorded for this exact release
+        type: choice
+        default: maintenance
+        options: [maintenance, activate, resume]
+      acceptance_record:
+        description: Repository path to completed owner acceptance JSON
+        type: string
+        default: docs/lifecycle-prds/07-acceptance.json
 
 permissions:
   contents: read
@@ -15,6 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+      CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+      CLOUDFLARE_D1_DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }}
+      CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+      CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,7 +40,7 @@ jobs:
       - run: npm ci
       - run: npm run build:cloudflare
         env:
-          CLIPRESPONSE_MEDIA_V2_ENABLED: ${{ vars.CLIPRESPONSE_MEDIA_V2_ENABLED }}
+          CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
       - name: Prepare production deployment configuration
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
@@ -41,6 +58,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
         run: node scripts/configure-r2.mjs
+      - name: Verify target and block acceptance before schema changes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+        run: node scripts/lifecycle-rollout.mjs prepare --environment production
       - name: Apply production D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
@@ -66,3 +87,13 @@ jobs:
             GOOGLE_CLIENT_SECRET
         env:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      - name: Verify complete production schema and deployed release
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+        run: node scripts/lifecycle-rollout.mjs verify --environment production
+      - name: Apply owner-gated production policy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode }}
+          ACCEPTANCE_RECORD: ${{ inputs.acceptance_record }}
+        run: node scripts/lifecycle-rollout.mjs "$LIFECYCLE_MODE" --environment production --acceptance "$ACCEPTANCE_RECORD"

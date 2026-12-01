@@ -189,3 +189,15 @@ export function projectSubmissionIntent(row) {
       : row.status === 'media_failed' ? 'Submitted · video unavailable' : 'Submitted'
   });
 }
+// Content activation is versioned separately from media protocol 2.
+export const CONTENT_LIFECYCLE_CONTRACTS=Object.freeze({content_lifecycle:1,assignment_submission:1,assignment_review:1,logical_deletion:1});
+export function assertContentLifecycleCapabilities(caps){
+  if(!caps.content_lifecycle?.active&&!caps.assignment_submission?.active)return;
+  if(!caps.content_lifecycle?.active||!caps.assignment_submission?.active||
+    caps.content_lifecycle.version!==CONTENT_LIFECYCLE_CONTRACTS.content_lifecycle||
+    caps.assignment_submission.version!==CONTENT_LIFECYCLE_CONTRACTS.assignment_submission||
+    Object.entries(CONTENT_LIFECYCLE_CONTRACTS).some(([key,version])=>caps.contracts?.[key]!==version)){
+    const error=new Error('Update this tab before continuing. Recordings and pending commands on this device are retained.');
+    Object.assign(error,{code:'CLIENT_UPDATE_REQUIRED',status:426});throw error;
+  }
+}

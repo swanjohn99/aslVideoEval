@@ -7,7 +7,7 @@ The user explicitly authorizes wiping existing project D1 data for this lifecycl
 This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
 
 
-Status: Planned.
+Status: Integration and gated rollout tooling implemented; owner staging acceptance, remote initialization/deployment, and production activation pending. No release acceptance is claimed.
 Dependencies: Completion of [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md), [PRD 3](03-ordinary-submission-and-drafts.md), [PRD 4](04-closure-quiz-review-and-evaluation.md), [PRD 5](05-lifecycle-ui-and-historical-review.md), and [PRD 6](06-class-organization-labels-deletion.md).
 Suggested branch: `codex/lifecycle-integration-activation`.
 
@@ -72,3 +72,42 @@ After activation, rollback means a compatible release or scoped maintenance mode
 Review the full diff and run appropriate syntax/build checks. Report owner manual results as manual results, never as agent-run automated checks. Follow AGENTS.md for meaningful detailed commits and verified push, excluding generated logs/local data/secrets.
 
 Deliver activated contracts, migration identifiers, Worker/browser releases, staging/production results, initialization and recovery references, known limitations, manual acceptance record, and monitoring instructions. Mark the project complete only when actually delivered and accepted.
+
+## Implementation handoff
+
+See [the rollout runbook](../lifecycle-rollout.md) for target verification,
+initialization, staging preview, production owner acceptance, monitoring and
+incident recovery. The [owner acceptance record](07-acceptance.json) is pending;
+fill it only with observed results for the exact deployed release/schema/targets.
+
+Migration `9999_zzzzzzzzzzzzzzz_lifecycle_rollout.sql` leaves content and ordinary
+submission inactive, couples their later activation and forbids rollback. Build
+manifests bind first-party assets, Worker/browser/operations sources and schema;
+the rollout tool verifies exact remote D1 identity, migrations, foreign keys,
+effective projections, policy and deployed artifacts. Existing staging and manual
+production workflows default to maintenance before migration and require explicit
+staging preview or owner-gated production activation. Initialized staging resources
+are reused across future schema changes to preserve newly accepted work.
+
+Maintenance now gates content, label, shared-content and attachment writers before
+routing, while authenticated reads and acknowledged media recovery remain usable.
+Acceptance/reset transactions are fenced at D1. Studio refreshes capabilities on
+hydration/recovery; controller changes retain IndexedDB drafts and immutable
+commands. Structured privacy-safe logs cover acceptance, rejection, closure,
+attachment and retention outcomes; status reports outstanding recovery work.
+
+No remote D1 reset, migration, deployment or activation was performed. The clean
+isolated initialization path avoids destructive wiping; populated existing targets
+use migrations in place. Owner manual checks remain required, including all earlier
+PRD completion criteria. No automated suites were added or run.
+
+Validation: changed JavaScript syntax; Worker/Studio/Classes bundles; Slide
+Recorder TypeScript and Vite production build; complete Cloudflare asset build;
+prepared deployment configuration; Wrangler packaging dry run; workflow YAML
+parsing; all 58 migrations applied to ephemeral SQLite with no foreign-key
+violations, inactive coupled capabilities and writes unavailable; effective
+projections and 210 table/trigger mutation programs compiled; diff whitespace
+review. Local syntax/build/SQL compilation does not establish deployed D1 or
+manual acceptance results. The initial sandbox dependency-install/log-writing
+permission failures were resolved by retrying the build/dry run with elevated
+access. Earlier generated test-result logs remain local and untracked.

@@ -1,0 +1,180 @@
+# Content lifecycle release operations (PRD 7)
+
+Implementation is ready for owner staging acceptance; release acceptance and
+activation are **pending**. No remote initialization, reset, migration, deployment,
+or activation has been performed by this change. The owner must complete
+[the acceptance record](lifecycle-prds/07-acceptance.json). A build or migration
+file is not acceptance evidence. No automated suites should be added or run.
+
+## Contracts and release identity
+
+Media/review protocol 2 remains independent of content lifecycle version 1.
+`GET /api/lifecycle/capabilities` is authenticated and reports both
+`content_lifecycle` and `assignment_submission`, their versions/activation,
+write availability, supported contracts and release ID. New browser modules
+support inactive and active content policy. Stale component Submit, timing,
+reset and hard-delete writers cannot opt out of server policy. A rejection must
+retain local recordings and immutable pending commands for recovery; never
+rewrite an old command into a new acceptance contract.
+
+The asset build emits `dist/lifecycle-release.json` with SHA-256 digests of
+first-party JS/CSS/HTML, the runtime configuration, Worker/browser/operations
+sources, and the migration fingerprint. The prepared Worker config receives
+the same release ID and schema fingerprint. The public, no-store
+`GET /api/lifecycle/release` exposes only release metadata and supported
+contracts. `verify` compares the deployed Worker identity, exact manifest and
+every listed browser asset against the local build. Protected Library HTML is
+checked through its actual asset-binding digest without bypassing page authentication.
+Third-party vendor and
+Slide Recorder artifacts retain their separate existing build process.
+The content contracts are not activated by `CLIPRESPONSE_MEDIA_V2_ENABLED`.
+
+Migration `9999_zzzzzzzzzzzzzzz_lifecycle_rollout.sql` adds the rollout receipt,
+guards direct policy switches/rollback, couples the two flags inside a single
+triggered statement, and fences new acceptance/reset transactions in maintenance.
+The complete ordered migration list is emitted by `verify` and activation in
+the workflow summary. Existing migration files are unchanged.
+
+## Target and initialization
+
+Use the existing **Deploy Still to staging** and **Promote Still to production**
+manual workflows. Preserve their environment bindings and secrets. Both now
+default to maintenance, establish maintenance **before** applying migrations,
+deploy the complete browser/Worker and verify it before any explicit activation.
+Configuration preparation requires a current complete build. Build with
+`CLIPRESPONSE_MEDIA_V2_ENABLED=1` for this release in both environments.
+
+The staging selector initially uses the existing schema-isolated D1/R2
+resource workflow. Once a lifecycle release exists, it reuses that release's
+resource fingerprint so future migrations cannot strand newly accepted work.
+Prior resources are retained. No R2 objects or browser-local files are wiped.
+Every rollout command verifies the actual D1 UUID/name in the authenticated
+Cloudflare account before issuing SQL. Staging must match its exact isolated
+worker, origin, database and bucket names. Production must match all five
+existing deployment variables, with no staging bindings. Do not copy the
+staging UUID into production configuration.
+
+Run the following only with the existing deployment credentials and prepared
+`.wrangler.deploy.jsonc`. Use the project-local Wrangler, not a global version.
+The rollout CLI uses that pinned executable and always passes `--remote` and
+the config path explicitly. The required API token must have access to the
+selected account/D1 and the existing Worker deployment; see Cloudflare's
+[D1 commands](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
+and [Worker permissions](https://developers.cloudflare.com/workers/authorization/workers/).
+Do not put credentials or cookies in the acceptance record.
+
+```powershell
+# Staging: workflows perform these steps in this order.
+node scripts/lifecycle-rollout.mjs prepare --environment staging
+npx --no-install wrangler d1 migrations apply <verified-staging-database-name> --remote --config .wrangler.deploy.jsonc
+# Deploy complete Worker/assets through the existing workflow, then:
+node scripts/lifecycle-rollout.mjs verify --environment staging
+node scripts/lifecycle-rollout.mjs preview --environment staging
+node scripts/lifecycle-rollout.mjs status --environment staging
+```
+
+`prepare` starts an empty target in maintenance even while the migration chain
+is applying; its temporary D1 hold trigger prevents the historical media-v2
+migration from re-enabling writes and is removed only after verified activation.
+It does not reset populated data. A recognized existing database
+is maintained and migrated in place. An unrecognized populated schema fails
+closed. Disposable pre-rebuild D1 data may be reset under the PRD authorization
+after verifying the exact target, but no purge command is provided or run here:
+the existing isolated initialization path needs no destructive reset. Once this
+release accepts work, do not replace its database or reuse that authorization
+as a routine purge. Do not introduce legacy reconstruction/backfill as a gate.
+
+`verify` requires the exact migration list, no foreign-key violations, compilable
+effective/retained/participation projections, no leftover transition/schedule
+guards or schedule conflicts, consistent policy flags, and matching deployed
+artifacts. It is an operational schema/release inspection, not an automated
+acceptance suite. Fresh initialization must show both content flags off and
+`stage=inactive` before preview. Record actual target, commands, migration list,
+release ID, Worker version ID and workflow URL from the run summary. Until a
+workflow is actually run these values remain unknown, not successful.
+
+## Owner acceptance and promotion
+
+Select `preview` in the staging workflow to enable version 1 on isolated staging
+for owner testing. It makes no claim of completed acceptance. Sign in using
+fresh representative teacher and at least two student accounts through the
+normal authentication flow; create classes, units, lessons, ordinary combined
+and text-only assignments, standalone quizzes and timed assignments using the
+real UI. Invite both students, use two browser profiles/devices, and retain an
+old tab/offline queue across activation. Do not seed fabricated OAuth sessions
+or commit student/private response content as evidence.
+
+Use every scenario in [PRD 7](lifecycle-prds/07-integration-activation-rollout.md#integrated-manual-acceptance),
+plus PRDs 1–6 completion criteria. The JSON scenario IDs correspond in order to
+the integrated checklist; `accessibility_layout` adds keyboard, screen-reader,
+narrow viewport and dirty-navigation checks from PRD 5. Evidence should record
+observed behavior, non-private entity/operation IDs, date/tester and outcome.
+For stale tabs verify actual `CLIENT_UPDATE_REQUIRED`, immutable recovery and
+that unrelated feedback Done/Publish and browser-folder work still behave as
+before. Test publication/deletion against saved API, attachment, media,
+thumbnail and grant URLs. Do not call syntax/build checks manual passes.
+
+After all scenarios pass, the owner fills `owner`, `accepted_at`, `release_id`,
+`schema_fingerprint`, the staging target/version/run/initialization result,
+all six prerequisite completion results, every scenario's `result=passed` and
+evidence, and the exact `production_target`
+tuple printed by the production preflight. Keep production results pending.
+Commit this record without changing implementation sources. The release hash
+excludes this documentation record, so recording acceptance does not change the
+reviewed binary identity. Any source, schema or runtime-configuration change
+requires a new staging release and acceptance.
+
+Use the existing manual production workflow, first with `maintenance` to verify
+the production target/schema/artifacts, then `activate` with the acceptance file
+path. For a verified prepared config the equivalent final policy command is:
+
+```powershell
+node scripts/lifecycle-rollout.mjs activate --environment production --acceptance docs/lifecycle-prds/07-acceptance.json
+```
+
+Activation rejects incomplete, future-dated or mismatched owner evidence and
+records its SHA-256 digest in D1. Flags change while writes remain blocked;
+only a matching acknowledgement permits new acceptance. Save actual production
+Worker version, run URL, initialization/activation result, repeat the critical
+publication/submission/quiz/media smoke checks, then fill production results.
+The project is complete only after the owner accepts those observed results.
+
+## Monitoring and recovery
+
+Worker Logs and sampled traces are enabled, with query strings redacted. Custom
+`lifecycle.*` records allow only operation/entity/workflow IDs, revisions,
+window generation, conflict codes and numeric outcomes/durations. They do not
+include request documents, response text, credentials or private feedback.
+See [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
+Watch `lifecycle.request.denied` for stale-client 426s, authorization 403/404s,
+acceptance/window 409s and maintenance 503s. Inspect
+`lifecycle.operation.accepted`, `lifecycle.closure.persisted/failed`,
+`lifecycle.attachment.completed/failed` and `lifecycle.retention.*` for transitions and
+exceptions. Normal stale tabs can produce rejections; investigate sustained
+increases after owners reload or any unexpected successful old-client mutation.
+
+`status` reports pending media, unfinished accepted sources (including older
+revisions), unmaterialized closures, blocked publications and queued deletions.
+Compare consecutive operator snapshots; rising/stagnant acknowledged work
+needs investigation. Scheduled closure processing is bounded to 100 per run;
+elapsed rights and reopening reconciliation remain enforced on demand. Do not
+extend cutoffs as a way to clear closure failures. Inspect object reference and
+retention policy before any deletion repair; shared consumers must survive.
+
+For an incident run `maintenance --environment <environment>`. All new content
+mutations stop before routing, including labels/shared content/attachments.
+Authenticated reads remain available. Only existing owned protocol-2 workflow
+upload sessions/parts/completion/commit tied to accepted submissions or saved
+review bindings can continue over the API; no new draft workflows or destructive
+discard is permitted. Keep existing tabs/recordings; a newly opened app displays
+maintenance until recovery. The scheduled reconciler can finish acknowledged
+media/publications. Never clear IndexedDB or manually retarget a pending command.
+
+Deploy a compatible fix while maintenance stays on. `resume` verifies the same
+previously activated release/schema; production also requires its owner record.
+A changed release must use staging preview and owner-gated production activation
+again. A failure after a partial deployment leaves maintenance on. Do not deploy
+an old Worker that bypasses policy, downgrade populated schema, rewrite migration
+history, disable the content flags, purge accepted source/reset history, or delete
+R2 buckets. D1's [transactional batch contract](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
+keeps mutation receipts atomic; code rollback does not undo data changes.

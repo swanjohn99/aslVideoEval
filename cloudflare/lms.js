@@ -1,4 +1,5 @@
 import {contentLifecycleRoute,contentLifecycleActive,closureStatements} from './content-lifecycle.js';
+import {lifecycleLog,lifecycleErrorCode,lifecycleRoute} from './lifecycle-observability.js';
 import {assignmentReviewRoute,studentAssignmentReview,acceptQuizAnswer} from './assignment-review.js';
 import {classLabelsRoute} from './class-labels.js';
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
@@ -1211,6 +1212,11 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt, com
   await env.DB.batch(statements);
 }
 export async function commitMediaWorkflow(env, user, workflowId) {
+  const result=await commitMediaWorkflowRequest(env,user,workflowId);
+  lifecycleLog('lifecycle.attachment.completed',{workflow_id:workflowId,workflow_generation:result.workflow_generation||result.generation});
+  return result;
+}
+async function commitMediaWorkflowRequest(env, user, workflowId) {
   env=await sharedContentEnvironment(env,user);
   let workflow = await getMediaWorkflow(env, user, workflowId);
   if (workflow.kind === 'unit_feedback')
@@ -1657,8 +1663,44 @@ export async function serveThumbnail(req, env, user, path) {
   if (object.httpEtag) headers.set('ETag', object.httpEtag);
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
+async function acknowledgedMediaRecovery(req,env,user,path){
+  let workflowId;
+  const workflow=/^\/api\/media\/workflows\/([^/]+)\/(uploads|commit)$/.exec(path);
+  const upload=/^\/api\/uploads\/([^/]+)\/(complete|parts\/[0-9]+)$/.exec(path);
+  if(workflow&&req.method==='POST')workflowId=decodeURIComponent(workflow[1]);
+  else if(upload&&(upload[2]==='complete'?req.method==='POST':req.method==='PUT')){
+    workflowId=(await first(env,'SELECT workflow_id FROM media_workflow_sessions WHERE upload_id=?',upload[1]))?.workflow_id;
+  }else if(path==='/api/uploads'&&req.method==='POST'){
+    workflowId=(await req.clone().json().catch(()=>({}))).workflow_id;
+  }
+  if(typeof workflowId!=='string')return false;
+  const row=await first(env,'SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND protocol_version=2',workflowId,user.id);
+  return !!row&&await protectedWorkflow(env,row.id);
+}
 export async function handleLms(req, env, user, path, ctx) {
+  const start=Date.now();
+  try{
+    const response=await handleLmsRequest(req,env,user,path,ctx);
+    if(response.status>=400){
+      let code;try{const body=await response.clone().json();code=body.error?.code||body.code;}catch{}
+      lifecycleLog('lifecycle.request.denied',{route:lifecycleRoute(path),status:response.status,code,duration_ms:Date.now()-start});
+    }
+    return response;
+  }catch(error){
+    lifecycleLog('lifecycle.request.failed',{route:lifecycleRoute(path),status:error.status||500,code:lifecycleErrorCode(error),duration_ms:Date.now()-start});
+    throw error;
+  }
+}
+async function handleLmsRequest(req, env, user, path, ctx) {
   env=await sharedContentEnvironment(env,user);
+  // Gate before *any* content, label, shared placement, or attachment writer.
+  // Maintenance permits only bytes already bound to an acknowledged source.
+  if(['POST','PUT','PATCH','DELETE'].includes(req.method)&&!(await policyFor(env)).writes_available){
+    if(await acknowledgedMediaRecovery(req,env,user,path)){
+      return await mediaWorkflowRoute(req,env,user,path)||await uploadRoute(req,env,user,path);
+    }
+    return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Lifecycle writes are temporarily unavailable. Your local work is retained.'}},503);
+  }
   const contentCommand=await contentLifecycleRoute(req.clone(),env,user,path);if(contentCommand)return contentCommand;
   const historicalReview=await assignmentReviewRoute(req,env,user,path);if(historicalReview)return historicalReview;
   const labelCommand=await classLabelsRoute(req.clone(),env,user,path);if(labelCommand)return labelCommand;
@@ -1686,7 +1728,7 @@ export async function handleLms(req, env, user, path, ctx) {
   // explicitly activates them. After activation, legacy writes fail closed
   // before they can bypass final-intent and review guards.
   const lifecycle = await handleLifecycleRoute(req, env, user, path, () => {
-    if (ctx?.waitUntil) ctx.waitUntil(processQueuedObjectDeletions(env).catch(error => console.error('Replacement cleanup will retry', error)));
+    if (ctx?.waitUntil) ctx.waitUntil(processQueuedObjectDeletions(env).catch(error => lifecycleLog('lifecycle.deletion.failed',{code:lifecycleErrorCode(error)})));
   });
   if (lifecycle) return lifecycle;
   if (path.startsWith('/api/thumbnails/')) return serveThumbnail(req, env, user, path);
@@ -1856,7 +1898,7 @@ export async function handleLms(req, env, user, path, ctx) {
     } catch (error) {
       // A missing migration/signing service must not break ordinary online
       // playback. Offline use still fails closed without a valid grant.
-      console.error('Offline media grant issuance failed:', error);
+      lifecycleLog('lifecycle.authorization.grant_failed',{code:lifecycleErrorCode(error)});
     }
     return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null,
       download_available:!retention.expired, retention_expired:retention.expired,
@@ -2725,7 +2767,7 @@ async function processQueuedObjectDeletions(env, limit = 20) {
       for (const deleted of deletedAssets) await removeThumbnails(env, deleted.id);
       await run(env, 'DELETE FROM object_deletions WHERE object_key=?', entry.object_key);
       await run(env, 'DELETE FROM assets WHERE object_key=?', entry.object_key);
-    } catch (error) {console.error('Object deletion will retry', error);}
+    } catch (error) {lifecycleLog('lifecycle.deletion.failed',{code:lifecycleErrorCode(error)});}
   }
 }
 
@@ -2734,8 +2776,11 @@ export async function scheduledCleanup(env) {
   if (!env.DB) return;
   const now = Date.now();
   if(await contentLifecycleActive(env)){
-    const elapsed=await rows(statement(env,`SELECT a.id FROM assignments a WHERE a.deleted_at IS NULL AND a.archived_at IS NULL AND a.closes_at<=? AND NOT EXISTS(SELECT 1 FROM assignment_closures c WHERE c.assignment_id=a.id AND c.window_generation=a.window_generation) LIMIT 100`,now));
-    for(const assignment of elapsed)await env.DB.batch(closureStatements(env,assignment.id,now));
+    const elapsed=await rows(statement(env,`SELECT a.id,a.window_generation FROM assignments a WHERE a.deleted_at IS NULL AND a.archived_at IS NULL AND a.closes_at<=? AND NOT EXISTS(SELECT 1 FROM assignment_closures c WHERE c.assignment_id=a.id AND c.window_generation=a.window_generation) LIMIT 100`,now));
+    for(const assignment of elapsed){
+      try{await env.DB.batch(closureStatements(env,assignment.id,now));lifecycleLog('lifecycle.closure.persisted',{entity_id:assignment.id,closure_id:assignment.id+':'+assignment.window_generation,window_generation:assignment.window_generation});}
+      catch(error){lifecycleLog('lifecycle.closure.failed',{entity_id:assignment.id,window_generation:assignment.window_generation,code:lifecycleErrorCode(error)});}
+    }
   }
   const v2=Number((await policyFor(env)).active_protocol)===2;
   if(v2) {
@@ -2745,7 +2790,7 @@ export async function scheduledCleanup(env) {
         OR EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=w.id AND r.workflow_generation=w.generation)) LIMIT 100`));
     for(const workflow of ready) {
       try {await commitMediaWorkflow(env,{id:workflow.owner_id},workflow.id);}
-      catch(error){console.error('Final media transition will retry',error);}
+      catch(error){lifecycleLog('lifecycle.attachment.failed',{workflow_id:workflow.id,code:lifecycleErrorCode(error)});}
     }
     const owners=await rows(statement(env,`SELECT DISTINCT c.owner_id AS id FROM review_publications p
       JOIN (SELECT id,assignment_id,'submission' AS kind FROM submissions UNION ALL
@@ -2773,7 +2818,7 @@ export async function scheduledCleanup(env) {
       }
       if (upload?.state === 'complete')
         await run(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)', upload.object_key,now);
-    } catch (error) {console.error('Media workflow expiration will retry', error);}
+    } catch (error) {lifecycleLog('lifecycle.workflow.expiry_failed',{workflow_id:entry.id,code:lifecycleErrorCode(error)});}
   }
   if(!v2) {
   await run(env, "DELETE FROM media_workflow_grants WHERE workflow_id IN (SELECT id FROM media_workflows WHERE status IN ('committed','discarded','superseded','expired') AND updated_at<?)",now - 90 * DAY);
@@ -2804,6 +2849,6 @@ export async function scheduledCleanup(env) {
       }
       await run(env, 'DELETE FROM upload_parts WHERE upload_id=?', upload.id);
       await run(env, 'DELETE FROM uploads WHERE id=?', upload.id);
-    } catch (error) {console.error('Upload cleanup will retry', error);}
+    } catch (error) {lifecycleLog('lifecycle.upload.cleanup_failed',{code:lifecycleErrorCode(error)});}
   }
 }

@@ -1,0 +1,47 @@
+{
+  "owner": "",
+  "accepted_at": null,
+  "release_id": null,
+  "schema_fingerprint": null,
+  "production_target": null,
+  "staging": {
+    "status": "pending",
+    "target": null,
+    "worker_version": null,
+    "deployment_run": null,
+    "initialization_result": "Not performed",
+    "prerequisites": {
+      "prd_1": {"result": "pending", "evidence": ""},
+      "prd_2": {"result": "pending", "evidence": ""},
+      "prd_3": {"result": "pending", "evidence": ""},
+      "prd_4": {"result": "pending", "evidence": ""},
+      "prd_5": {"result": "pending", "evidence": ""},
+      "prd_6": {"result": "pending", "evidence": ""}
+    },
+    "scenarios": {
+      "hierarchy_publication": {"result": "pending", "evidence": ""},
+      "saved_access_paths": {"result": "pending", "evidence": ""},
+      "dst_schedules": {"result": "pending", "evidence": ""},
+      "independent_assignment": {"result": "pending", "evidence": ""},
+      "atomic_submit_evaluation_race": {"result": "pending", "evidence": ""},
+      "accepted_media_after_cutoff": {"result": "pending", "evidence": ""},
+      "late_offline_recovery": {"result": "pending", "evidence": ""},
+      "repeated_extensions": {"result": "pending", "evidence": ""},
+      "quiz_student_cohorts": {"result": "pending", "evidence": ""},
+      "timed_reset_history": {"result": "pending", "evidence": ""},
+      "organization_labels_deletion": {"result": "pending", "evidence": ""},
+      "retention_shared_cache": {"result": "pending", "evidence": ""},
+      "stale_tab_queue": {"result": "pending", "evidence": ""},
+      "folder_feedback_regression": {"result": "pending", "evidence": ""},
+      "accessibility_layout": {"result": "pending", "evidence": ""}
+    }
+  },
+  "production": {
+    "status": "pending",
+    "worker_version": null,
+    "deployment_run": null,
+    "initialization_result": "Not performed",
+    "activation_result": "Not performed",
+    "smoke_results": "Not performed"
+  }
+}

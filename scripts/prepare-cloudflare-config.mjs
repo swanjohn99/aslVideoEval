@@ -1,4 +1,5 @@
 import {readFile, writeFile} from 'node:fs/promises';
+import {releaseManifest} from './lifecycle-release.mjs';
 
 const required = {
   REPLACE_WITH_NEW_D1_DATABASE_ID: process.env.CLOUDFLARE_D1_DATABASE_ID,
@@ -21,6 +22,10 @@ if (!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(process.env.GOOGLE_C
 let config = await readFile('wrangler.jsonc', 'utf8');
 for (const [placeholder, value] of Object.entries(required)) config = config.replace(placeholder, () => JSON.stringify(value).slice(1, -1));
 const resolved = JSON.parse(config);
+const manifest=JSON.parse(await readFile('dist/lifecycle-release.json','utf8'));
+if(manifest.release_id!==(await releaseManifest()).release_id)throw new Error('Rebuild the complete client/Worker before preparing deployment.');
+resolved.vars.LIFECYCLE_RELEASE_ID=manifest.release_id;
+resolved.vars.LIFECYCLE_SCHEMA_FINGERPRINT=manifest.schema_fingerprint;
 if (process.env.CLOUDFLARE_WORKER_NAME) resolved.name = process.env.CLOUDFLARE_WORKER_NAME;
 if (process.env.CLOUDFLARE_D1_DATABASE_NAME) resolved.d1_databases[0].database_name = process.env.CLOUDFLARE_D1_DATABASE_NAME;
 if (process.env.CLOUDFLARE_R2_BUCKET_NAME) resolved.r2_buckets[0].bucket_name = process.env.CLOUDFLARE_R2_BUCKET_NAME;

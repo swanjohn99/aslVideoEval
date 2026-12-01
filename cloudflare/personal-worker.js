@@ -5,6 +5,8 @@ import {handleGoogleAuth} from './google-auth.js';
 import {handleMicrosoftAuth} from './microsoft-auth.js';
 import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 import {actorFor, deleteSession, sessionCookie} from './session.js';
+import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
+import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
@@ -16,6 +18,17 @@ function publicUser(user) { return user && {id: user.id, email: user.email, disp
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
+    if(path==='/api/lifecycle/release'&&req.method==='GET'){
+      // Library HTML requires authentication at its normal URL. Verify the
+      // actual bound asset without exposing a new unauthenticated HTML route.
+      const asset=await env.ASSETS.fetch(new Request(new URL('/library.html',req.url)));
+      if(!asset.ok)throw new Error('Release asset unavailable.');
+      const digest=await crypto.subtle.digest('SHA-256',await asset.arrayBuffer());
+      const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+      return json({release_id:env.LIFECYCLE_RELEASE_ID||null,schema_fingerprint:env.LIFECYCLE_SCHEMA_FINGERPRINT||null,
+        resource_fingerprint:env.LIFECYCLE_RESOURCE_FINGERPRINT||null,protected_assets:{'/library.html':hash},
+        contracts:CONTENT_LIFECYCLE_CONTRACTS});
+    }
     const origin = req.headers.get('Origin');
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== new URL(req.url).origin) throw new HttpError('Requests must come from this website.', 403);
     if (path.startsWith('/api/auth/google/')) return await handleGoogleAuth(req, env, path);
@@ -42,6 +55,7 @@ async function handleApi(req, env, path) {
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
+    if(String(error).includes('LIFECYCLE_MAINTENANCE'))return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Lifecycle writes are temporarily unavailable. Your local work is retained.'}},503);
     if(error.code&&Number.isInteger(error.status))return json({error:{code:error.code,message:error.message,...(error.conflicting_ids?{conflicting_ids:error.conflicting_ids}:{})}},error.status);
     if(String(error).includes('PARTICIPATION_CLOSED'))return json({error:{code:'PARTICIPATION_CLOSED',message:'This participation window is closed.'}},409);
     if(String(error).includes('Use the content lifecycle Delete action'))return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Use the content lifecycle Delete action.'}},426);
@@ -50,8 +64,8 @@ async function handleApi(req, env, path) {
     if (error instanceof HttpError || error instanceof SharedContentError) return json({error:error.message,...(error.code?{code:error.code}:{})},error.status);
     if (error instanceof SyntaxError) return json({error: 'The request contains invalid JSON.'}, 400);
     if (String(error).includes('UNIQUE constraint')) return json({error: 'This account cannot be linked to that email address. Contact your class creator.'}, 409);
-    if (/no such table|no such column|D1_ERROR.*table/i.test(String(error))) { console.error('D1 schema failure', error); return json({error: 'Database setup is incomplete. Apply the personal-account migrations and try again.'}, 503); }
-    console.error('API failure', error); return json({error: 'The request could not be completed. Please try again.'}, 500);
+    if (/no such table|no such column|D1_ERROR.*table/i.test(String(error))) { lifecycleLog('lifecycle.schema.failed',{code:'SCHEMA_INCOMPLETE'}); return json({error: 'Database setup is incomplete. Apply the personal-account migrations and try again.'}, 503); }
+    lifecycleLog('lifecycle.api.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The request could not be completed. Please try again.'}, 500);
   }
 }
 export default {
@@ -81,7 +95,7 @@ export default {
     if (app) {
       if (!env.DB) return json({error: 'Database unavailable.'}, 503);
       try { return await routeApplication(request, env, env.DB, await actorFor(request, env.DB)); }
-      catch (error) { console.error('App gateway failure', error); return json({error: 'The application is temporarily unavailable.'}, 503); }
+      catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
     if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {

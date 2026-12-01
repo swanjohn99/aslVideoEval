@@ -4,7 +4,7 @@ import {evaluationWarning} from './accepted-bundles.js';
 import {replacementPolicy} from './assignment-replacements.js';
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
-import {validateLifecycleMutation} from '../web/lifecycle-contracts.js';
+import {validateLifecycleMutation,CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
 import {finalizeStudentSubmission,startStudentTimedAttempt,resetStudentTimedAttempt,
   projectFinalSubmissionTiles} from './student-submissions.js';
 import {saveReviewDone,markReviewStarted,projectReviewMedia,createReviewPublication,
@@ -29,6 +29,7 @@ const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publica
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
 const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
+  if(String(cause).includes('LIFECYCLE_MAINTENANCE'))return error('CLIENT_UPDATE_REQUIRED','Lifecycle writes are temporarily unavailable. Your local work is retained.',503);
   if(String(cause).includes('VERSIONED_REPLACEMENT_REQUIRED'))return error('VERSIONED_REPLACEMENT_REQUIRED','This response is frozen or permanently evaluated. Create a versioned replacement assignment.',409);
   if(String(cause).includes('PARTICIPATION_CLOSED'))return error('PARTICIPATION_CLOSED','This participation window is closed.',409);
   if(/content_transition_guards/.test(String(cause)))return error('SOURCE_CHANGED','A submitted response component changed. Refresh before reviewing.',409);
@@ -85,7 +86,8 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
   if(path==='/api/lifecycle/capabilities'){
     if(req.method!=='GET') return error('BAD_REQUEST','Unsupported capability request.',405);
     const contentActive=await contentLifecycleActive(env);
-    return respond({...caps,content_lifecycle:{version:1,active:contentActive},assignment_submission:{version:1,active:await ordinarySubmissionActive(env)}});
+    return respond({...caps,contracts:CONTENT_LIFECYCLE_CONTRACTS,release_id:env.LIFECYCLE_RELEASE_ID||null,
+      content_lifecycle:{version:1,active:contentActive},assignment_submission:{version:1,active:await ordinarySubmissionActive(env)}});
   }
   // Every obsolete mutation path is fenced after activation, whether or not
   // its caller sends a purported v2 protocol_version header.
@@ -98,7 +100,7 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
       'This client uses a mutation path that predates lifecycle protocol 2.',426);
     return null;
   }
-  if(!caps.writes_available)
+  if(mutating&&!caps.writes_available)
     return error('CLIENT_UPDATE_REQUIRED',
       'Lifecycle writes are temporarily unavailable.',426);
   try{
