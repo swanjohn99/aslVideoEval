@@ -1,83 +1,106 @@
-// Enhance Class and Unit breadcrumb selects without changing their values or
-// navigation handlers. Keep the native dropdown available for ordinary browsing.
+// One repository-switcher-style control per breadcrumb segment. The original
+// select remains the source of truth for existing navigation and permission logic.
 export function filterBreadcrumbOptions(options, query) {
   const words = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
   return options.filter(option => words.every(word => option.label.toLowerCase().includes(word)));
 }
 
+const plurals = {Class:'classes', Unit:'units', Assignment:'assignments', Lesson:'lessons'};
+
 export function searchableBreadcrumb(select, label) {
-  if (!['Class', 'Unit'].includes(label)) return select;
+  if (!Object.hasOwn(plurals, label)) return select;
   const panel = document.createElement('div');
   if (typeof panel.showPopover !== 'function') return select;
 
+  const noun = label.toLowerCase(), plural = plurals[label];
   const wrapper = document.createElement('span');
-  wrapper.style.cssText = 'display:inline-flex;align-items:center;gap:2px;flex:none';
+  wrapper.style.cssText = 'display:inline-flex;align-items:center;flex:none;max-width:min(42vw,330px);vertical-align:middle';
   const trigger = document.createElement('button');
   trigger.type = 'button';
-  trigger.className = 'quiet';
+  trigger.className = 'quiet breadcrumb-switcher';
   trigger.setAttribute('aria-haspopup', 'dialog');
   trigger.setAttribute('aria-expanded', 'false');
-  trigger.title = label === 'Class' ? 'Search classes' : 'Search units';
-  trigger.setAttribute('aria-label', trigger.title);
-  trigger.style.cssText = 'min-height:34px;padding:5px 8px;display:inline-flex;align-items:center;justify-content:center';
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', 'M21 21l-5-5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0');
-  svg.append(path);
-  trigger.append(svg);
+  trigger.style.cssText = 'display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;min-height:34px;padding:5px 9px;font-size:inherit;line-height:1.35';
+  const title = document.createElement('span');
+  title.style.cssText = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const chevron = document.createElement('span');
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.style.cssText = 'flex:none;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 2px 4px';
+  trigger.append(title, chevron);
 
+  const heading = document.createElement('div');
+  heading.textContent = 'Switch ' + noun;
+  heading.style.cssText = 'padding:10px 12px 6px;font-size:.9rem;font-weight:600';
   panel.setAttribute('popover', 'auto');
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', trigger.title);
-  panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:8px;width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;white-space:normal;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 24px #0004';
+  panel.setAttribute('aria-label', heading.textContent);
+  panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;white-space:normal;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 24px #0004;font-size:.86rem;line-height:1.4;box-sizing:border-box';
+  const searchArea = document.createElement('div');
+  searchArea.style.cssText = 'padding:4px 8px 8px;border-bottom:1px solid var(--line)';
   const input = document.createElement('input');
   input.type = 'search';
-  input.placeholder = label === 'Class' ? 'Search classes…' : 'Search units…';
-  input.setAttribute('aria-label', trigger.title);
-  input.style.cssText = 'width:100%;padding:7px 9px;margin-bottom:6px';
+  input.placeholder = 'Find ' + (label === 'Assignment' ? 'an ' : 'a ') + noun + '…';
+  input.setAttribute('aria-label', 'Search ' + plural);
+  input.style.cssText = 'box-sizing:border-box;width:100%;min-width:0;padding:7px 9px;font:inherit';
+  searchArea.append(input);
   const results = document.createElement('div');
-  results.style.cssText = 'display:grid;gap:3px;max-height:240px;overflow:auto';
+  results.style.cssText = 'display:grid;gap:1px;padding:4px;max-height:min(280px,40vh);overflow:auto';
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
-  status.style.cssText = 'padding:6px;font-size:.85rem;color:var(--muted)';
-  panel.append(input, results, status);
+  status.style.cssText = 'padding:10px 12px;color:var(--muted)';
+  panel.append(heading, searchArea, results, status);
+
+  // Keep the original control in the DOM for existing consumers, but expose
+  // only the visible switcher to keyboard and assistive technology users.
+  select.hidden = true;
+  select.style.display = 'none';
   wrapper.append(select, trigger, panel);
 
+  function syncTrigger() {
+    const selected = select.selectedOptions[0];
+    title.textContent = selected?.textContent || 'Select ' + noun;
+    trigger.title = title.textContent;
+    trigger.setAttribute('aria-label', 'Switch ' + noun + ': ' + title.textContent);
+    trigger.disabled = select.disabled;
+  }
   function choose(option) {
     panel.hidePopover();
     trigger.focus({preventScroll:true});
     if (select.value === option.value) return;
     select.value = option.value;
     select.dispatchEvent(new Event('change', {bubbles:true}));
+    // Tabbed Studio resets the native value until guarded navigation succeeds.
+    // Never display an optimistic selection that could be rejected.
+    syncTrigger();
   }
   function render() {
     const options = Array.from(select.options).filter(option => !option.disabled && !option.hidden)
       .map(option => ({value:option.value,label:option.textContent}));
     const matches = filterBreadcrumbOptions(options, input.value);
     results.replaceChildren();
-    status.textContent = matches.length ? '' : 'No matching ' + (label === 'Class' ? 'classes' : 'units');
+    status.textContent = matches.length ? '' : 'No matching ' + plural;
     status.hidden = matches.length > 0;
     for (const option of matches) {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'quiet small';
-      item.style.cssText = 'text-align:left;white-space:normal;overflow-wrap:anywhere';
-      item.textContent = option.label;
+      item.className = 'quiet small breadcrumb-switcher-option';
+      item.style.cssText = 'display:grid;grid-template-columns:18px minmax(0,1fr);align-items:start;gap:6px;width:100%;min-height:34px;padding:7px 8px;border:1px solid transparent;border-radius:6px;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit';
+      const check = document.createElement('span');
+      check.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.textContent = option.label;
       if (option.value === select.value) {
         item.setAttribute('aria-current', 'true');
-        item.style.fontWeight = '700';
+        check.textContent = '✓';
+        item.style.fontWeight = '600';
       }
+      item.append(check, name);
       item.addEventListener('click', () => choose(option));
       results.append(item);
     }
   }
+  select.addEventListener('change', syncTrigger);
+  syncTrigger();
   input.addEventListener('input', render);
   panel.addEventListener('keydown', event => {
     const buttons = Array.from(results.querySelectorAll('button'));
@@ -92,9 +115,9 @@ export function searchableBreadcrumb(select, label) {
       else buttons[event.key === 'ArrowDown' ? Math.min(index + 1, buttons.length - 1) : index < 0 ? buttons.length - 1 : index - 1]?.focus();
     } else if (event.key === 'Enter' && event.target === input) {
       event.preventDefault();
-      buttons[0]?.click();
+      if (!event.isComposing) buttons[0]?.click();
     }
-    // Prevent studio playback shortcuts from handling search keystrokes.
+    // Search and navigation keys must not trigger Studio playback shortcuts.
     event.stopPropagation();
   });
   trigger.popoverTargetElement = panel;
@@ -107,11 +130,12 @@ export function searchableBreadcrumb(select, label) {
     const open = panel.matches(':popover-open');
     trigger.setAttribute('aria-expanded', String(open));
     if (!open) return;
-    const rect = wrapper.getBoundingClientRect();
-    const width = panel.offsetWidth;
-    const height = panel.offsetHeight;
+    const rect = trigger.getBoundingClientRect();
+    const width = panel.offsetWidth, height = panel.offsetHeight;
     panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
-    panel.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)) + 'px';
+    const top = rect.bottom + 4 + height <= window.innerHeight - 8
+      ? rect.bottom + 4 : rect.top - height - 4;
+    panel.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) + 'px';
     input.focus({preventScroll:true});
   });
   return wrapper;
