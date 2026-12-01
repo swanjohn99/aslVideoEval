@@ -15,7 +15,6 @@
 #lifecycle-actions [role=status] { line-height:1.5; }
 #teacher-content-lifecycle { padding:.5rem 1rem; display:flex; flex-wrap:wrap; gap:1rem; }
 #teacher-content-lifecycle[hidden] { display:none; }
-#teacher-content-lifecycle > details { flex:1 1 14rem; min-width:0; }
 body.cloud-classes-mode .class-row-metadata > .content-lifecycle-controls { grid-column:1/-1; }
 body.cloud-classes-mode .unit-accordion-row > .content-lifecycle-controls { display:flex; flex-wrap:wrap; }
 body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls { display:flex; grid-column:2/-1; grid-row:2; }
@@ -30,4 +29,44 @@ body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .as
   .lifecycle-dialog { padding:1rem; }
   .content-lifecycle-controls > .form-note { flex-basis:100%; }
   #lifecycle-actions > button { max-width:100%; white-space:normal; }
+}
+
+/* Primary actions are always visible; the secondary native disclosure is optional. */
+.content-lifecycle-controls > .lifecycle-row-status { flex:1 1 100%; display:flex; flex-wrap:wrap; gap:.25rem .65rem; }
+.lifecycle-row-status > span { min-width:0; overflow-wrap:anywhere; }
+.lifecycle-primary-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; min-width:0; max-width:100%; }
+.lifecycle-primary-actions > button, .lifecycle-secondary-menu > summary { min-height:34px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.lifecycle-secondary-menu > summary { cursor:pointer; padding:.35rem .6rem; border:1px solid var(--line,#cbd4e0); border-radius:6px; box-sizing:border-box; }
+.lifecycle-primary-actions button:focus-visible, .lifecycle-secondary-menu > summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+#teacher-content-lifecycle > .studio-publication-row { flex:1 1 18rem; min-width:0; max-width:100%; }
+.studio-publication-title { font-size:.9rem; margin:0 0 .3rem; overflow-wrap:anywhere; }
+#teacher-content-lifecycle .lifecycle-secondary-menu > .row-menu-options { display:flex; flex-wrap:wrap; gap:.35rem; padding:.35rem 0; }
+#teacher-content-lifecycle .lifecycle-secondary-menu:not([open]) > .row-menu-options { display:none; }
+/* Override the Classes prototype rule that hides ordinary content schedule controls. */
+body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls),
+body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls) { grid-template-columns:32px minmax(0,1fr) auto; }
+body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls) > .class-row-metadata { grid-column:1/-1; grid-row:2; }
+body.cloud-classes-mode .unit-accordion-row > .schedule-controls.content-lifecycle-controls { display:flex; grid-column:1/-1; grid-row:2; flex-wrap:wrap; min-width:0; }
+body.cloud-classes-mode .ordered-content-row:has(>.content-lifecycle-controls),
+body.cloud-classes-mode .ordered-content-group:has(>.inline-assignment-host:not([hidden])) > .ordered-content-row:has(>.content-lifecycle-controls) { display:flex; flex-wrap:wrap; }
+body.cloud-classes-mode .ordered-content-row > .schedule-controls.content-lifecycle-controls { display:flex; flex:1 1 100%; order:2; min-width:0; }
+body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .assignment-upload-status { flex:1 1 100%; order:3; }
+body.cloud-classes-mode .content-lifecycle-controls .lifecycle-secondary-menu { position:relative; }
+body.cloud-classes-mode .content-lifecycle-controls .lifecycle-secondary-menu > .row-menu-options { left:0; right:auto; width:min(190px,65vw); }
+@container(max-width:1100px) {
+  body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls) > .hierarchy-row-actions,
+  body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls) > .hierarchy-row-actions { grid-column:3; grid-row:1; }
+  body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls):has(.inline-rename) > .hierarchy-row-actions,
+  body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls):has(.inline-rename) > .hierarchy-row-actions { grid-column:1/-1; grid-row:3; }
+}
+@container(max-width:700px) {
+  body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls) { grid-template-columns:32px minmax(0,1fr); }
+  body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls) > .hierarchy-row-actions { grid-column:1/-1; grid-row:3; }
+}
+@container(max-width:600px) {
+  body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls) { grid-template-columns:32px minmax(0,1fr); }
+  body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls) > .hierarchy-row-actions { grid-column:1/-1; grid-row:3; }
+  body.cloud-classes-mode .content-lifecycle-controls .lifecycle-secondary-menu { position:static; }
+  body.cloud-classes-mode .lifecycle-primary-actions { position:relative; }
+  body.cloud-classes-mode .content-lifecycle-controls .lifecycle-secondary-menu > .row-menu-options { left:0; right:auto; }
 }

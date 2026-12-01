@@ -19,29 +19,57 @@ export async function openContentLifecycleAction({kind,id,course,request,onChang
   const snapshot=await request(path);
   openLifecycleDialog({snapshot,path,action,label,timezone:course.schedule_timezone||'UTC',request,onChange});
 }
+// Local publication status is not a guarantee of access through ancestors.
+export function publicationStatus(item, kind, now = Date.now()) {
+  if (item.publication_state !== 'published') return 'Draft';
+  const start = kind === 'assignment' ? item.schedule_starts_at ?? item.starts_at : item.starts_at;
+  const end = kind === 'assignment' ? item.closes_at : item.ends_at;
+  if (end != null && end <= now) return 'Published · Closed for submission';
+  if (start != null && start > now) return 'Published · Scheduled';
+  return 'Published';
+}
+
 export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
-  wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = item.unit_id || '';
+  wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
+  const name = item.title || item.name || kind;
+  wrap.setAttribute('role', 'group'); wrap.setAttribute('aria-label', `Publication controls for ${kind}: ${name}`);
   wrap.onclick = event => event.stopPropagation();
   const timezone = course.schedule_timezone || 'UTC';
-  const status = node('span', `${item.publication_state || 'draft'} · ${lifecycleScheduleText({...item, kind}, timezone)}`);
-  status.className = 'form-note'; wrap.append(status);
-  const menu = node('details'); menu.className = 'row-menu'; menu.append(node('summary', 'Lifecycle ⌄'));
-  const choices = node('div'); choices.className = 'row-menu-options'; menu.append(choices); wrap.append(menu);
-  for (const [action, label, recursive] of [
-    ['publish', 'Publish'], ['draft', 'Change to draft'], ['schedule', 'Schedule'],
-    ['close', 'Set to read-only'], ['delete', 'Delete'],
-    ...(['class', 'unit'].includes(kind) ? [['publish', 'Publish All', true]] : [])
-  ]) choices.append(button(label, async () => {
-    menu.open = false;
-    try {
-      if (!await beforeChange()) return;
-      const path = `/api/content/${kind}/${encodeURIComponent(item.id)}/lifecycle`;
-      const snapshot = await request(path);
-      openLifecycleDialog({snapshot, path, action, label, recursive, timezone, request, onChange});
-    } catch (error) { onError?.(error.message); }
-  }));
+  const status = node('span'); status.className = 'form-note lifecycle-row-status';
+  status.append(node('strong', publicationStatus(item, kind)), node('span', lifecycleScheduleText({...item, kind}, timezone)));
+  wrap.append(status);
+  const menu = node('details'); menu.className = 'row-menu lifecycle-secondary-menu';
+  const summary = node('summary', 'More actions'); summary.setAttribute('aria-label', `More publication actions for ${name}`);
+  menu.append(summary);
+  const choices = node('div'); choices.className = 'row-menu-options'; menu.append(choices);
+  let opening = false;
+  const actionButton = (action, label, recursive = false, secondary = false) => {
+    const control = button(label, async () => {
+      if (opening) return;
+      opening = true;
+      try {
+        if (!await beforeChange()) return;
+        if (secondary) { menu.open = false; summary.focus(); }
+        const path = `/api/content/${kind}/${encodeURIComponent(item.id)}/lifecycle`;
+        const snapshot = await request(path);
+        openLifecycleDialog({snapshot, path, action, label, recursive, timezone, request, onChange});
+      } catch (error) { onError?.(error.message); }
+      finally { opening = false; }
+    });
+    control.setAttribute('aria-label', `${label}: ${kind} ${name}`);
+    return control;
+  };
+  const primary = node('div'); primary.className = 'lifecycle-primary-actions';
+  primary.append(actionButton('draft', 'Draft'), actionButton('publish', 'Publish'),
+    actionButton('close', 'Close for Submission'), actionButton('schedule', 'Schedule'));
+  choices.append(actionButton('delete', 'Delete', false, true));
+  if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.open) { event.preventDefault(); event.stopPropagation(); menu.open = false; summary.focus(); }
+  });
+  primary.append(menu); wrap.append(primary);
   return wrap;
 }
 
@@ -55,10 +83,10 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
   form.append(heading, node('p', lifecycleScheduleText(item, timezone)), node('p', `Branch: ${summary}`));
   const descendants = snapshot.descendants || [];
   if (action === 'publish') form.append(node('p', recursive
-    ? 'Publish this branch recursively. Future schedules stay in place. Independently drafted ancestors still block student access.'
-    : 'Publish this item with its stored schedule. Draft ancestors still block student access.'));
+    ? 'Publish this item and all descendants. The selected item starts now (one server timestamp). Existing descendant starts stay unchanged; missing starts inherit their effective parent start, including future scheduled ancestors. Draft or future ancestors outside this branch can still block student access.'
+    : 'Publish this item starting now (one server timestamp). Existing descendant starts stay unchanged; missing starts inherit their effective parent start, including future scheduled ancestors. Independently drafted descendants remain drafts. Draft or future ancestors can still block student access.'));
   if (action === 'draft') form.append(node('p', 'Student online access and new offline grants stop for this branch. Existing downloaded bytes cannot be remotely erased.'));
-  if (action === 'close') form.append(node('p', 'Set this item to read-only now. Academic due dates and grace remain unchanged. Already-started independent assignments keep their own cutoffs. The server rejects conflicts with future descendants.'));
+  if (action === 'close') form.append(node('p', 'Close this item for submission now by setting its end to the server timestamp. Assignment academic due dates and grace periods remain unchanged. Independent assignment cutoffs and protected submission history are preserved when closing an ancestor. The server rejects conflicting schedules.'));
   if (action === 'delete') form.append(node('p', 'Delete this branch and end online access, including saved links. Accepted work, feedback, and history are retained. There is no Restore. Downloaded bytes cannot be remotely erased.'));
   const protectedItems = [item, ...descendants].filter(row => row.protected_closure);
   const protectedNote = protectedItems.length ? node('p', 'Protected closures: ' + protectedItems.map(row => row.title || row.id).join(', ') + '. Extensions never reopen these students’ accepted work.') : null;
