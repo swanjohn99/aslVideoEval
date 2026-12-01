@@ -2695,11 +2695,38 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     return json({id}, 201);
   }
   if (path === '/api/units') {
-    if (!await first(env, 'SELECT 1 FROM classes WHERE id=? AND owner_id=?', body.class_id, user.id)) throw new HttpError('This class is unavailable.', 403);
-    const id = uid();
-    await env.DB.batch([statement(env, 'INSERT INTO units(id,class_id,title,position) SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM units WHERE class_id=?', id, body.class_id, text(body.title), body.class_id),
-      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
-    return json({id}, 201);
+    const course=await first(env,'SELECT * FROM classes WHERE id=? AND owner_id=?',body.class_id,user.id);
+    if(!course||course.deleted_at!=null)throw new HttpError('This class is unavailable.',403);
+    const id=uid(),title=text(body.title);
+    const explicit=body.starts_at!=null&&body.starts_at!==''||body.ends_at!=null&&body.ends_at!=='';
+    if(explicit){
+      requireSubmissionSettings(course.submission_settings_configured);
+      const startsAt=classDate(body.starts_at,course.schedule_timezone);
+      const endsAt=classDate(body.ends_at,course.schedule_timezone,true,course.submission_deadline_time);
+      const invalid=()=>Object.assign(new HttpError('The unit schedule is outside the class window.',409),{code:'INVALID_SCHEDULE',conflicting_ids:[course.id]});
+      const effectiveStart=startsAt??course.starts_at;
+      if((startsAt!=null&&course.starts_at!=null&&startsAt<course.starts_at)||
+        (startsAt!=null&&course.ends_at!=null&&startsAt>=course.ends_at)||
+        (endsAt!=null&&course.ends_at!=null&&endsAt>course.ends_at)||
+        (endsAt!=null&&effectiveStart!=null&&endsAt<=effectiveStart))throw invalid();
+      const statements=[
+        statement(env,'INSERT INTO units(id,class_id,title,position,starts_at,ends_at,end_origin) SELECT ?,?,?,COALESCE(MAX(position),-1)+1,?,?,? FROM units WHERE class_id=?',id,course.id,title,startsAt,endsAt,endsAt==null?'legacy':'schedule',course.id),
+        statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)];
+      try{
+        if(env.sharedContent){
+          // Fence the class snapshot used to interpret date-only inputs.
+          await contentBatch(env,[assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND owner_id=? AND deleted_at IS NULL AND hierarchy_revision=? AND schedule_timezone=? AND submission_deadline_time=? AND submission_settings_configured=1)',[course.id,user.id,course.hierarchy_revision,course.schedule_timezone,course.submission_deadline_time]),...statements]);
+        }else await env.DB.batch(statements);
+      }catch(error){
+        if(String(error).includes('INVALID_SCHEDULE'))throw invalid();
+        if(error.code==='CONTENT_CHANGED'||error.status===409)throw Object.assign(new HttpError('The class changed. Refresh and try again.',409),{code:'LIFECYCLE_CONFLICT',conflicting_ids:[course.id]});
+        throw error;
+      }
+    }else{
+      await env.DB.batch([statement(env,'INSERT INTO units(id,class_id,title,position) SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM units WHERE class_id=?',id,course.id,title,course.id),
+        statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)]);
+    }
+    return json({id},201);
   }
   if (path === '/api/assignments') {
     const unit = await first(env, 'SELECT u.* FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=?', body.unit_id, user.id);
