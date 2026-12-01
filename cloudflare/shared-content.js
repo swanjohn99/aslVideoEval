@@ -1,3 +1,4 @@
+import {contentAccessEnvironment} from './content-access.js';
 import {assignmentVisibility} from './content-availability.js';
 import {sharedPlacementRoute} from './shared-content-placements.js';
 import {validateLibraryDescription} from './library-description.js';
@@ -13,14 +14,15 @@ export const assignmentDefaults=()=>({extra_time_seconds:null,max_attempts:1,con
 
 // Shared SQL read projections are the resolver used by existing services during
 // the coordinated reset rollout. Mutation targets remain physical tables.
-export async function sharedContentEnvironment(env){
- if(env.sharedContent!==undefined)return env;
+export async function sharedContentEnvironment(env,user=null){
+ if(env.sharedContent!==undefined)return user?contentAccessEnvironment(env,user):env;
  if(!env.DB)return {...env,sharedContent:false};
  const enabled=!!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='effective_assignments'").bind().first();
  if(!enabled)return {...env,sharedContent:false};
  const db=env.DB;
  const readSQL=sql=>sql.replace(/\b(FROM|JOIN)\s+(assignments|unit_lessons|teaching_library_entries|quiz_questions)\b/gi,(_m,op,table,offset)=>/\bDELETE\s*$/i.test(sql.slice(0,offset))?op+' '+table:op+' '+({quiz_questions:'effective_quiz_questions',assignments:'effective_assignments',unit_lessons:'effective_unit_lessons',teaching_library_entries:'effective_library_entries'}[table.toLowerCase()]));
- return {...env,sharedContent:true,rawContentDB:db,DB:{prepare:sql=>db.prepare(readSQL(sql)),batch:statements=>db.batch(statements),exec:sql=>db.exec(sql)}};
+ const result={...env,sharedContent:true,rawContentDB:db,DB:{prepare:sql=>db.prepare(readSQL(sql)),batch:statements=>db.batch(statements),exec:sql=>db.exec(sql)}};
+ return user?contentAccessEnvironment(result,user):result;
 }
 export function assertContentStatement(env,predicate,args=[]){
  return st(env,'INSERT INTO content_transition_guards(token,valid) SELECT ?,CASE WHEN ('+predicate+') THEN 1 ELSE 0 END',id(),...args);

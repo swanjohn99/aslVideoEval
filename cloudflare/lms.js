@@ -1,4 +1,4 @@
-import {contentLifecycleRoute} from './content-lifecycle.js';
+import {contentLifecycleRoute,contentLifecycleActive} from './content-lifecycle.js';
 import {classLabelsRoute} from './class-labels.js';
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
 import {writtenResponseRoutes} from './written-responses.js';
@@ -236,7 +236,7 @@ async function unitFor(env, user, id, ownerOnly = false) {
     'SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?', unit.class_id, user.id)))) {
     throw new HttpError('This unit is unavailable to this account.', 403);
   }
-  if(unit.owner_id!==user.id&&Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)>Date.now())
+  if(!env.contentLifecycle&&unit.owner_id!==user.id&&Math.max(Number(unit.class_starts_at)||0,Number(unit.starts_at)||0)>Date.now())
     throw new HttpError('This unit is not available yet.',404);
   return unit;
 }
@@ -249,7 +249,7 @@ async function feedbackVideoFor(env, user, id, ownerOnly = false) {
       WHERE l.id=? AND l.hidden=0 AND l.archived_at IS NULL`,id.slice(7));
     if(!lesson)throw new HttpError('This lesson is unavailable.',404);
     const unit=await unitFor(env,user,lesson.unit_id,ownerOnly);
-    if(unit.owner_id!==user.id && Number(lesson.starts_at)>Date.now())throw new HttpError('This lesson is not available yet.',404);
+    if(!env.contentLifecycle&&unit.owner_id!==user.id && Number(lesson.starts_at)>Date.now())throw new HttpError('This lesson is not available yet.',404);
     return {...lesson,id,owner_id:unit.owner_id};
   }
   throw new HttpError('This lesson is unavailable.',404);
@@ -258,6 +258,10 @@ async function unitFeedbackRoute(req, env, user, path) {
   const match = path.match(/^\/api\/feedback\/videos\/([^/]+)\/comments(?:\/([^/]+))?$/);
   if (!match) return null;
   const video = await feedbackVideoFor(env, user, decodeURIComponent(match[1]));
+  if(env.contentLifecycle&&req.method!=='GET'&&video.owner_id!==user.id){
+    const window=await first(env,`SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id WHERE l.id=? AND MAX(COALESCE(l.starts_at,0),COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND MIN(COALESCE(l.ends_at,9223372036854775807),COALESCE(u.ends_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>?`,video.lesson_id,Date.now(),Date.now());
+    if(!window)throw new HttpError('Lesson comments are closed.',409);
+  }
   const table='unit_lesson_comments';
   const key='lesson_id';
   const target=video.lesson_id;
@@ -569,13 +573,13 @@ async function preferredStudioView(env, user) {
   return row?.studio_view === 'participating' ? 'participating' : 'teaching';
 }
 export async function dashboard(env, user) {
-  env=await sharedContentEnvironment(env);
-  return {studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
+  env=await sharedContentEnvironment(env,user);
+  return {content_lifecycle_active:await contentLifecycleActive(env),studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
     classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating'),
     pending_media: await projectPendingMedia(env, user)};
 }
 export async function workspace(env, user, view) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   const tree = await classTree(env, user, view);
   if(view==='teaching')for(const course of tree)for(const unit of course.units)unit.assignments=unit.assignments.filter(item=>item.released);
   const assignments = tree.flatMap(course => course.units.flatMap(unit => unit.assignments.map(({submission, ...assignment}) => assignment)));
@@ -699,7 +703,7 @@ class WorkflowError extends HttpError {
 }
 const workflowFail = (code, message, status) => {throw new WorkflowError(code, message, status);};
 function workflowException(error) {
-  if (error.code && error.status) return json({error:{code:error.code,message:error.message}},error.status);
+  if (error.code && error.status) return json({error:{code:error.code,message:error.message,...(error.conflicting_ids?{conflicting_ids:error.conflicting_ids}:{})}},error.status);
   if (error instanceof WorkflowError) return json({error: {code: error.code, message: error.message}}, error.status);
   if (error instanceof HttpError) return json({error: {code: error.status === 403 ? 'FORBIDDEN' : error.status === 404 ? 'WORKFLOW_NOT_FOUND' : error.status === 503 ? 'STORAGE_UNAVAILABLE' : error.status === 409 ? 'DESTINATION_LOCKED' : 'BAD_REQUEST', message: error.message}}, error.status);
   throw error;
@@ -777,7 +781,7 @@ async function validateWorkflowIntent(env, user, body, requestId) {
   return {assignmentId, expectedAssetId, destinationKey, teacherId};
 }
 export async function beginMediaWorkflow(env, user, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   if (body?.protocol_version===2 && body.kind==='submission') {
     const result=await reserveStudentDraftWorkflow(env,user,{protocol_version:2,
       client_request_id:body.client_request_id,assignment_id:body.assignment_id,
@@ -1169,7 +1173,7 @@ async function commitStudentMedia(env, user, workflow, upload, now, receipt, com
   await env.DB.batch(statements);
 }
 export async function commitMediaWorkflow(env, user, workflowId) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   let workflow = await getMediaWorkflow(env, user, workflowId);
   if (workflow.kind === 'unit_feedback')
     workflowFail('DESTINATION_LOCKED','Legacy unit videos are archived.',409);
@@ -1522,7 +1526,7 @@ async function uploadRoute(req, env, user, path) {
   throw new HttpError('Unsupported upload action.', 405);
 }
 export async function serveMedia(req, env, user) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const id = decodeURIComponent(new URL(req.url).pathname.slice('/media/'.length));
   if(isAttachmentId(id))return serveRichTextAttachment(req,env,user,id);
@@ -1560,7 +1564,7 @@ export async function serveMedia(req, env, user) {
 // Thumbnails are separate private R2 objects; the existing D1 asset record
 // supplies stable identity and ownership, so no second image database is needed.
 export async function serveThumbnail(req, env, user, path) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const match = /^\/api\/thumbnails\/([^/]+)\/(small|large)$/.exec(path);
   if (!match) throw new HttpError('Thumbnail not found.', 404);
@@ -1615,13 +1619,19 @@ export async function serveThumbnail(req, env, user, path) {
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
 export async function handleLms(req, env, user, path, ctx) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,user);
   const contentCommand=await contentLifecycleRoute(req.clone(),env,user,path);if(contentCommand)return contentCommand;
   const labelCommand=await classLabelsRoute(req.clone(),env,user,path);if(labelCommand)return labelCommand;
   if(env.sharedContent&&(/\/replacements$/.test(path)||path.includes('/written-response'))){
     if(req.method!=='GET'&&!(await policyFor(env)).writes_available) return json({error:'Writes are temporarily unavailable'},503);
     const written=await writtenResponseRoutes(req.clone(),env,user,path);if(written)return written;
     const replacement=await replacementRoutes(req,env,user,path);if(replacement)return replacement;
+  }
+  if(env.contentLifecycle&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&
+    (/\/schedule$/.test(path)||path==='/api/state'||/^\/api\/(classes|units)\/[^/]+$/.test(path)&&['PATCH','PUT','DELETE'].includes(req.method))){
+    const body=await req.clone().json().catch(()=>({}));
+    if(req.method==='DELETE'||path==='/api/state'||/\/schedule$/.test(path)||['starts_at','ends_at','schedule_timezone','submission_deadline_time'].some(key=>Object.hasOwn(body,key)))
+      return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Use the shared content lifecycle action for schedule and deletion changes.'}},426);
   }
   const shared=await sharedContentRoute(req.clone(),env,user,path);
   if(shared)return shared;
@@ -2434,6 +2444,7 @@ export async function handleLms(req, env, user, path, ctx) {
     if (!await first(env, `SELECT 1 FROM ${ownerJoin} WHERE ${idColumn}=? AND c.owner_id=?${kind === 'assignments' ? ' AND a.archived_at IS NULL' : ''}`, id, user.id))
       throw new HttpError('This item is unavailable.', 404);
     if (req.method === 'DELETE') {
+      if(await contentLifecycleActive(env))return json({error:{code:'CLIENT_UPDATE_REQUIRED',message:'Use the canonical lifecycle Delete action.'}},426);
       const protectedSql = kind === 'classes'
         ? 'SELECT 1 FROM units u JOIN assignments a ON a.unit_id=u.id WHERE u.class_id=? AND a.has_submissions=1'
         : kind === 'units'

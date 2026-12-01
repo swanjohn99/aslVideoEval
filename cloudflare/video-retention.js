@@ -1,4 +1,5 @@
 import {sharedContentEnvironment} from './shared-content.js';
+import {contentLifecycleActive} from './content-lifecycle.js';
 // Server-authoritative R2 video retention. Video bytes expire; review text and
 // timestamp records are intentionally never removed by this module.
 export const VIDEO_RETENTION_DAYS = Object.freeze([60, 90, 180, 365, 730]);
@@ -56,10 +57,13 @@ export async function isLibraryObject(env, objectKey) {
 
 export async function isInstructionalObject(env, objectKey) {
   env=await sharedContentEnvironment(env);
+  const lifecycle=await contentLifecycleActive(env);
+  const live=lifecycle?' AND a.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL':'';
+  const liveLesson=lifecycle?' AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL':'';
   return !!await env.DB.prepare(`SELECT 1 FROM assets source WHERE source.object_key=? AND (
-    EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=source.id) OR
-    EXISTS(SELECT 1 FROM unit_lessons l LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id
-      WHERE l.hidden=0 AND l.archived_at IS NULL AND
+    EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.video_asset_id=source.id${live}) OR
+    EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id
+      WHERE l.hidden=0 AND l.archived_at IS NULL${liveLesson} AND
       (CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END)=source.id)
   ) LIMIT 1`).bind(objectKey).first();
 }

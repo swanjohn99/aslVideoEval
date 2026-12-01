@@ -19,6 +19,7 @@ export function effectiveLessonStart(course, unit, lesson) {
 }
 
 export function effectiveAssignmentClose(course, assignment) {
+  if(assignment?.content_lifecycle_active||course?.content_lifecycle_active)return finite(assignment?.closes_at);
   const ends=[finite(assignment?.closes_at),finite(course?.ends_at ?? assignment?.class_ends_at)].filter(value=>value!==null);
   return ends.length?Math.min(...ends):null;
 }

@@ -72,7 +72,7 @@ async function assignmentFor(env, actor, assignmentId, role) {
   return row;
 }
 function ensureAccepting(assignment,now=Date.now()){
-  const ends=[assignment.closes_at,assignment.class_ends_at].filter(value=>value!=null).map(Number);
+  const ends=(assignment.content_lifecycle_active?[assignment.closes_at]:[assignment.closes_at,assignment.class_ends_at]).filter(value=>value!=null).map(Number);
   const close=ends.length?Math.min(...ends):null;
   if(close!==null&&close!==undefined&&now>=Number(close))
     fail('ASSIGNMENT_CLOSED','Submissions are closed for this assignment.',409);

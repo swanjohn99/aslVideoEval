@@ -37,6 +37,7 @@ export async function sharedPlacementRoute(req,env,user,path){
    if(previous)statements.push(st(env,'UPDATE unit_lessons SET library_id=?,pinned_revision_id=?,reuse_library_id=?,pending_job_id=?,committed_job_id=NULL,position=?,comments_private=?,updated_at=? WHERE id=?',prepared.library,prepared.revision,prepared.origin,pending,position,Number(input.comments_private??previous.comments_private),Date.now(),input.id));
    else statements.push(st(env,'INSERT INTO unit_lessons(id,unit_id,base_title,library_id,pinned_revision_id,reuse_library_id,pending_job_id,position,created_at,updated_at,comments_private) VALUES(?,?,?,?,?,?,?,?,?,?,?)',input.id,unit.id,input.content?.title||'Lesson',prepared.library,prepared.revision,prepared.origin,pending,position,Date.now(),Date.now(),Number(!!input.comments_private)));
   }
+  if(env.contentLifecycle&&existing.some(previous=>!seen.has(previous.id)))fail('Use the lifecycle Delete action to remove lessons.',409);
   for(const previous of existing)if(!seen.has(previous.id))statements.push(st(env,'DELETE FROM unit_lessons WHERE id=? AND unit_id=?',previous.id,unit.id));
   statements.push(st(env,'UPDATE units SET title=?,lessons_revision=lessons_revision+1 WHERE id=?',body.title||unit.title,unit.id),touch(env,user));await contentBatch(env,statements);
   const saved=await all(env,'SELECT * FROM unit_lessons WHERE unit_id=? AND archived_at IS NULL ORDER BY position,id',unit.id);

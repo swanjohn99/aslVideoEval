@@ -4538,9 +4538,9 @@ function cacheCurrentTeacherAssignment() {
 async function boot() {
   try {
     await loadLmsContext();
-    if (cloudStorage) $('classes-link').setAttribute('href', '/classes');
+    if (cloudStorage) $('classes-link').setAttribute('href', isLmsStudent?'/classes?view=participating':'/classes');
     if (isLmsStudent) applyVideoMode('student');
-    $('classes-link').hidden = browserStorage || !isLmsTeacher;
+    $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
     if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
@@ -4694,7 +4694,7 @@ async function switchStudioView(next) {
 }
 bindClick('studio-view-student', () => switchStudioView('participating'));
 bindClick('studio-view-teacher', () => switchStudioView('teaching'));
-bindClick('classes-link', () => location.assign('/classes'));
+bindClick('classes-link', () => location.assign(isLmsStudent?'/classes?view=participating':'/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
