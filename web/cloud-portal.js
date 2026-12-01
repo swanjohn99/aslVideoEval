@@ -300,6 +300,7 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error=new Error(result.error?.message || result.error || `Request failed (${response.status}).`);
     error.code=result.error?.code || result.code;error.status=response.status;
+    error.conflicting_ids=result.error?.conflicting_ids || result.conflicting_ids || [];
     throw error;
   }
   return result;
