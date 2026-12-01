@@ -183,7 +183,7 @@ export async function contentLifecycleRoute(req,env,user,path){
     fields.push(n.kind==='assignment'?'schedule_starts_at':'starts_at',n.kind==='assignment'?'closes_at':'ends_at');values.push(n.starts_at,n.ends_at);
     if(n.kind==='class'){fields.push('schedule_timezone','submission_deadline_time','submission_settings_configured');values.push(n.schedule_timezone,n.submission_deadline_time,n.submission_settings_configured);}
     if(n.kind==='assignment'){
-      if(n.replaces_assignment_id&&old.replacement_effective_at==null&&n.publication_state==='published'){
+      if(body.action==='publish'&&selected.includes(n)&&n.replaces_assignment_id&&old.replacement_effective_at==null&&n.publication_state==='published'){
         statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_groups WHERE id=? AND revision=?)',[n.replacement_group_id,body.replacement_policies[n.id].expected_group_revision]),assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_active_heads WHERE id=?)',[n.replaces_assignment_id]));
         fields.push('replacement_policy');values.push(n.replacement_policy);
       }
