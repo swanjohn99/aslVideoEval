@@ -1,3 +1,4 @@
+import {sameTag,addTagValues,renderTagRow,renderTagChoices,positionTagPopover,tagFilterButton,configureFavoriteButton} from './collection-tags.js';
 import {createAssignmentDraftControls} from './assignment-draft-controls.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
@@ -197,7 +198,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     !pending.some(local => local.id === item.id))];
   const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);
   const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');
-  const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();
   const titleTaken = (title,type,excludedId) => entries().some(entry =>
     entry.id!==excludedId && entry.library_type===type &&
@@ -410,8 +410,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         const excerpt=document.createElement('small');excerpt.className='library-search-excerpt';excerpt.append((start?'…':'')+text.slice(start,index));
         const mark=document.createElement('mark');mark.textContent=text.slice(index,index+term.length);excerpt.append(mark,text.slice(index+term.length,end)+(end<text.length?'…':''));titleArea.append(excerpt);}
     }
-    const favorite=document.createElement('button');favorite.type='button';favorite.className='secondary teaching-library-favorite';favorite.textContent=item.favorite?'★':'☆';
-    favorite.setAttribute('aria-label',item.favorite?'Remove favorite':'Favorite entry');favorite.setAttribute('aria-pressed',String(!!item.favorite));favorite.disabled=saving||togglingFavorites.has(item.id);favorite.onclick=()=>void toggleFavorite(item);
+    const favorite=configureFavoriteButton(document.createElement('button'),{favorite:item.favorite,disabled:saving||togglingFavorites.has(item.id),onToggle:()=>void toggleFavorite(item)});
     const extra=document.createElement('details');extra.className='library-extra-menu';const summary=document.createElement('summary');summary.textContent='Extra Options';
     const menu=document.createElement('div');menu.className='library-extra-items';
     const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>{extra.open=false;run();};menu.append(button);};
@@ -443,9 +442,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     for(const button of [...tagFilters.children])if(button!==favoriteFilter)button.remove();
     favoriteFilter.textContent='☆ Favorites '+inLibrary.filter(item=>item.favorite).length;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));
     for(const {tag,count} of counts){
-      const key=tag.toLocaleLowerCase(),button=document.createElement('button');button.type='button';button.className='secondary';button.dataset.tag=key;button.setAttribute('aria-pressed',String(selectedTags.has(key)));button.setAttribute('aria-label',tag+' ('+count+')');
-      button.append(document.createTextNode(tag));const number=document.createElement('span');number.className='tag-count';number.textContent=String(count);button.append(number);
-      button.onclick=()=>{if(selectedTags.has(key))selectedTags.delete(key);else selectedTags.add(key);render();};tagFilters.append(button);
+      const key=tag.toLocaleLowerCase();
+      tagFilters.append(tagFilterButton({tag,count,key,selected:selectedTags.has(key),onToggle:()=>{if(selectedTags.has(key))selectedTags.delete(key);else selectedTags.add(key);render();}}));
     }
     if(focusedTag)tagFilters.querySelector('[data-tag="'+CSS.escape(focusedTag)+'"]')?.focus();
     const {titleMatches,descriptionMatches}=rankLibraryEntries(inLibrary,{query:term,tags:[...selectedTags],favoritesOnly}),items=[...titleMatches,...descriptionMatches];
@@ -592,12 +590,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return entries().find(item=>item.id===target.id&&item.library_type===target.type)||null;
   }
   function renderRowTags(host,item,draft){
-    host.replaceChildren();
-    for(const value of item.tags||[]){
-      const chip=document.createElement('span');chip.className='library-tag-chip';chip.textContent=value;host.append(chip);
-    }
-    const button=document.createElement('button');button.type='button';button.className='quiet library-edit-tags';button.textContent='Edit tags';button.disabled=saving;
-    button.setAttribute('aria-haspopup','dialog');button.onclick=()=>openTagPicker(item,draft,button);host.append(button);
+    renderTagRow(host,item.tags,{disabled:saving,onEdit:anchor=>openTagPicker(item,draft,anchor)});
   }
   function closeTagPicker(){
     if(tagPopover()?.matches(':popover-open'))tagPopover().hidePopover();
@@ -609,38 +602,21 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-new-tag-input').value='';
     $('teaching-library-tag-note').textContent=draft?'Tags are applied to this draft. Save the entry to keep them.':'';
     renderTagPicker();
-    const pop=tagPopover(),rect=anchor.getBoundingClientRect();pop.showPopover();
-    const width=pop.offsetWidth,height=pop.offsetHeight;
-    pop.style.left=Math.max(12,Math.min(rect.left,window.innerWidth-width-12))+'px';
-    pop.style.top=Math.max(12,Math.min(rect.bottom+8,window.innerHeight-height-12))+'px';
-    pop.querySelector('button')?.focus({preventScroll:true});
+    positionTagPopover(tagPopover(),anchor);
   }
   function renderTagPicker(){
-    const known=new Map();
-    for(const entry of [...entries().filter(item=>item.library_type===currentType),{tags:tagDraft}]){
-      for(const tag of entry.tags||[])if(!known.has(tag.toLowerCase()))known.set(tag.toLowerCase(),tag);
-    }
-    const existing=$('teaching-library-existing-tags');existing.replaceChildren();
-    for(const tag of [...known.values()].sort((a,b)=>a.localeCompare(b))){
-      const checked=tagDraft.some(value=>sameTag(value,tag)),button=document.createElement('button');
-      button.type='button';button.className='secondary';button.textContent=(checked?'✓ ':'')+tag;button.dataset.tagValue=tag;
-      button.setAttribute('aria-pressed',String(checked));button.disabled=saving||(!checked&&tagDraft.length>=12);
-      button.onclick=()=>{tagDraft=checked?tagDraft.filter(value=>!sameTag(value,tag)):[...tagDraft,tag];renderTagPicker();[...existing.children].find(el=>el.dataset.tagValue===tag)?.focus();};
-      existing.append(button);
-    }
+    renderTagChoices($('teaching-library-existing-tags'),{
+      known:entries().filter(item=>item.library_type===currentType).flatMap(item=>item.tags||[]),
+      draft:tagDraft,disabled:saving,onChange:tags=>{tagDraft=tags;renderTagPicker();}
+    });
     $('teaching-library-tag-count').textContent=tagDraft.length+' / 12';
     const entry=targetEntry(tagTarget);
     $('teaching-library-save-tags').disabled=saving||!entry||JSON.stringify(entry.tags||[])===JSON.stringify(tagDraft);
   }
   function addTag(raw){
     if(saving||!tagTarget)return;
-    const values=String(raw||'').split(',').map(value=>value.trim()).filter(Boolean);
-    if(!values.length)return;
-    if(values.some(value=>value.length>60)){notify('Each tag must be at most 60 characters.',true);return;}
-    const tags=[...tagDraft];
-    for(const value of values)if(!tags.some(tag=>sameTag(tag,value)))tags.push(value);
-    if(tags.length>12){notify('Use at most 12 tags.',true);return;}
-    tagDraft=tags;$('teaching-library-new-tag-input').value='';renderTagPicker();
+    try{tagDraft=addTagValues(tagDraft,raw);$('teaching-library-new-tag-input').value='';renderTagPicker();}
+    catch(error){notify(error.message,true);}
   }
   async function saveRowTags(){
     const target=tagTarget,item=targetEntry(target),tags=[...tagDraft];
