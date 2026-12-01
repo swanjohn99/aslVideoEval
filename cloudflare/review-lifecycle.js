@@ -1,4 +1,5 @@
 import {assertContentStatement} from './shared-content.js';
+import {evaluationBundleGuard,evaluationWarning} from './accepted-bundles.js';
 import {validateLibraryDescription} from './library-description.js';
 // Opt-in review lifecycle service. Routes are wired by the integration PR.
 // Requires the review_done_receipts, review_media_bindings and review_publications
@@ -222,8 +223,8 @@ export async function saveReviewDone(env, user, body) {
   if (!Number.isSafeInteger(updatedAt) || updatedAt < 0 || updatedAt > 99999999999999)
     reject('BAD_REQUEST', 'Invalid review last-updated timestamp', 400);
   const fingerprint = await requestHash(overwrite
-    ? {reviewId,kind,assetId,overwrite,updatedAt,document:body.review,...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})}
-    : {reviewId,kind,assetId,expected:submittedRevision,document:body.review,...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})});
+    ? {reviewId,kind,assetId,overwrite,updatedAt,document:body.review,...(body.expected_bundle_id===undefined?{}:{bundle:body.expected_bundle_id}),...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})}
+    : {reviewId,kind,assetId,expected:submittedRevision,document:body.review,...(body.expected_bundle_id===undefined?{}:{bundle:body.expected_bundle_id}),...(body.expected_written_revision===undefined?{}:{expectedWriting:body.expected_written_revision})});
   const previous = await acknowledgement(env, teacherId, requestId);
   if (previous) {
     if (previous.operation !== 'review_done' || previous.canonical_request_sha256 !== fingerprint)
@@ -265,7 +266,8 @@ export async function saveReviewDone(env, user, body) {
     "AND NOT EXISTS(SELECT 1 FROM review_publications p WHERE p.review_kind=? AND p.review_id=" + table + ".id AND p.status IN ('pending','blocked','published'))",
     'AND NOT EXISTS(SELECT 1 FROM lifecycle_operations WHERE actor_id=? AND client_request_id=?)'
   ].join(' ');
-  const response = {saved:true,acknowledged:true,review_id:reviewId,edit_revision:expected + 1,request_id:requestId};
+  const response = {saved:true,acknowledged:true,review_id:reviewId,edit_revision:expected + 1,request_id:requestId,
+    evaluation_open_until:env.contentLifecycle?await evaluationWarning(env,source.assignment_id):null};
   if (overwrite) response.review_updated_at_ms=updatedAt;
   const batch = [
     stmt(env, guard, JSON.stringify(review), updatedAt, writeToken, renderKey, renderKey, reviewId, assetId,
@@ -294,6 +296,7 @@ export async function saveReviewDone(env, user, body) {
   }));
   const writingGuard=await writtenSourceGuard(env,source,kind,body);
   if(writingGuard)batch.push(writingGuard,stmt(env,'DELETE FROM content_transition_guards'));
+  if(env.contentLifecycle&&kind==='submission')batch.push(await evaluationBundleGuard(env,source.assignment_id,source.participant_id,body),stmt(env,'DELETE FROM content_transition_guards'));
   const results = await env.DB.batch(batch);
   if (!count(results[0])) {
     const replay = await acknowledgement(env, teacherId, requestId);
@@ -323,14 +326,16 @@ export async function markReviewStarted(env,user,body) {
   const frozen=await one(env,"SELECT 1 FROM review_publications WHERE review_kind=? AND review_id=? AND status IN ('pending','blocked','published')",kind,reviewId);
   if(frozen)reject('PUBLICATION_PENDING','Publication freezes edits',409);
   const writingGuard=await writtenSourceGuard(env,source,kind,body);
+  const bundleGuard=env.contentLifecycle?await evaluationBundleGuard(env,source.assignment_id,source.participant_id,body):null;
   const results=await env.DB.batch([
     stmt(env,'UPDATE submissions SET in_progress_locked=1 WHERE id=? AND asset_id=? AND published=0 AND '+ownership('submissions'),
       reviewId,assetId,teacherId),
     createVideoLifecycleService(env).reviewLockStatement({reviewId,assetId,triggeredBy:teacherId,triggerKind:'review_started'}),
-    ...(writingGuard?[writingGuard,stmt(env,'DELETE FROM content_transition_guards')]:[])
+    ...(writingGuard?[writingGuard,stmt(env,'DELETE FROM content_transition_guards')]:[]),
+    ...(bundleGuard?[bundleGuard,stmt(env,'DELETE FROM content_transition_guards')]:[])
   ]);
   if(!count(results[0]))reject('SOURCE_CHANGED','The student replaced this video. Reload the review.',409);
-  return {started:true,review_id:reviewId};
+  return {started:true,review_id:reviewId,evaluation_open_until:env.contentLifecycle?await evaluationWarning(env,source.assignment_id):null};
 }
 
 /** Resolver may run after Done, upload commit, publication creation, or cron.

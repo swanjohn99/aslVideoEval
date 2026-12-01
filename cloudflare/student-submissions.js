@@ -1,5 +1,7 @@
 import {replacementPolicy} from './assignment-replacements.js';
-import {sharedContentEnvironment,revisionFence,contentBatch} from './shared-content.js';
+import {sharedContentEnvironment,revisionFence,contentBatch,assertContentStatement} from './shared-content.js';
+import {operation} from './assignment-operations.js';
+import {databaseClock} from './accepted-bundles.js';
 /*
  * Lifecycle v2 student backend (PR 2). This file is deliberately unmounted:
  * PR 9 must route EVERY student begin/complete/commit/discard, timed Start,
@@ -72,6 +74,7 @@ async function assignmentFor(env, actor, assignmentId, role) {
   return row;
 }
 function ensureAccepting(assignment,now=Date.now()){
+  if(assignment.closure_locked)fail('SUBMISSION_LOCKED','A prior closure froze this submission.',409);
   const ends=(assignment.content_lifecycle_active?[assignment.closes_at]:[assignment.closes_at,assignment.class_ends_at]).filter(value=>value!=null).map(Number);
   const close=ends.length?Math.min(...ends):null;
   if(close!==null&&close!==undefined&&now>=Number(close))
@@ -118,7 +121,7 @@ async function lookupOperation(env, actor, requestId, operation, fingerprint) {
   if (operation === 'student_submit') ack.ready = Boolean(ack.ready);
   return ack;
 }
-function attachmentStatements(env, intentId, stamp, workflowId) {
+export function attachmentStatements(env, intentId, stamp, workflowId) {
   // Inserts the review and advances readiness in the *same* D1 batch as
   // final Submit if already committed, or as workflow commit otherwise.
   return [
@@ -233,7 +236,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
 }
 
 export async function finalizeStudentSubmission(env, student, body, source = 'manual') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id, 'assignment_id');
   if (!Number.isSafeInteger(body.workflow_generation) || body.workflow_generation < 1)
@@ -351,7 +354,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
 }
 
 export async function reserveStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id,'assignment_id');
   const assignment = await assignmentFor(env,student,assignmentId,'student');
@@ -428,6 +431,8 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
     st(env,[
       "UPDATE media_workflows SET status='superseded',updated_at=?",
       "WHERE destination_key=? AND id<>? AND status IN ('reserved','uploading','ready')",
+      'AND NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation)',
+      'AND NOT EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id AND r.workflow_generation=media_workflows.generation)',
       'AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=? AND h.latest_workflow_id=?)'
     ].join(' '),stamp,key,wfId,key,wfId),
     st(env,[
@@ -464,7 +469,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
 }
 
 export async function registerStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -507,16 +512,19 @@ export async function registerStudentDraftWorkflow(env, student, body) {
 }
 
 export async function commitStudentDraftMedia(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
     wfId,student.id);
   if(!wf) fail('STALE_DESTINATION','Recording unavailable.');
-  const assignment=await assignmentFor(env,student,wf.assignment_id,'student');
   const intent=await intentFor(env,wf.assignment_id,student.id);
   const matchingIntent=!!(intent && intent.workflow_id===wf.id && intent.workflow_generation===wf.generation);
-  if(intent && !matchingIntent && !await canReplaceRegularIntent(env,assignment,intent))
+  const acceptedRevision=await first(env,'SELECT 1 FROM assignment_submission_revisions WHERE workflow_id=? AND workflow_generation=? AND student_id=?',wf.id,wf.generation,student.id);
+  // Accepted media finishes against its selected generation, independently of
+  // current publication or participation dates. Drafts still require access.
+  const assignment=matchingIntent||acceptedRevision ? await first(env.contentSystemEnv||env,'SELECT * FROM assignments WHERE id=?',wf.assignment_id) : await assignmentFor(env,student,wf.assignment_id,'student');
+  if(intent && !matchingIntent && !acceptedRevision && !await canReplaceRegularIntent(env,assignment,intent))
     fail('SUBMISSION_LOCKED','The teacher has locked the prior submission.');
   if (wf.status==='superseded' || wf.status==='discarded' || wf.status==='expired')
     fail('STALE_DESTINATION','The recording is no longer valid.');
@@ -530,16 +538,16 @@ export async function commitStudentDraftMedia(env, student, body) {
   const stamp=Date.now(),headArgs=[wf.destination_key,wf.id,wf.generation];
   const allowed=[
     'EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=?',
-    'AND h.latest_workflow_id=? AND h.generation=?)'
+    'AND h.latest_workflow_id=? AND h.generation=?) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation) OR EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id AND r.workflow_generation=media_workflows.generation)'
   ].join(' ');
-  const noOther=assignment.extra_time_seconds===null ? '1=1' :
+  const noOther=assignment.extra_time_seconds===null||acceptedRevision ? '1=1' :
     'NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=? AND i.student_id=? AND (i.workflow_id<>? OR i.workflow_generation<>?))';
-  const noOtherArgs=assignment.extra_time_seconds===null?[]:[wf.assignment_id,student.id,wf.id,wf.generation];
+  const noOtherArgs=assignment.extra_time_seconds===null||acceptedRevision?[]:[wf.assignment_id,student.id,wf.id,wf.generation];
   const list=[
     st(env,[
       "UPDATE media_workflows SET status='committed',updated_at=?",
       "WHERE id=? AND owner_id=? AND status='ready' AND asset_id=?",
-      'AND '+allowed+' AND '+noOther
+      'AND ('+allowed+') AND '+noOther
     ].join(' '),stamp,wf.id,student.id,wf.asset_id,...headArgs,...noOtherArgs),
     st(env,[
       "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'",
@@ -573,14 +581,15 @@ export async function discardStudentDraftWorkflow(env, student, wfId) {
     "WHERE id=? AND owner_id=? AND kind='submission'",
     "AND status IN ('reserved','uploading','ready','superseded')",
     'AND NOT EXISTS(SELECT 1 FROM submission_intents i',
-    'WHERE i.assignment_id=media_workflows.assignment_id AND i.student_id=media_workflows.owner_id)'
+    'WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation)',
+    'AND NOT EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id AND r.workflow_generation=media_workflows.generation)'
   ].join(' '),Date.now(),requireId(wfId,'workflow_id'),student.id);
   if(!changes(result)) fail('SUBMISSION_FINALIZED','This recording cannot be discarded.');
   // R2 deletion is deferred to reference-aware cleanup, never a losing retake.
   return {workflow_id:wfId,status:'discarded'};
 }
 export async function startStudentTimedAttempt(env,student,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId=requireId(body.assignment_id,'assignment_id');
   const assignment=await assignmentFor(env,student,assignmentId,'student');
@@ -655,13 +664,19 @@ async function takeReceipt(env,attempt,assignment) {
 }
 
 export async function resetStudentTimedAttempt(env,teacher,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   const assignmentId=requireId(body?.assignment_id,'assignment_id');
   const evalId=requireId(body?.attempt_id,'attempt_id');
+  const resetOp=env.contentLifecycle?await operation(env,teacher,body,'timed_reset',assignmentId):null;
+  if(resetOp?.replay)return resetOp.replay;
   const assignment=await assignmentFor(env,teacher,assignmentId,'teacher');
   const attempt=await first(env,
     'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=?',evalId,assignmentId);
   if(!attempt) fail('STALE_DESTINATION','The attempt no longer exists.');
+  if(env.contentLifecycle&&(await first(env,`SELECT 1 FROM assignments WHERE id=? AND closes_at<=${databaseClock}
+    UNION ALL SELECT 1 FROM assignment_frozen_submissions WHERE assignment_id=? AND student_id=?
+    UNION ALL SELECT 1 FROM media_replacement_locks WHERE destination_key=?`,assignmentId,assignmentId,attempt.participant_id,keyFor(assignmentId,attempt.participant_id))))
+    fail('VERSIONED_REPLACEMENT_REQUIRED','This response is frozen or permanently evaluated. Create a versioned replacement assignment instead of resetting it.');
   if((await replacementPolicy(env,assignmentId,attempt.participant_id))?.history_only)fail('ASSIGNMENT_REPLACED','Historical attempts cannot be reset.');
   const token='reset:'+id(),stamp=Date.now();
   const claim='EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.id=? AND e.request_id=? AND e.assignment_id=? AND e.participant_id=?)';
@@ -687,11 +702,11 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
     st(env,'DELETE FROM submission_intents WHERE assignment_id=? AND student_id=? AND '+claim,...pair,...args),
     st(env,[
       "UPDATE media_workflows SET status='superseded',updated_at=?",
-      "WHERE destination_key=? AND status IN ('reserved','uploading','ready','committed') AND "+claim
+      "WHERE destination_key=? AND status IN ('reserved','uploading','ready','committed') AND NOT EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id AND r.workflow_generation=media_workflows.generation) AND "+claim
     ].join(' '),stamp,key,...args),
     st(env,[
       "UPDATE uploads SET state='aborted' WHERE assignment_id=? AND owner_id=?",
-      "AND state='pending' AND kind='submission' AND "+claim
+      "AND state='pending' AND kind='submission' AND NOT EXISTS(SELECT 1 FROM media_workflows w JOIN assignment_submission_revisions r ON r.workflow_id=w.id AND r.workflow_generation=w.generation WHERE w.current_upload_id=uploads.id) AND "+claim
     ].join(' '),...pair,...args),
     st(env,'DELETE FROM media_destination_heads WHERE destination_key=? AND '+claim,key,...args),
     st(env,'DELETE FROM timed_attempt_takes WHERE evaluation_attempt_id=? AND '+claim,evalId,...args),
@@ -700,6 +715,25 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
     st(env,'DELETE FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=? AND request_id=?',
       evalId,assignmentId,attempt.participant_id,token)
   ];
+  if(resetOp){
+    const generation=attempt.acceptance_generation;
+    const takes=await all(env,'SELECT * FROM timed_attempt_takes WHERE evaluation_attempt_id=?',evalId);
+    const intent=await intentFor(env,assignmentId,attempt.participant_id);
+    const review=intent?await first(env,'SELECT * FROM submissions WHERE id=?',intent.id):null;
+    // Fence the live attempt and acceptance head before archiving/removing it.
+    const snapshotGuards=[
+      assertContentStatement(env,'EXISTS(SELECT 1 FROM evaluation_attempts WHERE id=? AND status=? AND submitted_at IS ? AND attempt_count=?)',[evalId,attempt.status,attempt.submitted_at,attempt.attempt_count]),
+      assertContentStatement(env,'(SELECT id FROM submission_intents WHERE assignment_id=? AND student_id=?) IS ? AND (SELECT status FROM submission_intents WHERE assignment_id=? AND student_id=?) IS ?',[...pair,intent?.id??null,...pair,intent?.status??null]),
+      assertContentStatement(env,'(SELECT COUNT(*) FROM timed_attempt_takes WHERE evaluation_attempt_id=?)=?',[evalId,takes.length]),
+      ...takes.map(take=>assertContentStatement(env,'EXISTS(SELECT 1 FROM timed_attempt_takes WHERE id=? AND status=? AND workflow_id IS ? AND workflow_generation IS ? AND recording_asset_id IS ? AND completed_at IS ?)',[take.id,take.status,take.workflow_id,take.workflow_generation,take.recording_asset_id,take.completed_at]))
+    ];
+    ops.splice(1,0,assertContentStatement(env,claim,args),...snapshotGuards,
+      st(env,`INSERT INTO assignment_timed_reset_history(id,assignment_id,student_id,generation,teacher_id,reset_at,attempt_json,takes_json,intent_json,review_json)
+        VALUES(?,?,?,?,?,${databaseClock},?,?,?,?)`,id(),...pair,generation,teacher.id,JSON.stringify(attempt),JSON.stringify(takes),intent?JSON.stringify(intent):null,review?JSON.stringify(review):null),
+      st(env,`INSERT INTO assignment_acceptance_generations VALUES(?,?,?) ON CONFLICT(assignment_id,student_id) DO UPDATE SET generation=excluded.generation`,...pair,generation+1),
+      st(env,'DELETE FROM assignment_submission_heads WHERE assignment_id=? AND student_id=?',...pair));
+    return resetOp.commit(ops,{ok:true,participant_id:attempt.participant_id,generation:generation+1,invalidated_at:stamp});
+  }
   const results=await batch(env,ops);
   if(!changes(results[0])) fail('STALE_DESTINATION','A later retake won the reset race.');
   // Never queue deletion of source assets here. R2 cleanup respects references.
@@ -707,7 +741,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
 }
 
 export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,actor);
   const teacher=view==='teaching';
   const rows=await all(env,[
     'SELECT i.*,s.id AS review_id,s.published,s.in_progress_locked,s.submission_locked,',
@@ -735,7 +769,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
   }));
 }
 export async function teacherCanPlayFinalMedia(env,teacher,assetId) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   return Boolean(await first(env,[
     'SELECT 1 FROM submission_intents i',
     "JOIN submissions s ON s.id=i.id AND s.asset_id=? AND i.status='ready'",

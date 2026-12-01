@@ -123,7 +123,7 @@ CREATE TRIGGER response_evaluation_complete BEFORE INSERT ON media_replacement_l
  SELECT 1 FROM assignment_response_components p JOIN effective_assignments a ON a.id=p.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
  WHERE NEW.destination_key='submission:'||p.assignment_id||':'||p.student_id AND (p.text_complete=0 OR p.video_complete=0 OR p.quiz_complete=0)
  AND EXISTS(SELECT 1 FROM assignment_student_targets t WHERE t.assignment_id=p.assignment_id AND t.student_id=p.student_id)
- AND CASE WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 THEN COALESCE(a.closes_at,9223372036854775807) ELSE MIN(COALESCE(a.closes_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807)) END>CAST(strftime('%s','now') AS INTEGER)*1000);
+ AND CASE WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 THEN COALESCE(a.closes_at,9223372036854775807) ELSE MIN(COALESCE(a.closes_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807)) END>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER));
 END;
 
 
@@ -134,3 +134,126 @@ CREATE TRIGGER units_lifecycle_no_delete BEFORE DELETE ON units WHEN (SELECT act
 CREATE TRIGGER unit_lessons_lifecycle_no_delete BEFORE DELETE ON unit_lessons WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN SELECT RAISE(ABORT,'Use the content lifecycle Delete action'); END;
 
 CREATE TRIGGER assignments_lifecycle_no_delete BEFORE DELETE ON assignments WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN SELECT RAISE(ABORT,'Use the content lifecycle Delete action'); END;
+
+CREATE TRIGGER classes_lifecycle_creation AFTER INSERT ON classes WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN UPDATE classes SET publication_state='draft' WHERE id=NEW.id; END;
+
+CREATE TRIGGER units_lifecycle_creation AFTER INSERT ON units WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN UPDATE units SET publication_state='draft',ends_at=(SELECT ends_at FROM classes WHERE id=NEW.class_id) WHERE id=NEW.id; END;
+
+CREATE TRIGGER unit_lessons_lifecycle_creation AFTER INSERT ON unit_lessons WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN UPDATE unit_lessons SET publication_state='draft',ends_at=(SELECT ends_at FROM units WHERE id=NEW.unit_id) WHERE id=NEW.id; END;
+
+CREATE TRIGGER assignments_lifecycle_creation AFTER INSERT ON assignments WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN UPDATE assignments SET publication_state='draft',release_at=NULL WHERE id=NEW.id; END;
+
+CREATE TRIGGER unit_lesson_comments_lifecycle_participation BEFORE INSERT ON unit_lesson_comments WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 AND 1 BEGIN SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+WHERE l.id=NEW.lesson_id AND (c.owner_id=NEW.author_id OR (
+l.publication_state='published' AND u.publication_state='published' AND c.publication_state='published'
+AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL AND l.archived_at IS NULL AND l.hidden=0
+AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=NEW.author_id)
+AND MAX(COALESCE(l.starts_at,0),COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)
+AND MIN(COALESCE(l.ends_at,9223372036854775807),COALESCE(u.ends_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)))); END;
+
+CREATE TRIGGER uploads_lifecycle_participation BEFORE INSERT ON uploads WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 AND NEW.kind='unit_comment' BEGIN SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+WHERE l.id=substr(NEW.feedback_video_id,8) AND (c.owner_id=NEW.owner_id OR (
+l.publication_state='published' AND u.publication_state='published' AND c.publication_state='published'
+AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL AND l.archived_at IS NULL AND l.hidden=0
+AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=NEW.owner_id)
+AND MAX(COALESCE(l.starts_at,0),COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)
+AND MIN(COALESCE(l.ends_at,9223372036854775807),COALESCE(u.ends_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)))); END;
+
+CREATE TRIGGER media_workflows_lifecycle_participation BEFORE INSERT ON media_workflows WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 AND NEW.kind='unit_comment' BEGIN SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id
+WHERE l.id=substr(json_extract(NEW.request_json,'$.feedback_video_id'),8) AND (c.owner_id=NEW.owner_id OR (
+l.publication_state='published' AND u.publication_state='published' AND c.publication_state='published'
+AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL AND l.archived_at IS NULL AND l.hidden=0
+AND EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=NEW.owner_id)
+AND MAX(COALESCE(l.starts_at,0),COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)
+AND MIN(COALESCE(l.ends_at,9223372036854775807),COALESCE(u.ends_at,9223372036854775807),COALESCE(c.ends_at,9223372036854775807))>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)))); END;
+
+DROP TRIGGER replacement_cutover;
+CREATE TRIGGER replacement_cutover AFTER UPDATE OF release_at ON assignments WHEN NEW.replaces_assignment_id IS NOT NULL AND NEW.release_at IS NOT NULL AND OLD.release_at IS NULL AND (OLD.replacement_effective_at IS NULL OR (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=0) BEGIN
+ SELECT RAISE(ABORT,'REPLACEMENT_POLICY_REQUIRED') WHERE NEW.replacement_policy IS NULL;
+ UPDATE assignments SET replacement_effective_at=MAX(CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER),NEW.release_at,COALESCE((SELECT MAX(COALESCE(u.starts_at,0),COALESCE(c.starts_at,0)) FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=NEW.unit_id),0)) WHERE id=NEW.id;
+ UPDATE assignment_groups SET revision=revision+1 WHERE id=NEW.replacement_group_id;
+END;
+
+DROP VIEW assignment_active_heads;
+CREATE VIEW assignment_active_heads AS SELECT a.* FROM assignments a
+WHERE a.release_at IS NOT NULL AND ((SELECT active FROM content_lifecycle_policy WHERE singleton=1)=0 OR (a.publication_state='published' AND a.deleted_at IS NULL AND a.archived_at IS NULL))
+AND COALESCE(a.replacement_effective_at,a.release_at)<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)
+AND NOT EXISTS(SELECT 1 FROM assignments n WHERE n.replacement_group_id=COALESCE(a.replacement_group_id,a.id) AND n.replacement_sequence>a.replacement_sequence AND n.release_at IS NOT NULL
+AND ((SELECT active FROM content_lifecycle_policy WHERE singleton=1)=0 OR (n.publication_state='published' AND n.deleted_at IS NULL AND n.archived_at IS NULL))
+AND n.replacement_effective_at<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER));
+CREATE VIEW content_assignment_participation AS
+SELECT a.id,a.unit_id,c.id AS class_id FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+WHERE a.publication_state='published' AND u.publication_state='published' AND c.publication_state='published'
+AND a.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL AND a.archived_at IS NULL
+AND MAX(COALESCE(a.schedule_starts_at,0),COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)
+AND (a.closes_at IS NULL OR a.closes_at>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER));
+
+CREATE TRIGGER quiz_answers_content_window_insert BEFORE INSERT ON quiz_answers
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.participant_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.participant_id);
+END;
+
+CREATE TRIGGER quiz_answers_content_window_update BEFORE UPDATE ON quiz_answers
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.participant_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.participant_id);
+END;
+
+CREATE TRIGGER written_responses_content_window_insert BEFORE INSERT ON written_responses
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER written_responses_content_window_update BEFORE UPDATE ON written_responses
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER evaluation_attempts_content_window_insert BEFORE INSERT ON evaluation_attempts
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.participant_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.participant_id);
+END;
+
+CREATE TRIGGER submission_heads_frozen_insert BEFORE INSERT ON assignment_submission_heads
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER submission_heads_frozen_update BEFORE UPDATE ON assignment_submission_heads
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+DROP TRIGGER replacement_schedule_cutover;
+CREATE TRIGGER replacement_schedule_cutover AFTER UPDATE OF schedule_starts_at ON assignments WHEN (NEW.schedule_starts_at IS NOT OLD.schedule_starts_at OR (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=0) AND NEW.replacement_effective_at>CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER) AND OLD.replacement_effective_at IS NOT NULL BEGIN
+ UPDATE assignments SET replacement_effective_at=MAX(CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER),COALESCE(NEW.schedule_starts_at,0),COALESCE((SELECT MAX(COALESCE(u.starts_at,0),COALESCE(c.starts_at,0)) FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=NEW.unit_id),0)) WHERE id=NEW.id;
+ UPDATE assignment_groups SET revision=revision+1 WHERE id=NEW.replacement_group_id;
+END;
+
+CREATE TRIGGER assignment_submission_heads_acceptance_window_insert BEFORE INSERT ON assignment_submission_heads
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER assignment_submission_heads_acceptance_window_update BEFORE UPDATE ON assignment_submission_heads
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER submission_intents_acceptance_window_insert BEFORE INSERT ON submission_intents
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;
+
+CREATE TRIGGER submission_intents_acceptance_window_update BEFORE UPDATE OF submitted_at ON submission_intents
+WHEN (SELECT active FROM content_lifecycle_policy WHERE singleton=1)=1 AND NEW.submitted_at IS NOT OLD.submitted_at BEGIN
+ SELECT RAISE(ABORT,'PARTICIPATION_CLOSED') WHERE NOT EXISTS(SELECT 1 FROM content_assignment_participation a JOIN class_memberships m ON m.class_id=a.class_id WHERE a.id=NEW.assignment_id AND m.user_id=NEW.student_id);
+ SELECT RAISE(ABORT,'SUBMISSION_LOCKED') WHERE EXISTS(SELECT 1 FROM assignment_student_closures s JOIN assignment_closures c ON c.id=s.closure_id WHERE c.assignment_id=NEW.assignment_id AND s.student_id=NEW.student_id);
+END;

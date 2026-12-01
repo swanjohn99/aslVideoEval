@@ -211,7 +211,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   // Student Submit must be pinned in the SAME write as the selected job.
   function stageFinalIntent(selected) {
     if (!selected?.accountId || !selected?.assignmentId || !selected?.requestId ||
-        !selected?.jobId || !selected?.mediaId || !selected?.takeId)
+        (!selected?.ordinary && (!selected?.jobId || !selected?.mediaId || !selected?.takeId)))
       throw new TypeError('Final Submit needs an exact account, assignment, take, job, media and request ID.');
     const owner = ownerOf(selected.accountId), target = {accountId:owner,assignmentId:selected.assignmentId};
     const key = draftKey(target,owner), jobKey = makeKey(owner,selected.jobId);
@@ -226,13 +226,22 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         }
         // Regular submissions may be replaced before the teacher's first Done.
         // The server is authoritative about review locks when registering this take.
-        if (prior.finalIntent && prior.finalIntent.takeId === selected.takeId)
+        if (!selected.ordinary && prior.finalIntent && prior.finalIntent.takeId === selected.takeId)
           return fail(new Error('SUBMISSION_FINALIZED: this take was already submitted.'));
         if (prior.finalIntent && selected.attemptId)
           return fail(new Error('Timed submission is already final.'));
         if (selected.attemptId && prior.studentDraft && (prior.studentDraft.takeId !== selected.takeId ||
             prior.studentDraft.mediaId !== selected.mediaId || prior.studentDraft.jobId !== selected.jobId))
           return fail(new Error('Timed take does not match the durable candidate.'));
+        if(selected.ordinary && prior.finalIntent && !prior.finalIntent.acknowledged && !prior.finalIntent.rejected)
+          return fail(new Error('Resolve the pending assignment command before submitting again.'));
+        if(selected.ordinary && prior.finalIntent){
+          prior.submissionHistory={...(prior.submissionHistory||{}),[prior.finalIntent.requestId]:structuredClone(prior.finalIntent)};
+        }
+        if(selected.ordinary && !selected.jobId){
+          prior.finalIntent=structuredClone(selected);prior.finalFingerprint=fingerprint;
+          prior.updatedAt=now();drafts.put(prior);set(prior.finalIntent);return;
+        }
         const jobRead=jobs.get(jobKey);
         jobRead.onsuccess=()=>{
           const job=jobRead.result;
@@ -246,7 +255,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             prior.finalIntent=pinned;prior.finalFingerprint=fingerprint;
             delete prior.studentDraft; // Finalized take replaces private timed/legacy candidate.
             prior.localRevision=(prior.localRevision||0)+1;prior.updatedAt=now();
-            saved.pins=[...new Set([...(saved.pins||[]),'final-submission:'+key])];
+            saved.pins=[...new Set([...(saved.pins||[]),'final-submission:'+key+(selected.ordinary?':'+selected.requestId:'')])];
             saved.updatedAt=now();
             job.submitIntent={...pinned,accepted:true};job.updatedAt=now();
             drafts.put(prior);jobs.put(job);media.put(saved);set(pinned);
@@ -255,6 +264,22 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       };
     });
   }
+  function updateOrdinaryIntent(identity,requestId,update){
+    const owner=ownerOf(identity.accountId),key=draftKey(identity,owner);
+    return transact(['drafts'],'readwrite',(tx,set,fail)=>{
+      const store=tx.objectStore('drafts'),read=store.get(key);
+      read.onsuccess=()=>{
+        const row=read.result,intent=row?.finalIntent;
+        if(!intent?.ordinary||intent.requestId!==requestId)return fail(new Error('Assignment command changed.'));
+        try{set(update(intent));row.updatedAt=now();store.put(row);}catch(error){fail(error);}
+      };
+    });
+  }
+  const pinOrdinaryPayload=(identity,requestId,payload)=>updateOrdinaryIntent(identity,requestId,intent=>{
+    if(intent.dispatchPayload&&canonical(intent.dispatchPayload)!==canonical(payload))throw new Error('Pinned assignment payload changed.');
+    intent.dispatchPayload=structuredClone(payload);return intent.dispatchPayload;
+  });
+  const markOrdinaryRejected=(identity,requestId,code)=>updateOrdinaryIntent(identity,requestId,intent=>{intent.rejected=code;return true;});
   const readFinalIntent = async identity => (await getDraft(identity,identity?.accountId))?.finalIntent || null;
   function clearResetFinalIntent(identity,requestId) {
     const owner=ownerOf(identity.accountId),key=draftKey(identity,owner);
@@ -596,7 +621,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
-    stageFinalIntent, readFinalIntent, markFinalAcknowledged, getAssetAlias,
+    stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,

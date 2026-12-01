@@ -1,3 +1,5 @@
+import {createOrdinarySubmissionController} from './ordinary-submission-controller.js';
+import {ordinaryWritingSnapshot} from './written-response.js';
 import {createStudentSubmissionController} from './student-submission-controller.js';
 import {canonicalLifecycleJson} from './lifecycle-contracts.js';
 import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
@@ -23,7 +25,7 @@ export function createLifecycleClient(storage) {
   const draftStore=createReviewDraftStore();
   const localReviews=createLocalReviewStore({accountId});
   const cloudWrites=new Map();
-  let disposed=false, recovering=false, panel=null, lastData=null;
+  let disposed=false, recovering=false, panel=null, lastData=null, activeAssignmentId=null;
   let reviewRetryTimer=null, reviewRetryDelay=2000;
   const scheduleReviewRetry=()=>{
     if(disposed||studioConnectivity.isOffline()||reviewRetryTimer)return;
@@ -31,6 +33,8 @@ export function createLifecycleClient(storage) {
     reviewRetryDelay=Math.min(reviewRetryDelay*2,60000);
   };
   const session=storage.mediaSession;
+  const submissionCaps=storage.request('/api/lifecycle/capabilities').then(c=>!!c.assignment_submission?.active);
+  submissionCaps.catch(()=>{});
   const json=(path,body)=>storage.request(path,{method:body?'POST':'GET',
     headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   const notify=()=>{
@@ -59,7 +63,8 @@ export function createLifecycleClient(storage) {
     await session.ready;
     if(students.has(assignmentId)) return students.get(assignmentId);
     const assignment=lastData?.state.assignments.find(a=>a.id===assignmentId)||{id:assignmentId};
-    const controller=createStudentSubmissionController({journal:session.store,uploads:session.uploadManager,
+    const ordinary=await submissionCaps&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
+    const controller=(ordinary?createOrdinarySubmissionController:createStudentSubmissionController)({journal:session.store,uploads:session.uploadManager,
       onChange:notify,api:{
         async submitFinal(body) {
           try {return await json(`/api/student/assignments/${assignmentId}/submit`,body);}
@@ -74,6 +79,10 @@ export function createLifecycleClient(storage) {
     students.set(assignmentId,controller);
     try {
       if (localOnly) {
+        if(ordinary){
+          let remote=null;try{remote=await json(`/api/student/assignments/${assignmentId}/final`);}catch{}
+          await controller.open({accountId,assignmentId,serverSubmission:remote});return controller;
+        }
         await controller.open({accountId,assignmentId,timed:false,
           maxAttempts:assignment.max_attempts||1});
         return controller;
@@ -82,7 +91,7 @@ export function createLifecycleClient(storage) {
       try {remote=await json(`/api/student/assignments/${assignmentId}/final`);}
       catch(error){if(error.status)throw error;remote={final_intent:null};confirmed=false;}
       const local=await session.store.readFinalIntent({accountId,assignmentId});
-      if(local?.acknowledged && !remote.final_intent && confirmed)
+      if(local?.acknowledged && !local.ordinary && !remote.final_intent && confirmed)
         await session.store.clearResetFinalIntent({accountId,assignmentId},local.requestId);
       await controller.open({accountId,assignmentId,timed:assignment.extra_time_seconds!=null,
         maxAttempts:assignment.max_attempts||1,serverSubmission:remote});
@@ -100,9 +109,9 @@ export function createLifecycleClient(storage) {
       target:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
         filename:details.filename,recordingSource:details.recording_source}});
     const take={takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id};
-    // Ordinary Save pins the submission immediately. Timed attempts retain
-    // only the internal candidate needed for their configured attempt limit.
-    if(details.evaluation_attempt_id)await controller.setDraft(take);
+    // Activated ordinary Save retains a private candidate. Timed attempts
+    // keep their existing controlled finalization path.
+    if(details.evaluation_attempt_id||controller.snapshot().ordinary)await controller.setDraft(take);
     else await controller.saveAndSubmit(take);
     // These uploads finish asynchronously. Use the original browser Blob,
     // never fetch the committed R2 video just to create thumbnail images.
@@ -115,7 +124,7 @@ export function createLifecycleClient(storage) {
         await controller.submit({expectedTakeId:takeId,automatic:true});
     }
     notify();
-    return {...receipt,pending:true,submitted:!details.evaluation_attempt_id,job_id:receipt.jobId};
+    return {...receipt,pending:true,draft:controller.snapshot().ordinary,submitted:!details.evaluation_attempt_id&&!controller.snapshot().ordinary,job_id:receipt.jobId};
   }
   async function stageFeedback(file) {
     const saved=await session.saveLocal({blob:file,kind:'correction'});
@@ -164,7 +173,7 @@ export function createLifecycleClient(storage) {
         // The explicit Save sends the complete local review (never Done).
         const local=await localReviews.read(item);
         if(!local)throw new Error('The review must be saved on this device first.');
-        const body={...payload,review_updated_at_ms:local.updatedAtMs,expected_written_revision:item.written_response_submission_revision||0};
+        const body={...payload,review_updated_at_ms:local.updatedAtMs,expected_bundle_id:item.accepted_bundle_id,expected_written_revision:item.written_response_submission_revision||0};
         await session.requestDone({...target(item),payload:body});
         let receipt;
         try {receipt=await json(reviewPath(item)+'/save'+kindQuery(item),body);}
@@ -263,7 +272,8 @@ export function createLifecycleClient(storage) {
       const newest=await localReviews.read(item);
       // A confirmed replacement is not an offline/cache conflict. The old
       // asset must never be offered to the feedback editor after D1 accepts it.
-      if(remote.replacement_pending || remote.source_asset_id!==item.asset_id) {
+      if(remote.replacement_pending || remote.source_asset_id!==item.asset_id ||
+        item.accepted_bundle_id&&remote.accepted_bundle?.id!==item.accepted_bundle_id) {
         item.replacement_pending=!!remote.replacement_pending;
         item.replacement_asset_id=remote.replacement_asset_id||remote.source_asset_id||null;
         await localReviews.acknowledgeCheck(item);
@@ -322,7 +332,7 @@ export function createLifecycleClient(storage) {
     const record=await localReviews.read(item);
     if(!record?.needsStart)return true;
     await json(reviewPath(item)+'/start'+kindQuery(item),
-      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,expected_written_revision:item.written_response_submission_revision||0});
+      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,expected_bundle_id:item.accepted_bundle_id,expected_written_revision:item.written_response_submission_revision||0});
     await localReviews.acknowledgeStart(item);
     return true;
   }
@@ -424,6 +434,9 @@ export function createLifecycleClient(storage) {
     await session.ready;
     if(!session.store || !session.queueAvailable)throw new Error('Durable video storage could not start. Reload in current Chrome or Edge.');
     lastData=data;
+    if(storage.view==='participating'&&await submissionCaps)for(const assignment of data.state.assignments){
+      if(assignment.extra_time_seconds==null&&!assignment.quiz_question_count)await student(assignment.id);
+    }
     const drafts=await session.store.listDrafts(accountId);
     const localMedia=await session.store.listMedia(accountId),jobs=await session.store.listJobs(accountId);
     for(const media of localMedia) {
@@ -444,7 +457,7 @@ export function createLifecycleClient(storage) {
       let controller=await student(assignmentId);
       try {
         const remote=await json(`/api/student/assignments/${assignmentId}/final`),intent=controller.snapshot().intent;
-        if(intent?.acknowledged && !remote.final_intent) {
+        if(intent?.acknowledged && !intent.ordinary && !remote.final_intent) {
           await session.store.clearResetFinalIntent({accountId,assignmentId},intent.requestId);
           students.delete(assignmentId);controller=await student(assignmentId);
         }
@@ -452,6 +465,8 @@ export function createLifecycleClient(storage) {
       }catch{}
       const snapshot=controller.snapshot(),selected=snapshot.intent;
       if(!selected?.mediaId)continue;
+      // A receipt from this device cannot replace a newer accepted remote head.
+      if(snapshot.ordinary&&selected.acknowledged&&snapshot.server?.bundle&&selected.receipt?.bundle_id!==(snapshot.server.bundle.id||snapshot.server.bundle.bundle_id))continue;
       const existing=data.state.submissions.find(s=>s.assignment_id===assignmentId);
       // The submitted local take is visible immediately, even before R2 finishes.
       // Never mask a teacher-locked or published review with stale local media.
@@ -554,7 +569,8 @@ export function createLifecycleClient(storage) {
       }
     }
   }
-  function renderControls() {
+  function renderControls(selection) {
+    if(selection)activeAssignmentId=selection.assignmentId;
     if(disposed)return;
     if(!panel) {
       panel=document.createElement('section');panel.id='lifecycle-actions';panel.setAttribute('aria-label','Submission and publication');
@@ -572,10 +588,35 @@ export function createLifecycleClient(storage) {
     // Do not render separate draft rows or saved-take playback buttons here.
     for(const [,controller] of students) {
       const snap=controller.snapshot();
-      if(snap.final && snap.error)addButton('Retry submission sync',()=>controller.resumeSubmit());
+      if(snap.ordinary){
+        if(!snap.identity||snap.identity.assignmentId!==(activeAssignmentId||lastData?.state.session.assignment_id))continue;
+        const label=document.createElement('span');label.setAttribute('role','status');
+        label.textContent=snap.label+(snap.newerDraft?' · New recording draft not submitted':'')+(snap.error?' · '+snap.error:'');panel.append(label);
+        if(snap.terminal)addButton('Reconcile retained work',()=>controller.reconcile());
+        if(snap.canSubmit)addButton(snap.server?.bundle?'Resubmit assignment':'Submit assignment',async()=>{
+          const contract=controller.snapshot().server?.submission_contract;
+          const writing=await ordinaryWritingSnapshot({assignmentId:snap.identity.assignmentId,accountId,contentRevisionId:contract?.content_revision_id,request:(...args)=>storage.request(...args),fallback:{text:contract?.draft_text??null,revision:contract?.writing_draft_revision||0}});
+          if(!contract)throw new Error('Reconnect to load the assignment revision before submitting. Your draft is retained.');
+          await controller.submit({writing,contract});
+        });
+        if(snap.server?.bundle){const accepted=document.createElement('span');accepted.textContent='Accepted assignment revision '+snap.server.bundle.revision;panel.append(accepted);}
+        const downloadable=snap.draft||snap.intent;
+        if(downloadable?.mediaId)addButton('Download local video',async()=>{
+          const blob=await session.store.readBlob(downloadable.mediaId,accountId),url=URL.createObjectURL(blob);
+          const a=document.createElement('a');a.href=url;a.download='assignment-draft.webm';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        });
+        if(snap.intent?.payload?.text!=null)addButton('Download selected writing',async()=>{const url=URL.createObjectURL(new Blob([snap.intent.payload.text],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='selected-writing.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+      }
+      if(snap.final && snap.error&&!snap.terminal)addButton('Retry submission sync',()=>controller.resumeSubmit());
     }
     for(const {item,controller} of reviews.values()) {
       const entry=reviews.get(item.id),snap=controller.snapshot();
+      const cutoff=lastData?.state.assignments.find(a=>a.id===item.assignment_id)?.closes_at;
+      if(item.accepted_bundle_id&&cutoff!=null&&cutoff>Date.now()){
+        const warning=document.createElement('span');warning.setAttribute('role','note');
+        warning.textContent='This assignment is still open, including any grace period. Evaluating locks this student’s accepted work; other students can still submit.';
+        panel.append(warning);
+      }
       if(snap.conflicted && entry.remote) {
         const label=document.createElement('span');label.textContent='Review changed on another device. Your local feedback is retained.';panel.append(label);
         const update={canonicalReview:entry.remote.review,editRevision:entry.remote.review_edit_revision};

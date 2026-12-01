@@ -6,8 +6,8 @@ export function effectivePublication(chain) {
 }
 export function participationPolicy(chain, now) {
   const item = chain.at(-1);
-  if (!item || !effectivePublication(chain)) return {can_read:false,can_participate:false,reason:'hidden'};
-  const starts = chain.map(row => timestamp(row.starts_at)).filter(value => value != null);
+  if (!item || !effectivePublication(chain)) return {can_read:false,can_participate:false,can_comment:false,can_submit:false,reason:'hidden'};
+  const starts = chain.map(row => timestamp(row.kind==='assignment'?row.schedule_starts_at??row.starts_at:row.starts_at)).filter(value => value != null);
   const start = starts.length ? Math.max(...starts) : null;
   const ends = (item.kind === 'assignment' ? [item] : chain)
     .map(row => timestamp(row.kind === 'assignment' ? row.closes_at : row.ends_at))
@@ -15,8 +15,9 @@ export function participationPolicy(chain, now) {
   const end = ends.length ? Math.min(...ends) : null;
   const future = start != null && now < start;
   const closed = end != null && now >= end;
+  const participate=!future && !closed && !item.evaluation_locked && !item.closure_locked;
   return {can_read:item.kind !== 'assignment' || !future,
-    can_participate:!future && !closed && !item.evaluation_locked && !item.closure_locked,
+    can_participate:participate,can_comment:item.kind==='lesson'&&participate,can_submit:item.kind==='assignment'&&participate,
     starts_at:start,ends_at:end,reason:future?'future':closed?'closed':
       item.evaluation_locked?'evaluation_locked':item.closure_locked?'closure_locked':null};
 }
