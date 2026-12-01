@@ -38,6 +38,7 @@ const CLASS_ASSET_REFERENCES = `
  UNION ALL SELECT cm.asset_id,u.class_id FROM unit_lesson_comments cm JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id WHERE cm.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN assignment_inbox_reviews g ON g.id=b.review_id AND b.review_kind='inbox' JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
+ UNION ALL SELECT COALESCE(r.source_asset_id,w.asset_id),u.class_id FROM assignment_submission_revisions r LEFT JOIN media_workflows w ON w.id=r.workflow_id AND w.generation=r.workflow_generation JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
  UNION ALL SELECT i.selected_asset_id,u.class_id FROM submission_intents i JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id WHERE i.selected_asset_id IS NOT NULL
 `;
 

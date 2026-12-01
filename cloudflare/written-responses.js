@@ -1,3 +1,4 @@
+import {ordinarySubmissionActive} from './ordinary-submissions.js';
 import {contentBatch,assertContentStatement,revisionFence} from './shared-content.js';
 import {statement as st,operation,conflict} from './assignment-operations.js';
 import {replacementPolicy} from './assignment-replacements.js';
@@ -15,7 +16,7 @@ export async function writtenResponseRoutes(req,env,user,path){
  if(list){
   if(assignment.owner_id!==user.id)conflict('Assignment unavailable.','FORBIDDEN',403);
   if(req.method!=='GET')conflict('Method not allowed.','INVALID_REQUEST',405);
-  return json({responses:(await st(env,'SELECT r.id,r.student_id,r.submitted_text,r.submission_revision,r.submitted_at,u.display_name,v.feedback,v.private_note,v.edit_revision,v.published_at,(SELECT s.asset_id FROM submissions s WHERE s.assignment_id=r.assignment_id AND s.participant_id=r.student_id) AS source_video_asset_id,(SELECT i.client_request_id FROM submission_intents i WHERE i.assignment_id=r.assignment_id AND i.student_id=r.student_id) AS source_video_request_id FROM written_responses r JOIN users u ON u.id=r.student_id LEFT JOIN written_response_reviews v ON v.response_id=r.id WHERE r.assignment_id=? AND r.submitted_at IS NOT NULL',assignment.id).all()).results});
+  return json({responses:(await st(env,'SELECT r.id,r.student_id,r.submitted_text,r.submission_revision,r.submitted_at,(SELECT b.id FROM assignment_submission_heads h JOIN assignment_submission_revisions b ON b.assignment_id=h.assignment_id AND b.student_id=h.student_id AND b.generation=h.generation AND b.revision=h.revision WHERE h.assignment_id=r.assignment_id AND h.student_id=r.student_id) AS accepted_bundle_id,u.display_name,v.feedback,v.private_note,v.edit_revision,v.published_at,(SELECT s.asset_id FROM submissions s WHERE s.assignment_id=r.assignment_id AND s.participant_id=r.student_id) AS source_video_asset_id,(SELECT i.client_request_id FROM submission_intents i WHERE i.assignment_id=r.assignment_id AND i.student_id=r.student_id) AS source_video_request_id FROM written_responses r JOIN users u ON u.id=r.student_id LEFT JOIN written_response_reviews v ON v.response_id=r.id WHERE r.assignment_id=? AND r.submitted_at IS NOT NULL',assignment.id).all()).results});
  }
  const member=await first(env,'SELECT 1 FROM class_memberships m JOIN units u ON u.class_id=m.class_id WHERE u.id=? AND m.user_id=?',assignment.unit_id,user.id);
  if(!member||assignment.release_at===null||Math.max(assignment.release_at,assignment.class_starts_at||0,assignment.unit_starts_at||0)>Date.now())conflict('Assignment unavailable.','FORBIDDEN',403);
@@ -23,6 +24,7 @@ export async function writtenResponseRoutes(req,env,user,path){
  const policy=await replacementPolicy(env,assignment.id,user.id);
  if(req.method==='GET')return json({response:current,feedback:current?await first(env,'SELECT published_feedback,published_at FROM written_response_reviews WHERE response_id=?',current.id):null,content_revision_id:assignment.content_revision_id,response_policy:policy});
  const submitting=req.method==='POST'&&!!student[2];
+ if(submitting&&assignment.extra_time_seconds===null&&!assignment.quiz_set_id&&await ordinarySubmissionActive(env))conflict('Submit all assignment responses together.','CLIENT_UPDATE_REQUIRED',426);
  if(!submitting&&!(req.method==='PUT'&&!student[2]))conflict('Method not allowed.','INVALID_REQUEST',405);
  const body=await req.json(),op=await operation(env,user,body,submitting?'written_submit':'written_save',assignment.id);
  if(op.replay)return json(op.replay);

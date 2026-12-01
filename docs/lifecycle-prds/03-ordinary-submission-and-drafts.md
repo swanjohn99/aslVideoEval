@@ -7,7 +7,7 @@ The user explicitly authorizes wiping existing project D1 data for this lifecycl
 This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
 
 
-Status: Planned.
+Status: Implemented behind an inactive capability; manual acceptance pending.
 Dependencies: [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md).
 Suggested branch: `codex/assignment-submit-bundles`.
 
@@ -70,3 +70,53 @@ Gate obsolete ordinary per-component Submit routes on activation while preservin
 ## Completion and handoff
 
 The whole-assignment boundary is atomic and wired through browser/server. No accepted media loses recovery rights merely because a draft or date changed. Keep activation off. The user manually tests: do not add/run automated suites. Review source, perform appropriate syntax/build checks, follow AGENTS.md for eligible commits/push, and document delivered contracts, actual checks, gaps, and next PR.
+
+
+## Implementation handoff (2026-11-30)
+
+Delivered the independently versioned `submission_version: 1` ordinary Submit on
+`POST /api/student/assignments/:id/submit`. Its immutable command pins the request
+ID, authored revision, acceptance generation/revision, writing draft revision,
+text snapshot, optional workflow/generation, and window generation/revision.
+A guarded D1 batch rechecks publication, enrollment, allocation, source revisions,
+review/closure locks and the assignment cutoff; it captures SQL time, writes the
+immutable bundle/head and submitted writing, changes video intent only when the
+selection changes, and records the original receipt. Exact retries use the
+operation ledger before inspecting the current head. Local writing need not wait
+for autosave: the submitted text is the pinned snapshot, fenced by the observed
+server draft revision, and is stored separately from the editable draft.
+
+The browser uses a separate ordinary controller with the existing account-scoped
+IndexedDB journal. Save prepares private video drafts; Submit/Resubmit pins the
+complete command and media before dispatch. Workflow allocation resolves only
+the pinned job, and its final transport payload is persisted before HTTP. Text-only
+commands require no media job or submission intent. Draft, device-pending,
+synchronizing, submitted and read-only states include retained-work downloads;
+terminal rejections stop acceptance retries and offer explicit reconciliation.
+Accepted writing and the accepted assignment revision are displayed separately
+from private edits. Timed dispatch and browser-folder handling remain separate.
+
+Accepted video generations now retain ownership independently of the newest
+draft head through allocation, multipart renewal/part completion, commit and
+attachment. Saving B does not supersede accepted A. Attachment uses the current
+accepted workflow/generation, while reference-aware cleanup and class retention
+include immutable/frozen bundle sources. Retaining A during a writing resubmit
+does not replace its intent, review source, or media event. Teacher review reads
+expose `accepted_bundle`; written response listings expose `accepted_bundle_id`
+for PRD 4 evaluation fencing.
+
+The additive `ordinary_submission_policy` migration defaults to **off** and its
+capability also requires active content lifecycle. No remote migration, D1 reset,
+deployment, or activation was performed. Obsolete ordinary component submission
+routes are fenced only after activation; private writing saves remain available.
+
+Validation performed: JavaScript syntax checks for every changed JS module;
+fresh in-memory SQLite compilation of all 54 personal migrations (activation
+confirmed off); esbuild bundles of the personal Worker and lifecycle browser
+client; the Cloudflare asset build using the existing recorder build; and
+`git diff --check`. All passed. No automated suites were added or run, as required
+by this PRD. Browser/D1/R2 behavior still needs the manual acceptance cases above,
+including two-device races and interrupted uploads, before activation. Existing
+untracked `test-results-*.txt` files are generated prior-run output and were not
+included in the source commit. PRD 4 owns quiz completion and teacher evaluation
+fencing; PRD 9 owns coordinated activation.

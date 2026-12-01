@@ -1,3 +1,4 @@
+import {ordinarySubmissionActive,submitOrdinaryAssignment,ordinarySubmissionProjection} from './ordinary-submissions.js';
 import {contentLifecycleActive} from './content-lifecycle.js';
 import {replacementPolicy} from './assignment-replacements.js';
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
@@ -64,9 +65,10 @@ const reviewInfo=async (env,user,id,kind)=>{
     'SELECT id,status,review_edit_revision,source_asset_id FROM review_publications '+
     'WHERE review_kind=? AND review_id=? ORDER BY created_at DESC LIMIT 1',kind,id);
   const media=await projectReviewMedia(env,kind,id);
+  const accepted=kind==='submission'?await first(env,`SELECT r.* FROM assignment_submission_heads h JOIN assignment_submission_revisions r ON r.assignment_id=h.assignment_id AND r.student_id=h.student_id AND r.generation=h.generation AND r.revision=h.revision JOIN submission_intents i ON i.assignment_id=h.assignment_id AND i.student_id=h.student_id WHERE i.id=?`,id):null;
   return {id:source.id,review_id:source.id,kind,source_asset_id:source.asset_id,
     review_edit_revision:source.review_edit_revision,review_updated_at_ms:source.review_updated_at_ms,review:JSON.parse(source.review_json||'{}'),
-    published:Boolean(source.published),publication,media_bindings:media};
+    published:Boolean(source.published),publication,media_bindings:media,accepted_bundle:accepted};
 };
 
 /** Returns null only when the legacy router should continue. */
@@ -80,7 +82,7 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
   if(path==='/api/lifecycle/capabilities'){
     if(req.method!=='GET') return error('BAD_REQUEST','Unsupported capability request.',405);
     const contentActive=await contentLifecycleActive(env);
-    return respond({...caps,content_lifecycle:{version:1,active:contentActive},assignment_submission:{version:1,active:false}});
+    return respond({...caps,content_lifecycle:{version:1,active:contentActive},assignment_submission:{version:1,active:await ordinarySubmissionActive(env)}});
   }
   // Every obsolete mutation path is fenced after activation, whether or not
   // its caller sends a purported v2 protocol_version header.
@@ -116,7 +118,11 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
         const tile=tiles.find(x=>x.assignment_id===assignmentId);
         const intent=tile&&await first(env,'SELECT * FROM submission_intents WHERE id=?',tile.id);
         const response_policy=await replacementPolicy(env,assignmentId,user.id);
-        return respond(tile?{...tile,final_intent:intent,media_ready:tile.media_ready,response_policy}: {final_intent:null,response_policy});
+        const bundle=await ordinarySubmissionProjection(env,user,assignmentId);
+        const assignment=await first(env,'SELECT content_revision_id,window_generation,lifecycle_revision FROM assignments WHERE id=?',assignmentId);
+        const writing=await first(env,'SELECT draft_text,draft_revision FROM written_responses WHERE assignment_id=? AND student_id=?',assignmentId,user.id);
+        const ordinary={bundle,submission_contract:{...assignment,draft_text:writing?.draft_text??null,writing_draft_revision:writing?.draft_revision||0,expected_generation:bundle?.generation||1,expected_revision:bundle?.revision||0}};
+        return respond(tile?{...tile,...ordinary,final_intent:intent,media_ready:tile.media_ready,response_policy}: {...ordinary,final_intent:null,response_policy});
       }
       if(req.method!=='POST')return error('BAD_REQUEST','Unsupported student lifecycle action.',405);
       const body=requireV2(await req.json());
@@ -124,7 +130,11 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
         return error('STALE_DESTINATION','Assignment URL and request differ.',409);
       const request={...body,assignment_id:assignmentId};
       if(action==='submit'){
-        const receipt=await finalizeStudentSubmission(env,user,request);
+        const ordinary=await ordinarySubmissionActive(env);
+        const assignment=await first(env,'SELECT extra_time_seconds,quiz_set_id FROM assignments WHERE id=?',assignmentId);
+        if(body.submission_version===1&&!ordinary)return error('CLIENT_UPDATE_REQUIRED','Assignment submission is not activated.',426);
+        if(ordinary&&assignment?.extra_time_seconds===null&&!assignment?.quiz_set_id&&body.submission_version!==1)return error('CLIENT_UPDATE_REQUIRED','Submit the whole assignment.',426);
+        const receipt=body.submission_version===1?await submitOrdinaryAssignment(env,user,request):await finalizeStudentSubmission(env,user,request);
         // D1 is authoritative; the background R2 delete is never awaited.
         onStudentSubmit();
         return respond(receipt,receipt.ready?200:202);

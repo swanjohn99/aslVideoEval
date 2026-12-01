@@ -1,21 +1,33 @@
 // Concrete identities isolate drafts; replacing a task never retargets writing.
 const panels=new Map();
+export async function ordinaryWritingSnapshot({assignmentId,accountId,request,fallback,contentRevisionId}){
+ const pane=[...panels.values()].find(p=>p.assignmentId===assignmentId&&p.accountId===accountId&&(!contentRevisionId||p.contentRevisionId===contentRevisionId));
+ if(pane){if(!pane.submissionSnapshot)throw new Error('Wait for your writing draft to load before submitting.');return pane.submissionSnapshot();}
+ if(fallback)return fallback;
+ const saved=await request('/api/student/assignments/'+encodeURIComponent(assignmentId)+'/written-response',{method:'GET'});
+ return {text:saved.response?.draft_text??null,revision:saved.response?.draft_revision||0};
+}
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 const requestId=()=>crypto.randomUUID();
 export async function mountWrittenResponse(root,{assignment,accountId,request}){
  const key=JSON.stringify(['written-response',accountId,assignment.id,assignment.content_revision_id]);
  if(panels.has(key)){const panel=panels.get(key);root.append(panel);void panel.refreshWriting?.();return;}
- const pane=node('section');panels.set(key,pane);root.append(pane);
+ const pane=node('section');pane.assignmentId=assignment.id;pane.accountId=accountId;pane.contentRevisionId=assignment.content_revision_id;panels.set(key,pane);root.append(pane);
+ const caps=await request('/api/lifecycle/capabilities',{method:'GET'}).catch(()=>null);
+ const ordinary=!!caps?.assignment_submission?.active&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
  const input=node('textarea');input.rows=8;input.maxLength=10000;input.setAttribute('aria-label','Written response');
  const status=node('p');status.setAttribute('role','status');
  const submit=node('button','Submit written response');submit.type='button';submit.dataset.writtenSubmit='true';
+ submit.hidden=ordinary;
  const copy=node('button','Download local writing');copy.type='button';
  copy.onclick=()=>{const a=node('a');a.href=URL.createObjectURL(new Blob([input.value],{type:'text/plain'}));a.download='written-response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
  pane.append(node('h2','Written response'),input,status,submit,copy);
+ const accepted=node('section');accepted.hidden=true;pane.append(accepted);
+ const showAccepted=response=>{accepted.hidden=!response?.submitted_at;if(!accepted.hidden)accepted.replaceChildren(node('h3','Accepted writing'),node('p',response.submitted_text||''));};
  const path='/api/student/assignments/'+encodeURIComponent(assignment.id)+'/written-response';
  let saved,revision=0,timer,dirty=false,conflicted=false,flight=Promise.resolve(),pending=null;
  const retain=()=>{try{localStorage.setItem(key,input.value);}catch{status.textContent='Local storage is unavailable. Download your writing before leaving.';}};
- try{saved=await request(path,{method:'GET'});revision=saved.response?.draft_revision||0;let local;try{local=localStorage.getItem(key);}catch{}input.value=local??saved.response?.draft_text??'';dirty=input.value!==(saved.response?.draft_text||'');if(saved.feedback?.published_feedback){const published=node('section');published.dataset.writtenFeedback='true';published.append(node('h3','Teacher feedback'),node('p',saved.feedback.published_feedback));pane.append(published);}if(saved.response?.submitted_at)status.textContent='Written response submitted.';if(dirty)status.textContent='Local writing restored. Review it before submitting; the server draft differs.';if(saved.response_policy?.can_respond===false){input.readOnly=true;submit.disabled=true;status.textContent='This response is read-only. Your local writing is retained.';}}
+ try{saved=await request(path,{method:'GET'});revision=saved.response?.draft_revision||0;showAccepted(saved.response);let local;try{local=localStorage.getItem(key);}catch{}input.value=local??saved.response?.draft_text??'';dirty=input.value!==(saved.response?.draft_text||'');if(saved.feedback?.published_feedback){const published=node('section');published.dataset.writtenFeedback='true';published.append(node('h3','Teacher feedback'),node('p',saved.feedback.published_feedback));pane.append(published);}if(saved.response?.submitted_at)status.textContent='Written response submitted.';if(dirty)status.textContent='Local writing restored. Review it before submitting; the server draft differs.';if(saved.response_policy?.can_respond===false){input.readOnly=true;submit.disabled=true;status.textContent='This response is read-only. Your local writing is retained.';}}
  catch(error){try{input.value=localStorage.getItem(key)||'';}catch{}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
  const save=(submitting=false)=>{
   retain();const text=input.value;
@@ -30,10 +42,11 @@ export async function mountWrittenResponse(root,{assignment,accountId,request}){
    finally{submit.disabled=conflicted;}
   });return flight;
  };
+ pane.submissionSnapshot=async()=>{clearTimeout(timer);const text=input.value;retain();await flight;if(conflicted)throw new Error('Reconcile the writing draft before submitting.');return {text,revision};};
  input.oninput=()=>{dirty=true;retain();status.textContent='Draft changes not submitted.';clearTimeout(timer);timer=setTimeout(()=>void save(),revision?500:0);};
  submit.onclick=()=>{clearTimeout(timer);void save(true);};
  pane.refreshWriting=async()=>{
-  try{const latest=await request(path,{method:'GET'});if(pending)return;
+  try{const latest=await request(path,{method:'GET'});showAccepted(latest.response);if(pending)return;
     if(!dirty&&latest.response?.draft_revision!==revision){input.value=latest.response?.draft_text||'';revision=latest.response?.draft_revision||0;retain();}
     input.readOnly=latest.response_policy?.can_respond===false;submit.disabled=input.readOnly||conflicted;
     let published=pane.querySelector('[data-written-feedback]');

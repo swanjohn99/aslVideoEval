@@ -50,6 +50,7 @@ const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM unit_lesson_comments cm WHERE cm.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submissions s WHERE s.asset_id=${alias}.id OR s.evaluated_asset_id=${alias}.id OR s.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM submission_intents i WHERE i.selected_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM assignment_submission_revisions r LEFT JOIN media_workflows w ON w.id=r.workflow_id AND w.generation=r.workflow_generation WHERE r.source_asset_id=${alias}.id OR w.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM assignment_inbox_reviews g WHERE g.asset_id=${alias}.id OR g.evaluated_asset_id=${alias}.id OR g.published_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM workspace_states t,json_each(CASE WHEN json_valid(t.library_json) THEN t.library_json ELSE '[]' END) j WHERE json_extract(j.value,'$.asset_id')=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries l WHERE l.asset_id=${alias}.id) OR
@@ -865,13 +866,15 @@ async function assertWorkflowCurrent(env, row) {
   if (row.status === 'expired' || row.expires_at <= Date.now() && !await protectedWorkflow(env,row.id))
     workflowFail('WORKFLOW_EXPIRED', 'This media workflow expired. Start a new workflow.', 410);
   if (row.status === 'superseded') workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
+  if(await first(env,'SELECT 1 FROM submission_intents WHERE workflow_id=? AND workflow_generation=?',row.id,row.generation))return;
   const head = await first(env, 'SELECT * FROM media_destination_heads WHERE destination_key=?', row.destination_key);
   if (head?.latest_workflow_id !== row.id || head.generation !== row.generation)
     workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
 }
 async function protectedWorkflow(env,id) {
   return !!await first(env,`SELECT 1 FROM submission_intents WHERE workflow_id=?
-    UNION ALL SELECT 1 FROM review_media_bindings WHERE workflow_id=? LIMIT 1`,id,id);
+    UNION ALL SELECT 1 FROM review_media_bindings WHERE workflow_id=?
+    UNION ALL SELECT 1 FROM assignment_submission_revisions WHERE workflow_id=? LIMIT 1`,id,id,id);
 }
 export async function findUploadByClientRequest(env, user, requestId) {
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, text(requestId, 100));
@@ -898,22 +901,23 @@ export async function reserveDeferredUpload(env, user, workflowId) {
   const now = Date.now(), token = uid();
   const claimed = await run(env, `UPDATE media_workflows SET lease_token=?,lease_until=? WHERE id=? AND owner_id=?
     AND status IN ('reserved','uploading') AND (lease_until IS NULL OR lease_until<?)
-    AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
-       AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`,
+    AND (EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
+       AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation))`,
     token, now + UPLOAD_CLAIM_TTL, row.id, user.id, now);
   if (!changes(claimed)) workflowFail('WORKFLOW_BUSY', 'A media upload session is initializing. Retry this request.');
   const oldUpload = row.current_upload_id;
   let id;
   try {
-    id = await initializeMultipartUpload(env, user, JSON.parse(row.request_json));
+    const accepted=await first(env,'SELECT 1 FROM submission_intents WHERE workflow_id=? AND workflow_generation=?',row.id,row.generation);
+    id = (await (await startUpload(env,user,JSON.parse(row.request_json),accepted?row:null)).json()).id;
     const updated = await env.DB.batch([
       statement(env, 'INSERT INTO media_workflow_sessions(upload_id,workflow_id,expires_at,created_at) VALUES(?,?,?,?)',
         id, row.id, now + UPLOAD_SESSION_TTL, now),
       statement(env, `UPDATE media_workflows SET current_upload_id=?,asset_id=NULL,status='uploading',
         lease_token=NULL,lease_until=NULL,updated_at=?
         WHERE id=? AND owner_id=? AND lease_token=? AND status IN ('reserved','uploading')
-        AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
-          AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`, id, now, row.id, user.id, token),
+        AND (EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
+          AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation))`, id, now, row.id, user.id, token),
     ]);
     if (!changes(updated[1])) workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
     if (oldUpload) {
@@ -996,7 +1000,7 @@ export async function projectPendingMedia(env, user, view = 'both') {
   return result;
 }
 
-async function startUpload(env, user, body) {
+async function startUpload(env, user, body, acceptedWorkflow=null) {
   if (!env.VIDEOS) throw new HttpError('The private R2 bucket binding VIDEOS is not configured.', 503);
   const kind = body.kind;
   if (!['submission','correction','reference','evaluated','assignment','assignment_inbox'].includes(kind)) throw new HttpError('Invalid video kind.');
@@ -1018,10 +1022,10 @@ async function startUpload(env, user, body) {
       throw new HttpError('The teacher video inbox is only for regular assignments.', 409);
     }
   } else if (kind === 'submission') {
-    assignment = await assignmentFor(env, user, body.assignment_id, 'member');
+    assignment = acceptedWorkflow ? await first(env.contentSystemEnv||env,'SELECT a.*,u.class_id FROM assignments a JOIN units u ON u.id=a.unit_id WHERE a.id=?',acceptedWorkflow.assignment_id) : await assignmentFor(env, user, body.assignment_id, 'member');
     source = await first(env, 'SELECT * FROM submissions WHERE assignment_id=? AND participant_id=?', assignment.id, user.id);
-    if (source?.published || source?.submission_locked) throw new HttpError('This assignment is closed for submissions.', 409);
-    if (source?.in_progress_locked) throw new HttpError('This video is in progress with a teacher. Replacement is disabled.', 409);
+    if (!acceptedWorkflow && (source?.published || source?.submission_locked)) throw new HttpError('This assignment is closed for submissions.', 409);
+    if (!acceptedWorkflow && source?.in_progress_locked) throw new HttpError('This video is in progress with a teacher. Replacement is disabled.', 409);
     if (body.evaluation_attempt_id) {
       const attempt = await first(env, 'SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=?',
         String(body.evaluation_attempt_id || ''), assignment.id, user.id);
@@ -1078,7 +1082,8 @@ async function ownedUpload(env, user, id) {
     throw new HttpError('Legacy unit discussions are archived.',409);
   if (upload.kind === 'unit_feedback') await unitFor(env, user, upload.unit_id, true);
   if (upload.kind === 'unit_comment') await feedbackVideoFor(env, user, upload.feedback_video_id);
-  if (upload.assignment_id) await assignmentFor(env, user, upload.assignment_id, upload.kind === 'submission' ? 'member' : 'owner');
+  const accepted=upload.kind==='submission'&&await first(env,`SELECT 1 FROM submission_intents i JOIN media_workflows w ON w.id=i.workflow_id AND w.generation=i.workflow_generation WHERE w.current_upload_id=? AND w.owner_id=?`,upload.id,user.id);
+  if (upload.assignment_id&&!accepted) await assignmentFor(env, user, upload.assignment_id, upload.kind === 'submission' ? 'member' : 'owner');
   if (upload.state === 'aborted') throw new HttpError('This upload was cancelled.', 409);
   return upload;
 }
@@ -1459,7 +1464,7 @@ async function uploadRoute(req, env, user, path) {
       SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM media_workflows w
         JOIN media_destination_heads h ON h.destination_key=w.destination_key
         WHERE w.id=? AND w.current_upload_id=? AND w.status='uploading'
-        AND h.latest_workflow_id=w.id AND h.generation=w.generation)
+        AND ((h.latest_workflow_id=w.id AND h.generation=w.generation) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=w.id AND i.workflow_generation=w.generation)))
       ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size,
         verified_sha256=excluded.verified_sha256,verified_at=excluded.verified_at`,
       upload.id,number,part.etag,expected,digest,digest?Date.now():null,digest,workflow?.id||null,upload.id);
@@ -1496,8 +1501,8 @@ async function uploadRoute(req, env, user, path) {
         const completed = await completeUploadBytes(env, upload);
         const updated = await run(env, `UPDATE media_workflows SET status='ready',asset_id=?,updated_at=?
           WHERE id=? AND status='uploading' AND current_upload_id=?
-          AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
-            AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`,
+          AND (EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
+            AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation))`,
           completed.asset_id,Date.now(),workflow.id,upload.id);
         if (!changes(updated)) {
           const concurrent = await getMediaWorkflow(env, user, workflow.id);
@@ -1517,6 +1522,7 @@ async function uploadRoute(req, env, user, path) {
   }
   if (!match[2] && req.method === 'DELETE') {
     // Never delete a committed submission or published evaluation on cancellation.
+    if(deferred&&await protectedWorkflow(env,deferred.workflow_id))throw new HttpError('Accepted media cannot be canceled.',409);
     if (upload.state === 'pending') {
       await run(env, "UPDATE uploads SET state='aborted' WHERE id=? AND state='pending'", upload.id);
       await multipart.abort().catch(() => {});
