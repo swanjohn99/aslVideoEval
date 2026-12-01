@@ -1,6 +1,6 @@
 import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
-import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays} from '../web/schedule-dates.js';
+import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,scheduleDate} from '../web/schedule-dates.js';
 
 const tables={class:'classes',unit:'units',lesson:'unit_lessons',assignment:'assignments'};
 const first=(env,sql,...args)=>st(env,sql,...args).first();
@@ -25,7 +25,7 @@ async function graph(env,user,kind,id){
 const parentOf=(nodes,item)=>item.kind==='class'?null:nodes.find(n=>n.kind===(item.kind==='unit'?'class':'unit')&&n.id===(item.class_id||item.unit_id));
 function branch(nodes,item){return nodes.filter(node=>{let current=node;while(current){if(current.kind===item.kind&&current.id===item.id)return true;current=parentOf(nodes,current);}return false;});}
 function effectiveStart(nodes,item){const values=[];for(let n=item;n;n=parentOf(nodes,n))if(n.starts_at!=null)values.push(n.starts_at);return values.length?Math.max(...values):null;}
-function validate(nodes){
+export function validateLifecycleGraph(nodes){
   const invalid=[];
   for(const n of nodes){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
@@ -48,13 +48,24 @@ export function closureStatements(env,assignmentId,now,reason='scheduled'){
 export async function contentLifecycleRoute(req,env,user,path){
   const match=/^\/api\/content\/(class|unit|lesson|assignment)\/([^/]+)\/lifecycle$/.exec(path);
   if(!match)return null;
+  // Canonical ownership checks and receipts need the tombstones, including on replay.
+  if(env.lifecycleDB)env={...env,rawContentDB:env.lifecycleDB};
   if(!await contentLifecycleActive(env))conflict('Content lifecycle is not activated.','CLIENT_UPDATE_REQUIRED',426);
   const {course,nodes,target}=await graph(env,user,match[1],match[2]);
-  if(req.method==='GET')return response({item:target,hierarchy_revision:course.hierarchy_revision});
+  if(req.method==='GET'){
+    if(!target||target.deleted_at!=null||course.deleted_at!=null)conflict('Content unavailable.','CONTENT_DELETED',404);
+    const subtree=branch(nodes,target).filter(n=>n.deleted_at==null);
+    const summary=Object.fromEntries(Object.keys(tables).map(kind=>[kind,subtree.filter(n=>n.kind===kind).length]));
+    return response({item:target,hierarchy_revision:course.hierarchy_revision,subtree_summary:summary});
+  }
   if(req.method!=='POST')conflict('Unsupported method.','INVALID_REQUEST',405);
   const body=await req.json(),op=await operation(env,user,body,'content_lifecycle',match[1]+':'+match[2]);
   if(op.replay)return response(op.replay);
+  if(!target||target.deleted_at!=null||course.deleted_at!=null)conflict('Content unavailable.','CONTENT_DELETED',404);
   if(!['publish','draft','schedule','close','delete'].includes(body.action))conflict('Unknown lifecycle action.','INVALID_REQUEST',400);
+  if(body.contract_version!==1)conflict('Lifecycle contract version 1 is required.','CLIENT_UPDATE_REQUIRED',426);
+  if(body.recursive!=null&&typeof body.recursive!=='boolean')conflict('Recursive must be a boolean.','INVALID_REQUEST',400);
+  if(body.recursive&&body.action!=='publish'&&body.action!=='delete')conflict('Only Publish All may recurse.','INVALID_REQUEST',400);
   if(body.expected_revision!==target.lifecycle_revision||body.expected_hierarchy_revision!==course.hierarchy_revision)conflict('The hierarchy changed. Refresh and try again.','LIFECYCLE_CONFLICT');
   const now=Date.now(),before=structuredClone(nodes),affected=branch(nodes,target),selected=body.recursive||body.action==='delete'?affected:[target];
   if(target.deleted_at!=null)conflict('Content was deleted.','CONTENT_DELETED',404);
@@ -62,49 +73,70 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.action==='publish')for(const n of selected){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
     n.publication_state='published';
-    if(n.first_published_at==null){n.first_published_at=now;if(n.starts_at==null)n.starts_at=Math.max(now,effectiveStart(nodes,n)||0);}
+    if(n.first_published_at==null)n.first_published_at=now;
+    if(n.starts_at==null)n.starts_at=Math.max(now,effectiveStart(nodes,n)||0);
   }
   if(body.action==='draft')target.publication_state='draft';
   if(body.action==='delete')for(const n of selected)n.deleted_at??=now;
   if(body.action==='close'){target.ends_at=now;target.end_origin='manual_close';}
   if(body.action==='schedule'){
     const schedule=body.schedule;if(!schedule||typeof schedule!=='object')conflict('A schedule is required.','INVALID_REQUEST',400);
-    const date=(value,end=false)=>scheduleTimestamp(value,course.schedule_timezone,end,course.submission_deadline_time);
+    if(!course.submission_settings_configured)conflict('Configure the class timezone and deadline first.','INVALID_SCHEDULE',409);
+    const timezone=Object.hasOwn(schedule,'timezone')?normalizeScheduleTimezone(schedule.timezone):course.schedule_timezone;
+    if(timezone!==course.schedule_timezone){
+      if(target.kind!=='class')conflict('Timezone belongs to the class.','INVALID_REQUEST',400);
+      for(const n of affected){
+        if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
+        if(n.starts_at!=null)n.starts_at=scheduleTimestamp(scheduleDate(n.starts_at,course.schedule_timezone),timezone);
+        if(n.end_origin!=='manual_close'&&n.ends_at!=null)n.ends_at=scheduleTimestamp(scheduleDate(n.ends_at,course.schedule_timezone,true),timezone,true,course.submission_deadline_time);
+        if(n.kind==='assignment'&&n.due_at!=null)n.due_at=scheduleTimestamp(scheduleDate(n.due_at,course.schedule_timezone,true),timezone,true,course.submission_deadline_time);
+      }
+      target.schedule_timezone=timezone;
+    }
+    const date=(value,end=false)=>scheduleTimestamp(value,timezone,end,course.submission_deadline_time);
+    const rebasedStart=target.starts_at;
     if(Object.hasOwn(schedule,'start'))target.starts_at=date(schedule.start);
     if(target.kind==='assignment'){
       const dueChanged=Object.hasOwn(schedule,'due'),graceChanged=Object.hasOwn(schedule,'grace_days');
       if(graceChanged&&(!Number.isInteger(schedule.grace_days)||schedule.grace_days<0||schedule.grace_days>3650))conflict('Grace must be whole calendar days.','INVALID_REQUEST',400);
       if(dueChanged)target.due_at=date(schedule.due,true);
       if(graceChanged)target.grace_days=schedule.grace_days;
-      if(dueChanged||graceChanged){target.ends_at=shiftCalendarDays(target.due_at,target.grace_days,course.schedule_timezone);target.end_origin='schedule';}
+      if(dueChanged||graceChanged){target.ends_at=shiftCalendarDays(target.due_at,target.grace_days,timezone);target.end_origin='schedule';}
     }else if(Object.hasOwn(schedule,'end')){target.ends_at=date(schedule.end,true);target.end_origin='schedule';}
     const previous=before.find(n=>n.id===target.id&&n.kind===target.kind);
-    if(previous.starts_at!=null&&target.starts_at!=null&&previous.starts_at!==target.starts_at){
-      const delta=calendarDayDelta(previous.starts_at,target.starts_at,course.schedule_timezone);
+    if(rebasedStart!=null&&target.starts_at!=null&&rebasedStart!==target.starts_at){
+      const delta=calendarDayDelta(rebasedStart,target.starts_at,timezone);
       for(const n of affected){
-        if(n!==target&&n.starts_at!=null)n.starts_at=shiftCalendarDays(n.starts_at,delta,course.schedule_timezone);
+        if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
+        if(n!==target&&n.starts_at!=null)n.starts_at=shiftCalendarDays(n.starts_at,delta,timezone);
         if(['lesson','assignment'].includes(n.kind)){
           const endExplicit=n===target&&(Object.hasOwn(schedule,'end')||Object.hasOwn(schedule,'due')||Object.hasOwn(schedule,'grace_days'));
-          if(!endExplicit&&n.end_origin!=='manual_close')n.ends_at=shiftCalendarDays(n.ends_at,delta,course.schedule_timezone);
-          if(n.kind==='assignment'&&!(n===target&&Object.hasOwn(schedule,'due')))n.due_at=shiftCalendarDays(n.due_at,delta,course.schedule_timezone);
+          if(!endExplicit&&n.end_origin!=='manual_close')n.ends_at=shiftCalendarDays(n.ends_at,delta,timezone);
+          if(n.kind==='assignment'&&!(n===target&&Object.hasOwn(schedule,'due')))n.due_at=shiftCalendarDays(n.due_at,delta,timezone);
         }
       }
+    }else if(previous.starts_at==null&&target.starts_at!=null){
+      for(const n of affected)if(n!==target&&n.starts_at==null&&n.deleted_at==null&&!n.hidden&&n.archived_at==null)n.starts_at=effectiveStart(nodes,n);
     }
   }
-  if(['schedule','close'].includes(body.action))for(const n of affected)if(n.kind==='unit'&&n.end_origin!=='manual_close')n.ends_at=parentOf(nodes,n).ends_at;
-  validate(nodes);
-  const statements=[assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id])];
+  if(['schedule','close'].includes(body.action))for(const n of affected)if(n.kind==='unit'&&n.deleted_at==null&&n.end_origin!=='manual_close')n.ends_at=parentOf(nodes,n).ends_at;
+  if(body.action!=='delete')validateLifecycleGraph(nodes);
+  const guard=crypto.randomUUID();
+  const statements=[assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id]),
+    assertContentStatement(env,`EXISTS(SELECT 1 FROM ${tables[target.kind]} WHERE id=? AND lifecycle_revision=?)`,[target.id,body.expected_revision]),
+    st(env,'INSERT INTO content_schedule_guards(class_id,token) VALUES(?,?)',course.id,guard)];
   for(const old of before.filter(n=>n.kind==='assignment'&&affected.some(a=>a.id===n.id&&a.kind===n.kind)))statements.push(...closureStatements(env,old.id,now));
   for(const n of nodes){
     const old=before.find(x=>x.id===n.id&&x.kind===n.kind);if(JSON.stringify(n)===JSON.stringify(old))continue;
     const fields=['publication_state','first_published_at','deleted_at','end_origin'],values=fields.map(f=>n[f]??null);
     fields.push(n.kind==='assignment'?'schedule_starts_at':'starts_at',n.kind==='assignment'?'closes_at':'ends_at');values.push(n.starts_at,n.ends_at);
+    if(n.kind==='class'){fields.push('schedule_timezone');values.push(n.schedule_timezone);}
     if(n.kind==='assignment'){
       fields.push('due_at','grace_days','release_at','window_generation');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null,old.closes_at!=null&&old.closes_at<=now&&(n.ends_at==null||n.ends_at>now)?old.window_generation+1:old.window_generation);
     }
     statements.push(st(env,`UPDATE ${tables[n.kind]} SET ${fields.map(f=>f+'=?').join(',')},lifecycle_revision=lifecycle_revision+1 WHERE id=?`,...values,n.id));
     if(n.kind==='assignment')statements.push(...closureStatements(env,n.id,now,body.action));
   }
-  statements.push(st(env,'UPDATE classes SET hierarchy_revision=hierarchy_revision+1 WHERE id=?',course.id),st(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
-  return response(await op.commit(statements,{ok:true,revision:target.lifecycle_revision+1,hierarchy_revision:course.hierarchy_revision+1,accepted_at:now}));
+  statements.push(st(env,'DELETE FROM content_schedule_guards WHERE class_id=? AND token=?',course.id,guard),st(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
+  return response(await op.commit(statements,null,{sql:`SELECT json_object('ok',json('true'),'revision',x.lifecycle_revision,'hierarchy_revision',c.hierarchy_revision,'accepted_at',?) FROM ${tables[target.kind]} x JOIN classes c ON c.id=? WHERE x.id=?`,bindings:[now,course.id,target.id]}));
 }

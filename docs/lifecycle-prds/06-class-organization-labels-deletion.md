@@ -7,7 +7,7 @@ The user explicitly authorizes wiping existing project D1 data for this lifecycl
 This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
 
 
-Status: Planned.
+Status: Implemented; manual acceptance and PR 5 release integration pending. Activation remains off.
 Dependencies: [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md); integrate with [PRD 5](05-lifecycle-ui-and-historical-review.md) before release.
 Suggested branch: `codex/class-personal-organization`.
 
@@ -71,3 +71,13 @@ Let reference-aware retention own bytes. Removing a logically deleted instructio
 ## Completion and handoff
 
 Both roles have synced personal organization independent of permissions; all deletion entrypoints are logical. Leave activation off until PR 7. User manually tests; do not add/run automated suites. Review source and appropriate syntax/build checks, follow AGENTS.md for eligible commits/push, and record actual checks, remaining gaps, and next PR.
+
+### Implementation handoff
+
+- `/classes` organizes teaching classes; `/classes?view=participating` organizes enrolled classes. Both views provide synced tabs, private many-to-many labels, scoped descendant search, independent expansion, inactive period/date filters, and represented calendar shortcuts. Studio links to the corresponding class view.
+- Label management uses ownership/revision guards, atomic reorder, and current class-access checks. Organizer preferences use separate revisions per account/view. Conflicts retain entered names or selected filters; deleted label selections fall back to Current.
+- Activated class, unit, lesson, and assignment deletion uses the canonical lifecycle service, subtree counts, and an immediate-access confirmation. Tombstones remain available to canonical ownership checks and idempotent receipts, while ordinary content/media projections omit deleted branches. Legacy deletes and lesson omission fail closed when activated. Breadcrumb hiding remains independent.
+- Retention ignores deleted instructional consumers when deciding indefinite exemptions, while keeping live instructional/library consumers and the existing reference-aware expiration policy. Organizer code never deletes R2 objects.
+- Preserved the pending shared lifecycle backend source and migration snapshot present during implementation, including publication/access projections, schedule guards, independent assignment closure, and receipt projection changes. That prerequisite work was already underway in the original checkout; this PR uses an isolated worktree to avoid later concurrent edits.
+- Validation: JavaScript syntax checks; browser bundles for Classes and Studio; Worker bundle; whitespace/diff review; all 54 personal migrations compiled against ephemeral SQLite with `content_lifecycle_policy.active=0`. No automated test suites were added or run. No remote D1 reset, migration, activation, or deployment was performed.
+- Remaining validation: the manual acceptance checklist above, including two-device sync, keyboard/mobile behavior, permission denial, dirty navigation, saved URLs after deletion, and shared media retention. PR 5 must integrate the full lifecycle controls/historical review before release. Next: PR 7 activation/release work after those prerequisites and manual checks pass.

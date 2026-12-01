@@ -16,6 +16,7 @@ import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
+import {createClassOrganizer} from './class-organizer-ui.js';
 
 const $ = id => document.getElementById(id);
 const assignmentLessonRoot=cloneLessonContentMarkup($('unit-lesson-preview'),$('assignment-lesson-host'));
@@ -524,7 +525,7 @@ function openText(action, parent, title, assignment = false, current = null, inl
   form.dataset.editId = current?.id || '';
   const deleteAssignment=$('assignment-delete');
   deleteAssignment.hidden=!(assignment && current?.id);
-  deleteAssignment.disabled=!!current?.has_submissions;
+  deleteAssignment.disabled=!!current?.has_submissions&&!data?.content_lifecycle_active;
   deleteAssignment.title=deleteAssignment.disabled?'Cannot delete an assignment that has student submissions.':'';
   $('assignment-delete-error').hidden=true;
   $('assignment-delete-error').textContent='';
@@ -665,9 +666,15 @@ function unitFeedbackLink(course, unit, teaching = false) {
 }
 function deleteButton(kind,id,locked) {
  const button=actionButton('Delete',async()=>{ const label={classes:'class',units:'unit',assignments:'assignment'}[kind];
- if(!confirm(`Delete this ${label}?${kind === 'assignments' ? '' : ' Its assignments, unit videos, and discussion comments will also be removed.'}`))return;
- try { await request('/api/'+kind+'/'+encodeURIComponent(id),{method:'DELETE'}); await refresh(); message('Deleted.'); } catch(error){message(error.message,true);} });
- button.classList.add('danger'); button.disabled=locked; if(locked)button.title='Cannot delete: archived content or student submissions are preserved in this branch.'; return button;
+ try {if(!await deleteClassContent(label,id))return;await refresh();message('Deleted.');}catch(error){message(error.message,true);} });
+ button.classList.add('danger'); button.disabled=locked&&!data?.content_lifecycle_active; if(button.disabled)button.title='Cannot delete: archived content or student submissions are preserved in this branch.'; return button;
+}
+async function deleteClassContent(kind,id){
+  if(!data?.content_lifecycle_active){if(!confirm(`Delete this ${kind}?`))return false;await request(`/api/${kind==='class'?'classes':kind+'s'}/${encodeURIComponent(id)}`,{method:'DELETE'});return true;}
+  const path=`/api/content/${kind}/${encodeURIComponent(id)}/lifecycle`,snapshot=await request(path);
+  const summary=Object.entries(snapshot.subtree_summary).filter(([,count])=>count).map(([type,count])=>`${count} ${type}${count===1?'':'s'}`).join(', ');
+  if(!confirm(`Delete ${summary}? Online access ends immediately, including saved links. Required submissions, feedback, locks, and authored history are retained. There is no Restore.`))return false;
+  await request(path,{method:'POST',body:JSON.stringify({contract_version:1,client_request_id:crypto.randomUUID(),action:'delete',expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision})});return true;
 }
 function breadcrumbVisibilityButton(kind,item) {
   const hidden = !!item.breadcrumb_hidden;
@@ -688,6 +695,8 @@ function breadcrumbVisibilityButton(kind,item) {
 }
 const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
+const organizerOpenClasses=new Set();
+const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true)});
 function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
@@ -902,7 +911,7 @@ function teachingMenu(course,unit=null){
     add('Video retention',()=>openText('class','', 'Video retention',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days}));
     add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
-    add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
+    if(!data.content_lifecycle_active)add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
     choices.append(breadcrumbVisibilityButton('classes',course));
     choices.append(deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions))));
   }else{
@@ -946,6 +955,7 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
       ? openInlineLesson(unit,host,item.id)
       : openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich,video_asset_id:item.video_asset_id,extra_time_seconds:item.extra_time_seconds,max_attempts:item.max_attempts,continuous_recording_only:item.continuous_recording_only,quiz_question_count:item.quiz_question_count,video_filename:item.video_filename,replacement_not_allowed:item.replacement_not_allowed,has_submissions:item.has_submissions,release_at:item.release_at,closes_at:item.closes_at,timing_revision:item.timing_revision},host));
     edit.classList.add('content-title');edit.setAttribute('aria-label','Expand '+item.kind+': '+item.title+(searchMatch?.items.has(item.id)?' (search match)':''));focusKey(edit,'content:'+item.id);row.append(type,edit,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
+    if(data.content_lifecycle_active)row.append(actionButton('Delete '+item.kind,async()=>{if(!dismissInlineEditor(false))return;try{if(await deleteClassContent(item.kind,item.id)){await refresh();message('Deleted.');}}catch(error){message(error.message,true);}}));
     if(item.kind==='assignment'){
       const badge=document.createElement('span');badge.className='content-badge';badge.textContent=!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';if(badge.textContent)row.append(badge);
       if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
@@ -1015,14 +1025,30 @@ function updateExpandedClassTitle(title) {
 const expandedClassTitleObserver=new ResizeObserver(entries=>{
   for(const {target} of entries)updateExpandedClassTitle(target);
 });
+function renderOrganizedParticipatingClass(match){
+  const {course}=match,card=document.createElement('article');card.className='cloud-class';
+  const title=document.createElement('h2');title.textContent=course.name;
+  const expanded=searchingClasses()?(teachingUI.searchClassId===undefined?match.units.size>0:teachingUI.searchClassId===course.id):organizerOpenClasses.has(course.id);
+  const toggle=actionButton(expanded?'Collapse':'Expand',()=>{if(!dismissInlineEditor(false))return;if(searchingClasses())teachingUI.searchClassId=expanded?null:course.id;else if(expanded)organizerOpenClasses.delete(course.id);else organizerOpenClasses.add(course.id);renderDashboard();});toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);
+  card.append(title,toggle,organizer.badge(course),organizer.associations(course));
+  if(expanded)for(const unit of course.units){
+    const section=document.createElement('section'),unitMatch=match.units.get(unit.id),open=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!!unitMatch?.items.size);
+    const unitToggle=actionButton(unit.title,()=>{setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!open);renderDashboard();});unitToggle.setAttribute('aria-expanded',String(open));section.append(unitToggle);
+    if(open)for(const item of [...(unit.lessons||[]).map(item=>({...item,kind:'lesson'})),...(unit.assignments||[]).map(item=>({...item,kind:'assignment'}))]){
+      const link=document.createElement('a');link.className='button secondary';const params=new URLSearchParams({view:'participating',class:course.id,unit:unit.id});params.set(item.kind==='lesson'?'unit_lesson':'assignment',item.id);link.href='/studio?'+params;link.textContent=item.title;section.append(link);
+    }
+    card.append(section);
+  }
+  return card;
+}
 function renderTeachingClass(course,match,expandedClassId){
    const archived=Boolean(course.archived_at),searching=searchingClasses();
   const card=document.createElement('article');card.className=`cloud-class teaching-class${archived?' is-archived':''}`;
-  const expanded=expandedClassId===course.id;const row=document.createElement('div');row.className='accordion-row class-accordion-row';row.dataset.accordionId=course.id;
+  const expanded=data.content_lifecycle_active&&!searching?organizerOpenClasses.has(course.id):expandedClassId===course.id;const row=document.createElement('div');row.className='accordion-row class-accordion-row';row.dataset.accordionId=course.id;
   const toggleClass=()=>{
     if(!dismissInlineEditor(false))return;
     const next=expanded?null:course.id;
-    if(searching)teachingUI.searchClassId=next;else teachingUI.openClassId=next;
+    if(searching)teachingUI.searchClassId=next;else if(data.content_lifecycle_active){if(expanded)organizerOpenClasses.delete(course.id);else organizerOpenClasses.add(course.id);}else teachingUI.openClassId=next;
     renderDashboard();
     const target=restoreClassFocus('class:'+course.id);
     if(!expanded)scrollExpandedClass(target);
@@ -1041,6 +1067,7 @@ function renderTeachingClass(course,match,expandedClassId){
   const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
   const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openText('unit',course.id,'Create unit'),()=>unitLibrary.open({id:'',classId:course.id})),teachingMenu(course));
   row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
+  if(data.content_lifecycle_active){metadata.append(organizer.badge(course));actions.append(organizer.associations(course));}
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';
@@ -1146,18 +1173,26 @@ function renderDashboard() {
     let saved=null;try{saved=JSON.parse(localStorage.getItem(`clipresponse-class-periods:${data.user.id}`));}catch{}
     teachingUI.periods=readClassPeriods(saved);
     teachingUI.openClassId=null;teachingUI.openUnits.clear();
+    organizerOpenClasses.clear();
     teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();teachingUI.memberEmailDrafts.clear();
     updateClassSearch('');$('class-search').value='';
   }
   for(const button of document.querySelectorAll('[data-class-period]'))button.setAttribute('aria-pressed',String(teachingUI.periods.has(button.dataset.classPeriod)));
-  const courses=orderClassesNewestFirst(data.classes_teaching),query=teachingUI.query.trim();
-  const results=searchTeachingClasses(courses,teachingUI.periods,query);
+  const activeOrganizer=!!data.content_lifecycle_active;
+  document.querySelector('.class-period-filters').hidden=activeOrganizer;
+  $('class-organizer').hidden=!activeOrganizer;
+  $('add-class').hidden=activeOrganizer&&organizer.view==='participating';
+  document.querySelector('#classes-header-controls > .teaching-menu').hidden=activeOrganizer&&organizer.view==='participating';
+  const courses=orderClassesNewestFirst(activeOrganizer?organizer.classes():data.classes_teaching),query=teachingUI.query.trim();
+  const results=searchTeachingClasses(courses,activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods,query);
   const teaching=$('teaching-classes'),active=document.activeElement;
+  if(activeOrganizer)teaching.setAttribute('role','tabpanel');else teaching.removeAttribute('role');
+  teaching.closest('.classes-section').setAttribute('aria-label',activeOrganizer&&organizer.view==='participating'?'Classes you take':'Classes you teach');
   const key=teaching.contains(active)?active.dataset.classFocusKey:null;
   expandedClassTitleObserver.disconnect();
   // In search, automatically reveal only the first matching descendant until a class is explicitly toggled.
   const expandedClassId=query?(teachingUI.searchClassId===undefined?(results.find(match=>match.units.size>0)?.course.id??null):teachingUI.searchClassId):teachingUI.openClassId;
-  teaching.replaceChildren(...results.map(match=>renderTeachingClass(match.course,match,expandedClassId)));
+  teaching.replaceChildren(...results.map(match=>activeOrganizer&&organizer.view==='participating'?renderOrganizedParticipatingClass(match):renderTeachingClass(match.course,match,expandedClassId)));
   for(const title of teaching.querySelectorAll('.class-accordion-row > .accordion-name > .accordion-name-button[aria-expanded="true"]')){
     updateExpandedClassTitle(title);
     expandedClassTitleObserver.observe(title);
@@ -1169,6 +1204,10 @@ function renderDashboard() {
 }
 async function refresh() {
   data = await request('/api/lms/dashboard');
+  if(data.content_lifecycle_active){
+    const view=new URLSearchParams(location.search).get('view')==='participating'?'participating':'teaching';
+    await organizer.load(data.user.id,view,view==='teaching'?data.classes_teaching:data.classes_participating);
+  }
   videoStorage.setUser(data.user);
   if (teachingLibraryAccount !== data.user.id) {
     teachingLibraryAccount = data.user.id;
@@ -1215,12 +1254,11 @@ $('class-settings-dialog').addEventListener('close',()=>{if(!$('class-settings-s
 $('assignment-delete').onclick=async()=>{
   const form=$('text-form'),id=form.dataset.editId,control=$('assignment-delete');
   if(!id||form.elements.action.value!=='assignment'||control.disabled||form.dataset.saving==='true'||form.dataset.deleting==='true')return;
-  if(!confirm('Delete this assignment?'))return;
   const save=form.querySelector('.actions button:last-child'),cancel=form.querySelector('.actions [data-close]');
   form.dataset.deleting='true';control.disabled=save.disabled=cancel.disabled=true;
   $('assignment-delete-error').hidden=true;
   try{
-    await request('/api/assignments/'+encodeURIComponent(id),{method:'DELETE'});
+    if(!await deleteClassContent('assignment',id))return;
     closeTextEditor();
     message('Assignment deleted.');
     void refresh().catch(error=>message('Deleted, but could not refresh classes: '+error.message,true));

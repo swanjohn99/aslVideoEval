@@ -9,8 +9,8 @@ export async function operation(env,user,body,kind,target){
  const replay=await read();
  const check=row=>{if(row.canonical_request_sha256!==hash)conflict('Request ID was reused for different content.','IDEMPOTENCY_KEY_REUSED');return JSON.parse(row.acknowledgement_json);};
  let committed=false;
- return {replay:replay?check(replay):null,get committed(){return committed;},async commit(statements,ack){
-  try{await contentBatch(env,[...statements,statement(env,'INSERT INTO lifecycle_operations VALUES(?,?,?,?,?,?,?,?)',user.id,body.client_request_id,kind,'assignment_response',target,hash,JSON.stringify(ack),Date.now())]);committed=true;return ack;}
+ return {replay:replay?check(replay):null,get committed(){return committed;},async commit(statements,ack,projection=null){
+  try{const receipt=projection?statement(env,'INSERT INTO lifecycle_operations SELECT ?,?,?,?,?,?,('+projection.sql+'),?',user.id,body.client_request_id,kind,kind,target,hash,...projection.bindings,Date.now()):statement(env,'INSERT INTO lifecycle_operations VALUES(?,?,?,?,?,?,?,?)',user.id,body.client_request_id,kind,kind,target,hash,JSON.stringify(ack),Date.now());await contentBatch(env,[...statements,receipt]);committed=true;return projection?check(await read()):ack;}
   catch(error){const prior=await read();if(prior)return check(prior);throw error;}
  }};
 }
