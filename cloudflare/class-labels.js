@@ -96,6 +96,7 @@ export async function classLabelsRoute(req,env,user,path){
   else{
     const name=typeof body.name==='string'?body.name.trim():'';if(!name||name.length>80)conflict('Choose a label name of 1–80 characters.','INVALID_REQUEST',400);
     if(await first(env,'SELECT 1 FROM class_labels WHERE owner_id=? AND lower(trim(name))=lower(?) AND id<>?',user.id,name,id||''))conflict('A label with this name already exists.','LABEL_CONFLICT');
+    statements.push(assertContentStatement(env,'NOT EXISTS(SELECT 1 FROM class_labels WHERE owner_id=? AND lower(trim(name))=lower(?) AND id<>?)',[user.id,name,id||'']));
     const position=body.position??label?.position??0;if(!Number.isSafeInteger(position)||position<0)conflict('Invalid label position.','INVALID_REQUEST',400);
     if(label)statements.push(st(env,'UPDATE class_labels SET name=?,position=?,revision=revision+1 WHERE id=?',name,position,id));
     else{if(req.method!=='POST')conflict('Use POST to create a label.','INVALID_REQUEST',405);const newId=crypto.randomUUID();statements.push(st(env,'INSERT INTO class_labels(id,owner_id,name,position) VALUES(?,?,?,?)',newId,user.id,name,position));return json(await op.commit(statements,{id:newId,revision:0}));}
