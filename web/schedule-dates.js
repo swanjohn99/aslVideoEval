@@ -94,3 +94,32 @@ export function rebaseCalendarTimezone(timestamp,fromTimezone,toTimezone){
   if(!chosen)throw new RangeError('This local time is unavailable.');
   return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
 }
+
+export const DAYS_PER_WEEK = 7;
+export const DEFAULT_CLASS_WEEKS = 16;
+export const DEFAULT_UNIT_WEEKS = 2;
+
+// Date-only arithmetic, independent of the device timezone and DST.
+function calendarDateOffset(date, days) {
+  const {y, m, d} = parseDate(date);
+  const shifted = new Date(Date.UTC(y, m - 1, d + days));
+  const result = pad(shifted.getUTCFullYear(), 4) + '-' + pad(shifted.getUTCMonth() + 1) + '-' + pad(shifted.getUTCDate());
+  parseDate(result);
+  return result;
+}
+
+// A whole-week schedule includes both start and end calendar dates.
+// For example, one week beginning Monday ends on Sunday.
+export function inclusiveEndDate(startDate, weeks) {
+  if (!Number.isSafeInteger(weeks) || weeks < 1 || !Number.isSafeInteger(weeks * DAYS_PER_WEEK))
+    throw new RangeError('Choose a positive whole number of weeks.');
+  return calendarDateOffset(startDate, weeks * DAYS_PER_WEEK - 1);
+}
+
+// Returns a positive whole-week count, or null for custom/open-ended dates.
+export function wholeScheduleWeeks(startDate, endDate) {
+  if (!startDate || !endDate) return null;
+  const start = parseDate(startDate), end = parseDate(endDate);
+  const days = (Date.UTC(end.y, end.m - 1, end.d) - Date.UTC(start.y, start.m - 1, start.d)) / 86400000 + 1;
+  return days > 0 && days % DAYS_PER_WEEK === 0 ? days / DAYS_PER_WEEK : null;
+}
