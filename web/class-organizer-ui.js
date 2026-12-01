@@ -1,15 +1,16 @@
 import {organizedClasses,organizerSelection,organizationStatus,openAssignmentCount} from './class-organization.js';
-import {renderTagRow,renderTagChoices,addTagValues,positionTagPopover,tagFilterButton,configureFavoriteButton} from './collection-tags.js';
+import {addTagValues} from './collection-tag-model.js';
+import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
 const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
 export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[];
-  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false;
+  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null;
   const write=(path,method,body)=>request(path,{method,body:JSON.stringify({...body,client_request_id:crypto.randomUUID()})});
   async function load(nextAccount,nextView,nextCourses){
     await saving;
-    if(account!==nextAccount||view!==nextView){account=nextAccount;view=nextView;unsynced=false;syncError=false;version++;}
+    if(account!==nextAccount||view!==nextView){activePicker?.();account=nextAccount;view=nextView;unsynced=false;syncError=false;version++;}
     courses=nextCourses;
     const [remote,prefs]=await Promise.all([request('/api/class-labels'),request('/api/class-organizer-preferences/'+view)]);
     labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];revision=prefs.revision;
@@ -31,7 +32,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       }
     });
   }
-  function change(patch){if(!beforeChange())return false;selection=organizerSelection({...selection,...patch},labels,view);save();render();onChange();return true;}
+  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();selection=organizerSelection({...selection,...patch},labels,view);save();render();onChange();return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
@@ -77,7 +78,8 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     render();onChange();
   }
   function manage(){
-    if(!beforeChange())return;
+    if(metadataBusy||!beforeChange())return;
+    activePicker?.();
     const dialog=document.createElement('dialog'),heading=document.createElement('h2'),list=document.createElement('div'),error=document.createElement('p');
     heading.textContent='Private class labels';error.setAttribute('role','alert');
     const run=async(action,success)=>{try{await action();await reloadLabels();success?.();error.textContent='';draw();}catch(e){error.textContent=e.message+' Your entered name is preserved.';try{await reloadLabels();}catch{}}};
@@ -99,30 +101,29 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   function assigned(course){return labels.filter(label=>memberships.some(m=>m.label_id===label.id&&m.class_id===course.id));}
   function openTagPicker(course,anchor){
     if(metadataBusy||!beforeChange())return;
+    activePicker?.();
     const original=assigned(course),expected=original.map(({id,revision})=>({id,revision}));
     let draft=original.map(l=>l.name),busy=false;
     const scope=document.createElement('div');scope.className='class-organization-scope';
-    const pop=document.createElement('div');pop.className='library-tag-popover';pop.setAttribute('popover','manual');pop.setAttribute('role','dialog');pop.setAttribute('aria-label','Edit tags');
-    pop.innerHTML='<div class="library-tag-popover-heading"><strong>Tags</strong><span data-count></span></div><div class="teaching-library-existing-tags" role="group" aria-label="Assign tags to class"></div><label>New tags</label><div class="teaching-library-new-tag"><input placeholder="e.g. ASL 101" aria-label="New tags, comma separated"><button type="button" class="secondary" data-add>Add</button></div><p class="form-note" role="alert"></p><div class="library-tag-popover-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="button" class="primary" data-save>Save tags</button></div>';
-    scope.append(pop);document.body.append(scope);
-    const existing=pop.querySelector('.teaching-library-existing-tags'),input=pop.querySelector('input'),note=pop.querySelector('[role=alert]'),saveButton=pop.querySelector('[data-save]');
+    scope.innerHTML=tagPickerMarkup('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'});
+    document.body.append(scope);
+    const controls=tagPickerElements(scope,'class-tag'),{pop,input,note}=controls;
     function draw(){
-      renderTagChoices(existing,{known:labels.map(l=>l.name),draft,disabled:busy,onChange:tags=>{draft=tags;draw();}});
-      pop.querySelector('[data-count]').textContent=draft.length+' / 12';
-      saveButton.disabled=busy||JSON.stringify(draft)===JSON.stringify(original.map(l=>l.name));
-      input.disabled=busy;pop.querySelector('[data-add]').disabled=busy;pop.querySelector('[data-cancel]').disabled=busy;
+      renderTagPickerControls(controls,{known:labels.map(l=>l.name),draft,disabled:busy,changed:JSON.stringify(draft)!==JSON.stringify(original.map(l=>l.name)),onChange:tags=>{draft=tags;draw();}});
+      controls.cancel.disabled=busy;
     }
-    function close(){if(busy)return;if(pop.matches(':popover-open'))pop.hidePopover();scope.remove();anchor.focus({preventScroll:true});}
-    function add(){try{draft=addTagValues(draft,input.value);input.value='';note.textContent='';draw();}catch(error){note.textContent=error.message;}}
-    pop.querySelector('[data-add]').onclick=add;input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();add();}};
-    pop.querySelector('[data-cancel]').onclick=close;pop.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
-    saveButton.onclick=async()=>{
+    function close(){if(busy)return;if(pop.matches(':popover-open'))pop.hidePopover();scope.remove();activePicker=null;if(anchor.isConnected)anchor.focus({preventScroll:true});}
+    activePicker=close;
+    function add(raw){try{draft=addTagValues(draft,raw);input.value='';note.textContent='';draw();}catch(error){note.textContent=error.message;}}
+    pop.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
+    bindTagPicker(controls,{onAdd:add,onCancel:close,onSave:()=>void saveTags()});
+    async function saveTags(){
       if(busy||metadataBusy||!beforeChange())return;
       busy=metadataBusy=true;draw();
       try{await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags','PUT',{tags:draft,expected_labels:expected});busy=false;close();await reloadLabels();}
       catch(error){note.textContent=error.message;onError(error.message);}
       finally{busy=metadataBusy=false;if(scope.isConnected)draw();}
-    };
+    }
     draw();positionTagPopover(pop,anchor);
   }
   function associations(course){
@@ -132,9 +133,9 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   function favorite(course){
     const node=document.createElement('button');
     return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy,noun:'class',onToggle:async()=>{
-      if(metadataBusy||!beforeChange())return;metadataBusy=true;node.disabled=true;
+      if(metadataBusy||!beforeChange())return;activePicker?.();metadataBusy=true;node.disabled=true;
       try{const result=await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/favorite','PUT',{favorite:!favorites.includes(course.id)});
-        favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);render();onChange();
+        favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);render();
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});
   }
