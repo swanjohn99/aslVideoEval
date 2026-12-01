@@ -1,17 +1,18 @@
-import {organizedClasses,organizerSelection,organizationStatus,semesterShortcuts,openAssignmentCount} from './class-organization.js';
+import {organizedClasses,organizerSelection,organizationStatus,openAssignmentCount} from './class-organization.js';
+import {renderTagRow,renderTagChoices,addTagValues,positionTagPopover,tagFilterButton,configureFavoriteButton} from './collection-tags.js';
 
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
 const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
-export function createClassOrganizer({host,request,onChange,beforeChange=()=>true,onError}) {
-  let account=null,view='teaching',labels=[],memberships=[],selection=organizerSelection(null,[],view),revision=0,courses=[];
-  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0;
+export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError}) {
+  let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[];
+  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false;
   const write=(path,method,body)=>request(path,{method,body:JSON.stringify({...body,client_request_id:crypto.randomUUID()})});
   async function load(nextAccount,nextView,nextCourses){
     await saving;
     if(account!==nextAccount||view!==nextView){account=nextAccount;view=nextView;unsynced=false;syncError=false;version++;}
     courses=nextCourses;
     const [remote,prefs]=await Promise.all([request('/api/class-labels'),request('/api/class-organizer-preferences/'+view)]);
-    labels=remote.labels;memberships=remote.memberships;revision=prefs.revision;
+    labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];revision=prefs.revision;
     selection=organizerSelection(unsynced?selection:prefs.value,labels,view);
     render();
   }
@@ -30,30 +31,51 @@ export function createClassOrganizer({host,request,onChange,beforeChange=()=>tru
       }
     });
   }
-  function change(patch){if(!beforeChange())return false;selection={...selection,...patch};save();render();onChange();return true;}
+  function change(patch){if(!beforeChange())return false;selection=organizerSelection({...selection,...patch},labels,view);save();render();onChange();return true;}
+  const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
-    host.replaceChildren();host.hidden=false;
-    const tabs=document.createElement('div');tabs.className='organizer-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Class organization');
-    for(const [id,name] of [...(view==='teaching'?[['draft','Draft']]:[]),['current','Current'],['inactive','Inactive'],...labels.map(label=>['label:'+label.id,label.name])]){
-      const tab=button(name,()=>change({tab:id}));tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(selection.tab===id));tab.tabIndex=selection.tab===id?0:-1;tab.setAttribute('aria-controls','teaching-classes');tabs.append(tab);
-      tab.onkeydown=event=>{const nodes=[...tabs.children],index=nodes.indexOf(tab);let next;if(event.key==='ArrowRight')next=nodes[(index+1)%nodes.length];if(event.key==='ArrowLeft')next=nodes[(index+nodes.length-1)%nodes.length];if(event.key==='Home')next=nodes[0];if(event.key==='End')next=nodes.at(-1);if(next){event.preventDefault();next.focus();next.click();host.querySelector('[aria-selected="true"]')?.focus();}};
+    const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
+    host.replaceChildren();host.hidden=false;host.classList.add('class-organization-scope');
+    const toolbar=document.createElement('div');toolbar.className='organizer-toolbar teaching-library-tag-filters';
+    const group=document.createElement('div');group.className='organizer-tabs';group.setAttribute('role','group');group.setAttribute('aria-label','Class status');
+    function filter(text,pressed,key,action){
+      const node=button(text,action);node.className='secondary';node.dataset.organizerFocus=key;node.setAttribute('aria-pressed',String(pressed));return node;
     }
-    const toolbar=document.createElement('div');toolbar.className='organizer-toolbar';
-    toolbar.append(tabs,button('Manage private labels',manage));host.append(toolbar);
+    group.append(filter('All',!selection.statuses.length,'all',()=>change({statuses:[]})));
+    for(const [id,name] of [...(view==='teaching'?[['draft','Draft']]:[]),['published','Published'],['inactive','Inactive']]){
+      group.append(filter(name,selection.statuses.includes(id),id,()=>change({statuses:toggle(selection.statuses,id)})));
+    }
+    toolbar.append(filter('☆ Favorites '+favorites.filter(id=>courses.some(c=>c.id===id)).length,selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly})),group);
+    host.append(toolbar);
+    if(selection.statuses.includes('inactive')){
+      const filters=document.createElement('div');filters.className='organizer-filters';
+      const label=document.createElement('label');label.textContent='Inactive classes ended:';
+      const range=document.createElement('select');range.setAttribute('aria-label','Inactive time range');range.dataset.organizerFocus='range';
+      for(const [key,text] of [['30d','Last 30 days'],['3m','Last 3 months'],['6m','Last 6 months'],['12m','Last 12 months'],['24m','Last 2 years'],['all','Any time'],['custom','Custom date range']])range.append(option(key,text));
+      range.value=selection.range;range.onchange=()=>{if(!change({range:range.value}))range.value=selection.range;};label.append(range);filters.append(label);
+      if(selection.range==='custom')for(const [key,title] of [['from','End date from'],['to','End date through']]){
+        const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=selection[key];input.dataset.organizerFocus=key;input.setAttribute('aria-label',title);
+        if(key==='from'&&selection.to)input.max=selection.to;if(key==='to'&&selection.from)input.min=selection.from;
+        input.onchange=()=>{if(!input.checkValidity()||!change({[key]:input.value}))input.value=selection[key];};label.append(title,input);filters.append(label);
+      }
+      host.append(filters);
+    }
+    const tags=document.createElement('div');tags.className='organizer-toolbar teaching-library-tag-filters';tags.setAttribute('role','group');tags.setAttribute('aria-label','Filter by tags');
+    const courseIds=new Set(courses.map(c=>c.id));
+    for(const label of labels){
+      const count=memberships.filter(m=>m.label_id===label.id&&courseIds.has(m.class_id)).length;
+      const node=tagFilterButton({tag:label.name,count,key:label.id,selected:selection.tagIds.includes(label.id),onToggle:()=>change({tagIds:toggle(selection.tagIds,label.id)})});
+      node.dataset.organizerFocus='tag:'+label.id;tags.append(node);
+    }
+    tags.append(button('Manage private labels',manage),button('Clear filters',()=>{if(!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'6m',from:'',to:''});}));host.append(tags);
     if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
-    if(selection.tab!=='inactive')return;
-    const filters=document.createElement('div');filters.className='organizer-filters';
-    const period=document.createElement('select');period.setAttribute('aria-label','Inactive period');period.append(option('all','All'),option('past','Past'),option('future','Future'));period.value=selection.period;period.onchange=()=>change({period:period.value});filters.append(period);
-    for(const [key,title] of [['from','Start date from'],['to','Start date through']]){
-      const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=selection[key];input.onchange=()=>change({[key]:input.value});label.append(title,input);filters.append(label);
-    }
-    const semesters=document.createElement('select');semesters.setAttribute('aria-label','Calendar semester shortcut');semesters.append(option('','Calendar shortcuts'));
-    const buckets=semesterShortcuts(courses.filter(course=>organizationStatus(course)==='inactive'));
-    buckets.forEach((bucket,index)=>semesters.append(option(String(index),bucket.name)));
-    semesters.onchange=()=>{if(semesters.value!==''){const bucket=buckets[Number(semesters.value)];change({from:bucket.from,to:bucket.to});}};
-    filters.append(semesters,button('Clear date filters',()=>change({period:'all',from:'',to:''})));host.append(filters);
+    if(focus)[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus)?.focus({preventScroll:true});
   }
-  async function reloadLabels(){const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;const next=organizerSelection(selection,labels,view);if(next.tab!==selection.tab){selection=next;save();}render();onChange();}
+  async function reloadLabels(){
+    const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];
+    const next=organizerSelection(selection,labels,view);if(JSON.stringify(next)!==JSON.stringify(selection)){selection=next;save();}
+    render();onChange();
+  }
   function manage(){
     if(!beforeChange())return;
     const dialog=document.createElement('dialog'),heading=document.createElement('h2'),list=document.createElement('div'),error=document.createElement('p');
@@ -74,15 +96,47 @@ export function createClassOrganizer({host,request,onChange,beforeChange=()=>tru
     dialog.append(heading,list,name,button('Create label',()=>run(()=>write('/api/class-labels','POST',{name:name.value,position:labels.length}),()=>{name.value='';})),error,close);
     dialog.className='class-label-dialog';dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);draw();dialog.showModal();name.focus();
   }
-  function associations(course){
-    const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Private labels';details.append(summary);
-    if(!labels.length)details.append(button('Create a label',manage));
-    for(const label of labels){
-      const row=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=memberships.some(m=>m.label_id===label.id&&m.class_id===course.id);
-      input.onchange=async()=>{const checked=input.checked;if(!beforeChange()){input.checked=!checked;return;}input.disabled=true;try{await write(`/api/class-labels/${label.id}/classes/${course.id}`,checked?'PUT':'DELETE',{expected_revision:labels.find(l=>l.id===label.id)?.revision});await reloadLabels();}catch(e){input.checked=!checked;onError(e.message);try{await reloadLabels();}catch{}}finally{input.disabled=false;}};
-      row.append(input,label.name);details.append(row);
+  function assigned(course){return labels.filter(label=>memberships.some(m=>m.label_id===label.id&&m.class_id===course.id));}
+  function openTagPicker(course,anchor){
+    if(metadataBusy||!beforeChange())return;
+    const original=assigned(course),expected=original.map(({id,revision})=>({id,revision}));
+    let draft=original.map(l=>l.name),busy=false;
+    const scope=document.createElement('div');scope.className='class-organization-scope';
+    const pop=document.createElement('div');pop.className='library-tag-popover';pop.setAttribute('popover','manual');pop.setAttribute('role','dialog');pop.setAttribute('aria-label','Edit tags');
+    pop.innerHTML='<div class="library-tag-popover-heading"><strong>Tags</strong><span data-count></span></div><div class="teaching-library-existing-tags" role="group" aria-label="Assign tags to class"></div><label>New tags</label><div class="teaching-library-new-tag"><input placeholder="e.g. ASL 101" aria-label="New tags, comma separated"><button type="button" class="secondary" data-add>Add</button></div><p class="form-note" role="alert"></p><div class="library-tag-popover-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="button" class="primary" data-save>Save tags</button></div>';
+    scope.append(pop);document.body.append(scope);
+    const existing=pop.querySelector('.teaching-library-existing-tags'),input=pop.querySelector('input'),note=pop.querySelector('[role=alert]'),saveButton=pop.querySelector('[data-save]');
+    function draw(){
+      renderTagChoices(existing,{known:labels.map(l=>l.name),draft,disabled:busy,onChange:tags=>{draft=tags;draw();}});
+      pop.querySelector('[data-count]').textContent=draft.length+' / 12';
+      saveButton.disabled=busy||JSON.stringify(draft)===JSON.stringify(original.map(l=>l.name));
+      input.disabled=busy;pop.querySelector('[data-add]').disabled=busy;pop.querySelector('[data-cancel]').disabled=busy;
     }
-    details.className='class-label-associations';return details;
+    function close(){if(busy)return;if(pop.matches(':popover-open'))pop.hidePopover();scope.remove();anchor.focus({preventScroll:true});}
+    function add(){try{draft=addTagValues(draft,input.value);input.value='';note.textContent='';draw();}catch(error){note.textContent=error.message;}}
+    pop.querySelector('[data-add]').onclick=add;input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();add();}};
+    pop.querySelector('[data-cancel]').onclick=close;pop.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
+    saveButton.onclick=async()=>{
+      if(busy||metadataBusy||!beforeChange())return;
+      busy=metadataBusy=true;draw();
+      try{await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags','PUT',{tags:draft,expected_labels:expected});busy=false;close();await reloadLabels();}
+      catch(error){note.textContent=error.message;onError(error.message);}
+      finally{busy=metadataBusy=false;if(scope.isConnected)draw();}
+    };
+    draw();positionTagPopover(pop,anchor);
   }
-  return {load,associations,showDraft:()=>view==='teaching'&&change({tab:'draft'}),classes:()=>organizedClasses(courses,selection,memberships),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=organizationStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  function associations(course){
+    const row=document.createElement('div');row.className='class-organization-scope library-tag-row class-label-associations';
+    renderTagRow(row,assigned(course).map(l=>l.name),{disabled:metadataBusy,onEdit:anchor=>openTagPicker(course,anchor)});return row;
+  }
+  function favorite(course){
+    const node=document.createElement('button');
+    return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy,noun:'class',onToggle:async()=>{
+      if(metadataBusy||!beforeChange())return;metadataBusy=true;node.disabled=true;
+      try{const result=await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/favorite','PUT',{favorite:!favorites.includes(course.id)});
+        favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);render();onChange();
+      }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
+    }});
+  }
+  return {load,associations,favorite,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=organizationStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }
