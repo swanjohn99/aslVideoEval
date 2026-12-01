@@ -1854,6 +1854,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
         }
       }
     }
+    if(await contentLifecycleActive(env))ops.push(statement(env,'INSERT INTO class_label_memberships(label_id,class_id) SELECT m.label_id,? FROM class_label_memberships m JOIN class_labels l ON l.id=m.label_id WHERE m.class_id=? AND l.owner_id=?',newClass,source.id,user.id));
     ops.push(statement(env,'INSERT INTO class_copy_requests(owner_id,client_request_id,source_class_id,request_fingerprint,result_class_id,created_at) VALUES(?,?,?,?,?,?)',user.id,requestId,source.id,fingerprint,newClass,now));
     ops.push(statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
     await env.DB.batch(ops);return json({id:newClass},201);
