@@ -35,15 +35,13 @@ export function validateLifecycleGraph(nodes){
   }
   if(invalid.length){const e=new Error('The action conflicts with descendant schedules: '+[...new Set(invalid)].join(', '));Object.assign(e,{code:'INVALID_SCHEDULE',status:409,conflicting_ids:[...new Set(invalid)]});throw e;}
 }
-export function closureStatements(env,assignmentId,now,reason='scheduled'){
-  return [
-    st(env,`INSERT OR IGNORE INTO assignment_closures(id,assignment_id,window_generation,scheduled_end,closed_at,reason)
-      SELECT id||':'||window_generation,id,window_generation,closes_at,?,? FROM assignments WHERE id=? AND closes_at IS NOT NULL AND closes_at<=?`,now,reason,assignmentId,now),
-    st(env,`INSERT OR IGNORE INTO assignment_student_closures(closure_id,submission_revision_id,student_id)
-      SELECT c.id,r.id,h.student_id FROM assignment_closures c JOIN assignment_submission_heads h ON h.assignment_id=c.assignment_id
-      JOIN assignment_submission_revisions r ON r.assignment_id=h.assignment_id AND r.student_id=h.student_id AND r.generation=h.generation AND r.revision=h.revision
-      WHERE c.assignment_id=? AND c.window_generation=(SELECT window_generation FROM assignments WHERE id=?)`,assignmentId,assignmentId)
-  ];
+export function closureStatements(env,assignmentId,_now,reason='scheduled'){
+  // The migration captures and seals the cohort in the closure insert itself.
+  const clock="CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER)";
+  return [st(env,`INSERT INTO assignment_closures(id,assignment_id,window_generation,scheduled_end,closed_at,reason)
+    SELECT a.id||':'||a.window_generation,a.id,a.window_generation,a.closes_at,${clock},?
+    FROM assignments a WHERE a.id=? AND a.closes_at<=${clock}
+    AND NOT EXISTS(SELECT 1 FROM assignment_closures c WHERE c.assignment_id=a.id AND c.window_generation=a.window_generation)`,reason,assignmentId)];
 }
 export async function contentLifecycleRoute(req,env,user,path){
   const match=/^\/api\/content\/(class|unit|lesson|assignment)\/([^/]+)\/lifecycle$/.exec(path);
@@ -69,7 +67,7 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.expected_revision!==target.lifecycle_revision||body.expected_hierarchy_revision!==course.hierarchy_revision)conflict('The hierarchy changed. Refresh and try again.','LIFECYCLE_CONFLICT');
   const now=Date.now(),before=structuredClone(nodes),affected=branch(nodes,target),selected=body.recursive||body.action==='delete'?affected:[target];
   if(target.deleted_at!=null)conflict('Content was deleted.','CONTENT_DELETED',404);
-  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([],{ok:true,revision:target.lifecycle_revision,closed_at:target.ends_at}));
+  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit(target.kind==='assignment'?closureStatements(env,target.id,now):[],{ok:true,revision:target.lifecycle_revision,closed_at:target.ends_at}));
   if(body.action==='publish')for(const n of selected){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
     n.publication_state='published';
@@ -132,7 +130,8 @@ export async function contentLifecycleRoute(req,env,user,path){
     fields.push(n.kind==='assignment'?'schedule_starts_at':'starts_at',n.kind==='assignment'?'closes_at':'ends_at');values.push(n.starts_at,n.ends_at);
     if(n.kind==='class'){fields.push('schedule_timezone');values.push(n.schedule_timezone);}
     if(n.kind==='assignment'){
-      fields.push('due_at','grace_days','release_at','window_generation');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null,old.closes_at!=null&&old.closes_at<=now&&(n.ends_at==null||n.ends_at>now)?old.window_generation+1:old.window_generation);
+      // The cutoff trigger owns generation changes using D1's clock.
+      fields.push('due_at','grace_days','release_at');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null);
     }
     statements.push(st(env,`UPDATE ${tables[n.kind]} SET ${fields.map(f=>f+'=?').join(',')},lifecycle_revision=lifecycle_revision+1 WHERE id=?`,...values,n.id));
     if(n.kind==='assignment')statements.push(...closureStatements(env,n.id,now,body.action));
