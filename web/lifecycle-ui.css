@@ -18,7 +18,14 @@
 #teacher-content-lifecycle > details { flex:1 1 14rem; min-width:0; }
 body.cloud-classes-mode .class-row-metadata > .content-lifecycle-controls { grid-column:1/-1; }
 body.cloud-classes-mode .unit-accordion-row > .content-lifecycle-controls { display:flex; flex-wrap:wrap; }
-body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls { grid-column:2/-1; }
+body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls { display:flex; grid-column:2/-1; grid-row:2; }
+body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .content-badge { grid-row:1; }
+body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .assignment-upload-status { grid-row:3; }
+@container(max-width:480px) {
+  body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls { grid-column:1/-1; grid-row:3; }
+  body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .content-badge { grid-row:2; }
+  body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .assignment-upload-status { grid-column:1/-1; grid-row:4; }
+}
 @media(max-width:600px) {
   .lifecycle-dialog { padding:1rem; }
   .content-lifecycle-controls > .form-note { flex-basis:100%; }
