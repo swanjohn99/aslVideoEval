@@ -1,4 +1,7 @@
-import {scheduleDate, scheduleTimestamp, calendarDayDelta, shiftCalendarDays} from './schedule-dates.js';
+import {lifecycleScheduleText} from './schedule-summary.js';
+import {createScheduleEditor} from './schedule-editor.js';
+// Preserve existing public imports for Classes and Studio.
+export {lifecycleDate, lifecycleScheduleText} from './schedule-summary.js';
 
 const node = (tag, text) => {
   const el = document.createElement(tag);
@@ -8,18 +11,6 @@ const node = (tag, text) => {
 const button = (text, run) => {
   const el = node('button', text); el.type = 'button'; el.className = 'secondary'; el.onclick = run; return el;
 };
-export function lifecycleDate(value, timezone = 'UTC', empty = 'Infinity') {
-  return value == null ? empty : new Intl.DateTimeFormat(undefined, {
-    timeZone: timezone, dateStyle: 'medium', timeStyle: 'short'
-  }).format(new Date(value));
-}
-export function lifecycleScheduleText(item, timezone) {
-  const start = lifecycleDate(item.kind === 'assignment' ? item.schedule_starts_at ?? item.starts_at : item.starts_at, timezone, 'No start');
-  const end = lifecycleDate(item.kind === 'assignment' ? item.closes_at : item.ends_at, timezone);
-  return item.kind === 'assignment'
-    ? `Start: ${start} · Due: ${lifecycleDate(item.due_at, timezone)} · Grace: ${item.grace_days ?? 0} days · Stored cutoff: ${end}${item.end_origin === 'manual_close' ? ' (manual early cutoff; academic due and grace unchanged)' : ''}`
-    : `Start: ${start} · End: ${end}`;
-}
 
 // Every command uses the teacher-scoped server snapshot and both revision fences.
 // A failed command keeps its form and edits. An uncertain command retries verbatim.
@@ -69,38 +60,14 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
   if (action === 'draft') form.append(node('p', 'Student online access and new offline grants stop for this branch. Existing downloaded bytes cannot be remotely erased.'));
   if (action === 'close') form.append(node('p', 'Set this item to read-only now. Academic due dates and grace remain unchanged. Already-started independent assignments keep their own cutoffs. The server rejects conflicts with future descendants.'));
   if (action === 'delete') form.append(node('p', 'Delete this branch and end online access, including saved links. Accepted work, feedback, and history are retained. There is no Restore. Downloaded bytes cannot be remotely erased.'));
-  const fields = new Map(), original = new Map();
-  function field(key, text, value, type = 'date') {
-    const label = node('label', text), input = node('input'); input.type = type; input.value = value;
-    if (type === 'number') { input.min = '0'; input.max = '3650'; input.step = '1'; input.required = true; }
-    label.append(input); form.append(label); fields.set(key, input); original.set(key, input.value); return input;
-  }
-  const preview = node('div'); preview.setAttribute('role', 'status');
-  if (action === 'schedule') {
-    form.append(node('p', `${timezone}. Empty dates mean no start or Infinity. Scheduling does not publish. Only changed fields are sent; a stored manual cutoff stays unchanged unless due/grace is edited.`));
-    field('start', 'Start', scheduleDate(item.starts_at, timezone));
-    if (item.kind === 'assignment') {
-      field('due', 'Academic due (empty = Infinity)', scheduleDate(item.due_at, timezone, true));
-      field('grace_days', 'Grace days', item.grace_days ?? 0, 'number');
-    } else field('end', 'End (empty = Infinity)', scheduleDate(item.ends_at, timezone, true));
-    if (item.kind === 'class') {
-      field('timezone', 'Class timezone', timezone, 'text');
-      field('deadline_time', 'Submission deadline time', item.submission_deadline_time || '00:00', 'time');
-    }
-    const updatePreview = () => {
-      preview.replaceChildren();
-      try {
-        const next = scheduleTimestamp(fields.get('start').value, timezone);
-        const delta = item.starts_at != null && next != null ? calendarDayDelta(item.starts_at, next, timezone) : 0;
-        preview.append(node('p', delta ? `Parent start moves ${delta} calendar days. Descendant starts and ordinary leaf durations shift in the class timezone. Manual ends stay fixed; unit ends follow the class.` : 'The server validates parent starts, descendant ends, and protected closures before saving.'));
-        if (delta) for (const child of descendants) preview.append(node('p', `${child.title || child.name || child.id}: start ${lifecycleDate(shiftCalendarDays(child.starts_at, delta, timezone), timezone, 'Inherited')} · ${child.end_origin === 'manual_close' ? 'manual end stays ' + lifecycleDate(child.ends_at, timezone) : 'stored end ' + lifecycleDate(child.ends_at, timezone)}`));
-      } catch (error) { preview.append(node('p', error.message)); }
-    };
-    form.addEventListener('input', updatePreview); updatePreview();
-  }
   const protectedItems = [item, ...descendants].filter(row => row.protected_closure);
-  if (protectedItems.length) form.append(node('p', 'Protected closures: ' + protectedItems.map(row => row.title || row.id).join(', ') + '. Extensions never reopen these students’ accepted work.'));
-  form.append(preview);
+  const protectedNote = protectedItems.length ? node('p', 'Protected closures: ' + protectedItems.map(row => row.title || row.id).join(', ') + '. Extensions never reopen these students’ accepted work.') : null;
+  const scheduleEditor = action === 'schedule' ? createScheduleEditor({item, timezone, descendants, beforePreview: protectedNote}) : null;
+  if (scheduleEditor) form.append(scheduleEditor.element);
+  else {
+    if (protectedNote) form.append(protectedNote);
+    const preview = node('div'); preview.setAttribute('role', 'status'); form.append(preview);
+  }
   const replacements = new Map();
   if (action === 'publish') for (const row of recursive ? [item, ...descendants] : [item]) {
     if (row.kind !== 'assignment' || !row.replaces_assignment_id || row.replacement_effective_at != null) continue;
@@ -113,23 +80,21 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
   const errorBox = node('p'); errorBox.setAttribute('role', 'alert'); form.append(errorBox);
   const actions = node('div'); actions.className = 'actions';
   const cancel = button('Cancel', () => dialog.close()), reload = button('Refresh revisions; retain edits', async () => {
-    try { snapshot = await request(path); command = null; errorBox.textContent = 'Revisions refreshed. Your edits are retained; review before saving.'; save.textContent = label; for (const input of fields.values()) input.disabled = false; for (const input of replacements.values()) input.disabled = false; }
+    try { snapshot = await request(path); command = null; errorBox.textContent = 'Revisions refreshed. Your edits are retained; review before saving.'; save.textContent = label; scheduleEditor?.setDisabled(false); for (const input of replacements.values()) input.disabled = false; }
     catch (error) { errorBox.textContent = error.message; }
   }); reload.hidden = true;
   const save = node('button', label); save.type = 'submit'; actions.append(cancel, reload, save); form.append(actions);
   let command = null;
   form.onsubmit = async event => {
-    event.preventDefault(); save.disabled = reload.disabled = cancel.disabled = true;
+    event.preventDefault();
+    if (scheduleEditor && !scheduleEditor.validate()) return;
+    save.disabled = reload.disabled = cancel.disabled = true;
     try {
       if (!command) {
         const body = {contract_version: 1, client_request_id: crypto.randomUUID(), action,
           expected_revision: snapshot.item.lifecycle_revision, expected_hierarchy_revision: snapshot.hierarchy_revision};
         if (recursive) body.recursive = true;
-        if (action === 'schedule') {
-          body.schedule = {};
-          for (const [key, input] of fields) if (input.value !== original.get(key) || !snapshot.item.submission_settings_configured && ['timezone', 'deadline_time'].includes(key))
-            body.schedule[key] = key === 'grace_days' ? Number(input.value) : input.value || null;
-        }
+        if (scheduleEditor) body.schedule = scheduleEditor.changedPatch(snapshot.item);
         if (replacements.size) {
           body.replacement_policies = {};
           for (const [id, input] of replacements) {
@@ -145,7 +110,7 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
       const names = ids.map(id => {const row=[snapshot.item,...descendants].find(row=>row.id===id);return row?.title||row?.name||id;});
       errorBox.textContent = error.message + (names.length ? ' Conflicting items: ' + names.join(', ') + '.' : '') + ' Your edits are retained.';
       if (error.status) { command = null; reload.hidden = false; }
-      else { save.textContent = 'Retry same command'; for (const input of fields.values()) input.disabled = true; for (const input of replacements.values()) input.disabled = true; }
+      else { save.textContent = 'Retry same command'; scheduleEditor?.setDisabled(true); for (const input of replacements.values()) input.disabled = true; }
     } finally { save.disabled = reload.disabled = cancel.disabled = false; }
   };
   dialog.append(form); document.body.append(dialog);
