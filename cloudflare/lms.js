@@ -1,3 +1,5 @@
+import {contentLifecycleRoute} from './content-lifecycle.js';
+import {classLabelsRoute} from './class-labels.js';
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
 import {writtenResponseRoutes} from './written-responses.js';
 import {replacementRoutes,replacementPolicy,projectReplacementPolicies,onAssignmentReplacementReleased,selectedTaskDefinition} from './assignment-replacements.js';
@@ -1614,6 +1616,8 @@ export async function serveThumbnail(req, env, user, path) {
 }
 export async function handleLms(req, env, user, path, ctx) {
   env=await sharedContentEnvironment(env);
+  const contentCommand=await contentLifecycleRoute(req.clone(),env,user,path);if(contentCommand)return contentCommand;
+  const labelCommand=await classLabelsRoute(req.clone(),env,user,path);if(labelCommand)return labelCommand;
   if(env.sharedContent&&(/\/replacements$/.test(path)||path.includes('/written-response'))){
     if(req.method!=='GET'&&!(await policyFor(env)).writes_available) return json({error:'Writes are temporarily unavailable'},503);
     const written=await writtenResponseRoutes(req.clone(),env,user,path);if(written)return written;

@@ -1,0 +1,66 @@
+# PRD 6: Class organization, personal labels, and deletion integration
+
+Status: Planned.
+Dependencies: [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md); integrate with [PRD 5](05-lifecycle-ui-and-historical-review.md) before release.
+Suggested branch: `codex/class-personal-organization`.
+
+## Objective
+
+Reduce class clutter without removing old student access or adding institutional term administration. Organization remains independent of publication, enrollment, participation, and permissions.
+
+## Tabs and status
+
+- Teachers: Draft, Current, Inactive, then personal label tabs.
+- Students: Current, Inactive, then labels; no student Draft tab.
+- Current is the first-visit default. Sync last valid selection per account/view; deleted labels fall back to Current.
+- Draft means unpublished class. Current means published and participating under its own dates. Inactive combines published past/future classes.
+- Class status does not depend on all assignments being closed. Show an open-assignment count/badge inside inactive classes and keep independent assignments reachable.
+- Undated published classes can stay Current indefinitely; no mandatory class end or institutional setup.
+
+## Filters and search
+
+- Inactive supports All/Past/Future and actual date ranges matching class start dates in class timezone.
+- Keep undated classes under All without invented dates/terms.
+- Generate only represented semester shortcuts: Jan-Apr Spring, May-Jul Summer, Aug-Dec Fall, with year. These are calendar buckets, not official terms.
+- Search within selected tab/filters. Preserve existing matching-descendant expansion/restoration.
+- Preserve newest-created class ordering with stable ID tie-breaker, independent expansion, and dirty editor state.
+
+## Private labels
+
+Labels are private to the account, ordered, synced, and many-to-many. A label may span statuses and a class may appear in several labels, subject to current class access.
+
+Support create, rename, reorder, delete, attach, and detach through `/api/class-labels` and label/class associations. Names are trimmed, nonempty, maximum 80 characters. Revision conflicts preserve entered values.
+
+Authorize label ownership and current target-class access on every mutation. Do not expose classes lost through enrollment removal/deletion. Deleting a label removes associations only. Labels never grant access or modify publication/dates.
+
+Persist organizer preferences per account/view. Isolate accounts and use accessible scrolling/overflow for long label lists.
+
+## Legacy preferences
+
+- Preserve legacy class archive as private Archived label without changing student access. Keep compatibility fields during rollout.
+- Breadcrumb hiding remains its own teaching display preference, separate from labels, status, and enrollment.
+- Preserve Studio/sidebar navigation while keeping inactive classes reachable.
+
+## Logical deletion
+
+Use PR 2 canonical Delete with a subtree summary and clear immediate online-access effect. Tombstone descendants and retain required submissions, feedback, locks, authored revisions, and replacement links.
+
+No Trash, Restore, or automatic metadata purge in this phase. Lesson-list omission must not hard-delete outside the service; use explicit deletion or the guarded canonical action. Do not issue R2 deletes from organizer code.
+
+Let reference-aware retention own bytes. Removing a logically deleted instruction must not indefinitely exempt an object with no other live instructional/library consumer. Shared objects still needed elsewhere survive.
+
+## Manual acceptance
+
+- Check all teacher/student categories, including future and undated classes.
+- Open an accepting assignment in an inactive class.
+- Create label on device A, view on B, rename/reorder/delete, and verify classes remain.
+- Put one class in multiple labels spanning statuses; permissions stay unchanged.
+- Try another user's label and an inaccessible class: deny without disclosure.
+- Exercise semester/date filters, scoped search, remembered tabs, and mobile overflow.
+- Migrate Archived organization without changing student access.
+- Delete a parent, try saved URLs, and verify shared media survives.
+- Check breadcrumb hiding, keyboard tabs, independent expansion, and dirty navigation.
+
+## Completion and handoff
+
+Both roles have synced personal organization independent of permissions; all deletion entrypoints are logical. Leave activation off until PR 7. User manually tests; do not add/run automated suites. Review source and appropriate syntax/build checks, follow AGENTS.md for eligible commits/push, and record actual checks, remaining gaps, and next PR.

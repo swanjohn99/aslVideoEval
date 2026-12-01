@@ -65,3 +65,19 @@ export function displayScheduleDate(timestamp,timezone='UTC',end=false,shortYear
   const date=scheduleDate(timestamp,timezone,end);if(!date)return '';
   const [y,m,d]=date.split('-');return m+'/'+d+'/'+(shortYear?y.slice(-2):y);
 }
+
+
+export function calendarDayDelta(before,after,timezone='UTC'){
+  return Math.round((Date.parse(scheduleDate(after,timezone)+'T00:00:00Z')-Date.parse(scheduleDate(before,timezone)+'T00:00:00Z'))/86400000);
+}
+export function shiftCalendarDays(timestamp,days,timezone='UTC'){
+  if(timestamp==null)return null;
+  const p=parts(Number(timestamp),timezone);
+  const target=Date.UTC(p.year,p.month-1,p.day+days,p.hour,p.minute,p.second);
+  const offsets=new Set();
+  for(let h=-36;h<=36;h+=6){const t=target+h*3600000;offsets.add(wall(parts(t,timezone))-t);}
+  const candidates=[...offsets].map(offset=>{const instant=target-offset;return {instant,local:wall(parts(instant,timezone))};});
+  const chosen=candidates.filter(c=>c.local===target).sort((a,b)=>a.instant-b.instant)[0]||candidates.filter(c=>c.local>target).sort((a,b)=>a.local-b.local)[0];
+  if(!chosen)throw new RangeError('This local time is unavailable.');
+  return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
+}

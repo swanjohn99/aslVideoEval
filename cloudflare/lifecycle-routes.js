@@ -1,3 +1,4 @@
+import {contentLifecycleActive} from './content-lifecycle.js';
 import {replacementPolicy} from './assignment-replacements.js';
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
@@ -77,7 +78,8 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
   const caps=lifecycleCapabilities(policy);
   if(path==='/api/lifecycle/capabilities'){
     if(req.method!=='GET') return error('BAD_REQUEST','Unsupported capability request.',405);
-    return respond(caps);
+    const contentActive=await contentLifecycleActive(env);
+    return respond({...caps,content_lifecycle:{version:1,active:contentActive},assignment_submission:{version:1,active:false}});
   }
   // Every obsolete mutation path is fenced after activation, whether or not
   // its caller sends a purported v2 protocol_version header.
