@@ -181,3 +181,62 @@ an old Worker that bypasses policy, downgrade populated schema, rewrite migratio
 history, disable the content flags, purge accepted source/reset history, or delete
 R2 buckets. D1's [transactional batch contract](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
 keeps mutation receipts atomic; code rollback does not undo data changes.
+
+## Integrated scheduling and publication rules (PRs 185–187)
+
+Classes and Studio expose Draft, Publish, Close for Submission and Schedule on
+teacher rows for classes, units, lessons and assignments. More actions contains
+Delete and class/unit Publish All. Status describes the item's own publication
+state; a published child can still be blocked by a draft or future ancestor.
+Scheduling alone never publishes content.
+
+Scheduled class creation defaults to 16 positive whole weeks; optional unit
+whole-week creation defaults to 2. A week includes both calendar endpoints:
+Monday plus one week ends Sunday. Creation sends only calendar `starts_at` and
+`ends_at` in the original request; there is no persisted duration field or second
+schedule write. Unit dates require configured class submission settings and must
+fit the class window. An omitted unit end inherits the class end at creation;
+a stored explicit unit end remains independent on later class end changes.
+Ongoing/no-end modes remain available. Custom ends and exact manual closures
+remain stored until explicitly replaced; the editor does not round them into
+whole-week durations.
+
+Dates use the class timezone and submission deadline, including calendar-day
+moves across DST. Midnight deadlines mean the end of the selected calendar day.
+Ambiguous local times choose the earlier instant; nonexistent times advance by
+the DST gap. Moving a scheduled parent start moves descendant starts and
+scheduled unit/lesson/assignment ends by calendar days. Manual closure instants
+stay fixed. Schedule changes must satisfy hierarchy bounds and protected history;
+conflicts reject the entire mutation and identify affected content.
+
+Publish writes the selected item's start to one D1 operation timestamp, including
+when it already had a start. Existing descendant starts stay unchanged. Only
+missing descendant starts initialize from their effective ancestor start (the
+latest applicable ancestor start), including future ancestors. Ordinary Publish
+changes only the selected publication state and preserves independent descendant
+drafts. Publish All changes live descendant publication states too, while using
+the same rules for starts. Hidden, archived and deleted content is excluded.
+Publication-assigned starts are distinguished from calendar scheduling by the
+forward `9999_zzzzzzzzzzzzzzzzzz_server_scheduling_rules.sql` migration.
+
+Close for Submission writes the selected end to the D1 operation timestamp.
+Already elapsed ends retain the earlier cutoff on repeated Close. Ancestor Close
+does not rewrite independent assignment cutoffs. Academic due and whole-calendar-
+day grace (default zero) remain distinct from the stored submission cutoff.
+Changing due or grace recomputes that cutoff; unchanged values and unrelated
+saves preserve an existing manual cutoff. Blank due means no academic due/cutoff
+when explicitly selected. Protected accepted submissions and closure history do
+not reopen when a schedule is extended.
+
+Mutations keep item and hierarchy revision fences and stable request IDs. Exact
+retries return the original acknowledgement and timestamp; reusing an ID for a
+different body is rejected. Network uncertainty retains the immutable command;
+conflict refresh retains edits for review before issuing a new command.
+
+Integration validation uses syntax, the complete build, ordered schema checks and
+observed manual flows. Existing PR test files are retained as source but automated
+suites are not run. Staging deploys through **Deploy Still to staging** with
+`lifecycle_mode=preview`, followed by verification of migration results, exact
+Worker/browser release identity and active capabilities with `writes_available=1`.
+Staging observations do not constitute owner acceptance. Production activation
+continues to require the completed owner acceptance record for that exact release.

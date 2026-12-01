@@ -1067,7 +1067,7 @@ function openUnitSettings(course,unit){
   const title=document.createElement('input');title.value=unit.title;title.required=true;title.maxLength=200;label.append(title);
   const dates=makeScheduleFields(scheduleSpec('unit',course,unit));
   if(data.content_lifecycle_active){dates.group.hidden=true;for(const control of dates.group.querySelectorAll('input,button'))control.disabled=true;body.append(scheduleControls('unit',course,unit));}
-  const help=document.createElement('p');help.className='form-note';help.textContent=data.content_lifecycle_active?'Use Lifecycle → Schedule to edit unit dates and duration.':'Without a start date, the unit inherits its start from the class.';
+  const help=document.createElement('p');help.className='form-note';help.textContent=data.content_lifecycle_active?'Use Schedule to edit unit dates and duration.':'Without a start date, the unit inherits its start from the class.';
   const error=document.createElement('p');error.setAttribute('role','alert');
   body.append(heading,label,dates.group,help,error);const footer=document.createElement('footer');footer.className='class-settings-footer';
   let saving=false;const baseline=()=>JSON.stringify([title.value,dates.begin.raw()]);const original=baseline();
