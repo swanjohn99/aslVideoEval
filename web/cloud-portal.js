@@ -6,7 +6,7 @@ import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLab
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';
-import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';
+import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from './cloud-portal-order.js';
 import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
@@ -713,7 +713,12 @@ function scrollExpandedClass(target){
   row.scrollIntoView({block:'start',inline:'nearest',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
 
-function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCancel=()=>{},baseline=value}={}){
+function confirmClassName(name,excludeId=null,action='save'){
+  const match=findCurrentClassNameMatch(data?.classes_teaching||[],name,{excludeId,lifecycleActive:!!data?.content_lifecycle_active});
+  return !match||window.confirm(`You already own a current class named “${match.name}”. Having two classes with the same name may cause confusion. Do you want to ${action} anyway?`);
+}
+
+function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCancel=()=>{},beforeSave=()=>true,baseline=value}={}){
   const form=document.createElement('form');form.className='inline-rename';
   const input=document.createElement('input');input.value=value;input.maxLength=200;input.setAttribute('aria-label',label+' name');input.required=true;
   const submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Save';
@@ -723,7 +728,7 @@ function beginInlineRename(label,value,save,{onInput=()=>{},onSave=()=>{},onCanc
   input.oninput=()=>{onInput(input.value);sync();};
   input.onkeydown=event=>{if(event.key==='Escape'&&!saving){event.preventDefault();cancel.click();}};
   form.append(input,submit,cancel);sync();
-  form.onsubmit=async event=>{event.preventDefault();if(saving||!input.value.trim()||input.value.trim()===baseline.trim())return;saving=true;input.disabled=true;sync();try{await save(input.value.trim());baseline=input.value.trim();onSave();message(label+' name updated.');await refresh();}catch(error){message(error.message,true);}finally{saving=false;input.disabled=false;sync();}};
+  form.onsubmit=async event=>{event.preventDefault();if(saving||!input.value.trim()||input.value.trim()===baseline.trim()||!beforeSave(input.value.trim()))return;saving=true;input.disabled=true;sync();try{await save(input.value.trim());baseline=input.value.trim();onSave();message(label+' name updated.');await refresh();}catch(error){message(error.message,true);}finally{saving=false;input.disabled=false;sync();}};
   return form;
 }
 
@@ -913,7 +918,7 @@ function teachingMenu(course,unit=null){
     add('Edit class settings',()=>openClassSettings(course));
     add('Add unit from Unit Library',()=>unitLibrary.open({id:'',classId:course.id}));
     add('Video retention',()=>openText('class','', 'Video retention',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days}));
-    add('Copy class',async()=>{try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name:`${course.name} copy`})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
+    add('Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
     add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
     if(!data.content_lifecycle_active)add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
     choices.append(breadcrumbVisibilityButton('classes',course));
@@ -1062,7 +1067,7 @@ function renderTeachingClass(course,match,expandedClassId){
   const toggle=focusKey(actionButton('',toggleClass),'class:'+course.id);toggle.className='accordion-toggle';toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);toggle.innerHTML=`<span class="chevron" aria-hidden="true">›</span>`;
   const name=document.createElement('div');name.className='accordion-name';
   if(teachingUI.classNameDrafts.has(course.id)){const value=teachingUI.classNameDrafts.get(course.id)??course.name;
-    name.append(beginInlineRename('Class',value,async next=>request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({name:next,timing_revision:course.timing_revision})}),{baseline:course.name,onInput:value=>value.trim()===course.name.trim()?teachingUI.classNameDrafts.delete(course.id):teachingUI.classNameDrafts.set(course.id,value),onSave:()=>teachingUI.classNameDrafts.delete(course.id),onCancel:()=>{teachingUI.classNameDrafts.delete(course.id);renderDashboard();}}));
+    name.append(beginInlineRename('Class',value,async next=>request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({name:next,timing_revision:course.timing_revision})}),{baseline:course.name,beforeSave:next=>confirmClassName(next,course.id,'rename this class'),onInput:value=>value.trim()===course.name.trim()?teachingUI.classNameDrafts.delete(course.id):teachingUI.classNameDrafts.set(course.id,value),onSave:()=>teachingUI.classNameDrafts.delete(course.id),onCancel:()=>{teachingUI.classNameDrafts.delete(course.id);renderDashboard();}}));
   }else{const title=actionButton(course.name,toggleClass);title.classList.add('accordion-name-button');title.setAttribute('aria-expanded',String(expanded));name.append(title);}
   if(!teachingUI.classNameDrafts.has(course.id)){const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.classNameDrafts.set(course.id,course.name);renderDashboard();$('teaching-classes').querySelector(`[data-accordion-id="${course.id}"] input`)?.focus();});rename.className='rename-trigger';rename.setAttribute('aria-label',`Rename ${course.name}`);name.append(rename);}
   const meta=document.createElement('span');meta.className='accordion-meta';meta.textContent=`${course.status[0].toUpperCase()+course.status.slice(1)} · ${course.members.length} student${course.members.length===1?'':'s'} · ${course.units.length} unit${course.units.length===1?'':'s'}`;
@@ -1168,6 +1173,7 @@ async function submitClassSettings(event){
   if(data.content_lifecycle_active){delete payload.schedule_timezone;delete payload.submission_deadline_time;}
   const oldTimezone=course.schedule_timezone||timezone,oldStart=scheduleDate(course.starts_at,oldTimezone),oldEnd=scheduleDate(course.ends_at,oldTimezone,true);
   if(!data.content_lifecycle_active&&(start!==oldStart||end!==oldEnd)){payload.starts_at=start||null;payload.ends_at=end||null;}
+  if(name!==course.name.trim()&&!confirmClassName(name,course.id,'rename this class'))return;
   button.disabled=true;button.textContent='Saving…';
   try{await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify(payload)});$('class-settings-dialog').close();teachingUI.settingsClass=null;teachingUI.settingsRemoveIds.clear();await refresh();message('Class settings and roster saved.');}
   catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;button.disabled=false;button.textContent='Save class';}
@@ -1338,6 +1344,7 @@ $('text-form').onsubmit = async event => {
       start=begin.raw();end=finish.raw();
     }
     const timezone=form.dataset.scheduleTimezone,deadlineTime=form.dataset.deadlineTime;
+    if(!confirmClassName(values.name,form.dataset.editId||null,creating?'create this class':'rename this class'))return;
     path='/api/classes';payload={name:values.name,video_retention_days:Number(values.video_retention_days || 60),...(creating?{starts_at:start,ends_at:end,...(timezone&&deadlineTime?{schedule_timezone:timezone,submission_deadline_time:deadlineTime}:{})}:{})};
   }
   else if (values.action === 'unit') { path='/api/units'; payload={class_id:values.parent,title:values.name}; }
