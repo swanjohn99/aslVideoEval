@@ -1,4 +1,5 @@
-import {sameTag,addTagValues,renderTagRow,renderTagChoices,positionTagPopover,tagFilterButton,configureFavoriteButton} from './collection-tags.js';
+import {addTagValues} from './collection-tag-model.js';
+import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 import {createAssignmentDraftControls} from './assignment-draft-controls.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
@@ -66,7 +67,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const selectedTags=new Set();
   const togglingFavorites=new Set();
   let tagTarget=null,tagDraft=[],mediaTarget=null,renameDraft=null;
-  const tagPopover=()=>$('teaching-library-tag-popover');
+  const tagControls=tagPickerElements(document,'teaching-library');
+  const tagPopover=()=>tagControls.pop;
   const newEditor = () => ({
     editorKey:crypto.randomUUID(),id:null,library_type:currentType,
     title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null,
@@ -605,13 +607,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     positionTagPopover(tagPopover(),anchor);
   }
   function renderTagPicker(){
-    renderTagChoices($('teaching-library-existing-tags'),{
-      known:entries().filter(item=>item.library_type===currentType).flatMap(item=>item.tags||[]),
-      draft:tagDraft,disabled:saving,onChange:tags=>{tagDraft=tags;renderTagPicker();}
-    });
-    $('teaching-library-tag-count').textContent=tagDraft.length+' / 12';
     const entry=targetEntry(tagTarget);
-    $('teaching-library-save-tags').disabled=saving||!entry||JSON.stringify(entry.tags||[])===JSON.stringify(tagDraft);
+    renderTagPickerControls(tagControls,{
+      known:entries().filter(item=>item.library_type===currentType).flatMap(item=>item.tags||[]),
+      draft:tagDraft,disabled:saving,changed:!!entry&&JSON.stringify(entry.tags||[])!==JSON.stringify(tagDraft),onChange:tags=>{tagDraft=tags;renderTagPicker();}
+    });
   }
   function addTag(raw){
     if(saving||!tagTarget)return;
@@ -976,10 +976,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-editor-extra').open=false;
     const item=selectedEntry();if(item)void remove(item);
   });
-  $('teaching-library-add-tag').addEventListener('click',()=>addTag($('teaching-library-new-tag-input').value));
-  $('teaching-library-new-tag-input').addEventListener('keydown',event=>{
-    if(event.key==='Enter'){event.preventDefault();addTag(event.target.value);}
-  });
+  bindTagPicker(tagControls,{onAdd:addTag,onCancel:closeTagPicker,onSave:()=>void saveRowTags()});
   $('teaching-library-use').addEventListener('click',()=>{
     const item=selectedEntry();if(item&&!dirty())choose(item);
   });
@@ -989,8 +986,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(file&&target)void storeTargetFile(target,file).catch(error=>notify(error.message,true));
   });
   $('teaching-library-record').addEventListener('click',()=>startRowRecording(editor,true));
-  $('teaching-library-cancel-tags').addEventListener('click',closeTagPicker);
-  $('teaching-library-save-tags').addEventListener('click',()=>void saveRowTags());
   $('teaching-library-close').addEventListener('click',()=>close());
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
