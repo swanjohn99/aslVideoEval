@@ -377,3 +377,99 @@ test('queued publication survives the client and resolves media without another 
     assert.equal((await app.api('/media/'+committed.asset_id,{cookie:student.cookie})).status,200);
   }finally{await app.close();}
 });
+
+
+test('server scheduling preserves starts, independent unit ends and academic cutoffs',async t=>{
+  const {contentLifecycleRoute}=await import('../cloudflare/content-lifecycle.js');
+  const {handleLms}=await import('../cloudflare/lms.js');
+  const {scheduleDate,scheduleTimestamp,shiftCalendarDays}=await import('../web/schedule-dates.js');
+  const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());
+  const db=app.db,env={DB:db},teacher={id:'schedule-teacher'},zone='America/New_York',deadline='17:00';
+  const sql=(q,...args)=>db.prepare(q).bind(...args);
+  const run=(q,...args)=>sql(q,...args).run(), first=(q,...args)=>sql(q,...args).first();
+  const date=n=>scheduleDate(Date.now()+n*86400000,zone);
+  const start=n=>scheduleTimestamp(date(n),zone);
+  const end=n=>scheduleTimestamp(date(n),zone,true,deadline);
+  await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',teacher.id,'schedule-teacher@example.test','Teacher','s','h',Date.now(),Date.now());
+  await run('INSERT INTO workspace_states(user_id) VALUES(?)',teacher.id);
+  await run("UPDATE lifecycle_policy SET active_protocol=2,writes_available=0 WHERE singleton=1");
+  await run("UPDATE lifecycle_rollout SET stage='preview',release_id=?,schema_fingerprint=? WHERE singleton=1",'a'.repeat(64),'b'.repeat(24));
+  await run("UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1");
+  await run('INSERT INTO classes(id,name,owner_id,created_at,starts_at,ends_at,schedule_timezone,submission_deadline_time,submission_settings_configured) VALUES(?,?,?,?,?,?,?,?,1)','schedule-class','Class',teacher.id,Date.now(),start(2),end(40),zone,deadline);
+  const create=body=>handleLms(new Request('https://test.example/api/units',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),env,teacher,'/api/units');
+  const created=await create({class_id:'schedule-class',title:'Two weeks',starts_at:date(4),ends_at:date(17)});
+  assert.equal(created.status,201);
+  const {id:unit}=await created.json();
+  const unitRow=()=>first('SELECT * FROM units WHERE id=?',unit);
+  const classRow=()=>first("SELECT * FROM classes WHERE id='schedule-class'");
+  assert.equal((await unitRow()).starts_at,start(4));
+  assert.equal((await unitRow()).ends_at,end(17));
+  assert.equal((await unitRow()).publication_state,'draft');
+  const count=await first("SELECT COUNT(*) AS n FROM units WHERE class_id='schedule-class'");
+  await assert.rejects(()=>create({class_id:'schedule-class',title:'Outside',starts_at:date(3),ends_at:date(41)}),{code:'INVALID_SCHEDULE'});
+  assert.deepEqual(await first("SELECT COUNT(*) AS n FROM units WHERE class_id='schedule-class'"),count);
+  // The D1 trigger must also reject an explicit end outside the parent.
+  await assert.rejects(()=>run('INSERT INTO units(id,class_id,title,position,starts_at,ends_at) VALUES(?,?,?,?,?,?)','invalid','schedule-class','Invalid',100,start(3),end(41)),/INVALID_SCHEDULE/);
+  await run('INSERT INTO assignments(id,unit_id,title,position,schedule_starts_at,due_at,grace_days,closes_at,end_origin) VALUES(?,?,?,?,?,?,?,?,?)','scheduled-assignment',unit,'Scheduled',0,start(6),end(9),2,shiftCalendarDays(end(9),2,zone),'schedule');
+  await run('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)','missing-assignment',unit,'Missing',1);
+  const assignmentRow=id=>first('SELECT * FROM assignments WHERE id=?',id);
+  let requestNumber=0;
+  const call=async(kind,id,body)=>{
+    const path='/api/content/'+kind+'/'+id+'/lifecycle';
+    return (await contentLifecycleRoute(new Request('https://test.example'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})}),env,teacher,path)).json();
+  };
+  const command=async(kind,id,action,fields={})=>{
+    const snapshot=await call(kind,id);
+    const body={action,contract_version:1,client_request_id:'schedule-'+(++requestNumber),expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision,...fields};
+    return {body,result:await call(kind,id,body)};
+  };
+  // A calendar move shifts an independent unit end, not to the class end.
+  await command('unit',unit,'schedule',{schedule:{start:date(5)}});
+  assert.equal((await unitRow()).ends_at,end(18));
+  assert.equal((await assignmentRow('scheduled-assignment')).schedule_starts_at,start(7));
+  const moved=await assignmentRow('scheduled-assignment');
+  await assert.rejects(()=>command('unit',unit,'schedule',{schedule:{end:date(41)}}),{code:'INVALID_SCHEDULE',conflicting_ids:[unit]});
+  assert.equal((await unitRow()).ends_at,end(18));
+  // Publish under a future class: raw start is the exact server instant,
+  // while a previously missing descendant gets the effective parent start.
+  const published=await command('unit',unit,'publish');
+  assert.equal((await unitRow()).starts_at,published.result.accepted_at);
+  assert.equal((await assignmentRow('missing-assignment')).schedule_starts_at,start(2));
+  assert.equal((await assignmentRow('scheduled-assignment')).schedule_starts_at,moved.schedule_starts_at);
+  assert.equal((await assignmentRow('missing-assignment')).publication_state,'draft');
+  assert.deepEqual(await call('unit',unit,published.body),published.result);
+  const storedStart=(await unitRow()).starts_at;
+  // Ordinary class Publish preserves the already published unit and draft children.
+  const coursePublish=await command('class','schedule-class','publish');
+  assert.equal((await classRow()).starts_at,coursePublish.result.accepted_at);
+  assert.equal((await unitRow()).starts_at,storedStart);
+  assert.equal((await assignmentRow('scheduled-assignment')).publication_state,'draft');
+  // Publish All sets publication states without rewriting descendant starts.
+  const recursive=await command('class','schedule-class','publish',{recursive:true});
+  assert.equal((await classRow()).starts_at,recursive.result.accepted_at);
+  assert.equal((await unitRow()).starts_at,storedStart);
+  assert.equal((await assignmentRow('scheduled-assignment')).publication_state,'published');
+  assert.equal((await assignmentRow('scheduled-assignment')).schedule_starts_at,moved.schedule_starts_at);
+  assert.equal((await assignmentRow('missing-assignment')).publication_state,'published');
+  await assert.rejects(()=>call('unit',unit,{...published.body,client_request_id:'stale-revision'}),{code:'LIFECYCLE_CONFLICT'});
+  const academic=await assignmentRow('scheduled-assignment');
+  const closed=await command('assignment','scheduled-assignment','close');
+  const closedRow=await assignmentRow('scheduled-assignment');
+  assert.equal(closedRow.closes_at,closed.result.accepted_at);
+  assert.equal(closedRow.due_at,academic.due_at);
+  assert.equal(closedRow.grace_days,academic.grace_days);
+  const closure=await first("SELECT * FROM assignment_closures WHERE assignment_id='scheduled-assignment'");
+  assert.ok(closure);
+  // Even a redundant due/grace payload must not reopen a manual closure.
+  await command('assignment','scheduled-assignment','schedule',{schedule:{due:scheduleDate(academic.due_at,zone,true),grace_days:academic.grace_days}});
+  assert.equal((await assignmentRow('scheduled-assignment')).closes_at,closedRow.closes_at);
+  await command('assignment','scheduled-assignment','draft');
+  assert.equal((await assignmentRow('scheduled-assignment')).closes_at,closedRow.closes_at);
+  assert.deepEqual(await first("SELECT * FROM assignment_closures WHERE assignment_id='scheduled-assignment'"),closure);
+  // Closing the class does not rewrite its unit or assignment cutoffs.
+  const classClose=await command('class','schedule-class','close');
+  assert.equal((await classRow()).ends_at,classClose.result.accepted_at);
+  assert.equal((await unitRow()).ends_at,end(18));
+  assert.equal((await assignmentRow('scheduled-assignment')).closes_at,closedRow.closes_at);
+  assert.equal((await first("SELECT COUNT(*) AS n FROM content_schedule_conflicts WHERE class_id='schedule-class'")).n,0);
+});
