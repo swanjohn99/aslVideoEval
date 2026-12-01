@@ -1279,7 +1279,7 @@ function renderTeacherClassPath() {
   box.hidden = false;
   box.replaceChildren();
   if(studioTabbed()){
-    $('classes-link').textContent='Classes';$('classes-link').classList.add('path-open','path-action');$('library-page-link').hidden=!isLmsTeacher;
+    $('classes-link').textContent='Classes';$('classes-link').classList.add('path-open','path-action');$('library-page-link').hidden=!isLmsTeacher;if(!isLmsTeacher)setStudioLibraryMenu(false);
     renderStudioBreadcrumb(box);return;
   }
   const allClasses = cloudStorage ? lmsClassTree?.classes || [] : allLmsClasses();
@@ -1430,6 +1430,7 @@ function renderTeacherClassPath() {
     $('classes-link').classList.add('path-open', 'path-action');
     // Student media actions remain in the player toolbar.
     $('library-page-link').hidden = !isLmsTeacher;
+    if (!isLmsTeacher) setStudioLibraryMenu(false);
     // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
   const course = active || fallbackCourse;
@@ -5081,7 +5082,29 @@ bindClick('feedback-save-library', () => {
 });
 bindClick('editor-record', () => openRecorder('section'));
 bindClick('editor-library', () => openLibrary(true, 'section'));
-bindClick('library-page-link', event => {if(!cloudStorage){event.preventDefault();openLibrary(true,'correction');}});
+function setStudioLibraryMenu(open) {
+  const menu = $('library-page-link');
+  $('studio-library-toggle').setAttribute('aria-expanded', String(open));
+  $('studio-library-options').hidden = !open;
+  if (open && menu.hidden) setStudioLibraryMenu(false);
+}
+bindClick('studio-library-toggle', () => {
+  setStudioLibraryMenu($('studio-library-options').hidden);
+});
+bindClick('studio-response-library', event => {
+  if (!cloudStorage) {event.preventDefault();openLibrary(true,'correction');}
+});
+$('studio-library-options').addEventListener('click', () => setStudioLibraryMenu(false));
+document.addEventListener('click', event => {
+  if (!$('library-page-link').contains(event.target)) setStudioLibraryMenu(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('studio-library-options').hidden) {
+    setStudioLibraryMenu(false);
+    if (!$('library-page-link').hidden) $('studio-library-toggle').focus();
+  }
+});
+
 $('library-search').addEventListener('input', renderLibrary);
 $('library-favorites').addEventListener('click',()=>{libraryFilter=libraryFilter==='favorites'?'recent':'favorites';renderLibrary();});
 $('library-tag-filters').addEventListener('click',event=>{
