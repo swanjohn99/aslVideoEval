@@ -24,12 +24,12 @@ export function classFilterStatus(course,now=Date.now()){
   return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
 const ranges=['30d','3m','6m','12m','24m','all','custom'];
-const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:'';
+const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
 export function organizerSelection(value,labels,view){
   const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
   const legacy=value?.tab;
   const legacyStatus=legacy==='current'?'published':legacy;
-  const raw=Array.isArray(value?.statuses)?value.statuses:allowed.includes(legacyStatus)?[legacyStatus]:view==='teaching'?['draft','published']:['published'];
+  const raw=Array.isArray(value?.statuses)?value.statuses:allowed.includes(legacyStatus)?[legacyStatus]:typeof legacy==='string'&&legacy.startsWith('label:')?[]:view==='teaching'?['draft','published']:['published'];
   const statuses=[...new Set(raw.filter(s=>allowed.includes(s)))];
   const available=new Set(labels.map(label=>label.id));
   const selected=Array.isArray(value?.tagIds)?value.tagIds:legacy?.startsWith?.('label:')?[legacy.slice(6)]:[];
