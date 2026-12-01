@@ -572,7 +572,7 @@ async function classTree(env, user, view) {
       const active=new Set(heads.map(a=>a.id));
       for(const assignment of unit.assignments){assignment.group_revision=assignment.replacement_group_revision||0;const group=assignment.replacement_group_id||assignment.id;const head=heads.find(h=>h.group_id===group);assignment.participation_status=!assignment.release_at?'draft':assignment.replacement_effective_at>Date.now()?'scheduled':head&&assignment.replacement_sequence<head.mandatory_floor?'fully_closed':head&&assignment.replacement_sequence<head.replacement_sequence?'closed_to_new_participants':'open';assignment.can_create_replacement=!!assignment.replacement_not_allowed&&active.has(assignment.id)&&!unit.assignments.some(a=>a.replacement_group_id===group&&(a.release_at===null||a.replacement_effective_at>Date.now()));}
     }
-    if(view==='participating'){const policies=await projectReplacementPolicies(env,unit.assignments.map(a=>a.id),user.id);for(const assignment of unit.assignments){assignment.response_policy=policies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}}
+    if(view==='participating'){const policies=await projectReplacementPolicies(env,unit.assignments.map(a=>a.id),user.id);for(const assignment of unit.assignments){assignment.response_policy=policies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}await projectStudentHistoricalReview(env,unit.assignments,user.id);}
     if(view==='teaching'){
       const children=unit.assignments.filter(a=>a.replaces_assignment_id);
       unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
@@ -656,11 +656,7 @@ export async function workspace(env, user, view) {
       ON r.assignment_id=h.assignment_id AND r.student_id=h.student_id AND r.generation=h.generation AND r.revision=h.revision
       WHERE h.assignment_id IN (SELECT value FROM json_each(?))`,JSON.stringify(assignments.map(a=>a.id))));
     for(const item of submissions)item.accepted_bundle_id=bundles.find(b=>b.assignment_id===item.assignment_id&&b.student_id===item.student_id)?.id??null;
-    if(view==='participating')for(const assignment of assignments){
-      assignment.historical_review=!!await first(env,`SELECT 1 FROM assignments a WHERE a.id=? AND
-        (a.closes_at<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER) OR EXISTS(
-          SELECT 1 FROM assignment_frozen_submissions f WHERE f.assignment_id=a.id AND f.student_id=?))`,assignment.id,user.id);
-    }
+    if(view==='participating')await projectStudentHistoricalReview(env,assignments,user.id);
   }
   return {revision: saved?.revision || 0, unit_lessons: lessonItems, unit_videos: lessonItems,
     pending_media: await projectPendingMedia(env, user, view), state: {assignments, submissions,
@@ -671,6 +667,15 @@ export async function workspace(env, user, view) {
       open_folder: false, ffmpeg: false, ffprobe: false}, r2_hierarchy: true, source_folder: '', output_folder: 'Chrome local storage',
     categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
     purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'], not_submitted: []};
+}
+async function projectStudentHistoricalReview(env,assignments,studentId){
+  if(!env.contentLifecycle||!assignments.length)return;
+  const historical=new Set((await rows(statement(env,`SELECT a.id FROM assignments a
+    WHERE a.id IN (SELECT value FROM json_each(?)) AND
+    (a.closes_at<=CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER) OR EXISTS(
+      SELECT 1 FROM assignment_frozen_submissions f WHERE f.assignment_id=a.id AND f.student_id=?))`,
+    JSON.stringify(assignments.map(a=>a.id)),studentId))).map(row=>row.id));
+  for(const assignment of assignments)assignment.historical_review=historical.has(assignment.id);
 }
 async function checkStudentReplace(env, user, assignmentId) {
   const assignment = await assignmentFor(env, user, assignmentId, 'member');
@@ -1855,6 +1860,8 @@ export async function handleLms(req, env, user, path, ctx) {
     }
     return json({allowed:true,asset_id:asset.id,archive_deleted_at:asset.archive_deleted_at || null,
       download_available:!retention.expired, retention_expired:retention.expired,
+      expires_at:retention.expiresAt??null, retention_days:retention.days??null,
+      exemption_category:retention.library?'library':retention.instructional?'instructional':null,
       ...(grant ? {grant} : {})});
   }
   if (path === '/api/media/attachments' && req.method === 'POST')

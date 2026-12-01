@@ -6,6 +6,7 @@ import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js
 import {studioConnectivity} from './studio-connectivity.js';
 import {localThumbnailUrl} from './local-thumbnails.js';
 import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
+import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
 
 // The page facade owns one coordinator per authenticated account. Controllers
 // keep local acceptance, server acknowledgement, and media completion distinct.
@@ -25,7 +26,7 @@ export function createLifecycleClient(storage) {
   const draftStore=createReviewDraftStore();
   const localReviews=createLocalReviewStore({accountId});
   const cloudWrites=new Map();
-  let disposed=false, recovering=false, panel=null, lastData=null, activeAssignmentId=null;
+  let disposed=false, recovering=false, panel=null, lastData=null, activeAssignmentId=null, retainedDrafts=[];
   let reviewRetryTimer=null, reviewRetryDelay=2000;
   const scheduleReviewRetry=()=>{
     if(disposed||studioConnectivity.isOffline()||reviewRetryTimer)return;
@@ -81,7 +82,7 @@ export function createLifecycleClient(storage) {
       if (localOnly) {
         if(ordinary){
           let remote=null;try{remote=await json(`/api/student/assignments/${assignmentId}/final`);}catch{}
-          await controller.open({accountId,assignmentId,serverSubmission:remote});return controller;
+          await controller.open({accountId,assignmentId,contentRevisionId:assignment.content_revision_id,serverSubmission:remote});return controller;
         }
         await controller.open({accountId,assignmentId,timed:false,
           maxAttempts:assignment.max_attempts||1});
@@ -94,6 +95,7 @@ export function createLifecycleClient(storage) {
       if(local?.acknowledged && !local.ordinary && !remote.final_intent && confirmed)
         await session.store.clearResetFinalIntent({accountId,assignmentId},local.requestId);
       await controller.open({accountId,assignmentId,timed:assignment.extra_time_seconds!=null,
+        contentRevisionId:assignment.content_revision_id,
         maxAttempts:assignment.max_attempts||1,serverSubmission:remote});
       await controller.recover();
       return controller;
@@ -106,7 +108,7 @@ export function createLifecycleClient(storage) {
     const takeId=file.timedTakeId||crypto.randomUUID();
     const saved=await session.saveLocal({blob:file,kind:'submission',context:{...details,takeId}});
     const receipt=await session.acceptMedia({mediaId:saved.media.id,destination:details,
-      target:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
+      target:controller.snapshot().ordinary?controller.snapshot().identity:{accountId,assignmentId:details.assignment_id},mutation:{client_request_id:crypto.randomUUID(),
         filename:details.filename,recordingSource:details.recording_source}});
     const take={takeId,mediaId:receipt.mediaId,jobId:receipt.jobId,attemptId:details.evaluation_attempt_id};
     // Activated ordinary Save retains a private candidate. Timed attempts
@@ -280,6 +282,7 @@ export function createLifecycleClient(storage) {
         return {winner:'replacement',pending:item.replacement_pending,
           assetId:item.replacement_asset_id};
       }
+      item.evaluation_open_until=remote.evaluation_open_until??null;
       item.replacement_pending=false;
       item.replacement_asset_id=null;
       remote.review=projectCloudBindings(remote.review,remote.media_bindings||[]);
@@ -435,9 +438,17 @@ export function createLifecycleClient(storage) {
     if(!session.store || !session.queueAvailable)throw new Error('Durable video storage could not start. Reload in current Chrome or Edge.');
     lastData=data;
     if(storage.view==='participating'&&await submissionCaps)for(const assignment of data.state.assignments){
-      if(assignment.extra_time_seconds==null&&!assignment.quiz_question_count)await student(assignment.id);
+      if(assignment.extra_time_seconds==null&&!assignment.quiz_question_count){
+        const existing=students.get(assignment.id)?.snapshot();
+        if(existing?.ordinary&&existing.identity.contentRevisionId!==assignment.content_revision_id)students.delete(assignment.id);
+        const controller=await student(assignment.id);
+        if(existing&&controller.snapshot().identity.contentRevisionId===assignment.content_revision_id){
+          try{controller.applyServerUpdate(await json(`/api/student/assignments/${assignment.id}/final`));}catch{}
+        }
+      }
     }
     const drafts=await session.store.listDrafts(accountId);
+    retainedDrafts=drafts;
     const localMedia=await session.store.listMedia(accountId),jobs=await session.store.listJobs(accountId);
     for(const media of localMedia) {
       const job=jobs.find(j=>j.mediaId===media.id);
@@ -449,7 +460,7 @@ export function createLifecycleClient(storage) {
     for(const asset of data.assets)storage.records.set(asset.id,asset);
     if(storage.view==='participating') for(const record of drafts) {
       if(!record.target.startsWith('assignment:'))continue;
-      const assignmentId=record.target.slice(11);
+      const assignmentId=record.target.slice(11).split(':revision:')[0];
       if(!data.state.assignments.some(a=>a.id===assignmentId))continue;
       // Unsubmitted legacy attachments and timed-attempt candidates must
       // never become visible submissions just because media was cached.
@@ -464,7 +475,10 @@ export function createLifecycleClient(storage) {
         controller.applyServerUpdate(remote);
       }catch{}
       const snapshot=controller.snapshot(),selected=snapshot.intent;
+      if(snapshot.ordinary&&record.target!=='assignment:'+assignmentId+':revision:'+snapshot.identity.contentRevisionId)continue;
       if(!selected?.mediaId)continue;
+      // Pending command B and private draft B never replace accepted snapshot A.
+      if(snapshot.ordinary&&!selected.acknowledged)continue;
       // A receipt from this device cannot replace a newer accepted remote head.
       if(snapshot.ordinary&&selected.acknowledged&&snapshot.server?.bundle&&selected.receipt?.bundle_id!==(snapshot.server.bundle.id||snapshot.server.bundle.bundle_id))continue;
       const existing=data.state.submissions.find(s=>s.assignment_id===assignmentId);
@@ -577,19 +591,20 @@ export function createLifecycleClient(storage) {
       panel.style.cssText='padding:12px 22px;display:flex;gap:12px;flex-wrap:wrap;align-items:center';
       (document.querySelector('.topbar')||document.body.firstElementChild)?.after(panel);
     }
+    for(const root of panel.querySelectorAll('[data-accepted-review]'))clearStudentAssignmentReview(root);
+    for(const player of panel.querySelectorAll('video'))player.pause();
     panel.replaceChildren();
-    const addButton=(label,action)=>{
+    const addButton=(label,action,mutates=true)=>{
       const b=document.createElement('button');b.type='button';b.textContent=label;
-      b.onclick=async()=>{b.disabled=true;try{await action();notify();window.dispatchEvent(new Event('still-media-synced'));}
+      b.onclick=async()=>{b.disabled=true;try{await action();if(mutates){notify();window.dispatchEvent(new Event('still-media-synced'));}}
         catch(error){const e=document.createElement('span');e.setAttribute('role','alert');e.textContent=error.message;panel.append(e);}
         finally{b.disabled=false;}};panel.append(b);
     };
-    // Students use assignment tiles for submitted recordings and sync status.
-    // Do not render separate draft rows or saved-take playback buttons here.
+    // Accepted tiles stay separate from explicit private-draft preview/recovery.
     for(const [,controller] of students) {
       const snap=controller.snapshot();
+      if(snap.identity?.assignmentId!==(activeAssignmentId||lastData?.state.session.assignment_id))continue;
       if(snap.ordinary){
-        if(!snap.identity||snap.identity.assignmentId!==(activeAssignmentId||lastData?.state.session.assignment_id))continue;
         const label=document.createElement('span');label.setAttribute('role','status');
         label.textContent=snap.label+(snap.newerDraft?' · New recording draft not submitted':'')+(snap.error?' · '+snap.error:'');panel.append(label);
         if(snap.terminal)addButton('Reconcile retained work',()=>controller.reconcile());
@@ -600,18 +615,47 @@ export function createLifecycleClient(storage) {
           await controller.submit({writing,contract});
         });
         if(snap.server?.bundle){const accepted=document.createElement('span');accepted.textContent='Accepted assignment revision '+snap.server.bundle.revision;panel.append(accepted);}
+        if(snap.server?.bundle)addButton('View accepted work',async()=>{
+          let root=panel.querySelector('[data-accepted-review]');
+          if(!root){root=document.createElement('section');root.dataset.acceptedReview='true';root.style.width='100%';panel.append(root);}
+          await mountStudentAssignmentReview(root,{id:snap.identity.assignmentId},storage);
+        },false);
+        if(snap.draft?.mediaId)addButton('Preview private recording',async()=>{
+          const player=document.createElement('video');player.controls=true;player.playsInline=true;player.style.cssText='width:100%;max-height:45vh';
+          panel.append(player);player.src=await localUrl('local:'+snap.draft.mediaId);
+        },false);
         const downloadable=snap.draft||snap.intent;
         if(downloadable?.mediaId)addButton('Download local video',async()=>{
-          const blob=await session.store.readBlob(downloadable.mediaId,accountId),url=URL.createObjectURL(blob);
+          const blob=await session.store.readBlob(downloadable.mediaId,accountId);
+          if(!blob)throw new Error('This local recording is unavailable.');
+          const url=URL.createObjectURL(blob);
           const a=document.createElement('a');a.href=url;a.download='assignment-draft.webm';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-        });
-        if(snap.intent?.payload?.text!=null)addButton('Download selected writing',async()=>{const url=URL.createObjectURL(new Blob([snap.intent.payload.text],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='selected-writing.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+        },false);
+        if(snap.intent?.payload?.text!=null)addButton('Download selected writing',async()=>{const url=URL.createObjectURL(new Blob([snap.intent.payload.text],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='selected-writing.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},false);
       }
       if(snap.final && snap.error&&!snap.terminal)addButton('Retry submission sync',()=>controller.resumeSubmit());
     }
+    if(storage.view==='participating')for(const record of retainedDrafts){
+      const selectedId=activeAssignmentId||lastData?.state.session.assignment_id;
+      if(!record.target.startsWith('assignment:'+selectedId+':revision:'))continue;
+      const current=students.get(selectedId)?.snapshot().identity;
+      if(record.target==='assignment:'+selectedId+':revision:'+current?.contentRevisionId)continue;
+      const retained=record.studentDraft||record.finalIntent;
+      if(!retained)continue;
+      const note=document.createElement('span');note.textContent='Previous assignment revision · local work retained for recovery';panel.append(note);
+      if(retained.mediaId)addButton('Download previous revision recording',async()=>{
+        const blob=await session.store.readBlob(retained.mediaId,accountId);
+        if(!blob)throw new Error('This local recording is unavailable.');
+        const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='previous-assignment-draft.webm';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      },false);
+      if(record.finalIntent?.payload?.text!=null)addButton('Download previous revision writing',async()=>{
+        const url=URL.createObjectURL(new Blob([record.finalIntent.payload.text],{type:'text/plain'})),a=document.createElement('a');a.href=url;a.download='previous-assignment-writing.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      },false);
+    }
     for(const {item,controller} of reviews.values()) {
       const entry=reviews.get(item.id),snap=controller.snapshot();
-      const cutoff=lastData?.state.assignments.find(a=>a.id===item.assignment_id)?.closes_at;
+      if(lastData?.state.session.submission_id!==item.id)continue;
+      const cutoff=item.evaluation_open_until;
       if(item.accepted_bundle_id&&cutoff!=null&&cutoff>Date.now()){
         const warning=document.createElement('span');warning.setAttribute('role','note');
         warning.textContent='This assignment is still open, including any grace period. Evaluating locks this student’s accepted work; other students can still submit.';
@@ -644,8 +688,9 @@ export function createLifecycleClient(storage) {
     void recover();
   };
   window.addEventListener('still-studio-online',online);
-  const pagehide=()=>{disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);};window.addEventListener('pagehide',pagehide,{once:true});
+  const clearPanel=()=>{for(const root of panel?.querySelectorAll('[data-accepted-review]')||[])clearStudentAssignmentReview(root);};
+  const pagehide=()=>{disposed=true;clearPanel();if(reviewRetryTimer)clearTimeout(reviewRetryTimer);};window.addEventListener('pagehide',pagehide,{once:true});
   return {json,student,stageStudent,stageFeedback,localBlob,localUrl,hydrate,saveWorkspace,captureReview,deferDone,done,localDone,syncTile,hasUnsaved,saveCloud,publish,
-    review,recover,deferPublish,renderControls,dispose(){disposed=true;if(reviewRetryTimer)clearTimeout(reviewRetryTimer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
+    review,recover,deferPublish,renderControls,dispose(){disposed=true;clearPanel();if(reviewRetryTimer)clearTimeout(reviewRetryTimer);window.removeEventListener('pagehide',pagehide);window.removeEventListener('still-studio-online',online);panel?.remove();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}};
 }
