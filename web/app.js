@@ -2225,7 +2225,7 @@ function syncTeacherLifecycleControls(){
   };
   root.hidden=false;
   for(const [kind,entity] of [['class',course],['unit',unit],[lesson?'lesson':'assignment',item]]){
-    const details=element('details');details.append(element('summary','',`${kind}: ${entity.title||entity.name}`),contentLifecycleControls({kind,item:entity,course,request:(...args)=>storage.request(...args),beforeChange,onChange:()=>refreshCloudWorkspace(),onError:text=>notify(text,true)}));root.append(details);
+    const row=element('div','studio-publication-row');row.append(element('h3','studio-publication-title',`${kind}: ${entity.title||entity.name}`),contentLifecycleControls({kind,item:entity,course,request:(...args)=>storage.request(...args),beforeChange,onChange:()=>refreshCloudWorkspace(),onError:text=>notify(text,true)}));root.append(row);
   }
 }
 function render() {
