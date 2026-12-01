@@ -68,7 +68,7 @@ test('primary actions respect unsaved edits and use fenced immutable publish and
     allowed = true;
     await publish.onclick();
     const form = document.body.children.at(-1).children[0];
-    assert.match(textOf(form), /starts unchanged/);
+    assert.match(textOf(form), /starts stay unchanged/);
     assert.match(textOf(form), /remain drafts/);
     await form.onsubmit({preventDefault() {}});
     assert.equal(form.children.at(-1).children.at(-1).textContent, 'Retry same command');
