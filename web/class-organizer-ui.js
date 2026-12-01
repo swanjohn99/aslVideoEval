@@ -30,7 +30,7 @@ export function createClassOrganizer({host,request,onChange,beforeChange=()=>tru
       }
     });
   }
-  function change(patch){if(!beforeChange())return;selection={...selection,...patch};save();render();onChange();}
+  function change(patch){if(!beforeChange())return false;selection={...selection,...patch};save();render();onChange();return true;}
   function render(){
     host.replaceChildren();host.hidden=false;
     const mode=document.createElement('select');mode.setAttribute('aria-label','Class view');
@@ -86,5 +86,5 @@ export function createClassOrganizer({host,request,onChange,beforeChange=()=>tru
     }
     details.className='class-label-associations';return details;
   }
-  return {load,associations,classes:()=>organizedClasses(courses,selection,memberships),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=organizationStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,associations,showDraft:()=>view==='teaching'&&change({tab:'draft'}),classes:()=>organizedClasses(courses,selection,memberships),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=organizationStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }

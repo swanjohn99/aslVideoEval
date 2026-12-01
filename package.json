@@ -9,6 +9,7 @@
     "test:cloudflare": "node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js",
     "test:personal": "node --test tests/google-auth.test.js",
     "test:library:browser": "node --test tests/teaching-library-browser.test.js",
+    "test:classes:browser": "node --test tests/class-creation-browser.test.js",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "test:all": "npm run test:availability && npm run test:core && npm run test:cloudflare && npm run test:personal && node --test tests/app-auth.test.js tests/microsoft-auth.test.js tests/camera-recorder.test.js && npm run test:shared-content && npm run test:lifecycle && npm run test:lifecycle:integration && npm run test:replacements",
     "build:video": "node scripts/build-video-vendor.mjs",

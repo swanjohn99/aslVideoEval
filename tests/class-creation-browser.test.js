@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile, mkdir} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {resolve, extname} from 'node:path';
+import {chromium} from 'playwright';
+
+const root=resolve(import.meta.dirname,'../web');
+async function fixture(t,lifecycle=true){
+  const server=createServer(async(req,res)=>{
+    const path=new URL(req.url,'http://localhost').pathname;
+    const stubs={
+      '/lifecycle-app-gate.js':'export async function runGuardedLifecycleApp({initialize}){return initialize();}',
+      '/cloudflare-storage.js':'export async function probeVideo(){}; export class CloudflareStorage {constructor(){this.mediaSession={ready:Promise.resolve()};}setUser(user){this.user=user;}}'
+    };
+    try{
+      if(stubs[path]){res.setHeader('content-type','text/javascript');res.end(stubs[path]);return;}
+      const file=resolve(root,'.'+(path==='/classes'?'/cloud-portal.html':path));
+      if(!file.startsWith(root+'/')&&!file.startsWith(root+'\\'))throw new Error('Invalid path');
+      res.setHeader('content-type',extname(file)==='.js'?'text/javascript':extname(file)==='.css'?'text/css':'text/html');
+      res.end(await readFile(file));
+    }catch{res.writeHead(404);res.end();}
+  });
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  t.after(()=>{server.closeAllConnections();return new Promise(done=>server.close(done));});
+  const installed='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+  const browser=await chromium.launch({headless:true,...(process.platform==='win32'&&existsSync(installed)?{executablePath:installed}:{})});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1360,height:1000}}),errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const user={id:'teacher',display_name:'Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'17:00'};
+  const course=(id,name,extra={})=>({id,name,status:'current',publication_state:'published',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'17:00',submission_settings_configured:true,starts_at:null,ends_at:null,members:[],units:[],...extra});
+  const courses=[course('current','Current class'),course('draft','Existing draft',{publication_state:'draft'}),course('past','Past class',{status:'past',ends_at:1})];
+  let preferences={tab:'current',period:'all',from:'',to:''},revision=0,failNext=false,holdCreate=null,holdPreference=null,dashboardReads=0;
+  const writes=[];
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
+    const json=value=>route.fulfill({json:value});
+    if(path==='/api/auth/status')return json({user});
+    if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:[]});}
+    if(path==='/api/class-labels')return json({labels:[{id:'label',name:'ASL',revision:0}],memberships:[{label_id:'label',class_id:'current'}]});
+    if(path==='/api/class-organizer-preferences/teaching'){
+      if(method==='GET')return json({value:preferences,revision});
+      preferences=request.postDataJSON().value;revision++;if(holdPreference)await holdPreference;
+      return json({revision});
+    }
+    if((path==='/api/classes'||path==='/api/units')&&method==='POST'){
+      const body=request.postDataJSON();writes.push({path,body});
+      if(holdCreate)await holdCreate;
+      if(failNext){failNext=false;return route.fulfill({status:503,json:{error:'Temporary create failure'}});}
+      const id='created-'+writes.length;
+      if(path==='/api/classes')courses.push(course(id,body.name,{created_at:Date.now(),publication_state:'draft'}));
+      else courses.find(c=>c.id===body.class_id).units.push({id,title:body.title,publication_state:'draft',position:Date.now(),assignments:[],lessons:[],content_items:[]});
+      return json({id});
+    }
+    return route.fulfill({status:404,json:{error:'Unexpected route: '+path}});
+  });
+  await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
+  await page.locator('#dashboard:visible').waitFor();
+  return {page,writes,courses,errors,preferences:()=>preferences,reads:()=>dashboardReads,
+    fail:()=>{failNext=true;},holdCreate:value=>{holdCreate=value;},holdPreference:value=>{holdPreference=value;}};
+}
+
+test('new class switches every organizer tab to Draft immediately and keeps its inline draft through refresh',async t=>{
+  const f=await fixture(t),{page,writes}=f;
+  const editor=page.locator('#text-dialog'),name=page.getByRole('textbox',{name:'Class name',exact:true});
+  for(const tab of ['Current','Inactive','ASL','Draft']){
+    await page.getByRole('tab',{name:tab,exact:true}).click();
+    await page.locator('#class-search').fill('No match');
+    let release;f.holdPreference(new Promise(done=>{release=done;}));
+    await page.locator('#add-class').click();
+    try{
+      assert.equal(await page.getByRole('tab',{name:'Draft',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await page.locator('#class-search').inputValue(),'');
+      assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
+      assert.equal(await editor.evaluate(el=>el.closest('#teaching-classes')!==null),true);
+      assert.equal(await name.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await editor.getByRole('button',{name:'Create class',exact:true}).isDisabled(),true);
+      assert.equal(await page.locator('#class-creation-settings').getAttribute('open'),null);
+      assert.equal(writes.length,0,'opening and cancelling never creates a server row');
+    }finally{release();f.holdPreference(null);}
+    await page.locator('#creation-collapse').click();
+    assert.equal(await page.locator('#add-class').evaluate(el=>el===document.activeElement),true);
+  }
+  await page.locator('#add-class').click();await name.fill('Retained draft');
+  const reads=f.reads();await Promise.all([
+    page.waitForResponse(response=>response.url().endsWith('/api/lms/dashboard')),
+    page.evaluate(()=>window.dispatchEvent(new Event('online')))
+  ]);
+  assert.ok(f.reads()>reads);
+  assert.equal(await name.inputValue(),'Retained draft');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('tab',{name:'Current',exact:true}).click();
+  assert.equal(await name.inputValue(),'Retained draft');
+  assert.equal(await page.getByRole('tab',{name:'Draft',exact:true}).getAttribute('aria-selected'),'true');
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:900});
+    await page.locator('#class-creation-settings summary').click();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'creation fits '+width);
+    await mkdir(resolve(import.meta.dirname,'../test-results'),{recursive:true});
+    await page.screenshot({path:resolve(import.meta.dirname,'../test-results/class-creation-'+width+'.png'),fullPage:true});
+    await page.locator('#class-creation-settings summary').click();
+  }
+  page.once('dialog',dialog=>dialog.accept());await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(writes.length,0);assert.deepEqual(f.errors,[]);
+});
+
+test('class and unit creation validate, preserve failed input, prevent duplicate saves and expand the created item',async t=>{
+  const f=await fixture(t),{page,writes}=f,editor=page.locator('#text-dialog');
+  await page.locator('#add-class').click();
+  await page.getByRole('textbox',{name:'Class name',exact:true}).fill('   ');
+  assert.equal(await editor.getByRole('button',{name:'Create class',exact:true}).isDisabled(),true);
+  await page.getByRole('textbox',{name:'Class name',exact:true}).fill('  New ASL class  ');
+  await page.locator('#class-creation-settings summary').click();
+  await page.locator('#class-video-retention').selectOption('180');
+  await page.locator('#class-scheduled').click();
+  await page.getByRole('textbox',{name:'Start date (YYYY-MM-DD)',exact:true}).fill('2030-02-02');
+  await editor.getByRole('button',{name:'Create class',exact:true}).click();
+  assert.equal(writes.length,0,'scheduled classes require both dates');
+  await page.getByRole('textbox',{name:'End date (YYYY-MM-DD)',exact:true}).fill('2030-01-01');
+  await editor.getByRole('button',{name:'Create class',exact:true}).click();assert.equal(writes.length,0);
+  await page.getByRole('textbox',{name:'End date (YYYY-MM-DD)',exact:true}).fill('2030-06-01');
+  f.fail();await editor.getByRole('button',{name:'Create class',exact:true}).click();
+  await page.locator('#creation-error:visible').waitFor();
+  assert.equal(await page.getByRole('textbox',{name:'Class name',exact:true}).inputValue(),'  New ASL class  ');
+  assert.equal(await page.locator('#class-video-retention').inputValue(),'180');
+  let release;f.holdCreate(new Promise(done=>{release=done;}));
+  await editor.getByRole('button',{name:'Create class',exact:true}).click();
+  assert.equal(await editor.getByRole('button',{name:'Create class',exact:true}).isDisabled(),true);
+  await page.evaluate(()=>document.getElementById('text-form').requestSubmit());
+  release();f.holdCreate(null);
+  const created=page.getByRole('button',{name:'Collapse New ASL class',exact:true});await created.waitFor();
+  assert.equal(writes.length,2,'only the explicit retry sends a second create');
+  assert.deepEqual(writes[1].body,{name:'New ASL class',video_retention_days:180,starts_at:'2030-02-02',ends_at:'2030-06-01',schedule_timezone:'UTC',submission_deadline_time:'17:00'});
+  assert.equal(f.preferences().tab,'draft');
+  await created.click();
+  const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Expand New ASL class',exact:true})});
+  await card.locator('.hierarchy-add-menu > summary').click();
+  await card.getByRole('button',{name:'Create new unit',exact:true}).click();
+  assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
+  assert.equal(await editor.evaluate(el=>el.closest('.class-expanded-panel')!==null),true);
+  assert.equal(await page.getByRole('textbox',{name:'Unit name',exact:true}).evaluate(el=>el===document.activeElement),true);
+  await page.getByRole('textbox',{name:'Unit name',exact:true}).fill('Unit one');
+  f.fail();await editor.getByRole('button',{name:'Create unit',exact:true}).click();
+  await page.locator('#creation-error:visible').waitFor();
+  assert.equal(await page.getByRole('textbox',{name:'Unit name',exact:true}).inputValue(),'Unit one');
+  await editor.getByRole('button',{name:'Create unit',exact:true}).click();
+  await page.getByRole('button',{name:'Collapse Unit one',exact:true}).waitFor();
+  assert.deepEqual(writes.at(-1).body,{class_id:'created-2',title:'Unit one'});
+  // Reusing the shared dialog must restore the regular assignment interface.
+  const unit=page.locator('.teaching-unit').filter({has:page.getByRole('button',{name:'Collapse Unit one',exact:true})});
+  await unit.getByLabel('Add assignment',{exact:true}).click();
+  await unit.getByRole('button',{name:'Create new assignment',exact:true}).click();
+  assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
+  assert.equal(await page.locator('#creation-collapse').isVisible(),false);
+  assert.equal(await page.locator('#creation-status').isVisible(),false);
+  assert.equal(await page.locator('#class-creation-settings').isVisible(),false);
+  assert.equal(await editor.getByRole('button',{name:'Save',exact:true}).isVisible(),true);
+  await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.deepEqual(f.errors,[]);
+});
+
+test('legacy class filters reveal new classes and units without enabling the lifecycle rollout',async t=>{
+  const f=await fixture(t,false),{page}=f,editor=page.locator('#text-dialog');
+  await page.locator('[data-class-period=current]').click();
+  await page.locator('#add-class').click();
+  await page.getByRole('textbox',{name:'Class name',exact:true}).fill('Legacy class');
+  await editor.getByRole('button',{name:'Create class',exact:true}).click();
+  await page.getByRole('button',{name:'Collapse Legacy class',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-class-period=current]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#class-organizer').isVisible(),false);
+  const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Collapse Legacy class',exact:true})});
+  await card.locator('.hierarchy-add-menu > summary').click();
+  await card.getByRole('button',{name:'Create new unit',exact:true}).click();
+  await page.getByRole('textbox',{name:'Unit name',exact:true}).press('Escape');
+  assert.equal(await card.getByRole('button',{name:'Collapse Legacy class',exact:true}).evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(f.errors,[]);
+});
