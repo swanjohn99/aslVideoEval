@@ -53,7 +53,12 @@ export async function contentLifecycleRoute(req,env,user,path){
     if(!target||target.deleted_at!=null||course.deleted_at!=null)conflict('Content unavailable.','CONTENT_DELETED',404);
     const subtree=branch(nodes,target).filter(n=>n.deleted_at==null);
     const summary=Object.fromEntries(Object.keys(tables).map(kind=>[kind,subtree.filter(n=>n.kind===kind).length]));
-    return response({item:target,hierarchy_revision:course.hierarchy_revision,subtree_summary:summary});
+    const closures=await rows(env,`SELECT DISTINCT assignment_id FROM assignment_closures
+      WHERE assignment_id IN (SELECT value FROM json_each(?))`,JSON.stringify(subtree.filter(n=>n.kind==='assignment').map(n=>n.id)));
+    const describe=node=>({...node,protected_closure:closures.some(c=>c.assignment_id===node.id)});
+    return response({item:describe(target),hierarchy_revision:course.hierarchy_revision,subtree_summary:summary,
+      schedule_timezone:course.schedule_timezone,submission_deadline_time:course.submission_deadline_time,
+      descendants:subtree.filter(n=>n!==target).map(describe)});
   }
   if(req.method!=='POST')conflict('Unsupported method.','INVALID_REQUEST',405);
   const body=await req.json(),op=await operation(env,user,body,'content_lifecycle',match[1]+':'+match[2]);

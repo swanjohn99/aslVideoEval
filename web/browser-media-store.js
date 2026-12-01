@@ -126,7 +126,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       (target.reviewId ? 'review' : target.assignmentId ? 'assignment' : 'editor');
     const id = target.id || target.reviewId || target.assignmentId || target.targetId;
     if (!id) throw new TypeError('Draft target needs a stable entity ID.');
-    return String(category) + ':' + String(id);
+    return String(category) + ':' + String(id) +
+      (category === 'assignment' && target.contentRevisionId ? ':revision:' + target.contentRevisionId : '');
   };
   const draftKey = (target, owner) => makeKey(ownerOf(owner ?? target?.accountId), 'draft:' + targetName(target));
   const canonical = value => JSON.stringify((function sort(item) {
@@ -213,7 +214,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     if (!selected?.accountId || !selected?.assignmentId || !selected?.requestId ||
         (!selected?.ordinary && (!selected?.jobId || !selected?.mediaId || !selected?.takeId)))
       throw new TypeError('Final Submit needs an exact account, assignment, take, job, media and request ID.');
-    const owner = ownerOf(selected.accountId), target = {accountId:owner,assignmentId:selected.assignmentId};
+    const owner = ownerOf(selected.accountId), target = {accountId:owner,assignmentId:selected.assignmentId,
+      ...(selected.ordinary?{contentRevisionId:selected.contentRevisionId}: {})};
     const key = draftKey(target,owner), jobKey = makeKey(owner,selected.jobId);
     const fingerprint = canonical(selected);
     return transact(['media','jobs','drafts'],'readwrite',(tx,set,fail)=>{

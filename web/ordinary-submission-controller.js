@@ -6,6 +6,7 @@ const terminal=cause=>[400,403,404,409,410,426].includes(cause?.status);
 export function createOrdinarySubmissionController({journal,uploads,api,onChange=()=>{}}){
   let identity,draft=null,intent=null,server=null,error=null,flight=null,epoch=0,reconciled=false;
   const snapshot=()=>{
+    const permitted=server?.response_policy?.can_respond===true&&!!server?.submission_contract&&server.submission_contract.content_revision_id===identity?.contentRevisionId;
     const locked=server?.response_policy?.can_respond===false;
     const accepted=server?.bundle||intent?.acknowledged;
     const pending=intent&&!intent.acknowledged&&!intent.rejected;
@@ -13,23 +14,26 @@ export function createOrdinarySubmissionController({journal,uploads,api,onChange
     const sameBundle=intent?.receipt?.bundle_id===(bundle?.id||bundle?.bundle_id);
     const ready=accepted&&(bundle?(!bundle.workflow_id||bundle.media_status==='committed'||sameBundle&&intent?.mediaReady):intent?.mediaReady);
     return {identity,draft:clone(draft),intent:clone(intent),server:clone(server),error,ordinary:true,
-      final:!!accepted||!!pending,canReplace:!locked,canSubmit:!locked&&!pending&&(!intent?.rejected||reconciled),
+      final:!!accepted||!!pending,canReplace:!locked,canSubmit:permitted&&!pending&&(!intent?.rejected||reconciled),
       state:locked?'locked':pending?'submit-queued-local':accepted?ready?'submitted':'submitted-synchronizing':'draft',
-      label:locked?'Locked / read-only':intent?.rejected?'Reconciliation required · local work retained':pending?'Submission pending on this device':accepted?ready?'Submitted':'Submitted · video synchronizing':'Draft',
+      label:locked?'Locked / read-only · '+({evaluation_locked:'evaluation started',closure_locked:'closed submission cohort',assignment_replaced:'assignment replaced',not_available:'publication or submission window closed'}[server.response_policy.reason]||server.response_policy.reason||'server permission denied'):intent?.rejected?'Reconciliation required · local work retained':pending?'Submission pending on this device · no server acknowledgement':accepted?ready?'Submitted':'Submitted · video synchronizing':permitted?'Draft / changes not submitted':'Draft retained · reconnect to verify submission permission',
       newerDraft:!!draft&&draft.takeId!==intent?.takeId,terminal:!!intent?.rejected};
   };
   const announce=()=>onChange(snapshot());
-  async function open({accountId,assignmentId,serverSubmission=null}){
-    epoch++;identity={accountId,assignmentId};server=clone(serverSubmission);
+  async function open({accountId,assignmentId,contentRevisionId,serverSubmission=null}){
+    epoch++;identity={accountId,assignmentId,contentRevisionId:serverSubmission?.submission_contract?.content_revision_id||contentRevisionId};server=clone(serverSubmission);
     draft=await journal.readDraft(identity);intent=await journal.readFinalIntent(identity);announce();return snapshot();
   }
   async function setDraft(take){
     if(!snapshot().canReplace)throw new Error('This assignment is read-only. Your recording is retained.');
-    await journal.saveDraft(identity,take);draft=clone(take);announce();return snapshot();
+    const scoped={...take,contentRevisionId:identity.contentRevisionId};
+    await journal.saveDraft(identity,scoped);draft=clone(scoped);announce();return snapshot();
   }
   async function submit({writing,contract}={}){
     if(intent&&!intent.acknowledged&&!intent.rejected)return resumeSubmit();
     if(!snapshot().canSubmit)throw new Error('This assignment is read-only.');
+    if(!contract||contract.content_revision_id!==identity.contentRevisionId||draft&&draft.contentRevisionId!==identity.contentRevisionId)
+      throw new Error('The assignment revision changed. Your private draft is retained; reopen the assignment before submitting.');
     const chosen=draft||null;
     const requestId=crypto.randomUUID();
     const payload={protocol_version:2,submission_version:1,client_request_id:requestId,assignment_id:identity.assignmentId,
@@ -76,8 +80,9 @@ export function createOrdinarySubmissionController({journal,uploads,api,onChange
   async function mediaCommitted(){applyServerUpdate(await api.getFinal());return true;}
   async function reconcile(){
     const next=await api.getFinal();
+    if(next.submission_contract?.content_revision_id!==identity.contentRevisionId)throw new Error('The assignment definition changed. Reopen it; the previous revision remains retained on this device.');
     if(!draft&&intent?.rejected&&intent.mediaId){
-      const take={takeId:intent.takeId,mediaId:intent.mediaId,jobId:intent.jobId};
+      const take={takeId:intent.takeId,mediaId:intent.mediaId,jobId:intent.jobId,contentRevisionId:identity.contentRevisionId};
       await journal.saveDraft(identity,take);draft=take;
     }
     server=clone(next);reconciled=true;error=null;announce();return snapshot();

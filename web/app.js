@@ -30,7 +30,9 @@ import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedba
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
-import {mountStudentAssignmentReview} from './student-assignment-review.js';
+import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
+import {mountMediaAvailability} from './media-availability-ui.js';
+import {contentLifecycleControls} from './content-lifecycle-controls.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -1623,7 +1625,9 @@ function syncStudentEmptyStage() {
   empty.querySelector('p').innerHTML = noAssignments
     ? 'If you are a teacher, select <strong>Teacher</strong> at the top of the page to start creating assignments.'
     : 'Upload your assignment video,<br>or choose an existing video from the list.';
-  $('empty-import').hidden = noAssignments;
+  const textOnly=currentAssignment()?.video_response_required===false||currentAssignment()?.video_response_required===0;
+  if(textOnly&&!noAssignments){empty.querySelector('h2').textContent='Written assignment';empty.querySelector('p').textContent='Save your writing as a private draft, then choose Submit assignment when ready.';}
+  $('empty-import').hidden = noAssignments||textOnly;
 }
 function syncStudentUploadControls() {
   const uploadButton = $('student-upload'), recordButton = $('student-record');
@@ -1637,7 +1641,9 @@ function syncStudentUploadControls() {
   const closed = studentReviewClosed(assignment?.id, original);
   const timed = isTimedStudentAssignment() || Number(assignment?.quiz_question_count || 0) > 0;
   const scheduled=!!lmsAssignmentContext(assignment?.id)?.assignment?.scheduled;
-  const disabled = !assignment || closed || timed || scheduled;
+  const noVideo=assignment?.video_response_required===false||assignment?.video_response_required===0;
+  const historical=!!lmsAssignmentContext(assignment?.id)?.assignment?.historical_review;
+  const disabled = !assignment || closed || timed || scheduled || noVideo || historical;
   const reason = scheduled ? 'This assignment is not available yet.' : timed ? 'Timed evaluations and quizzes use their own submission flow.'
     : closed ? ''
     : !assignment ? 'Choose an assignment first.' : 'Save or replace your assignment video.';
@@ -1647,8 +1653,8 @@ function syncStudentUploadControls() {
     button.setAttribute('aria-disabled', String(disabled));
   }
   // Hide both controls entirely when review is closed. Download stays.
-  uploadButton.hidden = recordButton.hidden = closed || timed || scheduled;
-  closedLabel.hidden = !closed || timed || scheduled;
+  uploadButton.hidden = recordButton.hidden = closed || timed || scheduled || noVideo || historical;
+  closedLabel.hidden = !closed || timed || scheduled || noVideo || historical;
   closedLabel.title = closed ? DEFAULT_CLOSED_TOOLTIP : '';
   $('empty-import').textContent = timed ? 'Upload disabled (timed)' : 'Upload your video';
   syncStudentEmptyStage();
@@ -1967,7 +1973,9 @@ function assignmentDescriptionFallback(assignment) {
   return [assignment.instructions, assignment.description].find(value => typeof value === 'string' && value.trim()) || '';
 }
 function renderStudentAssignmentLanding() {
-  const next=lmsAssignmentContext(state?.session.assignment_id)?.assignment.response_policy?.next_change_at;clearTimeout(policyTimer);if(next)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,next-Date.now()+250)));
+  const scheduledAssignment=lmsAssignmentContext(state?.session.assignment_id)?.assignment;
+  const next=[scheduledAssignment?.response_policy?.next_change_at,scheduledAssignment?.closes_at,scheduledAssignment?.release_at].filter(value=>value!=null&&value>Date.now()).sort((a,b)=>a-b)[0];
+  clearTimeout(policyTimer);if(next)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,next-Date.now()+250)));
   const stage = $('review-stage');
   // Move the existing submission controls; their IDs, handlers and lock state
   // remain unchanged. Restore them before rebuilding the assignment landing.
@@ -1994,12 +2002,13 @@ function renderStudentAssignmentLanding() {
     !isQuiz && !selectedAssignment.assignment.scheduled && submission() && !studentAssignmentDetailsOpen);
   const combined = !!(cloudStorage && isLmsStudent && selectedAssignment && !special && submission());
   const show = !!(cloudStorage && isLmsStudent && selectedAssignment &&
-    (combined || timedReview || studentAssignmentDetailsOpen || !submission() || isQuiz));
+    (selectedAssignment.assignment.historical_review || combined || timedReview || studentAssignmentDetailsOpen || !submission() || isQuiz));
   landing.hidden = !show;
   stage.classList.toggle('student-assignment-combined', combined);
   stage.classList.toggle('student-assignment-active', show && !combined && !timedReview);
   stage.classList.toggle('student-assignment-timed', show && special && !timedReview);
   landing.classList.toggle('timed-review-description', timedReview);
+  clearStudentAssignmentReview(landing);
   if (!show) return;
   const context = selectedAssignment;
   for (const player of landing.querySelectorAll('video')) {
@@ -2073,6 +2082,7 @@ function renderStudentAssignmentLanding() {
     lessonVideo.style.cssText = 'display:block;width:100%;max-width:780px;max-height:55vh;margin:16px 0;border-radius:10px;background:#111';
     placeContentPanel(landing, {nodes: [lessonVideo]});
     assignmentVideoNodes.push(lessonVideo, attachPlaybackSpeedControls(lessonVideo));
+    if(storage.authorizeMedia)mountMediaAvailability(landing,assetId,storage,lessonVideo);
     installMediaFreshnessGate(lessonVideo, {
       enabled: () => cloudStorage && isLmsStudent,
       identity: () => context.assignment.id + ':' + assetId,
@@ -2198,8 +2208,29 @@ function syncWrittenReviewPanel(){
   const refresh=button('Refresh written responses',()=>{pane.dataset.assignmentId='';syncWrittenReviewPanel();});pane.append(refresh);
   void mountWrittenReviews(pane,{assignmentId:key,accountId:storage.user.id,request:(...args)=>storage.request(...args)});
 }
+function syncTeacherLifecycleControls(){
+  let root=$('teacher-content-lifecycle');
+  if(!root){root=element('section');root.id='teacher-content-lifecycle';root.setAttribute('aria-label','Content lifecycle');document.querySelector('.topbar')?.after(root);}
+  root.hidden=true;root.replaceChildren();
+  if(!isLmsTeacher||!cloudStorage||!lmsDashboard?.content_lifecycle_active)return;
+  const lesson=studioKind==='lessons'?selectedUnitLesson:null;
+  const context=lesson?null:lmsAssignmentContext(state?.session.assignment_id);
+  const course=context?.course||(lmsClassTree?.classes||[]).find(row=>row.id===lesson?.class_id);
+  const unit=context?.unit||course?.units.find(row=>row.id===lesson?.unit_id);
+  const item=lesson?unit?.lessons?.find(row=>row.id===lesson.id)||lesson:context?.assignment;
+  if(!course||!unit||!item)return;
+  const beforeChange=()=>{
+    if(teacherRecorderActive||teacherFeedbackOpen||teacherFeedbackTransition||savedCount<editCount){notify('Save and close the current feedback before changing publication or schedules.',true);return false;}
+    return true;
+  };
+  root.hidden=false;
+  for(const [kind,entity] of [['class',course],['unit',unit],[lesson?'lesson':'assignment',item]]){
+    const details=element('details');details.append(element('summary','',`${kind}: ${entity.title||entity.name}`),contentLifecycleControls({kind,item:entity,course,request:(...args)=>storage.request(...args),beforeChange,onChange:()=>refreshCloudWorkspace(),onError:text=>notify(text,true)}));root.append(details);
+  }
+}
 function render() {
   storage?.lifecycle?.renderControls({assignmentId:state?.session.assignment_id});
+  syncTeacherLifecycleControls();
   syncWrittenReviewPanel();
   const emptyMode = emptyClassesMode();
   $('studio-empty-content').hidden=true;
@@ -2289,7 +2320,7 @@ function render() {
   // Show the assignment landing before any video/editor rendering: empty assignments
   // have no playable submission and must not depend on player initialization.
   if (cloudStorage && isLmsStudent && lmsAssignmentContext(state?.session.assignment_id) &&
-      (!view.submission || (studentAssignmentDetailsOpen &&
+      (lmsAssignmentContext(state.session.assignment_id)?.assignment.historical_review || !view.submission || (studentAssignmentDetailsOpen &&
         (isTimedStudentAssignment() || Number(currentAssignment()?.quiz_question_count || 0) > 0)))) {
     clearPublishedFeedbackUi();
     renderProgress(view);
@@ -5235,12 +5266,17 @@ async function refreshResponsePermissions(){
   policyRefreshFlight=(async()=>{
     try{const result=await storage.request('/api/student/assignments/'+encodeURIComponent(id)+'/final',{method:'GET'});if(state.session.assignment_id!==id)return;
       const policy=result.response_policy;if(!policy)return;
+      if(storage.lifecycle){const controller=await storage.lifecycle.student(id);controller.applyServerUpdate(result);}
       const context=lmsAssignmentContext(id);if(context)context.assignment.response_policy=policy;
       const assignment=state.assignments.find(a=>a.id===id);if(assignment)assignment.response_policy=policy;
       checkedStudentReview=null;lastRequestedStudentReviewAssignment=null;syncStudentUploadControls();
       for(const pane of document.querySelectorAll('.written-response>section'))void pane.refreshWriting?.();
       if(policy.can_respond===false){const pane=$('student-assignment-landing');if(pane){for(const input of pane.querySelectorAll('.written-response textarea'))input.readOnly=true;for(const control of pane.querySelectorAll('.written-response [data-written-submit],.student-quiz-panel input,.student-quiz-panel textarea,.student-quiz-panel button'))control.disabled=true;}}
-      clearTimeout(policyTimer);if(policy.next_change_at)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,policy.next_change_at-Date.now()+250)));
+      await refreshCloudWorkspace();
+      clearTimeout(policyTimer);
+      const assignmentCutoff=lmsAssignmentContext(id)?.assignment.closes_at;
+      const next=[policy.next_change_at,assignmentCutoff].filter(value=>value!=null&&value>Date.now()).sort((a,b)=>a-b)[0];
+      if(next)policyTimer=setTimeout(()=>void refreshResponsePermissions(),Math.min(2147483647,Math.max(250,next-Date.now()+250)));
     }catch{}finally{policyRefreshFlight=null;}
   })();return policyRefreshFlight;
 }
@@ -5279,7 +5315,7 @@ async function refreshCloudWorkspace() {
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
-    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich,item.response_policy]));
+    const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich,item.response_policy,item.historical_review,item.content_revision_id]));
     if (treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       pausePreview();
