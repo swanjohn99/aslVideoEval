@@ -81,3 +81,16 @@ export function shiftCalendarDays(timestamp,days,timezone='UTC'){
   if(!chosen)throw new RangeError('This local time is unavailable.');
   return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
 }
+
+// Preserve local wall time when a class changes timezone, including first-publish
+// timestamps that are not date-only schedules. Manual ends bypass this helper.
+export function rebaseCalendarTimezone(timestamp,fromTimezone,toTimezone){
+  if(timestamp==null)return null;
+  const p=parts(Number(timestamp),fromTimezone);
+  const target=wall(p),offsets=new Set();
+  for(let h=-36;h<=36;h+=6){const t=target+h*3600000;offsets.add(wall(parts(t,toTimezone))-t);}
+  const candidates=[...offsets].map(offset=>{const instant=target-offset;return {instant,local:wall(parts(instant,toTimezone))};});
+  const chosen=candidates.filter(c=>c.local===target).sort((a,b)=>a.instant-b.instant)[0]||candidates.filter(c=>c.local>target).sort((a,b)=>a.local-b.local||a.instant-b.instant)[0];
+  if(!chosen)throw new RangeError('This local time is unavailable.');
+  return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
+}

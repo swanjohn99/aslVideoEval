@@ -36,9 +36,9 @@ export function studentResponsePolicy(course, assignment, now = Date.now()) {
   const visibility = assignmentVisibility(course, assignment, now);
   const closesAt = effectiveAssignmentClose(course, assignment);
   const closed = closesAt !== null && now >= closesAt;
-  return {...visibility, closes_at: closesAt, closes_at_inherited: finite(assignment?.closes_at) === null,
-    closed, can_submit: visibility.visible && !closed,
-    reason: !visibility.visible ? (visibility.released ? 'not_released_yet' : 'unreleased') : closed ? 'closed' : null};
+  return {...visibility, closes_at: closesAt, closes_at_inherited: !assignment?.content_lifecycle_active && !course?.content_lifecycle_active && finite(assignment?.closes_at) === null,
+    closed, can_submit: visibility.visible && !closed && !assignment?.closure_locked,
+    reason: !visibility.visible ? (visibility.released ? 'not_released_yet' : 'unreleased') : closed ? 'closed' : assignment?.closure_locked ? 'closure_locked' : null};
 }
 
 export function timingAdvisories(course, assignment) {

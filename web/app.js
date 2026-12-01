@@ -2192,6 +2192,7 @@ function syncWrittenReviewPanel(){
   void mountWrittenReviews(pane,{assignmentId:key,accountId:storage.user.id,request:(...args)=>storage.request(...args)});
 }
 function render() {
+  storage?.lifecycle?.renderControls({assignmentId:state?.session.assignment_id});
   syncWrittenReviewPanel();
   const emptyMode = emptyClassesMode();
   $('studio-empty-content').hidden=true;

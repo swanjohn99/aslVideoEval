@@ -108,11 +108,12 @@ export async function unitLessonsRoute(req,env,user,path){
   const route=/^\/api\/units\/([^/]+)\/lessons(?:\/([^/]+)(?:\/(media|schedule))?)?$/.exec(path);
   if(!route)return null;
   try{
+    if(env.contentLifecycle&&route[3]==='schedule')fail('Use the shared content lifecycle Schedule action.',426);
     const unit=await ownerUnit(env,user,decodeURIComponent(route[1]),req.method!=='GET');
     if(req.method==='GET'&&!route[2]){
       const {items:allItems}=await listUnitLessons(env,unit);
       const gate=Math.max(...[unit.class_starts_at,unit.starts_at].filter(Number.isFinite),0);
-      const items=unit.owner_id===user.id?allItems:allItems.filter(item=>{
+      const items=unit.owner_id===user.id||env.contentLifecycle?allItems:allItems.filter(item=>{
         const start=Math.max(gate,Number(item.starts_at)||0);
         return !start||Date.now()>=start;
       });
@@ -257,7 +258,8 @@ export async function unitLessonsRoute(req,env,user,path){
     }
     for(const item of persisted){
       if(seen.has(item.id))continue;
-      if(env.contentLifecycle)fail('Use the lifecycle Delete action to remove lessons.',409);
+      if(env.contentLifecycle&&item.deleted_at==null)fail('Use the lifecycle Delete action to remove lessons.',409);
+      if(env.contentLifecycle)continue;
       if(item.source_feedback_id)
         statements.push(prepare(env,`UPDATE unit_lessons SET hidden=1,pending_job_id=NULL
           WHERE id=? AND unit_id=? AND ${winner}`,item.id,unit.id,unit.id,token));

@@ -39,6 +39,7 @@ const CLASS_ASSET_REFERENCES = `
  UNION ALL SELECT cm.asset_id,u.class_id FROM unit_lesson_comments cm JOIN unit_lessons l ON l.id=cm.lesson_id JOIN units u ON u.id=l.unit_id WHERE cm.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN assignment_inbox_reviews g ON g.id=b.review_id AND b.review_kind='inbox' JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
+ UNION ALL SELECT COALESCE(r.source_asset_id,w.asset_id),u.class_id FROM assignment_submission_revisions r LEFT JOIN media_workflows w ON w.id=r.workflow_id AND w.generation=r.workflow_generation JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
  UNION ALL SELECT i.selected_asset_id,u.class_id FROM submission_intents i JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id WHERE i.selected_asset_id IS NOT NULL
 `;
 
@@ -46,7 +47,7 @@ const classPeriodSql = `WITH class_assets AS (${CLASS_ASSET_REFERENCES})
  SELECT MAX(c.video_retention_days) AS days FROM class_assets ca JOIN classes c ON c.id=ca.class_id WHERE ca.asset_id=?`;
 
 export async function isLibraryObject(env, objectKey) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env.contentSystemEnv||env);
   return !!await env.DB.prepare(`SELECT 1 FROM assets a WHERE a.object_key=? AND (
     EXISTS (SELECT 1 FROM workspace_states w JOIN json_each(
       CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
@@ -56,7 +57,7 @@ export async function isLibraryObject(env, objectKey) {
 }
 
 export async function isInstructionalObject(env, objectKey) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env.contentSystemEnv||env);
   const lifecycle=await contentLifecycleActive(env);
   const live=lifecycle?' AND a.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL':'';
   const liveLesson=lifecycle?' AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL':'';
@@ -73,7 +74,7 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
   if (asset.retention_deleted_at || asset.archive_deleted_at)
     return {expired:true, library:false, expiresAt:0};
   try {
-    env=await sharedContentEnvironment(env);
+    env=await sharedContentEnvironment(env.contentSystemEnv||env);
     if (await isLibraryObject(env, asset.object_key))
       return {expired:false, library:true, instructional:false, expiresAt:null};
     if (await isInstructionalObject(env, asset.object_key))
@@ -95,7 +96,7 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
 }
 
 export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
-  try{env=await sharedContentEnvironment(env);}catch{return {deleted:0};}
+  try{env=await sharedContentEnvironment(env.contentSystemEnv||env);}catch{return {deleted:0};}
   if (!env.DB || !env.VIDEOS) return {deleted:0};
   // A single scheduled pass is bounded; pending uploads are never candidates.
   const candidates = (await env.DB.prepare(`SELECT * FROM assets a

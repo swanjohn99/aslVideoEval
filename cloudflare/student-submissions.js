@@ -72,6 +72,7 @@ async function assignmentFor(env, actor, assignmentId, role) {
   return row;
 }
 function ensureAccepting(assignment,now=Date.now()){
+  if(assignment.closure_locked)fail('SUBMISSION_LOCKED','A prior closure froze this submission.',409);
   const ends=(assignment.content_lifecycle_active?[assignment.closes_at]:[assignment.closes_at,assignment.class_ends_at]).filter(value=>value!=null).map(Number);
   const close=ends.length?Math.min(...ends):null;
   if(close!==null&&close!==undefined&&now>=Number(close))
@@ -118,7 +119,7 @@ async function lookupOperation(env, actor, requestId, operation, fingerprint) {
   if (operation === 'student_submit') ack.ready = Boolean(ack.ready);
   return ack;
 }
-function attachmentStatements(env, intentId, stamp, workflowId) {
+export function attachmentStatements(env, intentId, stamp, workflowId) {
   // Inserts the review and advances readiness in the *same* D1 batch as
   // final Submit if already committed, or as workflow commit otherwise.
   return [
@@ -233,7 +234,7 @@ async function replaceRegularStudentSubmission(env, student, body, prior, wf, fi
 }
 
 export async function finalizeStudentSubmission(env, student, body, source = 'manual') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id, 'assignment_id');
   if (!Number.isSafeInteger(body.workflow_generation) || body.workflow_generation < 1)
@@ -351,7 +352,7 @@ export async function finalizeStudentSubmission(env, student, body, source = 'ma
 }
 
 export async function reserveStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id,'assignment_id');
   const assignment = await assignmentFor(env,student,assignmentId,'student');
@@ -428,6 +429,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
     st(env,[
       "UPDATE media_workflows SET status='superseded',updated_at=?",
       "WHERE destination_key=? AND id<>? AND status IN ('reserved','uploading','ready')",
+      'AND NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation)',
       'AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=? AND h.latest_workflow_id=?)'
     ].join(' '),stamp,key,wfId,key,wfId),
     st(env,[
@@ -464,7 +466,7 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
 }
 
 export async function registerStudentDraftWorkflow(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
@@ -507,15 +509,17 @@ export async function registerStudentDraftWorkflow(env, student, body) {
 }
 
 export async function commitStudentDraftMedia(env, student, body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   const wfId=requireId(body?.workflow_id,'workflow_id');
   const wf=await first(env,
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
     wfId,student.id);
   if(!wf) fail('STALE_DESTINATION','Recording unavailable.');
-  const assignment=await assignmentFor(env,student,wf.assignment_id,'student');
   const intent=await intentFor(env,wf.assignment_id,student.id);
   const matchingIntent=!!(intent && intent.workflow_id===wf.id && intent.workflow_generation===wf.generation);
+  // Accepted media finishes against its selected generation, independently of
+  // current publication or participation dates. Drafts still require access.
+  const assignment=matchingIntent ? await first(env.contentSystemEnv||env,'SELECT * FROM assignments WHERE id=?',wf.assignment_id) : await assignmentFor(env,student,wf.assignment_id,'student');
   if(intent && !matchingIntent && !await canReplaceRegularIntent(env,assignment,intent))
     fail('SUBMISSION_LOCKED','The teacher has locked the prior submission.');
   if (wf.status==='superseded' || wf.status==='discarded' || wf.status==='expired')
@@ -530,7 +534,7 @@ export async function commitStudentDraftMedia(env, student, body) {
   const stamp=Date.now(),headArgs=[wf.destination_key,wf.id,wf.generation];
   const allowed=[
     'EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=?',
-    'AND h.latest_workflow_id=? AND h.generation=?)'
+    'AND h.latest_workflow_id=? AND h.generation=?) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation)'
   ].join(' ');
   const noOther=assignment.extra_time_seconds===null ? '1=1' :
     'NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.assignment_id=? AND i.student_id=? AND (i.workflow_id<>? OR i.workflow_generation<>?))';
@@ -539,7 +543,7 @@ export async function commitStudentDraftMedia(env, student, body) {
     st(env,[
       "UPDATE media_workflows SET status='committed',updated_at=?",
       "WHERE id=? AND owner_id=? AND status='ready' AND asset_id=?",
-      'AND '+allowed+' AND '+noOther
+      'AND ('+allowed+') AND '+noOther
     ].join(' '),stamp,wf.id,student.id,wf.asset_id,...headArgs,...noOtherArgs),
     st(env,[
       "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'",
@@ -573,14 +577,15 @@ export async function discardStudentDraftWorkflow(env, student, wfId) {
     "WHERE id=? AND owner_id=? AND kind='submission'",
     "AND status IN ('reserved','uploading','ready','superseded')",
     'AND NOT EXISTS(SELECT 1 FROM submission_intents i',
-    'WHERE i.assignment_id=media_workflows.assignment_id AND i.student_id=media_workflows.owner_id)'
+    'WHERE i.workflow_id=media_workflows.id AND i.workflow_generation=media_workflows.generation)',
+    'AND NOT EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id AND r.workflow_generation=media_workflows.generation)'
   ].join(' '),Date.now(),requireId(wfId,'workflow_id'),student.id);
   if(!changes(result)) fail('SUBMISSION_FINALIZED','This recording cannot be discarded.');
   // R2 deletion is deferred to reference-aware cleanup, never a losing retake.
   return {workflow_id:wfId,status:'discarded'};
 }
 export async function startStudentTimedAttempt(env,student,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId=requireId(body.assignment_id,'assignment_id');
   const assignment=await assignmentFor(env,student,assignmentId,'student');
@@ -655,7 +660,7 @@ async function takeReceipt(env,attempt,assignment) {
 }
 
 export async function resetStudentTimedAttempt(env,teacher,body) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   const assignmentId=requireId(body?.assignment_id,'assignment_id');
   const evalId=requireId(body?.attempt_id,'attempt_id');
   const assignment=await assignmentFor(env,teacher,assignmentId,'teacher');
@@ -707,7 +712,7 @@ export async function resetStudentTimedAttempt(env,teacher,body) {
 }
 
 export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,actor);
   const teacher=view==='teaching';
   const rows=await all(env,[
     'SELECT i.*,s.id AS review_id,s.published,s.in_progress_locked,s.submission_locked,',
@@ -735,7 +740,7 @@ export async function projectFinalSubmissionTiles(env,actor,view='teaching') {
   }));
 }
 export async function teacherCanPlayFinalMedia(env,teacher,assetId) {
-  env=await sharedContentEnvironment(env);
+  env=await sharedContentEnvironment(env,teacher);
   return Boolean(await first(env,[
     'SELECT 1 FROM submission_intents i',
     "JOIN submissions s ON s.id=i.id AND s.asset_id=? AND i.status='ready'",

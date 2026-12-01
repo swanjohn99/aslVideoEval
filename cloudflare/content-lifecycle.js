@@ -1,6 +1,6 @@
 import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
-import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,scheduleDate} from '../web/schedule-dates.js';
+import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,normalizeDeadlineTime,rebaseCalendarTimezone} from '../web/schedule-dates.js';
 
 const tables={class:'classes',unit:'units',lesson:'unit_lessons',assignment:'assignments'};
 const first=(env,sql,...args)=>st(env,sql,...args).first();
@@ -66,12 +66,19 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.contract_version!==1)conflict('Lifecycle contract version 1 is required.','CLIENT_UPDATE_REQUIRED',426);
   if(body.recursive!=null&&typeof body.recursive!=='boolean')conflict('Recursive must be a boolean.','INVALID_REQUEST',400);
   if(body.recursive&&body.action!=='publish'&&body.action!=='delete')conflict('Only Publish All may recurse.','INVALID_REQUEST',400);
-  if(body.expected_revision!==target.lifecycle_revision||body.expected_hierarchy_revision!==course.hierarchy_revision)conflict('The hierarchy changed. Refresh and try again.','LIFECYCLE_CONFLICT');
+  if(body.expected_revision!==target.lifecycle_revision||body.expected_hierarchy_revision!==course.hierarchy_revision){const error=new Error('The hierarchy changed. Refresh and try again.');Object.assign(error,{code:'LIFECYCLE_CONFLICT',status:409,conflicting_ids:[target.id,course.id]});throw error;}
   const now=Date.now(),before=structuredClone(nodes),affected=branch(nodes,target),selected=body.recursive||body.action==='delete'?affected:[target];
   if(target.deleted_at!=null)conflict('Content was deleted.','CONTENT_DELETED',404);
-  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([],{ok:true,revision:target.lifecycle_revision,closed_at:target.ends_at}));
+  if(!(await first(env,'SELECT writes_available FROM lifecycle_policy WHERE singleton=1'))?.writes_available)conflict('Lifecycle writes are temporarily unavailable.','CLIENT_UPDATE_REQUIRED',503);
+  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id])],{ok:true,revision:target.lifecycle_revision,hierarchy_revision:course.hierarchy_revision,closed_at:target.ends_at,accepted_at:now}));
   if(body.action==='publish')for(const n of selected){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
+    if(n.kind==='assignment'&&n.replaces_assignment_id&&n.replacement_effective_at==null){
+      const policy=body.replacement_policies?.[n.id];
+      if(!policy||!['accept_existing','require_updated'].includes(policy.policy)||!Number.isSafeInteger(policy.expected_group_revision))conflict('Choose a policy and current group revision for each replacement.','REPLACEMENT_POLICY_REQUIRED',409);
+      n.replacement_policy=policy.policy;
+    }
+    if(n.kind==='assignment'&&await first(env,"SELECT 1 FROM media_workflows WHERE assignment_id=? AND owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>? LIMIT 1",n.id,user.id,now))conflict('The assignment video is still synchronizing.','MEDIA_PENDING',409);
     n.publication_state='published';
     if(n.first_published_at==null)n.first_published_at=now;
     if(n.starts_at==null)n.starts_at=Math.max(now,effectiveStart(nodes,n)||0);
@@ -80,20 +87,27 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.action==='delete')for(const n of selected)n.deleted_at??=now;
   if(body.action==='close'){target.ends_at=now;target.end_origin='manual_close';}
   if(body.action==='schedule'){
-    const schedule=body.schedule;if(!schedule||typeof schedule!=='object')conflict('A schedule is required.','INVALID_REQUEST',400);
-    if(!course.submission_settings_configured)conflict('Configure the class timezone and deadline first.','INVALID_SCHEDULE',409);
-    const timezone=Object.hasOwn(schedule,'timezone')?normalizeScheduleTimezone(schedule.timezone):course.schedule_timezone;
+    const schedule=body.schedule;if(!schedule||typeof schedule!=='object'||Array.isArray(schedule))conflict('A schedule is required.','INVALID_REQUEST',400);
+    const allowed=target.kind==='class'?['start','end','timezone','deadline_time']:target.kind==='assignment'?['start','due','grace_days']:['start','end'];
+    if(Object.keys(schedule).some(key=>!allowed.includes(key)))conflict('Unknown schedule field.','INVALID_REQUEST',400);
+    if(!course.submission_settings_configured&&!(target.kind==='class'&&Object.hasOwn(schedule,'timezone')&&Object.hasOwn(schedule,'deadline_time')))conflict('Configure the class timezone and deadline first.','INVALID_SCHEDULE',409);
+    if(Object.hasOwn(schedule,'deadline_time')){
+      if(target.kind!=='class')conflict('The deadline time belongs to the class.','INVALID_REQUEST',400);
+      try{target.submission_deadline_time=normalizeDeadlineTime(schedule.deadline_time);}catch(error){conflict(error.message,'INVALID_REQUEST',400);}
+      target.submission_settings_configured=1;
+    }
+    let timezone;try{timezone=Object.hasOwn(schedule,'timezone')?normalizeScheduleTimezone(schedule.timezone):course.schedule_timezone;}catch(error){conflict(error.message,'INVALID_REQUEST',400);}
     if(timezone!==course.schedule_timezone){
       if(target.kind!=='class')conflict('Timezone belongs to the class.','INVALID_REQUEST',400);
       for(const n of affected){
         if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
-        if(n.starts_at!=null)n.starts_at=scheduleTimestamp(scheduleDate(n.starts_at,course.schedule_timezone),timezone);
-        if(n.end_origin!=='manual_close'&&n.ends_at!=null)n.ends_at=scheduleTimestamp(scheduleDate(n.ends_at,course.schedule_timezone,true),timezone,true,course.submission_deadline_time);
-        if(n.kind==='assignment'&&n.due_at!=null)n.due_at=scheduleTimestamp(scheduleDate(n.due_at,course.schedule_timezone,true),timezone,true,course.submission_deadline_time);
+        if(n.starts_at!=null)n.starts_at=rebaseCalendarTimezone(n.starts_at,course.schedule_timezone,timezone);
+        if(n.end_origin!=='manual_close'&&n.ends_at!=null)n.ends_at=rebaseCalendarTimezone(n.ends_at,course.schedule_timezone,timezone);
+        if(n.kind==='assignment'&&n.due_at!=null)n.due_at=rebaseCalendarTimezone(n.due_at,course.schedule_timezone,timezone);
       }
       target.schedule_timezone=timezone;
     }
-    const date=(value,end=false)=>scheduleTimestamp(value,timezone,end,course.submission_deadline_time);
+    const date=(value,end=false)=>{try{return scheduleTimestamp(value,timezone,end,target.kind==='class'?target.submission_deadline_time:course.submission_deadline_time);}catch(error){conflict(error.message,'INVALID_REQUEST',400);}};
     const rebasedStart=target.starts_at;
     if(Object.hasOwn(schedule,'start'))target.starts_at=date(schedule.start);
     if(target.kind==='assignment'){
@@ -118,6 +132,7 @@ export async function contentLifecycleRoute(req,env,user,path){
     }else if(previous.starts_at==null&&target.starts_at!=null){
       for(const n of affected)if(n!==target&&n.starts_at==null&&n.deleted_at==null&&!n.hidden&&n.archived_at==null)n.starts_at=effectiveStart(nodes,n);
     }
+    if(target.kind==='assignment'&&(Object.hasOwn(schedule,'due')||Object.hasOwn(schedule,'grace_days')))target.ends_at=shiftCalendarDays(target.due_at,target.grace_days,timezone);
   }
   if(['schedule','close'].includes(body.action))for(const n of affected)if(n.kind==='unit'&&n.deleted_at==null&&n.end_origin!=='manual_close')n.ends_at=parentOf(nodes,n).ends_at;
   if(body.action!=='delete')validateLifecycleGraph(nodes);
@@ -130,13 +145,24 @@ export async function contentLifecycleRoute(req,env,user,path){
     const old=before.find(x=>x.id===n.id&&x.kind===n.kind);if(JSON.stringify(n)===JSON.stringify(old))continue;
     const fields=['publication_state','first_published_at','deleted_at','end_origin'],values=fields.map(f=>n[f]??null);
     fields.push(n.kind==='assignment'?'schedule_starts_at':'starts_at',n.kind==='assignment'?'closes_at':'ends_at');values.push(n.starts_at,n.ends_at);
-    if(n.kind==='class'){fields.push('schedule_timezone');values.push(n.schedule_timezone);}
+    if(n.kind==='class'){fields.push('schedule_timezone','submission_deadline_time','submission_settings_configured');values.push(n.schedule_timezone,n.submission_deadline_time,n.submission_settings_configured);}
     if(n.kind==='assignment'){
+      if(n.replaces_assignment_id&&old.replacement_effective_at==null&&n.publication_state==='published'){
+        statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_groups WHERE id=? AND revision=?)',[n.replacement_group_id,body.replacement_policies[n.id].expected_group_revision]),assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_active_heads WHERE id=?)',[n.replaces_assignment_id]));
+        fields.push('replacement_policy');values.push(n.replacement_policy);
+      }
       fields.push('due_at','grace_days','release_at','window_generation');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null,old.closes_at!=null&&old.closes_at<=now&&(n.ends_at==null||n.ends_at>now)?old.window_generation+1:old.window_generation);
     }
     statements.push(st(env,`UPDATE ${tables[n.kind]} SET ${fields.map(f=>f+'=?').join(',')},lifecycle_revision=lifecycle_revision+1 WHERE id=?`,...values,n.id));
     if(n.kind==='assignment')statements.push(...closureStatements(env,n.id,now,body.action));
   }
+  if(nodes.some(n=>JSON.stringify(n)!==JSON.stringify(before.find(old=>old.id===n.id&&old.kind===n.kind))))statements.push(st(env,'UPDATE classes SET hierarchy_revision=hierarchy_revision+1 WHERE id=?',course.id));
   statements.push(st(env,'DELETE FROM content_schedule_guards WHERE class_id=? AND token=?',course.id,guard),st(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id));
-  return response(await op.commit(statements,null,{sql:`SELECT json_object('ok',json('true'),'revision',x.lifecycle_revision,'hierarchy_revision',c.hierarchy_revision,'accepted_at',?) FROM ${tables[target.kind]} x JOIN classes c ON c.id=? WHERE x.id=?`,bindings:[now,course.id,target.id]}));
+  try{return response(await op.commit(statements,null,{sql:`SELECT json_object('ok',json('true'),'revision',x.lifecycle_revision,'hierarchy_revision',c.hierarchy_revision,'accepted_at',?) FROM ${tables[target.kind]} x JOIN classes c ON c.id=? WHERE x.id=?`,bindings:[now,course.id,target.id]}));}
+  catch(error){
+    if(error.code==='CONTENT_CHANGED'||String(error).includes('INVALID_SCHEDULE')){
+      Object.assign(error,{code:'LIFECYCLE_CONFLICT',status:409,conflicting_ids:[...new Set([target.id,course.id,...affected.map(n=>n.id)])]});
+    }
+    throw error;
+  }
 }
