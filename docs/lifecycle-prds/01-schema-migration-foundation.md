@@ -1,12 +1,19 @@
-# PRD 1: Schema, contracts, and access-preserving migration
+# PRD 1: Schema, contracts, and clean D1 initialization
 
-Status: Foundation implemented; populated-database manual reconciliation and activation remain pending. See [foundation handoff](01-foundation-handoff.md).
+## Superseding migration decision
+
+The user explicitly authorizes wiping existing project D1 data for this lifecycle rebuild. Prefer a clean D1 reset/reinitialization if it simplifies implementation. Preserving or backfilling old accounts, classes, submissions, feedback, labels, cutoffs, and history is not a release requirement. Existing migration/backfill code may remain, but do not add compatibility or reconstruction work solely to save disposable pre-reset data.
+
+This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
+
+
+Status: Foundation implemented; clean initialization review and activation remain pending. See [foundation handoff](01-foundation-handoff.md).
 Dependencies: None. Required by PRs 2–6.
 Suggested branch: `codex/lifecycle-schema-foundation`.
 
 ## Objective
 
-Introduce common lifecycle state and media-independent submissions without activating unfinished behavior or changing existing effective access. Preserve the browser-folder edition and protocol-v2 media recovery.
+Introduce common lifecycle state and media-independent submissions without activating unfinished behavior; existing D1 data may be discarded. Preserve the browser-folder edition and protocol-v2 media recovery.
 
 ## Requirements
 
@@ -19,30 +26,27 @@ Introduce common lifecycle state and media-independent submissions without activ
 - Add private ordered class labels, many-to-many associations, and per-account/view organizer preferences.
 - Advertise content-lifecycle v1 and ordinary-submission v1 independently of media protocol 2. Both remain inactive until PR 7.
 
-## Migration and compatibility
+## Initialization and migration
 
-1. Sort new migrations after the existing shared-content/replacement migrations. Never replay historical schedule-reset SQL.
-2. Rebuild effective assignment/lesson views; the shared-content adapter rewrites reads to these views, so physical columns alone are insufficient.
-3. Backfill classes/units as published and assignments from existing release state. Preserve hidden/archived historical exclusions, including exclusion from Publish All.
-4. Legacy class archive is organization only. Preserve student access and create a private Archived label; do not draft, close, or delete these classes.
-5. Preserve each assignment's old effective cutoff, including inherited class end, before enabling independent ends. Maintain old-mode semantics while inactive through compatibility writes or final backfill under scoped maintenance.
-6. Preserve legacy cutoff provenance without inventing academic due dates or grace. Initialize existing first-publication history so republish cannot reset old starts.
-7. Backfill complete heads only from trustworthy accepted work. Preserve incomplete legacy components without declaring the whole assignment submitted. Empty requirements alone are not participation.
-8. Use durable receipts when reconstruction is reliable; otherwise record a migration boundary instead of guessing historical submission times. Seed current elapsed closure cohorts, not fictional past events.
-9. Inventory accepted/frozen source references for retention and object cleanup.
+1. Choose the reset/reinitialization path for the configured project D1 and document the exact target and commands. Do not create or change unrelated remote resources implicitly.
+2. Establish the complete final schema and effective assignment/lesson views from an empty database using the existing migration chain or a documented clean bootstrap. Keep migration ordering deterministic.
+3. Verify foreign keys, source references, default publication, date provenance, hierarchy revisions, capabilities, and current-head/immutable-revision contracts.
+4. Keep activation flags off until PR 7. Media protocol 2 remains supported by the new application.
+5. Do not require legacy cutoff snapshots, reconstructed submission heads, archive-to-label backfills, or populated-data reconciliation. Remove these from the critical path; existing compatible code may remain.
+6. Inventory accepted/frozen source references for retention once new data is created. Reset permission does not weaken runtime history guarantees.
+7. Existing R2 objects may become unreferenced after D1 reset. Record that operational consequence; do not delete bucket contents under this database-only authorization.
 
-## Existing partial work
+## Existing foundation and manual acceptance
 
-Audit the uncommitted lifecycle migration, service/API scaffolding, capability wiring, shared policy, and calendar helpers before reuse. Views, backfill completeness, revision coverage, and activation compatibility are not finished. Their existence is not evidence of completion.
+The foundation has been committed; see the foundation handoff for historical implementation details. Audit its schema, effective views, revision coverage, and inactive gates before reuse. Historical preservation requirements in that handoff are superseded by the reset decision above.
 
-## Manual acceptance
-
-- Apply to fresh and representative populated databases; reconcile access, cutoffs, accepted/partial work, replacement history, and permanent locks.
-- Check archived-class access, hidden children, pending accepted workflows, and republish preserving dates.
-- Confirm flags stay inactive and legacy workflows still function after migration.
+- Initialize an empty database and verify final schema, effective views, references, and default inactive capabilities.
+- Create fresh users/classes/units/lessons/assignments and verify their defaults.
+- Confirm application startup and media protocol capability reporting after reset.
+- Record the reset target and result; do not claim a remote reset occurred unless performed and verified.
 
 ## Completion and handoff
 
-Deliver complete schema/views/backfill, reconciliation notes, capability definitions, and activation procedure. No destructive reset or activation belongs here.
+Deliver complete schema/views, a repeatable clean initialization/reset procedure, capability definitions, and activation instructions. An authorized D1 reset may be performed as part of initialization; feature activation remains PR 7 work.
 
 The user performs manual testing: do not add/run automated suites. Review source and run appropriate syntax/build checks. Follow AGENTS.md for commits/push and exclusions; do not commit generated logs or credentials. Handoff must identify delivered contracts, remaining gaps, activation state, checks actually performed, and next PR. Mark complete only when these criteria hold.

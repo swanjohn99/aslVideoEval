@@ -1,5 +1,12 @@
 # PRD 2: Shared lifecycle backend, scheduling, and access control
 
+## Superseding migration decision
+
+The user explicitly authorizes wiping existing project D1 data for this lifecycle rebuild. Prefer a clean D1 reset/reinitialization if it simplifies implementation. Preserving or backfilling old accounts, classes, submissions, feedback, labels, cutoffs, and history is not a release requirement. Existing migration/backfill code may remain, but do not add compatibility or reconstruction work solely to save disposable pre-reset data.
+
+This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
+
+
 Status: Planned.
 Dependencies: [PRD 1](01-schema-migration-foundation.md).
 Suggested branch: `codex/content-lifecycle-backend`.

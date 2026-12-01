@@ -1,5 +1,12 @@
 # PRD 7: Integration, manual acceptance, activation, and rollout
 
+## Superseding migration decision
+
+The user explicitly authorizes wiping existing project D1 data for this lifecycle rebuild. Prefer a clean D1 reset/reinitialization if it simplifies implementation. Preserving or backfilling old accounts, classes, submissions, feedback, labels, cutoffs, and history is not a release requirement. Existing migration/backfill code may remain, but do not add compatibility or reconstruction work solely to save disposable pre-reset data.
+
+This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
+
+
 Status: Planned.
 Dependencies: Completion of [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md), [PRD 3](03-ordinary-submission-and-drafts.md), [PRD 4](04-closure-quiz-review-and-evaluation.md), [PRD 5](05-lifecycle-ui-and-historical-review.md), and [PRD 6](06-class-organization-labels-deletion.md).
 Suggested branch: `codex/lifecycle-integration-activation`.
@@ -18,28 +25,22 @@ Coordinate Worker, browser, migrations, stale tabs, offline queues, and acceptan
 - Old clients cannot bypass new ordinary Submit, lifecycle, reset, or logical deletion.
 - The owner completes manual acceptance. Do not add/run automated suites unless the user changes that instruction.
 
-## Data reconciliation
+## Clean initialization
 
-Take a recoverable database backup through the existing operational process. Record pre/post migration access, effective cutoffs, and counts/references for:
+Verify the configured project D1 target before resetting it. Existing D1 contents may be wiped; populated-data preservation, backups for old disposable data, legacy reconstruction, and before/after access reconciliation are not acceptance gates.
 
-- Publication/draft/hidden/deleted hierarchy states.
-- Legacy inherited cutoffs converted without broadening participation.
-- Private Archived labels with unchanged enrollment/access.
-- Accepted and partial work, pending media, current closure cohorts, evaluation locks, and reset generations.
-- Authored definitions, replacement allocation, shared objects, and retention references.
-
-Stop on unexplained differences. Do not reset schemas, purge records, or invent historical events to make reconciliation pass.
+Initialize the final schema, verify foreign keys/effective projections/inactive capabilities, and create fresh representative accounts and course content for manual acceptance. Record initialization commands and actual target/result. Do not wipe unrelated databases or R2 objects. After the new application begins accepting real work, preserve its runtime history and use normal incident recovery rather than treating this authorization as a standing routine purge policy.
 
 ## Deployment sequence
 
-1. Deploy additive schema and compatible Worker with activation flags off; preserve old-mode behavior.
+1. Reset/reinitialize the authorized project D1 and deploy the complete schema and compatible Worker with activation flags off.
 2. Deploy browser support for inactive and active capability versions, independently from media protocol 2.
 3. Use existing isolated staging resources/workflow; preserve bindings and secrets.
-4. Briefly stop new lifecycle/submission acceptance for final reconciliation/backfill. Keep already accepted media recovery/attachment available.
-5. Complete idempotent reconciliation and enable server-authoritative capabilities only with compatible Worker/browser deployed.
+4. Block acceptance while switching schema/application versions. For fresh initialization there is no legacy backfill requirement; preserve any new work accepted after initialization.
+5. Verify initialized schema and representative fresh data; enable server-authoritative capabilities only with compatible Worker/browser deployed.
 6. Verify stale tabs receive CLIENT_UPDATE_REQUIRED for obsolete component Submit/hard-delete paths while retaining local recovery.
 7. Complete owner staging acceptance. Promote with the existing manual production workflow after acceptance.
-8. Repeat production resource/reconciliation/activation checks and record actual release identifiers/results.
+8. Repeat configured-target, clean-initialization, and activation checks for production; record actual identifiers/results.
 
 Never activate while ordinary submission or authorization remains a placeholder. A migration file in Git is not evidence that its capability is ready.
 
@@ -70,4 +71,4 @@ After activation, rollback means a compatible release or scoped maintenance mode
 
 Review the full diff and run appropriate syntax/build checks. Report owner manual results as manual results, never as agent-run automated checks. Follow AGENTS.md for meaningful detailed commits and verified push, excluding generated logs/local data/secrets.
 
-Deliver activated contracts, migration identifiers, Worker/browser releases, staging/production results, backup/recovery references, known limitations, manual acceptance record, and monitoring instructions. Mark the project complete only when actually delivered and accepted.
+Deliver activated contracts, migration identifiers, Worker/browser releases, staging/production results, initialization and recovery references, known limitations, manual acceptance record, and monitoring instructions. Mark the project complete only when actually delivered and accepted.

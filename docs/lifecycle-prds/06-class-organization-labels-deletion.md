@@ -1,5 +1,12 @@
 # PRD 6: Class organization, personal labels, and deletion integration
 
+## Superseding migration decision
+
+The user explicitly authorizes wiping existing project D1 data for this lifecycle rebuild. Prefer a clean D1 reset/reinitialization if it simplifies implementation. Preserving or backfilling old accounts, classes, submissions, feedback, labels, cutoffs, and history is not a release requirement. Existing migration/backfill code may remain, but do not add compatibility or reconstruction work solely to save disposable pre-reset data.
+
+This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
+
+
 Status: Planned.
 Dependencies: [PRD 1](01-schema-migration-foundation.md), [PRD 2](02-shared-lifecycle-backend.md); integrate with [PRD 5](05-lifecycle-ui-and-historical-review.md) before release.
 Suggested branch: `codex/class-personal-organization`.
@@ -37,7 +44,7 @@ Persist organizer preferences per account/view. Isolate accounts and use accessi
 
 ## Legacy preferences
 
-- Preserve legacy class archive as private Archived label without changing student access. Keep compatibility fields during rollout.
+- With a clean reset, no legacy Archived-label conversion is required. If any old data is deliberately retained, archive remains organization rather than access control.
 - Breadcrumb hiding remains its own teaching display preference, separate from labels, status, and enrollment.
 - Preserve Studio/sidebar navigation while keeping inactive classes reachable.
 
@@ -57,7 +64,7 @@ Let reference-aware retention own bytes. Removing a logically deleted instructio
 - Put one class in multiple labels spanning statuses; permissions stay unchanged.
 - Try another user's label and an inaccessible class: deny without disclosure.
 - Exercise semester/date filters, scoped search, remembered tabs, and mobile overflow.
-- Migrate Archived organization without changing student access.
+- On clean initialization, verify there are no invented legacy Archived associations; if old data is retained, confirm its archive is organizational only.
 - Delete a parent, try saved URLs, and verify shared media survives.
 - Check breadcrumb hiding, keyboard tabs, independent expansion, and dirty navigation.
 

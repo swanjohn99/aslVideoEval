@@ -1,5 +1,12 @@
 # PRD 4: Closure cohorts, quiz review, reopening, and evaluation
 
+## Superseding migration decision
+
+The user explicitly authorizes wiping existing project D1 data for this lifecycle rebuild. Prefer a clean D1 reset/reinitialization if it simplifies implementation. Preserving or backfilling old accounts, classes, submissions, feedback, labels, cutoffs, and history is not a release requirement. Existing migration/backfill code may remain, but do not add compatibility or reconstruction work solely to save disposable pre-reset data.
+
+This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
+
+
 Status: Planned.
 Dependencies: [PRD 2](02-shared-lifecycle-backend.md), [PRD 3](03-ordinary-submission-and-drafts.md).
 Suggested branch: `codex/assignment-closure-review`.
@@ -30,7 +37,7 @@ Use start <= trusted time < end. Capture manual/backdated cohorts from accepted 
 - New quizzes require quiz responses only; open-ended questions are quiz questions, not separate ordinary writing.
 - The final accepted answer atomically creates an assignment submission receipt. No extra quiz Submit button.
 - Answer writes use stable request IDs and exact-retry receipts.
-- Grandfather legacy mixed quiz/text requirements until versioned replacement. Whole-assignment completion occurs when its final required component is accepted.
+- New quizzes are standalone. Legacy mixed quiz/text migration support is optional because pre-reset D1 data may be discarded; if retained, completion must still require every configured component.
 - Require actual accepted participation; vacuous completeness must not submit every class member.
 - Corrections release only to submitters when the assignment closes. New extension submitters wait for that extension's closure.
 - Previously released review remains available to prior submitters during reopening.
