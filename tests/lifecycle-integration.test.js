@@ -473,3 +473,41 @@ test('server scheduling preserves starts, independent unit ends and academic cut
   assert.equal((await assignmentRow('scheduled-assignment')).closes_at,closedRow.closes_at);
   assert.equal((await first("SELECT COUNT(*) AS n FROM content_schedule_conflicts WHERE class_id='schedule-class'")).n,0);
 });
+
+
+test('private class tags and favorites are atomic, idempotent, access checked and copied independently',async()=>{
+  const app=await setupLifecycle();
+  try{
+    const {teacher,student,course}=app;
+    const get=(cookie)=>app.ok('/api/class-labels',{cookie,method:'GET'});
+    const put=(kind,body,cookie=teacher.cookie)=>app.api('/api/class-labels/classes/'+course.id+'/'+kind,{cookie,method:'PUT',body});
+    const before=await app.db.prepare('SELECT publication_state,starts_at,ends_at FROM classes WHERE id=?').bind(course.id).first();
+    const tags={client_request_id:'class-tags-1',tags:['ASL','Fall 2026'],expected_labels:[]};
+    assert.equal((await put('tags',tags)).status,200);
+    assert.equal((await put('tags',tags)).status,200);
+    let metadata=await get(teacher.cookie);
+    assert.equal(metadata.labels.length,2);
+    assert.equal(metadata.memberships.length,2);
+    assert.equal((await put('tags',{client_request_id:'class-tags-stale',tags:['Other'],expected_labels:[]})).status,409);
+    assert.equal((await get(teacher.cookie)).memberships.length,2);
+    assert.equal((await put('favorite',{client_request_id:'class-fav-1',favorite:true})).status,200);
+    assert.deepEqual((await get(teacher.cookie)).favorites,[course.id]);
+    assert.deepEqual((await get(student.cookie)).favorites,[]);
+    assert.deepEqual((await get(student.cookie)).labels,[]);
+    const stranger=await app.account('class-tag-stranger');
+    assert.equal((await put('favorite',{client_request_id:'forbidden-fav',favorite:true},stranger.cookie)).status,403);
+    assert.equal((await put('tags',{client_request_id:'forbidden-tags',tags:['Other'],expected_labels:[]},stranger.cookie)).status,403);
+    const copy=await app.ok('/api/classes/'+course.id+'/copy',{cookie:teacher.cookie,method:'POST',body:{client_request_id:'class-tags-copy',name:'Copy with tags'}},201);
+    metadata=await get(teacher.cookie);
+    assert.equal(metadata.memberships.filter(m=>m.class_id===copy.id).length,2);
+    assert.deepEqual(metadata.favorites,[course.id]);
+    const expected=metadata.labels.map(({id,revision})=>({id,revision}));
+    assert.equal((await put('tags',{client_request_id:'class-tags-remove',tags:['asl'],expected_labels:expected})).status,200);
+    metadata=await get(teacher.cookie);
+    assert.equal(metadata.labels.length,2,'detaching a tag does not delete its catalogue entry');
+    assert.equal(metadata.memberships.filter(m=>m.class_id===course.id).length,1);
+    assert.equal((await put('favorite',{client_request_id:'class-fav-2',favorite:false})).status,200);
+    assert.deepEqual((await get(teacher.cookie)).favorites,[]);
+    assert.deepEqual(await app.db.prepare('SELECT publication_state,starts_at,ends_at FROM classes WHERE id=?').bind(course.id).first(),before);
+  }finally{await app.close();}
+});
