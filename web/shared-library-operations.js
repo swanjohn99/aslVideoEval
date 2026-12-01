@@ -1,4 +1,4 @@
-import {matchesTagsAndFavorite} from './collection-tags.js';
+import {matchesTagsAndFavorite} from './collection-tag-model.js';
 // Shared, UI-independent library operations for unit and assignment libraries.
 // These helpers never duplicate media: references remain references.
 export const LIBRARY_EXPORT_VERSION = 2;
