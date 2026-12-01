@@ -1,18 +1,4 @@
-// Shared collection metadata primitives. Domain adapters own persistence and authorization.
-export const sameTag=(a,b)=>String(a).toLocaleLowerCase()===String(b).toLocaleLowerCase();
-export const tagKey=value=>String(value).trim().toLocaleLowerCase();
-export function matchesTagsAndFavorite(entry,{tags=[],favoritesOnly=false}={}){
-  const selected=new Set([...tags].map(tagKey));
-  return (!favoritesOnly||!!entry.favorite)&&(!selected.size||(entry.tags||[]).some(tag=>selected.has(tagKey(tag))));
-}
-export function addTagValues(current,raw,{limit=12,maxLength=60}={}){
-  const values=String(raw||'').split(',').map(value=>value.trim()).filter(Boolean);
-  if(values.some(value=>value.length>maxLength))throw new Error('Each tag must be at most '+maxLength+' characters.');
-  const tags=[...current];
-  for(const value of values)if(!tags.some(tag=>sameTag(tag,value)))tags.push(value);
-  if(tags.length>limit)throw new Error('Use at most '+limit+' tags.');
-  return tags;
-}
+import {sameTag,tagKey} from './collection-tag-model.js';
 export function renderTagRow(host,tags,{disabled=false,onEdit}){
   host.replaceChildren();
   for(const value of tags||[]){
@@ -50,4 +36,24 @@ export function configureFavoriteButton(button,{favorite,disabled=false,onToggle
   button.type='button';button.classList.add('secondary','teaching-library-favorite');button.textContent=favorite?'★':'☆';
   button.setAttribute('aria-label',favorite?'Remove favorite':'Favorite '+noun);button.setAttribute('aria-pressed',String(!!favorite));
   button.disabled=disabled;button.onclick=onToggle;return button;
+}
+
+// One picker markup and control binding for Classes and all three libraries.
+export function tagPickerMarkup(prefix,{noun='entry',placeholder='e.g. greetings',popover='auto'}={}){
+  return `<div id="${prefix}-tag-popover" class="library-tag-popover" popover="${popover}" role="dialog" aria-label="Edit tags"><div class="library-tag-popover-heading"><strong>Tags</strong><span id="${prefix}-tag-count"></span></div><div id="${prefix}-existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Assign tags to ${noun}"></div><label for="${prefix}-new-tag-input">New tags</label><div class="teaching-library-new-tag"><input id="${prefix}-new-tag-input" placeholder="${placeholder}" aria-label="New tags, comma separated"><button type="button" id="${prefix}-add-tag" class="secondary">Add</button></div><p id="${prefix}-tag-note" class="form-note" role="status"></p><div class="library-tag-popover-footer"><button id="${prefix}-cancel-tags" class="secondary" type="button">Cancel</button><button id="${prefix}-save-tags" class="primary" type="button">Save tags</button></div></div>`;
+}
+export function tagPickerElements(root,prefix){
+  const element=suffix=>root.querySelector('#'+prefix+'-'+suffix);
+  return {pop:element('tag-popover'),existing:element('existing-tags'),input:element('new-tag-input'),count:element('tag-count'),note:element('tag-note'),add:element('add-tag'),cancel:element('cancel-tags'),save:element('save-tags')};
+}
+export function bindTagPicker(elements,{onAdd,onCancel,onSave}){
+  elements.add.addEventListener('click',()=>onAdd(elements.input.value));
+  elements.input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();onAdd(elements.input.value);}});
+  elements.cancel.addEventListener('click',onCancel);
+  elements.save.addEventListener('click',onSave);
+}
+export function renderTagPickerControls(elements,{known,draft,disabled=false,changed,onChange}){
+  renderTagChoices(elements.existing,{known,draft,disabled,onChange});
+  elements.count.textContent=draft.length+' / 12';
+  elements.input.disabled=disabled;elements.add.disabled=disabled;elements.save.disabled=disabled||!changed;
 }
