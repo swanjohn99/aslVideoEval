@@ -52,3 +52,16 @@ export function setBranchExpanded(ordinary,overrides,id,searching,expanded) {
   else if(expanded)ordinary.add(id);
   else ordinary.delete(id);
 }
+
+// The caller supplies the full owned-class list, not the filtered dashboard.
+export function findCurrentClassNameMatch(courses, name, {excludeId=null, lifecycleActive=false, now=Date.now()}={}) {
+  const normalize = value => String(value ?? '').trim().toLowerCase();
+  const target = normalize(name);
+  if (!target) return undefined;
+  return courses.find(course => course.id !== excludeId &&
+    course.deleted_at == null && course.archived_at == null &&
+    (!lifecycleActive || course.publication_state !== 'draft') &&
+    (course.starts_at == null || course.starts_at <= now) &&
+    (course.ends_at == null || course.ends_at > now) &&
+    normalize(course.name) === target);
+}

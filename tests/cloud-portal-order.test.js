@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from '../web/cloud-portal-order.js';
+import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../web/cloud-portal-order.js';
 
 test('classes are ordered by creation time, not alphabetically', () => {
   const classes = [
@@ -98,4 +98,23 @@ test('search expansion is temporary and independent ordinary branches survive it
   assert.equal(branchExpanded(ordinary,overrides,'d',false,false),false);
   setBranchExpanded(ordinary,overrides,'a',false,false);
   assert.deepEqual([...ordinary],['b']);
+});
+
+test('duplicate class warning matches owned current names ignoring case and outer spaces', () => {
+  const course={id:'a',name:'ASL 101',starts_at:50,ends_at:150};
+  assert.equal(findCurrentClassNameMatch([course],' asl 101 ',{now:100}),course);
+  assert.equal(findCurrentClassNameMatch([course],'ASL 102',{now:100}),undefined);
+  assert.equal(findCurrentClassNameMatch([course],'ASL 101',{excludeId:'a',now:100}),undefined);
+  const second={...course,id:'b'};
+  assert.equal(findCurrentClassNameMatch([course,second],'ASL 101',{excludeId:'a',now:100}),second);
+  assert.equal(findCurrentClassNameMatch([{id:'ongoing',name:'ASL 101',starts_at:null,ends_at:null}],'ASL 101',{now:100}).id,'ongoing');
+});
+
+test('duplicate class warning excludes future, ended, archived, deleted and lifecycle draft classes', () => {
+  const course={id:'a',name:'ASL 101',starts_at:50,ends_at:150,publication_state:'published'};
+  for(const overrides of [{starts_at:101},{ends_at:100},{archived_at:99},{deleted_at:99},{publication_state:'draft'}]){
+    assert.equal(findCurrentClassNameMatch([{...course,...overrides}],'ASL 101',{now:100,lifecycleActive:true}),undefined);
+  }
+  assert.equal(findCurrentClassNameMatch([{...course,starts_at:100}],'ASL 101',{now:100,lifecycleActive:true}).id,'a');
+  assert.equal(findCurrentClassNameMatch([{...course,publication_state:'draft'}],'ASL 101',{now:100,lifecycleActive:false}).id,'a');
 });
