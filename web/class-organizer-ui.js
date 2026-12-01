@@ -33,16 +33,14 @@ export function createClassOrganizer({host,request,onChange,beforeChange=()=>tru
   function change(patch){if(!beforeChange())return false;selection={...selection,...patch};save();render();onChange();return true;}
   function render(){
     host.replaceChildren();host.hidden=false;
-    const mode=document.createElement('select');mode.setAttribute('aria-label','Class view');
-    mode.append(option('teaching','Classes I teach'),option('participating','Classes I take'));mode.value=view;
-    mode.onchange=()=>{if(!beforeChange()){mode.value=view;return;}const url=new URL(location.href);url.searchParams.set('view',mode.value);location.assign(url);};
     const tabs=document.createElement('div');tabs.className='organizer-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Class organization');
     for(const [id,name] of [...(view==='teaching'?[['draft','Draft']]:[]),['current','Current'],['inactive','Inactive'],...labels.map(label=>['label:'+label.id,label.name])]){
       const tab=button(name,()=>change({tab:id}));tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(selection.tab===id));tab.tabIndex=selection.tab===id?0:-1;tab.setAttribute('aria-controls','teaching-classes');tabs.append(tab);
       tab.onkeydown=event=>{const nodes=[...tabs.children],index=nodes.indexOf(tab);let next;if(event.key==='ArrowRight')next=nodes[(index+1)%nodes.length];if(event.key==='ArrowLeft')next=nodes[(index+nodes.length-1)%nodes.length];if(event.key==='Home')next=nodes[0];if(event.key==='End')next=nodes.at(-1);if(next){event.preventDefault();next.focus();next.click();host.querySelector('[aria-selected="true"]')?.focus();}};
     }
-    host.append(mode,tabs,button('Manage private labels',manage));
-    if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';host.append(retry);}
+    const toolbar=document.createElement('div');toolbar.className='organizer-toolbar';
+    toolbar.append(tabs,button('Manage private labels',manage));host.append(toolbar);
+    if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
     if(selection.tab!=='inactive')return;
     const filters=document.createElement('div');filters.className='organizer-filters';
     const period=document.createElement('select');period.setAttribute('aria-label','Inactive period');period.append(option('all','All'),option('past','Past'),option('future','Future'));period.value=selection.period;period.onchange=()=>change({period:period.value});filters.append(period);
