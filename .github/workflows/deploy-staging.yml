@@ -6,8 +6,8 @@ on:
       lifecycle_mode:
         description: Staging lifecycle policy after successful deployment
         type: choice
-        default: activate
-        options: [activate, maintenance, status]
+        default: maintenance
+        options: [maintenance, preview, resume, status]
       configure_infrastructure:
         description: Reconfigure private R2 and rotate staging Worker secrets (manual only)
         type: boolean
@@ -80,6 +80,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs
+      - name: Verify target and block acceptance before schema changes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/lifecycle-rollout.mjs prepare --environment staging
       - name: Apply staging D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
@@ -107,12 +112,17 @@ jobs:
           trap 'rm -f "$secret_file"' EXIT
           node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET}))' "$secret_file"
           npx --no-install wrangler deploy --config .wrangler.deploy.jsonc --secrets-file "$secret_file"
-      - name: Verify and activate staging lifecycle
+      - name: Verify complete staging schema and deployed release
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'activate' }}
-        run: node scripts/lifecycle-staging.mjs "$LIFECYCLE_MODE"
+        run: node scripts/lifecycle-rollout.mjs verify --environment staging
+      - name: Apply explicitly selected staging policy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'maintenance' }}
+        run: node scripts/lifecycle-rollout.mjs "$LIFECYCLE_MODE" --environment staging
       - name: Verify deployed Google sign-in configuration
         env:
           CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}

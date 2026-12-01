@@ -2,6 +2,7 @@
 // its controllers or media recovery start. Other app routes still check server policy.
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
+import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 
 function showBlockedNotice({session,accountId,onReady,document,window,surface}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
@@ -20,7 +21,7 @@ function maintenance({document,window}){
   panel.setAttribute('role','alert');
   panel.style.cssText='position:fixed;inset:0;z-index:2147483600;background:Canvas;color:CanvasText;display:grid;place-items:center;padding:24px';
   const content=document.createElement('p'),retry=document.createElement('button');
-  content.textContent='ClipResponse is temporarily read-only while media recovery is being updated.';
+  content.textContent='ClipResponse is temporarily unavailable for new work during an update. Recordings and pending commands on this device are retained. Retry when the update is complete.';
   retry.textContent='Retry';retry.type='button';retry.onclick=()=>window.location.reload();
   panel.append(content,retry);document.body.append(panel);
   retry.focus?.();
@@ -64,6 +65,7 @@ export async function runGuardedLifecycleApp({
   if(response.status===401)return signIn();
   if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
   const caps=await response.json();
+  assertContentLifecycleCapabilities(caps);
   if(caps.protocol_version!==2||!caps.required_capabilities?.manifest_sha256||
       !caps.required_capabilities?.persistent_uploads||!caps.required_capabilities?.single_active_tab)
     throw new Error('This client does not support the server lifecycle contract.');

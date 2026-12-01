@@ -1,12 +1,19 @@
 # Staging lifecycle v2 acceptance
 
+For content lifecycle version 1, use the superseding
+[PRD 7 rollout runbook](../lifecycle-rollout.md) and
+[owner acceptance record](../lifecycle-prds/07-acceptance.json). Both deployment
+workflows now default to maintenance; automatic staging activation/backfill has
+been retired. The following is historical media-v2 acceptance context, not the
+content activation procedure. No automated suites should be run for PRD 7.
+
 Use https://clipresponse-staging.michelle-boruah.workers.dev with separate teacher
 and student browser profiles. The single-tab rule is per account and profile.
 Production and the browser-folder edition retain their existing protocol.
 
-The staging deployment runs the lifecycle API and real Studio browser tests,
-deploys the complete client, then verifies the isolated resource identities and
-activates the staging D1 policy. Check the deployment result before testing.
+The staging deployment builds the complete client, verifies resource identities,
+schema and deployed assets, then applies the explicitly selected policy.
+Select preview only when ready for owner acceptance. Check the deployment result before testing.
 Reload open staging tabs after deployment. The server capability response is
 the authority; browser storage flags cannot activate the protocol.
 
@@ -41,10 +48,12 @@ the authority; browser storage flags cannot activate the protocol.
    accounts; neither drafts nor video URLs may cross account boundaries.
 
 Run `node scripts/lifecycle-staging.mjs status` with the existing deployment
-credentials to inspect staging. `maintenance` disables writes; `activate`
-resumes them. Both mutations verify the staging identities. The existing D1
+credentials and prepared schema-scoped config to inspect staging. `maintenance`
+disables new writes; use the runbook's preview/resume commands for recovery.
+Mutations verify the staging identities. The existing D1
 schema forbids downgrading protocol 2 to 1; deploy a compatible fix in maintenance
 if necessary. Do not reset the database or delete retained browser recordings.
 
-Automated coverage is recorded by `npm run test:lifecycle:integration`. Manual
-checks above are not marked passed until observed by a tester.
+The historical `test:lifecycle:integration` suite remains available but is not
+run under the PRD 7 instruction. Manual checks above are not marked passed until
+observed by the owner.

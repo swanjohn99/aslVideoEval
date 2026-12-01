@@ -1,5 +1,6 @@
 import {sharedContentEnvironment} from './shared-content.js';
 import {contentLifecycleActive} from './content-lifecycle.js';
+import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 // Server-authoritative R2 video retention. Video bytes expire; review text and
 // timestamp records are intentionally never removed by this module.
 export const VIDEO_RETENTION_DAYS = Object.freeze([60, 90, 180, 365, 730]);
@@ -90,7 +91,7 @@ export async function videoRetentionStatus(env, asset, now = Date.now()) {
     // 500. Restrict the fallback to the default 60-day period; never extend
     // server access when a class's longer retention policy cannot be checked.
     // Cleanup must treat lookupFailed as a hard stop before deleting bytes.
-    console.error('Video retention lookup failed; using default 60-day playback deadline:', error);
+    lifecycleLog('lifecycle.retention.lookup_failed',{code:lifecycleErrorCode(error)});
     const days = DEFAULT_VIDEO_RETENTION_DAYS;
     const expiresAt = videoRetentionDeadline(asset.updated_at ?? asset.created_at, days);
     return {expired:!expiresAt || now >= expiresAt, library:false, expiresAt, days, lookupFailed:true};
@@ -153,7 +154,7 @@ export async function cleanupExpiredVideos(env, now = Date.now(), limit = 100) {
       await env.DB.prepare('UPDATE assets SET retention_deleted_at=? WHERE object_key=? AND retention_deleted_at IS NULL')
         .bind(now,candidate.object_key).run();
       deleted++;
-    } catch(error) {console.error('Video retention cleanup will retry:',error);}
+    } catch(error) {lifecycleLog('lifecycle.retention.failed',{entity_id:candidate.id,code:lifecycleErrorCode(error)});}
   }
   return {deleted};
 }

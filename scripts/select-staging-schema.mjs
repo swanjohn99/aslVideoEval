@@ -66,7 +66,18 @@ async function main() {
   const configPath = '.wrangler.deploy.jsonc';
   const config = JSON.parse(await readFile(configPath,'utf8'));
   assertStaging(config);
-  const fingerprint = await schemaFingerprint(config.d1_databases[0].migrations_dir);
+  let fingerprint = await schemaFingerprint(config.d1_databases[0].migrations_dir);
+  // Once initialized, migrate the same isolated resources. A later schema
+  // fingerprint must never strand work accepted during manual acceptance.
+  const deployed=await fetch(stagingOrigin+'/api/lifecycle/release',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(deployed.ok){
+    const release=await deployed.json();
+    if(release.release_id){
+      if(!/^[a-f0-9]{24}$/.test(release.resource_fingerprint||''))throw new Error('Deployed lifecycle resource identity is missing; refuse to switch staging resources.');
+      fingerprint=release.resource_fingerprint;
+    }
+  // The pre-PRD-7 authenticated router returns 401 for this then-unknown URL.
+  }else if(![401,404].includes(deployed.status))throw new Error('Could not establish the current staging release; refusing resource selection.');
   const api = async (path, options = {}) => {
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + path, {
       ...options, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}
@@ -76,10 +87,11 @@ async function main() {
     return result.result;
   };
   const next = await selectResources(config, api, fingerprint);
+  next.vars.LIFECYCLE_RESOURCE_FINGERPRINT=fingerprint;
   await writeFile(configPath, JSON.stringify(next,null,2) + '\n');
   if (process.env.GITHUB_OUTPUT)
     await appendFile(process.env.GITHUB_OUTPUT, 'database_name=' + next.d1_databases[0].database_name + '\nbucket_name=' + next.r2_buckets[0].bucket_name + '\n');
-  console.log('Selected staging schema ' + fingerprint + ': ' + next.d1_databases[0].database_name + ' / ' + next.r2_buckets[0].bucket_name + '. Previous resources are retained.');
+  console.log('Selected staging resource fingerprint ' + fingerprint + ': ' + next.d1_databases[0].database_name + ' / ' + next.r2_buckets[0].bucket_name + '. Existing initialized resources and previous resources are retained.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

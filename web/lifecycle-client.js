@@ -1,7 +1,7 @@
 import {createOrdinarySubmissionController} from './ordinary-submission-controller.js';
 import {ordinaryWritingSnapshot} from './written-response.js';
 import {createStudentSubmissionController} from './student-submission-controller.js';
-import {canonicalLifecycleJson} from './lifecycle-contracts.js';
+import {canonicalLifecycleJson,assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {localThumbnailUrl} from './local-thumbnails.js';
@@ -34,8 +34,17 @@ export function createLifecycleClient(storage) {
     reviewRetryDelay=Math.min(reviewRetryDelay*2,60000);
   };
   const session=storage.mediaSession;
-  const submissionCaps=storage.request('/api/lifecycle/capabilities').then(c=>!!c.assignment_submission?.active);
-  submissionCaps.catch(()=>{});
+  let submissionActive=null,capabilityRefresh=null;
+  async function refreshCapabilities(){
+    if(!capabilityRefresh)capabilityRefresh=storage.request('/api/lifecycle/capabilities').then(c=>{
+      assertContentLifecycleCapabilities(c);
+      const active=!!c.assignment_submission?.active;
+      // Discard controllers, never IndexedDB drafts or immutable pending commands.
+      if(submissionActive!==null&&active!==submissionActive)students.clear();
+      submissionActive=active;return active;
+    }).finally(()=>{capabilityRefresh=null;});
+    return capabilityRefresh;
+  }
   const json=(path,body)=>storage.request(path,{method:body?'POST':'GET',
     headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   const notify=()=>{
@@ -64,7 +73,7 @@ export function createLifecycleClient(storage) {
     await session.ready;
     if(students.has(assignmentId)) return students.get(assignmentId);
     const assignment=lastData?.state.assignments.find(a=>a.id===assignmentId)||{id:assignmentId};
-    const ordinary=await submissionCaps&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
+    const ordinary=(submissionActive??await refreshCapabilities())&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
     const controller=(ordinary?createOrdinarySubmissionController:createStudentSubmissionController)({journal:session.store,uploads:session.uploadManager,
       onChange:notify,api:{
         async submitFinal(body) {
@@ -437,7 +446,7 @@ export function createLifecycleClient(storage) {
     await session.ready;
     if(!session.store || !session.queueAvailable)throw new Error('Durable video storage could not start. Reload in current Chrome or Edge.');
     lastData=data;
-    if(storage.view==='participating'&&await submissionCaps)for(const assignment of data.state.assignments){
+    if(storage.view==='participating'&&await refreshCapabilities())for(const assignment of data.state.assignments){
       if(assignment.extra_time_seconds==null&&!assignment.quiz_question_count){
         const existing=students.get(assignment.id)?.snapshot();
         if(existing?.ordinary&&existing.identity.contentRevisionId!==assignment.content_revision_id)students.delete(assignment.id);
@@ -538,6 +547,7 @@ export function createLifecycleClient(storage) {
     if(disposed||recovering||studioConnectivity.isOffline())return;recovering=true;
     try {
       await session.ready;
+      await refreshCapabilities();
       for(const [id,c] of students) {
         const before=c.snapshot();
         if(!before.intent || before.intent.acknowledged && before.intent.mediaReady)continue;

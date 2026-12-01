@@ -2,10 +2,12 @@
 
 The foundation and feature modules are now connected through the application
 integration. Activation remains server-authoritative in `lifecycle_policy`.
-The staging workflow runs lifecycle API and browser acceptance, deploys the
-client, and then activates only the isolated staging database. Production stays
-on its existing policy. See `docs/manual-tests/lifecycle-v2.md` for the user
-flows, activation verification, and maintenance procedure.
+Content lifecycle rollout now follows [the PRD 7 runbook](lifecycle-rollout.md).
+Both manual deployment workflows default to maintenance. Staging preview is
+explicit; production activation requires completed owner evidence for the exact
+release. No automated acceptance suites run in these workflows. The older media
+protocol documentation below does not authorize content activation or override
+the manual-only acceptance instruction.
 
 | PR | Responsibility | Branch |
 |---|---|---|
@@ -104,7 +106,10 @@ continue their existing behavior.
 
 ## Acceptance and testing
 
-Run `npm run test:lifecycle` and `npm run test:personal`.
+For this content lifecycle release, do not add or run automated suites; follow
+the owner manual acceptance record and syntax/build verification in the runbook.
+The historical suite entrypoints are `npm run test:lifecycle` and
+`npm run test:personal` (retained, not part of PRD 7 acceptance).
 `tests/helpers/lifecycle-miniflare.mjs` provides a real D1 test database,
 either fresh or seeded at the pre-0102 boundary. The contract fixture is
 `tests/fixtures/lifecycle-v2.json`. No v2 endpoint should respond

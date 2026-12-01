@@ -3,6 +3,8 @@
   "main": "cloudflare/personal-worker.js",
   "compatibility_date": "2026-11-05",
   "workers_dev": true,
+  "observability": {"enabled": true, "head_sampling_rate": 1, "redact_query_string": true,
+    "traces": {"enabled": true, "head_sampling_rate": 0.1}},
   "r2_buckets": [{"binding": "VIDEOS", "bucket_name": "clipresponse-videos"}],
   "triggers": {"crons": ["0 * * * *"]},
   "assets": {

@@ -1,5 +1,6 @@
 import {canonicalLifecycleJson,lifecycleSha256} from '../web/lifecycle-contracts.js';
-import {contentBatch} from './shared-content.js';
+import {contentBatch,assertContentStatement} from './shared-content.js';
+import {lifecycleLog} from './lifecycle-observability.js';
 export const statement=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 export function conflict(message,code='RESPONSE_CHANGED',status=409){const error=new Error(message);Object.assign(error,{code,status});throw error;}
 export async function operation(env,user,body,kind,target){
@@ -18,9 +19,12 @@ export async function operation(env,user,body,kind,target){
    const receipt=projection
     ?statement(env,'INSERT INTO lifecycle_operations SELECT ?,?,?,?,?,?,('+projection.sql+'),?',user.id,body.client_request_id,kind,targetKind,target,hash,...projection.bindings,Date.now())
     :statement(env,'INSERT INTO lifecycle_operations VALUES(?,?,?,?,?,?,?,?)',user.id,body.client_request_id,kind,targetKind,target,hash,JSON.stringify(ack),Date.now());
-   await contentBatch(env,[...statements,receipt]);
+   await contentBatch(env,[assertContentStatement(env,'EXISTS(SELECT 1 FROM lifecycle_policy WHERE singleton=1 AND writes_available=1)'),...statements,receipt]);
    committed=true;
-   return projection?check(await read()):ack;
+   const result=projection?check(await read()):ack;
+   lifecycleLog('lifecycle.operation.accepted',{operation_id:body.client_request_id,entity_id:target,action:body.action||kind,
+    revision:result?.revision,hierarchy_revision:result?.hierarchy_revision,window_generation:body.window_generation});
+   return result;
   }
   catch(error){const prior=await read();if(prior)return check(prior);throw error;}
  }};
