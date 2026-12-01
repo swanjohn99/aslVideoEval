@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone,normalizeDeadlineTime,submissionDeadlineLabel} from '../web/schedule-dates.js';
 import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks} from '../web/schedule-dates.js';
 import {createScheduleEditor} from '../web/schedule-editor.js';
+import {createPeriodForm, periodDefaults} from '../web/schedule-period-fields.js';
 import {openContentLifecycleAction, lifecycleScheduleText} from '../web/content-lifecycle-controls.js';
 test('fixed class timezone and daylight saving offsets',()=>{
   assert.equal(scheduleTimestamp('2027-01-11','America/New_York'),Date.UTC(2027,0,11,6));
@@ -111,10 +112,17 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
       assert.deepEqual(e.changedPatch(), kind === 'class' ? {timezone: 'UTC', deadline_time: '00:00'} : {});
       assert.deepEqual(e.changedPatch({...item, submission_settings_configured: true}), {});
       const [startField, endField] = inputsOf(e.element);
-      endField.value = '';
-      assert.deepEqual(e.changedPatch({...item, submission_settings_configured: true}), {end: null});
-      startField.value = '2027-03-09'; startField.listeners.input();
-      assert.match(e.element.children.at(-1).children[0].textContent, /moves 1 calendar days/);
+      if(kind==='lesson'){
+        endField.value='';
+        assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
+      }else{
+        const group=e.element.children.find(child=>child.className==='shared-schedule-fields');
+        const mode=group.children[0].children[0];
+        mode.value='none';
+        assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
+      }
+      startField.value='2027-03-09';startField.listeners.input();
+      assert.match(e.element.children.at(-1).children[0].textContent,/moves 1 calendar days/);
     }
   } finally { globalThis.document = old; }
 });
@@ -157,4 +165,40 @@ test('schedule commands retain original edits, refresh fences, and retry verbati
     assert.equal(dialog.open, false);
     assert.equal(cancel.disabled, false);
   } finally { globalThis.document = old; }
+});
+
+test('period forms default to 16 and 2 weeks and preserve manual/custom cutoffs',()=>{
+  const old=globalThis.document;globalThis.document=mockDocument();
+  try{
+    for(const [kind,weeks,end] of [['class',16,'2027-06-27'],['unit',2,'2027-03-21']]){
+      const f=createPeriodForm({kind,creating:true,timezone:'America/New_York',deadlineTime:'17:00'});
+      f.begin.input.value='2027-03-08';f.refresh();
+      assert.equal(Number(f.period.duration.value),weeks);
+      assert.equal(f.finish.raw(),end);
+      assert.equal(f.finish.effective(),scheduleTimestamp(end,'America/New_York',true,'17:00'));
+      f.period.duration.value='1.5';assert.equal(f.finish.valid(),false);
+    }
+    const start=scheduleTimestamp('2027-03-08','UTC'),end=scheduleTimestamp('2027-03-22','UTC',true);
+    assert.equal(periodDefaults({kind:'unit',start,end,timezone:'UTC',deadlineTime:'00:00'}).mode,'stored');
+    const manual=createPeriodForm({kind:'unit',start,end:end+1234,timezone:'UTC',manual:true});
+    assert.deepEqual(manual.period.changedEnd(),{});
+    manual.begin.input.value='2027-03-09';
+    assert.equal(manual.finish.effective(),end+1234);
+    assert.deepEqual(manual.period.changedEnd(),{});
+    manual.period.mode.value='weeks';manual.period.duration.value='2';
+    assert.deepEqual(manual.period.changedEnd(),{end:'2027-03-22'});
+  }finally{globalThis.document=old;}
+});
+test('assignment preview distinguishes manual cutoff and proposed due plus calendar grace',()=>{
+  const old=globalThis.document;globalThis.document=mockDocument();
+  try{
+    const zone='America/New_York',due=scheduleTimestamp('2027-03-13',zone,true,'17:00');
+    const item={...assignment,starts_at:scheduleTimestamp('2027-03-08',zone),due_at:due,closes_at:due-123456,grace_days:0};
+    const e=createScheduleEditor({item,timezone:zone,deadlineTime:'17:00'});
+    const [, ,grace]=inputsOf(e.element);grace.value='2';grace.listeners.input();
+    assert.deepEqual(e.changedPatch(),{grace_days:2});
+    const preview=e.element.children.at(-1).children.map(x=>x.textContent).join(' ');
+    assert.match(preview,/stored manual cutoff/);
+    assert.ok(preview.includes(lifecycleScheduleText({...item,closes_at:scheduleTimestamp('2027-03-15',zone,true,'17:00')},zone).split('Submission closes: ')[1].split(' (')[0]));
+  }finally{globalThis.document=old;}
 });

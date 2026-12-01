@@ -62,7 +62,7 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
   if (action === 'delete') form.append(node('p', 'Delete this branch and end online access, including saved links. Accepted work, feedback, and history are retained. There is no Restore. Downloaded bytes cannot be remotely erased.'));
   const protectedItems = [item, ...descendants].filter(row => row.protected_closure);
   const protectedNote = protectedItems.length ? node('p', 'Protected closures: ' + protectedItems.map(row => row.title || row.id).join(', ') + '. Extensions never reopen these students’ accepted work.') : null;
-  const scheduleEditor = action === 'schedule' ? createScheduleEditor({item, timezone, descendants, beforePreview: protectedNote}) : null;
+  const scheduleEditor = action === 'schedule' ? createScheduleEditor({item, timezone, deadlineTime: snapshot.submission_deadline_time, descendants, beforePreview: protectedNote}) : null;
   if (scheduleEditor) form.append(scheduleEditor.element);
   else {
     if (protectedNote) form.append(protectedNote);

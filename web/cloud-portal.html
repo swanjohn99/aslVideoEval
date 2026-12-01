@@ -173,6 +173,7 @@
         <p id="class-creation-help" class="form-note">Ongoing classes stay under Current. Dates organize navigation and provide assignment deadline guidance.</p>
       </fieldset>
       </details>
+      <div id="unit-creation-dates" hidden></div>
       <p id="creation-status" class="form-note" role="status" hidden></p>
       <p id="creation-error" class="teaching-library-error" role="alert" hidden></p>
       <div id="assignment-video-actions" hidden>
@@ -230,7 +231,7 @@
           <h3 id="class-settings-details-heading">Class details</h3>
           <label>Class name<input id="class-settings-name" maxlength="200" required></label>
           <div id="class-settings-dates"></div>
-          <p class="form-note">Leave both dates blank for an ongoing class. Scheduled classes need a start and end date.</p>
+          <p class="form-note">Use the start date and whole-week duration for a scheduled class, or leave it ongoing.</p>
         </section>
         <section class="class-settings-section" aria-labelledby="class-settings-submission-heading">
           <h3 id="class-settings-submission-heading">Submission settings</h3>
@@ -251,5 +252,5 @@
       <footer class="class-settings-footer"><button type="button" id="class-settings-cancel" class="secondary">Cancel</button><button type="submit" id="class-settings-save" class="primary">Save class</button></footer>
     </form>
   </dialog>
-  <script type="module" src="/cloud-portal.js?v=20261201-inline-creation"></script>
+  <script type="module" src="/cloud-portal.js?v=20261201-schedule-forms"></script>
 </body></html>
