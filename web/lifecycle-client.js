@@ -173,7 +173,7 @@ export function createLifecycleClient(storage) {
         // The explicit Save sends the complete local review (never Done).
         const local=await localReviews.read(item);
         if(!local)throw new Error('The review must be saved on this device first.');
-        const body={...payload,review_updated_at_ms:local.updatedAtMs,expected_written_revision:item.written_response_submission_revision||0};
+        const body={...payload,review_updated_at_ms:local.updatedAtMs,expected_bundle_id:item.accepted_bundle_id,expected_written_revision:item.written_response_submission_revision||0};
         await session.requestDone({...target(item),payload:body});
         let receipt;
         try {receipt=await json(reviewPath(item)+'/save'+kindQuery(item),body);}
@@ -272,7 +272,8 @@ export function createLifecycleClient(storage) {
       const newest=await localReviews.read(item);
       // A confirmed replacement is not an offline/cache conflict. The old
       // asset must never be offered to the feedback editor after D1 accepts it.
-      if(remote.replacement_pending || remote.source_asset_id!==item.asset_id) {
+      if(remote.replacement_pending || remote.source_asset_id!==item.asset_id ||
+        item.accepted_bundle_id&&remote.accepted_bundle?.id!==item.accepted_bundle_id) {
         item.replacement_pending=!!remote.replacement_pending;
         item.replacement_asset_id=remote.replacement_asset_id||remote.source_asset_id||null;
         await localReviews.acknowledgeCheck(item);
@@ -331,7 +332,7 @@ export function createLifecycleClient(storage) {
     const record=await localReviews.read(item);
     if(!record?.needsStart)return true;
     await json(reviewPath(item)+'/start'+kindQuery(item),
-      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,expected_written_revision:item.written_response_submission_revision||0});
+      {protocol_version:2,client_request_id:crypto.randomUUID(),source_asset_id:item.asset_id,expected_bundle_id:item.accepted_bundle_id,expected_written_revision:item.written_response_submission_revision||0});
     await localReviews.acknowledgeStart(item);
     return true;
   }
@@ -610,6 +611,12 @@ export function createLifecycleClient(storage) {
     }
     for(const {item,controller} of reviews.values()) {
       const entry=reviews.get(item.id),snap=controller.snapshot();
+      const cutoff=lastData?.state.assignments.find(a=>a.id===item.assignment_id)?.closes_at;
+      if(item.accepted_bundle_id&&cutoff!=null&&cutoff>Date.now()){
+        const warning=document.createElement('span');warning.setAttribute('role','note');
+        warning.textContent='This assignment is still open, including any grace period. Evaluating locks this student’s accepted work; other students can still submit.';
+        panel.append(warning);
+      }
       if(snap.conflicted && entry.remote) {
         const label=document.createElement('span');label.textContent='Review changed on another device. Your local feedback is retained.';panel.append(label);
         const update={canonicalReview:entry.remote.review,editRevision:entry.remote.review_edit_revision};

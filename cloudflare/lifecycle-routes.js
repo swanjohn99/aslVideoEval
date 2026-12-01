@@ -1,5 +1,6 @@
 import {ordinarySubmissionActive,submitOrdinaryAssignment,ordinarySubmissionProjection} from './ordinary-submissions.js';
 import {contentLifecycleActive} from './content-lifecycle.js';
+import {evaluationWarning} from './accepted-bundles.js';
 import {replacementPolicy} from './assignment-replacements.js';
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
@@ -28,6 +29,7 @@ const reviewPath=/^\/api\/teacher\/reviews\/([^/]+)(?:\/(done|save|start|publica
 const submitPath=/^\/api\/student\/assignments\/([^/]+)\/(submit|attempts|final)$/;
 const resetPath=/^\/api\/teacher\/assignments\/([^/]+)\/attempts\/([^/]+)\/reset$/;
 const serviceError=cause=>{
+  if(String(cause).includes('VERSIONED_REPLACEMENT_REQUIRED'))return error('VERSIONED_REPLACEMENT_REQUIRED','This response is frozen or permanently evaluated. Create a versioned replacement assignment.',409);
   if(String(cause).includes('PARTICIPATION_CLOSED'))return error('PARTICIPATION_CLOSED','This participation window is closed.',409);
   if(/content_transition_guards/.test(String(cause)))return error('SOURCE_CHANGED','A submitted response component changed. Refresh before reviewing.',409);
   const transition=['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','MISSING_REQUIRED_RESPONSE'].find(code=>String(cause).includes(code));
@@ -68,7 +70,8 @@ const reviewInfo=async (env,user,id,kind)=>{
   const accepted=kind==='submission'?await first(env,`SELECT r.* FROM assignment_submission_heads h JOIN assignment_submission_revisions r ON r.assignment_id=h.assignment_id AND r.student_id=h.student_id AND r.generation=h.generation AND r.revision=h.revision JOIN submission_intents i ON i.assignment_id=h.assignment_id AND i.student_id=h.student_id WHERE i.id=?`,id):null;
   return {id:source.id,review_id:source.id,kind,source_asset_id:source.asset_id,
     review_edit_revision:source.review_edit_revision,review_updated_at_ms:source.review_updated_at_ms,review:JSON.parse(source.review_json||'{}'),
-    published:Boolean(source.published),publication,media_bindings:media,accepted_bundle:accepted};
+    published:Boolean(source.published),publication,media_bindings:media,accepted_bundle:accepted,
+    evaluation_open_until:env.contentLifecycle&&kind==='submission'?await evaluationWarning(env,accepted?.assignment_id):null};
 };
 
 /** Returns null only when the legacy router should continue. */
@@ -121,7 +124,8 @@ export async function handleLifecycleRoute(req,env,user,path,onStudentSubmit = (
         const bundle=await ordinarySubmissionProjection(env,user,assignmentId);
         const assignment=await first(env,'SELECT content_revision_id,window_generation,lifecycle_revision FROM assignments WHERE id=?',assignmentId);
         const writing=await first(env,'SELECT draft_text,draft_revision FROM written_responses WHERE assignment_id=? AND student_id=?',assignmentId,user.id);
-        const ordinary={bundle,submission_contract:{...assignment,draft_text:writing?.draft_text??null,writing_draft_revision:writing?.draft_revision||0,expected_generation:bundle?.generation||1,expected_revision:bundle?.revision||0}};
+        const acceptance=env.contentLifecycle?await first(env,'SELECT generation FROM assignment_acceptance_generations WHERE assignment_id=? AND student_id=?',assignmentId,user.id):null;
+        const ordinary={bundle,submission_contract:{...assignment,draft_text:writing?.draft_text??null,writing_draft_revision:writing?.draft_revision||0,expected_generation:bundle?.generation||acceptance?.generation||1,expected_revision:bundle?.revision||0}};
         return respond(tile?{...tile,...ordinary,final_intent:intent,media_ready:tile.media_ready,response_policy}: {...ordinary,final_intent:null,response_policy});
       }
       if(req.method!=='POST')return error('BAD_REQUEST','Unsupported student lifecycle action.',405);

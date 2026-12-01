@@ -15,6 +15,14 @@ export async function authorizedAttachment(env,user,id){
   env=await sharedContentEnvironment(env,user);
   if(!isAttachmentId(id))return null;
   const now=Date.now();
+  if(env.contentLifecycle){
+    const historical=await first(env,`SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND EXISTS(
+      SELECT 1 FROM assignment_frozen_submissions s JOIN assignment_submission_revisions r ON r.id=s.submission_revision_id
+      JOIN authored_revisions d ON d.id=r.content_revision_id JOIN rich_text_documents doc ON doc.id=d.rich_text_document_id
+      JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id
+      JOIN class_memberships m ON m.class_id=c.id WHERE s.student_id=? AND m.user_id=? AND c.owner_id=f.owner_id AND ${contains('doc.content_json')})`,id,user.id,user.id);
+    if(historical)return historical;
+  }
   return first(env,"SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND (f.owner_id=? OR "+
     "EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id "+
     "JOIN class_memberships m ON m.class_id=c.id WHERE c.owner_id=f.owner_id AND m.user_id=? AND a.archived_at IS NULL "+

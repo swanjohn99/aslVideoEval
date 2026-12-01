@@ -36,19 +36,16 @@ export function validateLifecycleGraph(nodes){
   if(invalid.length){const e=new Error('The action conflicts with descendant schedules: '+[...new Set(invalid)].join(', '));Object.assign(e,{code:'INVALID_SCHEDULE',status:409,conflicting_ids:[...new Set(invalid)]});throw e;}
 }
 export function closureStatements(env,assignmentId,now,reason='scheduled'){
-  return [
-    st(env,`INSERT OR IGNORE INTO assignment_closures(id,assignment_id,window_generation,scheduled_end,closed_at,reason)
-      SELECT id||':'||window_generation,id,window_generation,closes_at,?,? FROM assignments WHERE id=? AND closes_at IS NOT NULL AND closes_at<=?`,now,reason,assignmentId,now),
-    st(env,`INSERT OR IGNORE INTO assignment_student_closures(closure_id,submission_revision_id,student_id)
-      SELECT c.id,r.id,h.student_id FROM assignment_closures c JOIN assignment_submission_heads h ON h.assignment_id=c.assignment_id
-      JOIN assignment_submission_revisions r ON r.assignment_id=h.assignment_id AND r.student_id=h.student_id AND r.generation=h.generation AND r.revision=h.revision
-      WHERE c.assignment_id=? AND c.window_generation=(SELECT window_generation FROM assignments WHERE id=?)`,assignmentId,assignmentId)
-  ];
+  // The closure insert trigger captures and seals the exact current heads.
+  const clock="CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)";
+  return [st(env,`INSERT INTO assignment_closures(id,assignment_id,window_generation,scheduled_end,closed_at,reason)
+    SELECT id||':'||window_generation,id,window_generation,closes_at,${clock},? FROM assignments
+    WHERE id=? AND closes_at<=${clock} AND NOT EXISTS(SELECT 1 FROM assignment_closures c
+      WHERE c.assignment_id=assignments.id AND c.window_generation=assignments.window_generation)`,reason,assignmentId)];
 }
 export async function contentLifecycleRoute(req,env,user,path){
   const match=/^\/api\/content\/(class|unit|lesson|assignment)\/([^/]+)\/lifecycle$/.exec(path);
   if(!match)return null;
-  // Canonical ownership checks and receipts need the tombstones, including on replay.
   if(env.lifecycleDB)env={...env,rawContentDB:env.lifecycleDB};
   if(!await contentLifecycleActive(env))conflict('Content lifecycle is not activated.','CLIENT_UPDATE_REQUIRED',426);
   const {course,nodes,target}=await graph(env,user,match[1],match[2]);
@@ -67,10 +64,10 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.recursive!=null&&typeof body.recursive!=='boolean')conflict('Recursive must be a boolean.','INVALID_REQUEST',400);
   if(body.recursive&&body.action!=='publish'&&body.action!=='delete')conflict('Only Publish All may recurse.','INVALID_REQUEST',400);
   if(body.expected_revision!==target.lifecycle_revision||body.expected_hierarchy_revision!==course.hierarchy_revision){const error=new Error('The hierarchy changed. Refresh and try again.');Object.assign(error,{code:'LIFECYCLE_CONFLICT',status:409,conflicting_ids:[target.id,course.id]});throw error;}
-  const now=Date.now(),before=structuredClone(nodes),affected=branch(nodes,target),selected=body.recursive||body.action==='delete'?affected:[target];
+  const now=(await first(env,"SELECT CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER) AS now")).now,before=structuredClone(nodes),affected=branch(nodes,target),selected=body.recursive||body.action==='delete'?affected:[target];
   if(target.deleted_at!=null)conflict('Content was deleted.','CONTENT_DELETED',404);
   if(!(await first(env,'SELECT writes_available FROM lifecycle_policy WHERE singleton=1'))?.writes_available)conflict('Lifecycle writes are temporarily unavailable.','CLIENT_UPDATE_REQUIRED',503);
-  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id])],{ok:true,revision:target.lifecycle_revision,hierarchy_revision:course.hierarchy_revision,closed_at:target.ends_at,accepted_at:now}));
+  if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id]),...(target.kind==='assignment'?closureStatements(env,target.id,now):[])],{ok:true,revision:target.lifecycle_revision,hierarchy_revision:course.hierarchy_revision,closed_at:target.ends_at,accepted_at:now}));
   if(body.action==='publish')for(const n of selected){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
     if(n.kind==='assignment'&&n.replaces_assignment_id&&n.replacement_effective_at==null){
@@ -80,8 +77,7 @@ export async function contentLifecycleRoute(req,env,user,path){
     }
     if(n.kind==='assignment'&&await first(env,"SELECT 1 FROM media_workflows WHERE assignment_id=? AND owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>? LIMIT 1",n.id,user.id,now))conflict('The assignment video is still synchronizing.','MEDIA_PENDING',409);
     n.publication_state='published';
-    if(n.first_published_at==null)n.first_published_at=now;
-    if(n.starts_at==null)n.starts_at=Math.max(now,effectiveStart(nodes,n)||0);
+    if(n.first_published_at==null){n.first_published_at=now;if(n.starts_at==null)n.starts_at=Math.max(now,effectiveStart(nodes,n)||0);}
   }
   if(body.action==='draft')target.publication_state='draft';
   if(body.action==='delete')for(const n of selected)n.deleted_at??=now;
@@ -151,7 +147,7 @@ export async function contentLifecycleRoute(req,env,user,path){
         statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_groups WHERE id=? AND revision=?)',[n.replacement_group_id,body.replacement_policies[n.id].expected_group_revision]),assertContentStatement(env,'EXISTS(SELECT 1 FROM assignment_active_heads WHERE id=?)',[n.replaces_assignment_id]));
         fields.push('replacement_policy');values.push(n.replacement_policy);
       }
-      fields.push('due_at','grace_days','release_at','window_generation');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null,old.closes_at!=null&&old.closes_at<=now&&(n.ends_at==null||n.ends_at>now)?old.window_generation+1:old.window_generation);
+      fields.push('due_at','grace_days','release_at');values.push(n.due_at,n.grace_days,n.publication_state==='published'?(n.starts_at??-1):null);
     }
     statements.push(st(env,`UPDATE ${tables[n.kind]} SET ${fields.map(f=>f+'=?').join(',')},lifecycle_revision=lifecycle_revision+1 WHERE id=?`,...values,n.id));
     if(n.kind==='assignment')statements.push(...closureStatements(env,n.id,now,body.action));

@@ -40,6 +40,7 @@ const CLASS_ASSET_REFERENCES = `
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN submissions s ON s.id=b.review_id AND b.review_kind='submission' JOIN assignments a ON a.id=s.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT b.asset_id,u.class_id FROM review_media_bindings b JOIN assignment_inbox_reviews g ON g.id=b.review_id AND b.review_kind='inbox' JOIN assignments a ON a.id=g.assignment_id JOIN units u ON u.id=a.unit_id WHERE b.asset_id IS NOT NULL
  UNION ALL SELECT COALESCE(r.source_asset_id,w.asset_id),u.class_id FROM assignment_submission_revisions r LEFT JOIN media_workflows w ON w.id=r.workflow_id AND w.generation=r.workflow_generation JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id
+ UNION ALL SELECT d.video_asset_id,u.class_id FROM assignment_submission_revisions r JOIN authored_revisions d ON d.id=r.content_revision_id JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id WHERE d.video_asset_id IS NOT NULL
  UNION ALL SELECT i.selected_asset_id,u.class_id FROM submission_intents i JOIN assignments a ON a.id=i.assignment_id JOIN units u ON u.id=a.unit_id WHERE i.selected_asset_id IS NOT NULL
 `;
 
@@ -63,6 +64,7 @@ export async function isInstructionalObject(env, objectKey) {
   const liveLesson=lifecycle?' AND l.deleted_at IS NULL AND u.deleted_at IS NULL AND c.deleted_at IS NULL':'';
   return !!await env.DB.prepare(`SELECT 1 FROM assets source WHERE source.object_key=? AND (
     EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE a.video_asset_id=source.id${live}) OR
+    EXISTS(SELECT 1 FROM assignment_submission_revisions r JOIN authored_revisions d ON d.id=r.content_revision_id JOIN assignments a ON a.id=r.assignment_id JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id WHERE d.video_asset_id=source.id${live}) OR
     EXISTS(SELECT 1 FROM unit_lessons l JOIN units u ON u.id=l.unit_id JOIN classes c ON c.id=u.class_id LEFT JOIN teaching_library_entries t ON t.id=l.source_library_id
       WHERE l.hidden=0 AND l.archived_at IS NULL${liveLesson} AND
       (CASE WHEN l.video_mode='remove' THEN NULL WHEN l.video_mode='replace' THEN l.asset_override_id ELSE COALESCE(t.asset_id,l.base_asset_id) END)=source.id)

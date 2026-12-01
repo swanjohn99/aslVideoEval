@@ -30,6 +30,7 @@ import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedba
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
+import {mountStudentAssignmentReview} from './student-assignment-review.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -2006,6 +2007,11 @@ function renderStudentAssignmentLanding() {
     clearMediaPlayer(player);
   }
   landing.replaceChildren();
+  if(context.assignment.historical_review){
+    submissionActions.hidden=true;
+    void mountStudentAssignmentReview(landing,context.assignment,storage);
+    return;
+  }
   // In timed playback the existing review shell already contains both videos.
   // Append only the optional description below it, never a second player.
   if (timedReview) {
@@ -2041,7 +2047,7 @@ function renderStudentAssignmentLanding() {
     return;
   }
   submissionActions.hidden=false;
-  if(context.assignment.text_response_required||context.assignment.quiz_question_count>0){const writing=element('section','written-response');landing.append(writing);void mountWrittenResponse(writing,{assignment:context.assignment,accountId:storage.user.id,request:(...args)=>storage.request(...args)});}
+  if(context.assignment.text_response_required||!context.assignment.content_lifecycle_active&&context.assignment.quiz_question_count>0){const writing=element('section','written-response');landing.append(writing);void mountWrittenResponse(writing,{assignment:context.assignment,accountId:storage.user.id,request:(...args)=>storage.request(...args)});}
   const assignmentDescription=element('div','assignment-description student-rich-description');
   const assignmentVideoNodes = [];
   const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{

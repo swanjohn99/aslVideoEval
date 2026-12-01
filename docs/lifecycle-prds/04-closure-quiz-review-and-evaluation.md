@@ -7,7 +7,7 @@ The user explicitly authorizes wiping existing project D1 data for this lifecycl
 This authorization applies to the project D1 data reset, not unrelated databases, Git history, R2 bucket deletion, or browser-local files. Verify the configured target before executing a reset. This PRD update does not execute a reset. Once the new system accepts work, all runtime submission, closure, authorization, and retention guarantees still apply. Capability activation remains gated until implementation is ready.
 
 
-Status: Planned.
+Status: Partial implementation — inactive closure foundation; not ready for activation.
 Dependencies: [PRD 2](02-shared-lifecycle-backend.md), [PRD 3](03-ordinary-submission-and-drafts.md).
 Suggested branch: `codex/assignment-closure-review`.
 
@@ -72,3 +72,19 @@ Preserve timed limits, selected takes, early finalization, and final-take auto-f
 ## Completion and handoff
 
 Accepted source snapshots and closure history control access independently of UI/cron timing. Keep activation off until PR 7. The user manually tests; do not add/run automated suites. Review source and appropriate syntax/build checks; follow AGENTS.md for eligible commits/push. Record actual validation, contract changes, remaining issues, and next PR.
+
+## Implementation handoff
+
+PR #180 now integrates the PRD 2 and PRD 3 runtime implementations. No database was reset, no remote migration/deployment was performed, and the content lifecycle and ordinary submission policies remain inactive for PRD 7.
+
+- Closure insertion captures and seals accepted heads inside D1. Every assignment cutoff update reconciles an elapsed old window before changing it; reopening advances the window in the database. Parent end-only changes do not close assignments. Manual/backdated edits retain accepted acknowledgements, actual transition time, academic cutoff, window, acceptance generation and exact bundle/content/source revisions independently.
+- Standalone quizzes disable separate ordinary writing/video requirements. Each answer uses a stable request ID and exact receipt; accepting the final configured answer also writes the immutable answer snapshot, bundle and head in the same transaction. Partial participation cannot create a receipt. Explicit answer resubmission advances the immutable accepted quiz bundle while the student remains eligible; prior cohorts stay frozen. The browser retains the exact pending answer request by account/assignment/content/question until acknowledged.
+- `GET /api/student/assignments/:id/review` authorizes current class membership and publication/deletion, chooses that student's frozen definition and bundle, and returns only their submitted work and published feedback. Correct answers/correctness are omitted until that student's closure, including elapsed closures not yet materialized by maintenance. Subjective answers remain ungraded. Reopening preserves prior cohorts' released review, while new extension submitters wait for their own closure. Responses use private/no-store; answer keys are not persisted in browser storage.
+- Historical ordinary, timed and quiz rendering uses unrestricted original playback and submitted work without checkpoints, timer, recorder, retake or upload controls. Non-submitters receive published original content without keys. Historical media and description attachments are authorized through the frozen revision; cleanup/retention traverses accepted authored and submitted sources, not only current heads.
+- Teacher start/Done and written evaluation require `expected_bundle_id` as well as existing writing/video revision fences, in the same transaction as the shared permanent evaluation lock. The browser sends the selected accepted bundle ID. Finite open cutoffs, including grace, show a soft warning; infinity adds no warning or delay. Done/Publish/render fingerprint behavior is retained.
+- Timed Start is participation only. Final/last-take acceptance creates an immutable bundle for the exact attempt definition and selected workflow generation. Before closure and permanent evaluation, reset journals the attempt/takes/intent/review, advances acceptance generation and removes the live head atomically. Frozen or permanently evaluated work returns `VERSIONED_REPLACEMENT_REQUIRED`; the universal evaluation lock is never erased. Reset races with finalization, retakes and byte completion are fenced. Already accepted workflows remain protected and can finish pending bytes without replacing newer heads or creating another submission.
+- Existing main-branch class organization and logical-deletion protections were preserved while integrating the newer PRD 2/3 code.
+
+Validation: full personal migration chain (57 files) applied to an ephemeral in-memory SQLite schema; foreign-key check returned no violations; 207 table mutation statements and their trigger programs compiled with EXPLAIN without mutating rows. JavaScript syntax, Worker/browser bundle and Cloudflare asset build results are recorded in the completion commit. No automated suites were added or run, as required above. Browser/manual acceptance remains the user's next verification step.
+
+Next: PRD 5 lifecycle scheduling and historical-navigation UI, followed by PRD 7 coordinated activation and manual acceptance. This PR supplies the review route and historical playback boundary; it does not activate the rollout or implement PRD 5's full schedule editor/state presentation.
