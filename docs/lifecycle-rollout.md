@@ -27,6 +27,11 @@ the same release ID and schema fingerprint. The public, no-store
 contracts. `verify` compares the deployed Worker identity, exact manifest and
 every listed browser asset against the local build. Protected Library HTML is
 checked through its actual asset-binding digest without bypassing page authentication.
+The manifest and first-party modules are served with no-store. Verification
+retries canonical URLs (not cache-busted substitutes) with a bounded four-minute
+propagation window and increasing backoff, logging release IDs and available
+Cloudflare cache/edge headers on mismatch. Every attempt must pass the complete
+identity and SHA-256 checks; persistent mismatches leave maintenance enabled.
 Third-party vendor and
 Slide Recorder artifacts retain their separate existing build process.
 The content contracts are not activated by `CLIPRESPONSE_MEDIA_V2_ENABLED`.
