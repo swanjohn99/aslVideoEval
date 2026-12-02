@@ -785,9 +785,9 @@ function scheduleSpec(kind,course,unit,item){
   return {kind,entity,course,unit,range,parentStart,parentEnd,start,end,timezone:course.schedule_timezone,deadlineTime:course.submission_deadline_time,
     effectiveStart:start??parentStart,effectiveEnd:end??parentEnd};
 }
-function scheduleControls(kind,course,unit=null,item=null){
+function scheduleControls(kind,course,unit=null,item=null,classRow=false){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
-    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson'});
+    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[]});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
@@ -828,7 +828,7 @@ function refreshVisibleScheduleControls(){
     if(!course)continue;
     const unit=course.units?.find(row=>row.id===unitId);
     const item=unit?.content_items?.flatMap(row=>[row,...(row.replacement_children||[])]).find(row=>row.kind===kind&&row.id===id);
-    if(kind==='class'||(kind==='unit'&&unit)||item)existing.replaceWith(scheduleControls(kind,course,unit,item));
+    if(kind==='class'||(kind==='unit'&&unit)||item)existing.replaceWith(scheduleControls(kind,course,unit,item,!!existing.closest('.class-accordion-row')));
   }
 }
 function makeScheduleDateField({label,raw,parent,parentStart,parentEnd,timezone,deadlineTime='00:00',isEnd=false,inheritAllowed=false,onChange=()=>{}}){
@@ -954,19 +954,19 @@ function openScheduleDialog(spec,releasing,anchor){
 }
 
 function unitRenameEditor(unit){const value=teachingUI.unitNameDrafts.get(unit.id)??unit.title;return beginInlineRename('Unit',value,async title=>request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title,revision:unit.lessons_revision||0})}),{baseline:unit.title,onInput:value=>value.trim()===unit.title.trim()?teachingUI.unitNameDrafts.delete(unit.id):teachingUI.unitNameDrafts.set(unit.id,value),onSave:()=>teachingUI.unitNameDrafts.delete(unit.id),onCancel:()=>{teachingUI.unitNameDrafts.delete(unit.id);renderDashboard();}});}
+function classMenuActions(course){
+  return [
+    ['Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();if(data.content_lifecycle_active){organizer.resetToReveal();organizerOpenClasses.add(result.id);}await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}}],
+    ['Download class outline',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);}]
+  ];
+}
 function teachingMenu(course,unit=null){
   const menu=document.createElement('details');menu.className='row-menu';const summary=document.createElement('summary');summary.textContent='More options ⌄';summary.setAttribute('aria-label','More options');menu.append(summary);
   const choices=document.createElement('div');choices.className='row-menu-options';
   const add=(label,run)=>{const button=actionButton(label,()=>{menu.open=false;run();});choices.append(button);};
   if(!unit){
-    add('Edit class settings',()=>openClassSettings(course));
-    add('Add unit from Unit Library',()=>unitLibrary.open({id:'',classId:course.id}));
-    add('Video retention',()=>openText('class','', 'Video retention',false,{id:course.id,value:course.name,video_retention_days:course.video_retention_days}));
-    add('Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();if(data.content_lifecycle_active){organizer.resetToReveal();organizerOpenClasses.add(result.id);}await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}});
-    add('Download class outline (.txt)',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);});
-    if(!data.content_lifecycle_active)add(course.archived_at?'Restore class':'Archive class',async()=>{try{if(!course.archived_at){teachingUI.periods.add('archived');saveClassPeriods();}await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify({timing_revision:course.timing_revision,archived:!course.archived_at})});await refresh();message(course.archived_at?'Class restored.':'Class archived.');}catch(error){message(error.message,true);}});
-    choices.append(breadcrumbVisibilityButton('classes',course));
-    if(!data.content_lifecycle_active)choices.append(deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions))));
+    choices.append(deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions))));
+    for(const [label,run] of classMenuActions(course))add(label,run);
   }else{
     add('Manage lessons',()=>void unitLessonEditor.open({id:unit.id,title:unit.title}));
     add('Save Unit to Unit Library',()=>void unitLibrary.saveCurrent(unit));
@@ -1137,9 +1137,9 @@ function renderTeachingClass(course,match,expandedClassId){
   const period=actionButton(course.starts_at?`${displayScheduleDate(course.starts_at,course.schedule_timezone)} – ${displayScheduleDate(course.ends_at,course.schedule_timezone,true)}`:'Ongoing',()=>openClassSettings(course,'period'));period.classList.toggle('scheduled',!!course.starts_at);period.setAttribute('aria-label',`Edit class period for ${course.name}`);
   const deadline=actionButton(course.submission_settings_configured?submissionDeadlineLabel(course.submission_deadline_time,course.schedule_timezone):'Set deadline',()=>openClassSettings(course,'deadline'));
   const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
-  const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openNewInlineCreation('unit',course),()=>unitLibrary.open({id:'',classId:course.id})),teachingMenu(course));
+  const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openNewInlineCreation('unit',course),()=>unitLibrary.open({id:'',classId:course.id})));if(!data.content_lifecycle_active)actions.append(teachingMenu(course));
   row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
-  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course));name.append(organizer.favorite(course));actions.append(organizer.associations(course));}
+  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course,null,null,true));name.append(organizer.favorite(course));actions.append(organizer.associations(course));}
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';

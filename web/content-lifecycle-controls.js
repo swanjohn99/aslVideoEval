@@ -29,7 +29,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   return 'Published';
 }
 
-export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true}) {
+export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, additionalSecondaryActions = []}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
   wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
@@ -41,7 +41,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   status.append(node('strong', publicationStatus(item, kind)), node('span', lifecycleScheduleText({...item, kind}, timezone)));
   wrap.append(status);
   const menu = node('details'); menu.className = 'row-menu lifecycle-secondary-menu';
-  const summary = node('summary', 'More actions'); summary.setAttribute('aria-label', `More publication actions for ${name}`);
+  const summary = node('summary', additionalSecondaryActions.length ? 'More options' : 'More actions'); summary.setAttribute('aria-label', additionalSecondaryActions.length ? `More options for ${name}` : `More publication actions for ${name}`);
   menu.append(summary);
   const choices = node('div'); choices.className = 'row-menu-options'; menu.append(choices);
   let opening = false;
@@ -66,6 +66,19 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
     actionButton('close', 'Close for Submission'));
   if(showSchedule)primary.append(actionButton('schedule', 'Schedule'));
   choices.append(actionButton('delete', 'Delete', false, true));
+  if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
+  for (const [label, run] of additionalSecondaryActions) {
+    choices.append(button(label, async () => {
+      if (opening) return;
+      opening = true;
+      try {
+        if (!await beforeChange()) return;
+        menu.open = false; summary.focus();
+        await run();
+      } catch (error) { onError?.(error.message); }
+      finally { opening = false; }
+    }));
+  }
   if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' && menu.open) { event.preventDefault(); event.stopPropagation(); menu.open = false; summary.focus(); }
