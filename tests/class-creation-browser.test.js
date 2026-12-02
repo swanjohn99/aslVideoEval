@@ -145,7 +145,6 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   assert.deepEqual(f.preferences().statuses,['draft']);
   await created.click();
   const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Expand New ASL class',exact:true})});
-  if(!await card.locator('.browser-branch-tools .hierarchy-add-menu').count()&&await card.locator('.browser-actions > summary').count())await card.locator('.browser-actions > summary').click();
   await card.locator('.hierarchy-add-menu > summary').click();
   await card.getByRole('button',{name:'Create new unit',exact:true}).click();
   assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
