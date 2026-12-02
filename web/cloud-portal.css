@@ -559,11 +559,11 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .organizer-semesters{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.55rem}
 .organizer-semesters button{font-size:.82rem;min-height:30px;padding:.3rem .55rem}
 .organizer-semesters button[aria-pressed=true]{background:#075b9d;color:#fff;border-color:#075b9d}
-#class-organizer .organizer-tag-line{display:flex;flex-wrap:nowrap;overflow:visible;max-height:none;gap:.35rem}
+#class-organizer .organizer-tag-line{position:relative;display:flex;flex-wrap:nowrap;overflow:visible;max-height:none;gap:.35rem}
 #class-organizer .organizer-tag-line>button{flex:0 0 auto;white-space:nowrap;max-width:100%}
-.organizer-tag-overflow{position:relative;flex:0 0 auto}
+.organizer-tag-overflow{position:static;flex:0 0 auto}
 .organizer-tag-overflow>summary{cursor:pointer;border:1px solid #cbd4e0;border-radius:6px;padding:.35rem .6rem;font-size:.86rem;white-space:nowrap}
-.organizer-tag-overflow-panel{position:absolute;top:calc(100% + .25rem);right:0;z-index:20;width:min(360px,85vw);padding:.65rem;background:white;border:1px solid #cbd4e0;border-radius:8px;box-shadow:0 6px 22px #17324d25}
+.organizer-tag-overflow-panel{position:absolute;top:calc(100% + .25rem);right:0;z-index:20;box-sizing:border-box;width:min(360px,100%);padding:.65rem;background:white;border:1px solid #cbd4e0;border-radius:8px;box-shadow:0 6px 22px #17324d25}
 body.cloud-classes-mode .class-accordion-row .accordion-name>.class-label-associations{flex:0 1 auto;min-width:0;max-width:45%;align-items:center}
 body.cloud-classes-mode .class-accordion-row .accordion-name>.class-label-associations .library-edit-tags{padding:.2rem .3rem;min-height:28px;white-space:nowrap}
 #class-settings-tags .library-tag-inline{display:grid;gap:.5rem}

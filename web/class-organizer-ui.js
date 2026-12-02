@@ -53,6 +53,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       const label=document.createElement('label');label.textContent='Inactive classes ended:';
       const range=document.createElement('select');range.setAttribute('aria-label','Inactive time range');range.dataset.organizerFocus='range';
       for(const [key,text] of [['30d','Last 30 days'],['3m','Last 3 months'],['6m','Last 6 months'],['12m','Last 12 months'],['24m','Last 2 years'],['all','Any time'],['custom','Custom date range']])range.append(option(key,text));
+      if(selection.range==='semester')range.append(option('semester','Selected academic period'));
       range.value=selection.range;range.onchange=()=>{if(!change({range:range.value}))range.value=selection.range;};label.append(range);filters.append(label);
       if(selection.range==='custom')for(const [key,title] of [['from','End date from'],['to','End date through']]){
         const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=selection[key];input.dataset.organizerFocus=key;input.setAttribute('aria-label',title);
@@ -62,8 +63,8 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       const periods=document.createElement('div');periods.className='organizer-semesters';periods.setAttribute('role','group');periods.setAttribute('aria-label','Inactive academic periods');
       periods.append(filter('All periods',selection.range==='all','period:all',()=>change({range:'all',from:'',to:''})));
       for(const period of inactiveSemesterShortcuts(courses)){
-        const selected=selection.range==='custom'&&selection.from===period.from&&selection.to===period.to;
-        periods.append(filter(period.name,selected,'period:'+period.from,()=>change(selected?{range:'all',from:'',to:''}:{range:'custom',from:period.from,to:period.to})));
+        const selected=selection.range==='semester'&&selection.from===period.from&&selection.to===period.to;
+        periods.append(filter(period.name,selected,'period:'+period.from,()=>change(selected?{range:'all',from:'',to:''}:{range:'semester',from:period.from,to:period.to})));
       }
       host.append(periods,filters);
     }
@@ -93,7 +94,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     }
     fit();tagResize=new ResizeObserver(fit);tagResize.observe(tags);
     if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
-    if(focus)[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus)?.focus({preventScroll:true});
+    if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);if(panel.contains(target))overflow.open=true;target?.focus({preventScroll:true});}
   }
   async function reloadLabels(){
     const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];
