@@ -25,6 +25,7 @@ export function inactiveSemesterShortcuts(courses,now=Date.now()){
 }
 // Publication facet intentionally groups future published courses with published.
 export function classFilterStatus(course,now=Date.now()){
+  if(course.student_organization)return course.student_organization.active?'published':'inactive';
   if(course.publication_state==='draft')return 'draft';
   return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
@@ -62,13 +63,15 @@ export function organizedClasses(courses,selection,memberships,now=Date.now(),fa
     if(selection.statuses.length&&!selection.statuses.includes(status))return false;
     if(status!=='inactive'||!selection.statuses.includes('inactive')||selection.range==='all')return true;
     if(selection.range==='semester'){const start=termDate(course);return !!start&&(!selection.from||start>=selection.from)&&(!selection.to||start<=selection.to);}
-    const end=scheduleDate(course.ends_at,course.schedule_timezone,true);
+    const future=course.student_organization&&course.starts_at>now;
+    const end=future?classStartDate(course):scheduleDate(course.ends_at,course.schedule_timezone,true);
     if(selection.range==='custom')return (!selection.from||end>=selection.from)&&(!selection.to||end<=selection.to);
     const today=scheduleDate(now,course.schedule_timezone);
-    return end>=earliestDate(today,selection.range)&&end<=today;
+    return future?true:end>=earliestDate(today,selection.range)&&end<=today;
   }).sort((a,b)=>(Number(b.created_at)||0)-(Number(a.created_at)||0)||String(a.id).localeCompare(String(b.id)));
 }
 export function openAssignmentCount(course,now=Date.now()) {
+  if(course.student_organization)return course.student_organization.open_assignment_count;
   if(course.publication_state!=='published'||course.deleted_at!=null)return 0;
   return (course.units||[]).filter(unit=>unit.publication_state==='published'&&unit.deleted_at==null).flatMap(unit=>(unit.assignments||[]).filter(item=>item.deleted_at==null&&item.publication_state==='published'&&
     Math.max(course.starts_at??0,unit.starts_at??0,item.schedule_starts_at??item.release_at??0)<=now&&(item.closes_at==null||item.closes_at>now))).length;
