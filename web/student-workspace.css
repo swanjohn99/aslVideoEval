@@ -1,0 +1,26 @@
+/* Shared hierarchy rules also apply in the native Studio class dialog. */
+.student-workspace-dialog{box-sizing:border-box;width:min(1120px,calc(100vw - 28px));max-width:calc(100vw - 28px);max-height:88dvh;overflow:hidden;padding:0;background:#fff;color:#202b3b;border:1px solid #d9e0e8;border-radius:12px;color-scheme:light;--bg:#f4f7fb;--panel:#fff;--soft:#e9f1f8;--line:#cbd4e0;--text:#202b3b;--muted:#52677b;--mint:#075b9d;--mint-ink:#fff;--warm:#075b9d;}
+.student-workspace-dialog[open]{display:flex;flex-direction:column}
+.student-workspace-dialog::backdrop{background:rgb(16 32 48 / .5)}
+.student-workspace-dialog .dialog-heading,.student-workspace-dialog .class-settings-footer{padding:12px 16px;border-bottom:1px solid #e3ebf1;flex:none}
+.student-workspace-dialog .class-settings-footer{display:flex;justify-content:flex-end;border-top:1px solid #e3ebf1;border-bottom:0}
+.student-workspace-browser{overflow:auto;min-height:0;padding:16px;display:flex;flex-direction:column;gap:8px;min-width:0;}
+.student-workspace-browser>input[type=search]{width:100%;box-sizing:border-box}
+.student-workspace-browser>select{align-self:start}
+.student-class .class-accordion-row,.student-class .unit-accordion-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.student-class .accordion-name{flex:1 1 230px;min-width:0;display:flex;align-items:center;flex-wrap:wrap}
+.student-class .class-row-metadata,.student-class .hierarchy-row-actions{display:flex;align-items:center;gap:6px;grid-template-columns:none}
+.student-class .ordered-content-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border-bottom:1px solid #e5e9ef}
+.student-class .ordered-content-row a{color:#075b9d;text-decoration:underline;min-width:0;overflow-wrap:anywhere}
+.student-class .class-search-match{outline:2px solid #b3c9f7;outline-offset:-2px}
+.student-workspace-checkbox{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px;color:inherit}
+.student-workspace-checkbox input{width:18px;height:18px;margin:0;accent-color:#2563eb}
+.student-workspace-dialog .form-note{color:#52677b;font-size:13px;margin:4px 0}
+.student-workspace-dialog [role=alert]:not(:empty){color:#b42318}
+.student-workspace-dialog .organizer-toolbar,.student-workspace-dialog .organizer-tag-line,.student-workspace-dialog .organizer-semesters,.student-workspace-dialog .organizer-filters{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-block:8px}
+.student-workspace-dialog .organizer-tag-heading{display:flex;align-items:center;justify-content:space-between}
+.student-workspace-dialog .organizer-tag-overflow{position:relative}
+.student-workspace-dialog .organizer-tag-overflow-panel{position:absolute;z-index:4;background:#fff;border:1px solid #cbd4e0;padding:8px;min-width:180px;max-width:80vw;right:0}
+.student-workspace-dialog button:focus-visible,.student-workspace-dialog input:focus-visible,.student-workspace-dialog a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+#student-workspace-undo{font-size:12px}
+@media(max-width:600px){.student-workspace-dialog{width:calc(100vw - 14px);max-width:calc(100vw - 14px)}.student-workspace-browser{padding:8px}.student-class .hierarchy-row-actions{width:100%}.student-class .accordion-name{flex-basis:150px}}
