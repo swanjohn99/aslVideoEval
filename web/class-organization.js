@@ -70,9 +70,9 @@ export function organizerSelection(value,labels,view){
 export function classEndDate(course){
   return scheduleDate(course.ends_at,course.schedule_timezone,true);
 }
-export function recentClassYears(now=new Date()){
-  const year=now.getFullYear();
-  return Array.from({length:5},(_,i)=>String(year-i));
+export function relevantClassYears(courses,now=Date.now()){
+  const years=[...new Set(courses.filter(course=>course.deleted_at==null&&classFilterStatus(course,now)==='inactive').map(course=>classEndDate(course).slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a)).slice(0,5);
+  return years.length>1?years:[];
 }
 export function orderClassesByEnd(courses,order='desc'){
   const end=course=>course.ends_at==null?Infinity:Number(course.ends_at);
