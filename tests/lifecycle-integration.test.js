@@ -511,3 +511,27 @@ test('private class tags and favorites are atomic, idempotent, access checked an
     assert.deepEqual(await app.db.prepare('SELECT publication_state,starts_at,ends_at FROM classes WHERE id=?').bind(course.id).first(),before);
   }finally{await app.close();}
 });
+
+test('unified class save commits schedule, tags, settings and roster together or not at all',async()=>{
+  const app=await setupLifecycle();
+  try{
+    await app.db.prepare('UPDATE content_lifecycle_policy SET active=1 WHERE singleton=1').run();
+    const {course,teacher}=app,path='/api/content/class/'+course.id+'/lifecycle';
+    const snapshot=await app.ok(path,{cookie:teacher.cookie,method:'GET'});
+    const command={contract_version:1,client_request_id:'unified-class-save',action:'schedule',expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision,schedule:{deadline_time:'18:00'},class_settings:{timing_revision:snapshot.item.timing_revision,name:'Unified class',video_retention_days:90,add_emails:['new-student@example.test'],remove_membership_ids:[],tags:{tags:['Unified'],expected_labels:[]}}};
+    const send=body=>app.api(path,{cookie:teacher.cookie,method:'POST',body});
+    const read=()=>app.db.prepare('SELECT name,video_retention_days,submission_deadline_time FROM classes WHERE id=?').bind(course.id).first();
+    const before=await read();
+    const invalid=structuredClone(command);invalid.client_request_id='unified-invalid';invalid.class_settings.tags.expected_labels=[{id:'missing',revision:0}];
+    assert.equal((await send(invalid)).status,409);
+    assert.deepEqual(await read(),before);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM class_memberships WHERE class_id=? AND email=?').bind(course.id,'new-student@example.test').first()).n,0);
+    assert.equal((await send(command)).status,200);
+    assert.equal((await send(command)).status,200,'same command replays');
+    assert.deepEqual(await read(),{name:'Unified class',video_retention_days:90,submission_deadline_time:'18:00'});
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM class_memberships WHERE class_id=? AND email=?').bind(course.id,'new-student@example.test').first()).n,1);
+    const metadata=await app.ok('/api/class-labels',{cookie:teacher.cookie,method:'GET'});
+    assert.deepEqual(metadata.labels.map(label=>label.name),['Unified']);
+    assert.equal(metadata.memberships.length,1);
+  }finally{await app.close();}
+});
