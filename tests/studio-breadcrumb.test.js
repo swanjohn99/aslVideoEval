@@ -27,7 +27,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     studioKind:'assignments',unitDiscussionContext:null,selectedUnitLesson:null,
     state:{session:{assignment_id:null,submission_id:null,feedback_id:null},assignments:[],submissions:[]},
     storage:{view:'teaching'},studioTransition:null,allParticipating:false,teacherFeedbackOpen:false,
-    studioTabbed:()=>tabbed,studioScope:()=> 'teacher',studioNavigation:createStudioNavigation(),
+    studioTabbed:()=>tabbed,studioClassOrganizer:null,studioVisibleClasses:()=>visibleBreadcrumbClasses(env.lmsClassTree.classes.filter(row=>!row.archived_at)),studioScope:()=> 'teacher',studioNavigation:createStudioNavigation(),
     studioLessons:()=>[],lmsAssignmentContext:()=>null,emptyClassesMode:()=>null,
     allLmsClasses:()=>env.lmsClassTree.classes,searchableBreadcrumb:control=>control,
     updateTeacherUploadVisibility(){},cacheCurrentTeacherAssignment(){},

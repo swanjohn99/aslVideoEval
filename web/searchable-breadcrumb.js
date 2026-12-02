@@ -7,7 +7,7 @@ export function filterBreadcrumbOptions(options, query) {
 
 const plurals = {Class:'classes', Unit:'units', Assignment:'assignments', Lesson:'lessons'};
 
-export function searchableBreadcrumb(select, label) {
+export function searchableBreadcrumb(select, label, organization=null) {
   if (!Object.hasOwn(plurals, label)) return select;
   const panel = document.createElement('div');
   if (typeof panel.showPopover !== 'function') return select;
@@ -43,6 +43,13 @@ export function searchableBreadcrumb(select, label) {
   input.setAttribute('aria-label', 'Search ' + plural);
   input.style.cssText = 'box-sizing:border-box;width:100%;min-width:0;padding:7px 9px;font:inherit';
   searchArea.append(input);
+  if(organization?.selection.inactive){
+    const years=document.createElement('div');years.className='studio-breadcrumb-years';years.setAttribute('role','group');years.setAttribute('aria-label','Inactive class year');
+    for(const year of organization.years()){
+      const b=document.createElement('button');b.type='button';b.className='small secondary';b.textContent=year;b.setAttribute('aria-pressed',String(year===organization.selection.year));b.onclick=()=>organization.setYear(year);years.append(b);
+    }
+    searchArea.append(years);
+  }
   const results = document.createElement('div');
   results.style.cssText = 'display:grid;gap:1px;padding:4px;max-height:min(280px,40vh);overflow:auto';
   const status = document.createElement('div');
@@ -61,7 +68,7 @@ export function searchableBreadcrumb(select, label) {
     title.textContent = selected?.textContent || 'Select ' + noun;
     trigger.title = title.textContent;
     trigger.setAttribute('aria-label', 'Switch ' + noun + ': ' + title.textContent);
-    trigger.disabled = select.disabled;
+    trigger.disabled = select.disabled && !organization?.selection.inactive;
   }
   function choose(option) {
     panel.hidePopover();
@@ -96,14 +103,20 @@ export function searchableBreadcrumb(select, label) {
       }
       item.append(check, name);
       item.addEventListener('click', () => choose(option));
-      results.append(item);
+      const course=organization?.classes().find(c=>String(c.id)===option.value);
+      if(course){
+        const row=document.createElement('div');row.className='studio-breadcrumb-class-row class-organization-scope';
+        const labels=organization.assigned(course).map(l=>l.name);
+        if(labels.length){const detail=document.createElement('small');detail.className='muted';detail.textContent=labels.join(' · ');name.append(document.createElement('br'),detail);}
+        row.append(item,organization.favorite(course),organization.tagAction(course));results.append(row);
+      }else results.append(item);
     }
   }
   select.addEventListener('change', syncTrigger);
   syncTrigger();
   input.addEventListener('input', render);
   panel.addEventListener('keydown', event => {
-    const buttons = Array.from(results.querySelectorAll('button'));
+    const buttons = Array.from(results.querySelectorAll('.breadcrumb-switcher-option'));
     const index = buttons.indexOf(document.activeElement);
     if (event.key === 'Escape') {
       event.preventDefault();

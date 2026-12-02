@@ -1,23 +1,37 @@
-import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount} from './class-organization.js';
+import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,studioOrganizerSelection,studioOrganizedClasses,studioYears} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
+import {studioTagToolbar} from './studio-class-toolbar.js';
+
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
 const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
-export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError}) {
+export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,studio=false}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[];
-  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null;
+  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,studioCleanup=null,metadataReady=false;
+  const normalize=value=>studio?studioOrganizerSelection(value,labels,courses):organizerSelection(value,labels,view);
+  const cacheKey=()=>`clipresponse-studio-organizer:${account}:${view}`;
+  function cacheStudio(){if(studio)try{localStorage.setItem(cacheKey(),JSON.stringify({selection,labels,memberships,favorites}));}catch{}}
+  function readStudio(){try{return JSON.parse(localStorage.getItem(cacheKey())||'null');}catch{return null;}}
   const write=(path,method,body)=>request(path,{method,body:JSON.stringify({...body,client_request_id:crypto.randomUUID()})});
   async function load(nextAccount,nextView,nextCourses){
     await saving;
     if(account!==nextAccount||view!==nextView){activePicker?.();account=nextAccount;view=nextView;unsynced=false;syncError=false;version++;}
     courses=nextCourses;
+    if(studio){
+      const cached=readStudio();labels=cached?.labels||[];memberships=cached?.memberships||[];favorites=cached?.favorites||[];
+      selection=normalize(cached?.selection);metadataReady=!!cached;
+      try{const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];metadataReady=true;selection=normalize(cached?.selection);cacheStudio();}
+      catch(error){if(!cached)onError('Class tags unavailable: '+error.message);}
+      render();return;
+    }
     const [remote,prefs]=await Promise.all([request('/api/class-labels'),request('/api/class-organizer-preferences/'+view)]);
     labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];revision=prefs.revision;
     selection=organizerSelection(unsynced?selection:prefs.value,labels,view);
     render();
   }
   function save(){
+    if(studio){cacheStudio();return;}
     unsynced=true;
     const generation=++version,snapshot={...selection};
     saving=saving.then(async()=>{
@@ -32,11 +46,12 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       }
     });
   }
-  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();selection=organizerSelection({...selection,...patch},labels,view);save();render();onChange();return true;}
+  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();selection=normalize({...selection,...patch});save();render();onChange(patch);return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
     host.replaceChildren();host.hidden=false;host.classList.add('class-organization-scope');
+    if(studio){studioCleanup?.();studioCleanup=studioTagToolbar(host,{selection,labels,memberships,courses,favorites,change,disabled:metadataBusy});return;}
     const toolbar=document.createElement('div');toolbar.className='organizer-toolbar teaching-library-tag-filters';
     const group=document.createElement('div');group.className='organizer-tabs';group.setAttribute('role','group');group.setAttribute('aria-label','Class status');
     function filter(text,pressed,key,action){
@@ -74,8 +89,8 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   }
   async function reloadLabels(){
     const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];
-    const next=organizerSelection(selection,labels,view);if(JSON.stringify(next)!==JSON.stringify(selection)){selection=next;save();}
-    render();onChange();
+    const next=normalize(selection);if(JSON.stringify(next)!==JSON.stringify(selection)){selection=next;save();}
+    cacheStudio();render();onChange();
   }
   function manage(){
     if(metadataBusy||!beforeChange())return;
@@ -100,7 +115,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   }
   function assigned(course){return labels.filter(label=>memberships.some(m=>m.label_id===label.id&&m.class_id===course.id));}
   function openTagPicker(course,anchor){
-    if(metadataBusy||!beforeChange())return;
+    if(metadataBusy||studio&&!metadataReady||!beforeChange())return;
     activePicker?.();
     const original=assigned(course),expected=original.map(({id,revision})=>({id,revision}));
     let draft=original.map(l=>l.name),busy=false;
@@ -122,7 +137,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       busy=metadataBusy=true;draw();
       try{await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags','PUT',{tags:draft,expected_labels:expected});busy=false;close();await reloadLabels();}
       catch(error){note.textContent=error.message;onError(error.message);}
-      finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}
+      finally{busy=metadataBusy=false;if(scope.isConnected)draw();else{if(studio)render();onChange();}}
     }
     draw();positionTagPopover(pop,anchor);
   }
@@ -133,12 +148,15 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   }
   function favorite(course){
     const node=document.createElement('button');
-    return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy,noun:'class',onToggle:async()=>{
+    return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy||studio&&!metadataReady,noun:'class',onToggle:async()=>{
       if(metadataBusy||!beforeChange())return;activePicker?.();metadataBusy=true;node.disabled=true;
       try{const result=await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/favorite','PUT',{favorite:!favorites.includes(course.id)});
-        favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);render();
-      }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
+        favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);cacheStudio();render();
+      }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;if(studio)render();onChange();}
     }});
   }
-  return {load,associations,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  function tagAction(course){const node=button('🏷',()=>openTagPicker(course,node));node.className='quiet small';node.disabled=metadataBusy||studio&&!metadataReady;node.title='Edit tags: '+course.name;node.setAttribute('aria-label',node.title);node.setAttribute('aria-haspopup','dialog');return node;}
+  async function refreshMetadata(){if(!studio||metadataBusy||activePicker)return;try{const remote=await request('/api/class-labels');if(metadataBusy||activePicker)return;const nextFavorites=remote.favorites||[];const changed=!metadataReady||JSON.stringify([labels,memberships,favorites])!==JSON.stringify([remote.labels,remote.memberships,nextFavorites]);if(!changed)return;labels=remote.labels;memberships=remote.memberships;favorites=nextFavorites;metadataReady=true;selection=normalize(selection);cacheStudio();render();onChange();}catch{}}
+  function setCourses(next){if(JSON.stringify(courses)===JSON.stringify(next))return;courses=next;if(studio){selection=normalize(selection);cacheStudio();render();}}
+  return {load,associations,favorite,tagAction,setCourses,refreshMetadata,assigned,years:()=>studioYears(courses),get selection(){return selection;},setYear:year=>change({year}),resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>studio?studioOrganizedClasses(courses,selection,memberships,Date.now(),favorites):organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }
