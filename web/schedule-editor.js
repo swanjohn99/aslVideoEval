@@ -4,7 +4,7 @@ import {createSliderPeriod} from './schedule-period-fields.js';
 
 const node=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
 
-export function createScheduleEditor({item, timezone, deadlineTime=item.submission_deadline_time||'00:00', descendants=[], beforePreview=null}) {
+export function createScheduleEditor({item, timezone, deadlineTime=item.submission_deadline_time||'00:00', descendants=[], beforePreview=null, compact=false}) {
   const element=document.createDocumentFragment(), fields=new Map(), original=new Map();
   let disabled=false, period=null;
   function field(key,text,value,type='date',attach=true){
@@ -13,7 +13,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
     if(attach){label.append(input);element.append(label);}fields.set(key,input);original.set(key,input.value);return input;
   }
   const preview=node('div');preview.setAttribute('role','status');
-  element.append(node('p',timezone+'. Empty start means no explicit start. Scheduling does not publish.'));
+  if(!compact)element.append(node('p',timezone+'. Empty start means no explicit start. Scheduling does not publish.'));
   const useSlider=['class','unit','assignment'].includes(item.kind);
   const start=field('start','Start date',scheduleDate(item.starts_at,timezone),'date',!useSlider);
   const getTimezone=()=>fields.get('timezone')?.value||timezone;
@@ -45,7 +45,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
       const zone=normalizeScheduleTimezone(getTimezone()), deadline=normalizeDeadlineTime(getDeadline());
       const patch=changedPatch(), next=scheduleTimestamp(start.value,timezone);
       const delta=item.starts_at!=null&&next!=null?calendarDayDelta(item.starts_at,next,timezone):0;
-      preview.append(node('p',delta?'Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.':'The server validates parent starts, descendant ends, and protected closures before saving.'));
+      if(delta||!compact)preview.append(node('p',delta?'Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.':'The server validates parent starts, descendant ends, and protected closures before saving.'));
       if(item.kind==='assignment'){
         const dueChanged=Object.hasOwn(patch,'due'),graceChanged=Object.hasOwn(patch,'grace_days');
         const due=dueChanged?scheduleTimestamp(patch.due,zone,true,deadline):shiftCalendarDays(item.due_at,delta,timezone);
