@@ -29,7 +29,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   return 'Published';
 }
 
-export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, showStatus = true, additionalSecondaryActions = []}) {
+export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, showStatus = true, additionalSecondaryActions = [], onSchedule = null}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
   wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
@@ -50,6 +50,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
       if (opening) return;
       opening = true;
       try {
+        if(action==='schedule'&&onSchedule){await onSchedule(control);return;}
         if (!await beforeChange()) return;
         if (secondary) { menu.open = false; summary.focus(); }
         const path = `/api/content/${kind}/${encodeURIComponent(item.id)}/lifecycle`;
@@ -64,7 +65,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   const primary = node('div'); primary.className = 'lifecycle-primary-actions';
   primary.append(actionButton('draft', 'Draft'), actionButton('publish', 'Publish'),
     actionButton('close', 'Close for Submission'));
-  if(showSchedule)primary.append(actionButton('schedule', 'Schedule'));
+  if(showSchedule){const schedule=actionButton('schedule','Schedule');schedule.classList.add('schedule-date-button');primary.append(schedule);}
   choices.append(actionButton('delete', 'Delete', false, true));
   for (const [label, run] of additionalSecondaryActions) {
     choices.append(button(label, async () => {
@@ -195,7 +196,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   }
   async function submit(){
     if(disposed||busy||!editor)return;
-    if(!command&&!editor.validate()){status.textContent='Choose valid dates and a positive whole-week duration.';return;}
+    if(!command&&!editor.validate()){status.textContent='Choose a start date and an optional end date on or after it.';return;}
     if(!command){
       const patch=editor.changedPatch(snapshot.item);
       if(!Object.keys(patch).length){status.textContent='No schedule changes.';baseline=currentValues();return;}

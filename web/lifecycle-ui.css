@@ -1,3 +1,4 @@
+@import url('/schedule-slider.css');
 .content-lifecycle-controls { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; min-width:0; max-width:100%; }
 .content-lifecycle-controls > .form-note { flex:1 1 16rem; white-space:normal; overflow-wrap:anywhere; }
 .content-lifecycle-controls .row-menu { flex:0 0 auto; }
