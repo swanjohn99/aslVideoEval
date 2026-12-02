@@ -19,8 +19,9 @@ export async function verifyDeployedRelease({origin,manifest,fetchImpl=fetch,
   const get=async path=>{
     const remaining=timeoutMs-(now()-started);
     if(remaining<=0)throw new Error('Release verification propagation deadline exceeded.');
-    const response=await fetchImpl(origin+path,{cache:'no-store',redirect:'error',
-      headers:{'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'},signal:AbortSignal.timeout(Math.min(20000,remaining))});
+    let response;
+    try{response=await fetchImpl(origin+path,{cache:'no-store',redirect:'error',
+      headers:{'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'},signal:AbortSignal.timeout(Math.min(20000,remaining))});}catch(error){throw new Error('Could not fetch '+path+': '+error.message+(error.cause?.message?' ('+error.cause.message+')':''),{cause:error});}
     if(!response.ok)throw new Error('Deployed release asset unavailable: '+path+' (HTTP '+response.status+')'+diagnostics(response));
     return response;
   };
@@ -37,7 +38,7 @@ export async function verifyDeployedRelease({origin,manifest,fetchImpl=fetch,
       for(let index=0;index<entries.length;index+=6){
         // Settle the entire batch before retrying to avoid overlapping requests.
         const results=await Promise.allSettled(entries.slice(index,index+6).map(async([path,expected])=>{
-          const response=path==='/library.html'?null:await get(path);
+          const response=['/library.html','/welcome.html'].includes(path)?null:await get(path);
           const actual=response?createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'):worker.protected_assets?.[path];
           if(actual!==expected)throw new Error('Deployed asset differs: '+path+' (expected '+expected+', received '+(actual||'missing')+')'+diagnostics(response||workerResponse));
         }));
