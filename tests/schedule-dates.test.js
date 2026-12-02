@@ -78,6 +78,12 @@ function mockDocument() {
     createDocumentFragment: () => new Element('#fragment')};
 }
 const inputsOf = element => element.children.filter(child => child.tag === 'label').map(label => label.children[0]);
+const assignmentInputs = element => {
+  const [start, grace] = inputsOf(element);
+  const period=element.children.find(child=>child.className==='shared-schedule-fields');
+  const due=period.children.find(child=>child.tag==='label'&&child.textContent==='Due date').children[0];
+  return [start,due,grace];
+};
 const assignment = {
   id: 'a', kind: 'assignment', title: 'Assignment', lifecycle_revision: 2,
   starts_at: scheduleTimestamp('2027-03-08', 'UTC'),
@@ -90,12 +96,12 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
   const old = globalThis.document; globalThis.document = mockDocument();
   try {
     const editor = createScheduleEditor({item: assignment, timezone: 'UTC'});
-    const [start, due, grace] = inputsOf(editor.element);
+    const [start, due, grace] = assignmentInputs(editor.element);
     assert.deepEqual(editor.changedPatch(), {});
     assert.equal(due.value, '2027-03-21');
     assert.equal(editor.validate(), true);
     assert.match(lifecycleScheduleText(assignment, 'UTC'), /manual early cutoff/);
-    due.value = ''; grace.value = '5';
+    due.value = ''; due.listeners.input(); grace.value = '5';
     assert.deepEqual(editor.changedPatch(), {due: null, grace_days: 5});
     grace.value = '-1';
     assert.equal(editor.validate(), false);
@@ -104,7 +110,7 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
     assert.equal(editor.validate(), true);
     editor.setDisabled(false);
     assert.equal(editor.validate(), false);
-    grace.value = '3'; due.value = '2027-03-21';
+    grace.value = '3'; due.value = '2027-03-21'; due.listeners.input();
     assert.deepEqual(editor.changedPatch(), {});
     for (const kind of ['class', 'unit', 'lesson']) {
       const item = {...assignment, kind, ends_at: assignment.due_at, submission_settings_configured: false};
@@ -143,8 +149,8 @@ test('schedule commands retain original edits, refresh fences, and retry verbati
     };
     await openContentLifecycleAction({kind: 'assignment', id: 'a', course: {schedule_timezone: 'UTC'}, request, onChange: () => saved++});
     const dialog = document.body.children[0], form = dialog.children[0];
-    const fields = inputsOf(form);
-    fields[1].value = '2027-03-22';
+    const fields = assignmentInputs(form);
+    fields[1].value = '2027-03-22'; fields[1].listeners.input();
     const [cancel, reload, save] = form.children.at(-1).children;
     const submit = () => form.onsubmit({preventDefault() {}});
     await submit();
@@ -195,7 +201,7 @@ test('assignment preview distinguishes manual cutoff and proposed due plus calen
     const zone='America/New_York',due=scheduleTimestamp('2027-03-13',zone,true,'17:00');
     const item={...assignment,starts_at:scheduleTimestamp('2027-03-08',zone),due_at:due,closes_at:due-123456,grace_days:0};
     const e=createScheduleEditor({item,timezone:zone,deadlineTime:'17:00'});
-    const [, ,grace]=inputsOf(e.element);grace.value='2';grace.listeners.input();
+    const [, ,grace]=assignmentInputs(e.element);grace.value='2';grace.listeners.input();
     assert.deepEqual(e.changedPatch(),{grace_days:2});
     const preview=e.element.children.at(-1).children.map(x=>x.textContent).join(' ');
     assert.match(preview,/stored manual cutoff/);
