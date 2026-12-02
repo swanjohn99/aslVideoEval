@@ -787,7 +787,11 @@ function scheduleSpec(kind,course,unit,item){
 }
 function scheduleControls(kind,course,unit=null,item=null,classRow=false){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
-    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[]});
+    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind!=='class',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[],
+    onSchedule:kind==='unit'?()=>openUnitSettings(course,unit,'schedule'):kind==='assignment'?control=>{
+      if($('text-form').dataset.editId!==item.id||!assignmentEmbeddedSchedule)control.closest('.ordered-content-row')?.querySelector('.content-title')?.click();
+      if($('text-form').dataset.editId===item.id)assignmentEmbeddedSchedule?.focus();
+    }:null});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
@@ -1066,7 +1070,7 @@ document.addEventListener('keydown',event=>{
   if(event.key!=='Escape')return;
   const menu=document.querySelector('#teaching-classes .row-menu[open]');if(menu){menu.open=false;menu.querySelector('summary').focus();event.preventDefault();}
 });
-function openUnitSettings(course,unit){
+function openUnitSettings(course,unit,focus='details'){
   if(!dismissInlineEditor(false))return;
   const dialog=document.createElement('dialog');dialog.className='class-settings-dialog unit-settings-dialog';dialog.setAttribute('aria-label','Edit unit');
   const form=document.createElement('form'),body=document.createElement('div');body.className='class-settings-body';
@@ -1085,7 +1089,7 @@ function openUnitSettings(course,unit){
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('close',()=>{embedded?.dispose();dialog.remove();},{once:true});
   form.onsubmit=async event=>{event.preventDefault();if(saving||embedded&&!embedded.canSaveOther())return;if(!data.content_lifecycle_active&&!dates.begin.valid()){error.textContent='Choose a start date within the class schedule.';return;}saving=true;save.disabled=true;
     try{await request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title:title.value.trim(),...(!data.content_lifecycle_active?{starts_at:dates.begin.raw()}:{}),revision:unit.lessons_revision||0})});dialog.close();await refresh();message('Unit saved.');}catch(e){error.textContent=e.message;saving=false;save.disabled=false;}
-  };dialog.showModal();title.focus();
+  };dialog.showModal();if(focus==='schedule'&&embedded)embedded.focus();else title.focus();
 }
 // The expanded heading is only useful when the accordion's title is clipped.
 function updateExpandedClassTitle(title) {
@@ -1134,7 +1138,7 @@ function renderTeachingClass(course,match,expandedClassId){
   const meta=document.createElement('span');meta.className='accordion-meta';meta.textContent=`${course.status[0].toUpperCase()+course.status.slice(1)} · ${course.members.length} student${course.members.length===1?'':'s'} · ${course.units.length} unit${course.units.length===1?'':'s'}`;
   const edit=actionButton('Edit',()=>openClassSettings(course));edit.classList.add('primary','class-edit-settings');edit.setAttribute('aria-label',`Edit ${course.name} settings`);
   const metadata=document.createElement('div');metadata.className='class-row-metadata';
-  const period=actionButton(course.starts_at?`${displayScheduleDate(course.starts_at,course.schedule_timezone)} – ${displayScheduleDate(course.ends_at,course.schedule_timezone,true)}`:'Ongoing',()=>openClassSettings(course,'period'));period.classList.toggle('scheduled',!!course.starts_at);period.setAttribute('aria-label',`Edit class period for ${course.name}`);
+  const period=actionButton(course.starts_at?`${displayScheduleDate(course.starts_at,course.schedule_timezone)} – ${displayScheduleDate(course.ends_at,course.schedule_timezone,true)||'No end date'}`:data.content_lifecycle_active?'Schedule':'Ongoing',()=>openClassSettings(course,'period'));period.classList.toggle('scheduled',!!course.starts_at);period.setAttribute('aria-label',`Edit class period for ${course.name}`);
   const deadline=actionButton(course.submission_settings_configured?submissionDeadlineLabel(course.submission_deadline_time,course.schedule_timezone):'Set deadline',()=>openClassSettings(course,'deadline'));
   const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
   const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openNewInlineCreation('unit',course),()=>unitLibrary.open({id:'',classId:course.id})));if(!data.content_lifecycle_active)actions.append(teachingMenu(course));

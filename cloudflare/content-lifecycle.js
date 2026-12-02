@@ -159,9 +159,9 @@ export async function contentLifecycleRoute(req,env,user,path){
         if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
         if(n!==target&&n.starts_at!=null)n.starts_at=shiftCalendarDays(n.starts_at,delta,timezone);
         if(['unit','lesson','assignment'].includes(n.kind)){
-          const endExplicit=n===target&&(Object.hasOwn(schedule,'end')||dueChanged||graceChanged);
+          const endExplicit=n===target&&(Object.hasOwn(schedule,'end')||Object.hasOwn(schedule,'due')||graceChanged);
           if(!endExplicit&&n.end_origin!=='manual_close')n.ends_at=shiftCalendarDays(n.ends_at,delta,timezone);
-          if(n.kind==='assignment'&&!(n===target&&dueChanged))n.due_at=shiftCalendarDays(n.due_at,delta,timezone);
+          if(n.kind==='assignment'&&!(n===target&&Object.hasOwn(schedule,'due')))n.due_at=shiftCalendarDays(n.due_at,delta,timezone);
         }
       }
     }else if(previous.starts_at==null&&target.starts_at!=null){

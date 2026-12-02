@@ -78,12 +78,12 @@ function mockDocument() {
     createDocumentFragment: () => new Element('#fragment')};
 }
 const inputsOf = element => element.children.filter(child => child.tag === 'label').map(label => label.children[0]);
-const assignmentInputs = element => {
-  const [start, grace] = inputsOf(element);
-  const period=element.children.find(child=>child.className==='shared-schedule-fields');
-  const due=period.children.find(child=>child.tag==='label'&&child.textContent==='Due date').children[0];
-  return [start,due,grace];
+const sliderFields=element=>{
+  const period=element.children.find(child=>child.className==='schedule-slider-editor');
+  const [startBox,endBox]=period.children[0].children;
+  return {start:startBox.children[0].children[0],end:endBox.children[0].children[0],clearStart:startBox.children[1],clearEnd:endBox.children[1],slider:period.children[2]};
 };
+const assignmentInputs = element => {const {start,end}=sliderFields(element);const [grace]=inputsOf(element);return [start,end,grace];};
 const assignment = {
   id: 'a', kind: 'assignment', title: 'Assignment', lifecycle_revision: 2,
   starts_at: scheduleTimestamp('2027-03-08', 'UTC'),
@@ -117,16 +117,10 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
       const e = createScheduleEditor({item, timezone: 'UTC'});
       assert.deepEqual(e.changedPatch(), kind === 'class' ? {timezone: 'UTC', deadline_time: '00:00'} : {});
       assert.deepEqual(e.changedPatch({...item, submission_settings_configured: true}), {});
-      const [startField, endField] = inputsOf(e.element);
-      if(kind==='lesson'){
-        endField.value='';
-        assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
-      }else{
-        const group=e.element.children.find(child=>child.className==='shared-schedule-fields');
-        const mode=group.children[0].children[0];
-        mode.value='none';
-        assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
-      }
+      const startField=kind==='lesson'?inputsOf(e.element)[0]:sliderFields(e.element).start;
+      if(kind==='lesson')inputsOf(e.element)[1].value='';
+      else sliderFields(e.element).clearEnd.onclick();
+      assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
       startField.value='2027-03-09';startField.listeners.input();
       assert.match(e.element.children.at(-1).children[0].textContent,/moves 1 calendar days/);
     }
@@ -206,5 +200,39 @@ test('assignment preview distinguishes manual cutoff and proposed due plus calen
     const preview=e.element.children.at(-1).children.map(x=>x.textContent).join(' ');
     assert.match(preview,/stored manual cutoff/);
     assert.ok(preview.includes(lifecycleScheduleText({...item,closes_at:scheduleTimestamp('2027-03-15',zone,true,'17:00')},zone).split('Submission closes: ')[1].split(' (')[0]));
+  }finally{globalThis.document=old;}
+});
+
+test('date-first sliders, independent clear buttons, and optional ends for every editable kind',()=>{
+  const old=globalThis.document;globalThis.document=mockDocument();
+  try{
+    for(const kind of ['class','unit','assignment']){
+      const item={...assignment,kind,end_origin:'schedule',ends_at:assignment.due_at,closes_at:assignment.due_at};
+      const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element),key=kind==='assignment'?'due':'end';
+      assert.equal(f.slider.max,kind==='class'?'20':'8');assert.deepEqual(e.changedPatch(),{});
+      f.slider.value='4';f.slider.listeners.input();
+      assert.equal(f.end.value,'2027-04-04');assert.deepEqual(e.changedPatch(),{[key]:'2027-04-04'});
+      f.end.value='2027-04-05';f.end.listeners.input();assert.deepEqual(e.changedPatch(),{[key]:'2027-04-05'});
+      f.clearStart.onclick();assert.equal(f.start.value,'');assert.equal(f.end.value,'2027-04-05');assert.equal(f.slider.disabled,true);assert.equal(e.validate(),false);
+      f.clearEnd.onclick();assert.equal(f.end.value,'');assert.equal(e.validate(),true);assert.deepEqual(e.changedPatch(),{start:null,[key]:null});
+      f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'');assert.equal(e.validate(),true);
+      f.slider.value='2';f.slider.listeners.input();assert.equal(f.end.value,'2027-03-23');
+      f.clearEnd.onclick();assert.equal(f.start.value,'2027-03-10');assert.equal(f.end.value,'');
+      e.setDisabled(true);assert.equal(f.clearStart.disabled,true);assert.equal(f.clearEnd.disabled,true);assert.equal(f.slider.disabled,true);
+    }
+  }finally{globalThis.document=old;}
+});
+test('slider editor preserves stored manual ends and shifts regular schedules',()=>{
+  const old=globalThis.document;globalThis.document=mockDocument();
+  try{
+    for(const kind of ['class','unit','assignment']){
+      const item={...assignment,kind,ends_at:assignment.due_at,end_origin:'schedule'};
+      const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element);
+      f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-22');
+      assert.deepEqual(e.changedPatch(),kind==='class'?{start:'2027-03-09',end:'2027-03-22'}:{start:'2027-03-09'});
+      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'2027-03-23');
+    }
+    const manual=createScheduleEditor({item:{...assignment,kind:'unit',ends_at:assignment.closes_at},timezone:'UTC'}),f=sliderFields(manual.element);
+    f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-18');assert.deepEqual(manual.changedPatch(),{start:'2027-03-09'});
   }finally{globalThis.document=old;}
 });
