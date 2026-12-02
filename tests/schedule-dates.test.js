@@ -230,6 +230,7 @@ test('slider editor preserves stored manual ends and shifts regular schedules',(
       const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element);
       f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-22');
       assert.deepEqual(e.changedPatch(),kind==='class'?{start:'2027-03-09',end:'2027-03-22'}:{start:'2027-03-09'});
+      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'2027-03-23');
     }
     const manual=createScheduleEditor({item:{...assignment,kind:'unit',ends_at:assignment.closes_at},timezone:'UTC'}),f=sliderFields(manual.element);
     f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-18');assert.deepEqual(manual.changedPatch(),{start:'2027-03-09'});

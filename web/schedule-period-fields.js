@@ -128,7 +128,9 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   function changeStart(){
     const next=startInput.value,days=inclusiveDays(lastStart,endInput.value);
     if(next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
-    lastStart=next;notify();
+    // Remember the last selected start while it is temporarily cleared, so
+    // restoring or replacing it preserves the visible duration.
+    if(next)lastStart=next;notify();
   }
   function editEnd(value){endInput.value=value;explicitEnd=true;notify();}
   clearStart.onclick=()=>{startInput.value='';changeStart();};
