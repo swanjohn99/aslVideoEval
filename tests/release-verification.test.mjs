@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {verifyDeployedRelease} from '../scripts/release-verification.mjs';
+const hash=body=>createHash('sha256').update(body).digest('hex');
+const manifest={release_id:'new',schema_fingerprint:'schema',contracts:{v:2},assets:{'/a.js':hash('new asset'),'/library.html':hash('protected')}};
+function fixture(asset,overrides={}){
+  let attempts=0;const waits=[],paths=[];
+  const fetchImpl=async(url,options)=>{
+    const path=new URL(url).pathname;paths.push(path);
+    assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
+    if(path==='/api/lifecycle/release'){attempts++;return Response.json({...manifest,protected_assets:{'/library.html':hash('protected')},...overrides});}
+    if(path==='/lifecycle-release.json')return Response.json(manifest);
+    if(path==='/a.js')return new Response(asset(attempts));
+    throw Error('Unexpected public fetch '+path);
+  };
+  return {options:{origin:'https://example.test',manifest,fetchImpl,delays:[1,2],sleep:async ms=>waits.push(ms),log:()=>{}},waits,paths,attempts:()=>attempts};
+}
+test('transient stale asset retries the whole canonical release and verifies hashes',async()=>{
+  const f=fixture(attempt=>attempt===1?'old asset':'new asset');
+  assert.equal(await verifyDeployedRelease(f.options),manifest);
+  assert.deepEqual(f.waits,[1]);assert.equal(f.attempts(),2);
+  assert.equal(f.paths.includes('/library.html'),false);
+});
+test('persistent wrong bytes never pass, with actual and expected hash diagnostics',async()=>{
+  const f=fixture(()=> 'old asset');
+  await assert.rejects(verifyDeployedRelease(f.options),error=>error.message.includes('3 attempts')&&error.message.includes(hash('old asset'))&&error.message.includes(hash('new asset')));
+  assert.deepEqual(f.waits,[1,2]);assert.equal(f.attempts(),3);
+});
+test('wrong protected asset and wrong release identity fail closed',async()=>{
+  for(const overrides of [{protected_assets:{}},{release_id:'old'}]){
+    const f=fixture(()=> 'new asset',overrides);
+    await assert.rejects(verifyDeployedRelease(f.options),/Maintenance remains enabled/);
+  }
+});

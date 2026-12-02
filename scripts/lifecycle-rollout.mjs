@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {assertStaging,resourceNames} from './select-staging-schema.mjs';
 import {releaseManifest,sha256} from './lifecycle-release.mjs';
+import {verifyDeployedRelease} from './release-verification.mjs';
 
 const {positionals,values}=parseArgs({allowPositionals:true,options:{environment:{type:'string'},acceptance:{type:'string'}}});
 const mode=positionals[0]||'status',environment=values.environment;
@@ -80,25 +81,7 @@ async function verifyRelease(){
   if(manifest.release_id!==(await releaseManifest()).release_id||manifest.release_id!==config.vars.LIFECYCLE_RELEASE_ID||
     manifest.schema_fingerprint!==config.vars.LIFECYCLE_SCHEMA_FINGERPRINT||!manifest.media_modules_ready)
     throw new Error('Build and prepare the complete compatible browser/Worker with media modules enabled.');
-  const get=async path=>{
-    const response=await fetch(origin.origin+path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
-    if(!response.ok)throw new Error('Deployed release asset unavailable: '+path);
-    return response;
-  };
-  const worker=await (await get('/api/lifecycle/release')).json();
-  const browser=await (await get('/lifecycle-release.json')).json();
-  if(worker.release_id!==manifest.release_id||worker.schema_fingerprint!==manifest.schema_fingerprint||
-    JSON.stringify(worker.contracts)!==JSON.stringify(manifest.contracts)||JSON.stringify(browser)!==JSON.stringify(manifest))
-    throw new Error('Deployed Worker and browser do not match the reviewed release.');
-  const entries=Object.entries(manifest.assets);
-  for(let index=0;index<entries.length;index+=6)await Promise.all(entries.slice(index,index+6).map(async([path,hash])=>{
-    if(path==='/library.html'){
-      if(worker.protected_assets?.[path]!==hash)throw new Error('Protected library asset differs.');
-      return;
-    }
-    if(sha256(Buffer.from(await (await get(path)).arrayBuffer()))!==hash)throw new Error('Deployed asset differs: '+path);
-  }));
-  return manifest;
+  return verifyDeployedRelease({origin:origin.origin,manifest});
 }
 const scenarios=['hierarchy_publication','saved_access_paths','dst_schedules','independent_assignment','atomic_submit_evaluation_race',
   'accepted_media_after_cutoff','late_offline_recovery','repeated_extensions','quiz_student_cohorts','timed_reset_history',
