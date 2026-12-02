@@ -741,7 +741,7 @@ function breadcrumbVisibilityButton(kind,item) {
 const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
-const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true),showSchedule:kind==='lesson'});
+const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true)});
 function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
@@ -787,7 +787,7 @@ function scheduleSpec(kind,course,unit,item){
 }
 function scheduleControls(kind,course,unit=null,item=null){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
-    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true)});
+    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson'});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
