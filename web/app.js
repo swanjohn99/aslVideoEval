@@ -4668,9 +4668,8 @@ function cacheCurrentTeacherAssignment() {
 async function boot() {
   try {
     await loadLmsContext();
-    if (cloudStorage) $('classes-link').setAttribute('href', isLmsStudent?'/classes?view=participating':'/classes');
     if (isLmsStudent) applyVideoMode('student');
-    $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
+    $('classes-link').hidden = browserStorage || !isLmsTeacher;
     $('student-workspace-add').hidden=!studentWorkspaceEnabled();$('student-workspace-add').onclick=openStudentWorkspacePicker;
     scheduleStudentOrganizationRefresh();
     if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
@@ -4826,7 +4825,7 @@ async function switchStudioView(next) {
     throw error;
   }
 }
-bindClick('classes-link', () => location.assign(isLmsStudent?'/classes?view=participating':'/classes'));
+bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
