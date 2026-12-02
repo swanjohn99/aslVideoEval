@@ -1,16 +1,15 @@
-import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,inactiveSemesterShortcuts} from './class-organization.js';
+import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,recentClassYears} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
-const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
-export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onStudentPreference=null}) {
-  let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[];
+export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onStudentPreference=null,onJump=()=>{}}) {
+  let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
   const write=(path,method,body)=>request(path,{method,body:JSON.stringify({...body,client_request_id:crypto.randomUUID()})});
   async function load(nextAccount,nextView,nextCourses){
     await saving;
-    if(account!==nextAccount||view!==nextView){activePicker?.();account=nextAccount;view=nextView;unsynced=false;syncError=false;version++;}
+    if(account!==nextAccount||view!==nextView){activePicker?.();account=nextAccount;view=nextView;unsynced=false;syncError=false;order='desc';jumpYear='all';version++;}
     courses=inactiveOnly?nextCourses.filter(c=>c.student_organization?.active===false):nextCourses;
     const [remote,prefs]=await Promise.all([request('/api/class-labels'),request('/api/class-organizer-preferences/'+view)]);
     labels=remote.labels;memberships=remote.memberships;favorites=view==='participating'?courses.filter(c=>c.student_organization?.favorite).map(c=>c.id):remote.favorites||[];revision=prefs.revision;
@@ -33,7 +32,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       }
     });
   }
-  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}: {})},labels,view);save();render();onChange();return true;}
+  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}: {})},labels,view);save();render();onChange();return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
@@ -49,29 +48,67 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     }
     toolbar.append(filter('☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly})));if(!inactiveOnly)toolbar.append(group);
     host.append(toolbar);
+    const periods=document.createElement('div');periods.className='organizer-semesters organizer-date-toolbar';periods.setAttribute('role','group');periods.setAttribute('aria-label','Class date navigation and sorting');
     if(selection.statuses.includes('inactive')){
-      const filters=document.createElement('div');filters.className='organizer-filters';
-      const label=document.createElement('label');label.textContent='Inactive classes ended:';
-      const range=document.createElement('select');range.setAttribute('aria-label','Inactive time range');range.dataset.organizerFocus='range';
-      for(const [key,text] of [['30d','Last 30 days'],['3m','Last 3 months'],['6m','Last 6 months'],['12m','Last 12 months'],['24m','Last 2 years'],['all','Any time'],['custom','Custom date range']])range.append(option(key,text));
-      if(selection.range==='semester')range.append(option('semester','Selected academic period'));
-      range.value=selection.range;range.onchange=()=>{if(!change({range:range.value}))range.value=selection.range;};label.append(range);filters.append(label);
-      if(selection.range==='custom')for(const [key,title] of [['from','End date from'],['to','End date through']]){
-        const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.value=selection[key];input.dataset.organizerFocus=key;input.setAttribute('aria-label',title);
-        if(key==='from'&&selection.to)input.max=selection.to;if(key==='to'&&selection.from)input.min=selection.from;
-        input.onchange=()=>{if(!input.checkValidity()||!change({[key]:input.value}))input.value=selection[key];};label.append(title,input);filters.append(label);
+      const years=document.createElement('div');years.className='organizer-year-buttons';years.setAttribute('role','group');years.setAttribute('aria-label','Jump to end year (does not filter)');
+      function jump(year){
+        if(metadataBusy||!beforeChange())return;
+        jumpYear=year;
+        for(const control of years.querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.year===year));
+        onJump(year);
       }
-      const periods=document.createElement('div');periods.className='organizer-semesters';periods.setAttribute('role','group');periods.setAttribute('aria-label','Inactive academic periods');
-      periods.append(filter('All periods',selection.range==='all','period:all',()=>change({range:'all',from:'',to:''})));
-      for(const period of inactiveSemesterShortcuts(courses)){
-        const selected=selection.range==='semester'&&selection.from===period.from&&selection.to===period.to;
-        periods.append(filter(period.name,selected,'period:'+period.from,()=>change(selected?{range:'all',from:'',to:''}:{range:'semester',from:period.from,to:period.to})));
+      for(const year of ['all',...recentClassYears()]){
+        const control=filter(year==='all'?'All periods':year,jumpYear===year,'year:'+year,()=>jump(year));
+        control.dataset.year=year;
+        control.title=year==='all'?'Scroll to the top without changing filters':'Jump to classes ending around '+year+' without filtering';
+        control.disabled=year!=='all'&&selection.range==='custom'&&(year<selection.from.slice(0,4)||year>selection.to.slice(0,4));
+        years.append(control);
       }
-      host.append(periods,filters);
+      periods.append(years);
+      const rangeButton=button('Enter date range',()=>{
+        if(metadataBusy||!beforeChange())return;
+        activePicker?.();
+        from.value=selection.from;to.value=selection.to;note.textContent='';validate();
+        positionTagPopover(pop,rangeButton);from.focus({preventScroll:true});
+      });rangeButton.className='secondary';rangeButton.dataset.organizerFocus='date-range';rangeButton.setAttribute('aria-haspopup','dialog');rangeButton.setAttribute('aria-expanded','false');
+      const pop=document.createElement('div');pop.className='library-tag-popover organizer-date-popover';pop.setAttribute('popover','auto');pop.setAttribute('role','dialog');pop.setAttribute('aria-label','Filter by class end date');
+      const form=document.createElement('form'),heading=document.createElement('strong');heading.textContent='Filter by class end date';
+      const description=document.createElement('p');description.className='form-note';description.textContent='Show classes with a scheduled end date within this period.';
+      const fields=document.createElement('div');fields.className='organizer-date-fields';
+      function dateInput(text){const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.required=true;input.setAttribute('aria-label',text);label.append(document.createTextNode(text),input);fields.append(label);return input;}
+      const from=dateInput('From'),to=dateInput('To');
+      const note=document.createElement('p');note.className='form-note';note.setAttribute('role','status');
+      const actions=document.createElement('div');actions.className='library-tag-popover-footer';
+      const cancel=button('Cancel',()=>{pop.hidePopover();rangeButton.focus({preventScroll:true});});cancel.className='secondary';
+      const apply=button('Apply filter',()=>{});apply.type='submit';apply.className='primary';
+      function validate(){
+        const invalid=!!(from.value&&to.value&&from.value>to.value);
+        note.textContent=invalid?'End date must be on or after start date.':'';
+        apply.disabled=!from.value||!to.value||invalid||!from.validity.valid||!to.validity.valid;
+      }
+      from.oninput=to.oninput=validate;
+      form.onsubmit=event=>{
+        event.preventDefault();validate();if(apply.disabled)return;
+        if(change({range:'custom',from:from.value,to:to.value})){if(pop.matches(':popover-open'))pop.hidePopover();onJump('all');}
+      };
+      pop.addEventListener('toggle',()=>rangeButton.setAttribute('aria-expanded',String(pop.matches(':popover-open'))));
+      actions.append(cancel,apply);form.append(heading,description,fields,note,actions);pop.append(form);
+      periods.append(rangeButton,pop);
+    }
+    const sort=button('End date '+(order==='desc'?'↓':'↑'),()=>{
+      if(metadataBusy||!beforeChange())return;
+      activePicker?.();order=order==='desc'?'asc':'desc';jumpYear='all';render();onChange();onJump('all');
+    });sort.className='secondary organizer-date-sort';sort.dataset.organizerFocus='end-sort';
+    sort.title=order==='desc'?'Newest end date first. Click for oldest first.':'Oldest end date first. Click for newest first.';
+    sort.setAttribute('aria-label',sort.title);periods.append(sort);host.append(periods);
+    if(selection.statuses.includes('inactive')&&selection.range==='custom'){
+      const active=document.createElement('div');active.className='organizer-active-date';
+      const clear=button(selection.from+' – '+selection.to+' ×',()=>{if(change({range:'all',from:'',to:''}))onJump('all');});
+      clear.className='secondary';clear.dataset.organizerFocus='clear-date';clear.setAttribute('aria-label','Clear date filter '+selection.from+' to '+selection.to);active.append(clear);host.append(active);
     }
     const tagHead=document.createElement('div');tagHead.className='organizer-tag-heading';
     const title=document.createElement('strong');title.textContent='Tags';
-    const clear=button('Clear filters',()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:inactiveOnly?'all':'6m',from:'',to:''});});clear.className='quiet';tagHead.append(title,clear);host.append(tagHead);
+    const clear=button('Clear filters',()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});});clear.className='quiet';tagHead.append(title,clear);host.append(tagHead);
     const tags=document.createElement('div');tags.className='organizer-toolbar teaching-library-tag-filters organizer-tag-line';tags.setAttribute('role','group');tags.setAttribute('aria-label','Filter by tags');
     const courseIds=new Set(courses.map(c=>c.id));
     const tagButtons=[];
@@ -169,5 +206,5 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});
   }
-  return {load,assigned,dispose(){activePicker?.();tagResize?.disconnect();host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,assigned,dispose(){activePicker?.();tagResize?.disconnect();host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),classes:()=>organizedClasses(courses,selection,memberships,Date.now(),favorites,order),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }

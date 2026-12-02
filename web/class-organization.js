@@ -29,7 +29,6 @@ export function classFilterStatus(course,now=Date.now()){
   if(course.publication_state==='draft')return 'draft';
   return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
-const ranges=['30d','3m','6m','12m','24m','all','custom','semester'];
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
 export function organizerSelection(value,labels,view){
   const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
@@ -39,36 +38,43 @@ export function organizerSelection(value,labels,view){
   const statuses=[...new Set(raw.filter(s=>allowed.includes(s)))];
   const available=new Set(labels.map(label=>label.id));
   const selected=Array.isArray(value?.tagIds)?value.tagIds:legacy?.startsWith?.('label:')?[legacy.slice(6)]:[];
+  const from=date(value?.from),to=date(value?.to),custom=value?.range==='custom'&&from&&to&&from<=to;
   return {statuses,tagIds:[...new Set(selected.filter(id=>available.has(id)))],favoritesOnly:value?.favoritesOnly===true,
-    range:ranges.includes(value?.range)?value.range:legacy==='inactive'?'all':'6m',from:date(value?.from),to:date(value?.to)};
+    range:custom?'custom':'all',from:custom?from:'',to:custom?to:''};
 }
-function earliestDate(today,range){
-  const [year,month,day]=today.split('-').map(Number);
-  const d=new Date(Date.UTC(year,month-1,day));
-  if(range==='30d')d.setUTCDate(d.getUTCDate()-30);
-  else{
-    const count=Number(range.slice(0,-1));d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-count);
-    const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
-    d.setUTCDate(Math.min(day,last));
-  }
-  return d.toISOString().slice(0,10);
+// Use the inclusive scheduled end date in the class timezone; no start/creation fallback.
+export function classEndDate(course){
+  return scheduleDate(course.ends_at,course.schedule_timezone,true);
 }
-export function organizedClasses(courses,selection,memberships,now=Date.now(),favorites=[]){
+export function recentClassYears(now=new Date()){
+  const year=now.getFullYear();
+  return Array.from({length:5},(_,i)=>String(year-i));
+}
+export function orderClassesByEnd(courses,order='desc'){
+  const end=course=>course.ends_at==null?Infinity:Number(course.ends_at);
+  return [...courses].sort((a,b)=>{
+    const x=end(a),y=end(b);
+    if(x!==y)return (x<y?-1:1)*(order==='asc'?1:-1);
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+export function nearestClassYear(year,years){
+  const finite=years.filter(Boolean);
+  if(!finite.length)return null;
+  return finite.reduce((best,current)=>Math.abs(Number(current)-Number(year))<Math.abs(Number(best)-Number(year))?current:best);
+}
+export function organizedClasses(courses,selection,memberships,now=Date.now(),favorites=[],order='desc'){
   const favoriteIds=new Set(favorites),byClass=new Map();
   for(const m of memberships){if(!byClass.has(m.class_id))byClass.set(m.class_id,[]);byClass.get(m.class_id).push(m.label_id);}
-  return courses.filter(course=>{
+  return orderClassesByEnd(courses.filter(course=>{
     if(course.deleted_at!=null)return false;
     if(!matchesTagsAndFavorite({tags:byClass.get(course.id)||[],favorite:favoriteIds.has(course.id)},{tags:selection.tagIds,favoritesOnly:selection.favoritesOnly}))return false;
     const status=classFilterStatus(course,now);
     if(selection.statuses.length&&!selection.statuses.includes(status))return false;
-    if(status!=='inactive'||!selection.statuses.includes('inactive')||selection.range==='all')return true;
-    if(selection.range==='semester'){const start=termDate(course);return !!start&&(!selection.from||start>=selection.from)&&(!selection.to||start<=selection.to);}
-    const future=course.student_organization&&course.starts_at>now;
-    const end=future?classStartDate(course):scheduleDate(course.ends_at,course.schedule_timezone,true);
-    if(selection.range==='custom')return (!selection.from||end>=selection.from)&&(!selection.to||end<=selection.to);
-    const today=scheduleDate(now,course.schedule_timezone);
-    return future?true:end>=earliestDate(today,selection.range)&&end<=today;
-  }).sort((a,b)=>(Number(b.created_at)||0)-(Number(a.created_at)||0)||String(a.id).localeCompare(String(b.id)));
+    if(!selection.statuses.includes('inactive')||selection.range!=='custom')return true;
+    const end=classEndDate(course);
+    return !!end&&end>=selection.from&&end<=selection.to;
+  }),order);
 }
 export function openAssignmentCount(course,now=Date.now()) {
   if(course.student_organization)return course.student_organization.open_assignment_count;
