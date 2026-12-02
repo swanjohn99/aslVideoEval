@@ -10,11 +10,11 @@ import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 
 const routes = {
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
+  '/welcome': '/welcome.html', '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
 };
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
-function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(user)}; }
+function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,studio_view:user.studio_view,onboarding_pending:Boolean(user.onboarding_pending),...submissionDefaults(user)}; }
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
@@ -106,6 +106,13 @@ export default {
     if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
       const user = env.DB ? await actorFor(request, env.DB) : null;
       if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
+    }
+    if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
+      const user = await actorFor(request,env.DB);
+      const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
+      if (welcome && !user) return Response.redirect(new URL('/login',url.origin),302);
+      if (user?.onboarding_pending && !welcome) return Response.redirect(new URL('/welcome',url.origin),302);
+      if (welcome && user && !user.onboarding_pending) return Response.redirect(new URL('/studio',url.origin),302);
     }
     const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
     const assetUrl = new URL(request.url); assetUrl.pathname = path;
