@@ -259,3 +259,8 @@
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row .browser-secondary-metadata .class-label-associations{padding:0;max-width:100%;flex-wrap:wrap}
 .class-label-associations button.library-tag-chip{border:0;min-height:24px;cursor:pointer;font-weight:400}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row.browser-outline-row>.hierarchy-row-actions{gap:6px;flex-wrap:wrap;align-items:center}
+
+.class-submission-inline{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.class-submission-inline>label{display:flex;align-items:center;gap:8px;flex:0 1 auto}
+.class-submission-inline>select{max-width:100%;width:auto;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions>.browser-actions>summary{min-width:max-content}
