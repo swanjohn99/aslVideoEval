@@ -9,7 +9,19 @@ const button=(text,action,cls='secondary')=>{const node=el('button',cls,text);no
 const focus=(node,key)=>{node.dataset.classFocusKey=key;return node;};
 const mark=(node,match)=>{if(match)node.classList.add('class-search-match');};
 export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=periods,{preserveClassOrder=true}={}){
-  return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query,tagNames);
+  return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query);
+}
+export function browserSortHeader(organizer,level){
+  const row=el('div','browser-sort-header');
+  row.setAttribute('role','group');row.setAttribute('aria-label','Sort '+level);
+  const selected=organizer.sortFor(level);
+  for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':'End date'],['status','Status']]){
+    const active=selected.key===key;
+    const control=button(label+(active?(selected.direction==='asc'?' ↑':' ↓'):''),()=>organizer.setSort(level,key),'quiet');
+    control.setAttribute('aria-label',label+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
+    control.setAttribute('aria-pressed',String(active));row.append(control);
+  }
+  return row;
 }
 export function renderBrowserRows(host,results,renderRow){
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
@@ -48,11 +60,11 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
   const row=el('div','accordion-row class-accordion-row');
   const title=el('div','accordion-name');
   const name=button(course.name,onClassToggle,'accordion-name-button');name.setAttribute('aria-expanded',String(expanded));
-  title.append(name,organizer.favorite(course),organizer.associations(course));
+  title.append(name);if(!expanded)title.append(organizer.favorite(course),organizer.associations(course));
   const metadata=el('div','class-row-metadata');
   const status=el('span','content-badge',org?.active?'Active':course.status==='future'?'Future':'Inactive');
-  metadata.append(status);
-  if(org?.open_assignment_count)metadata.append(el('span','form-note',org.open_assignment_count+' open assignment'+(org.open_assignment_count===1?'':'s')));
+  metadata.append(status);if(!expanded)metadata.prepend(el('span','form-note',classEndDate(course)||'No end date'));
+  if(!expanded&&org?.open_assignment_count)metadata.append(el('span','form-note',org.open_assignment_count+' open assignment'+(org.open_assignment_count===1?'':'s')));
   const controls=el('div','hierarchy-row-actions');
   if(org?.active)controls.append(el('span','form-note','Always in workspace'));
   else if(org){
@@ -66,12 +78,13 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
   if(!expanded)return card;
   const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');
   if(!course.units.length)units.append(el('p','form-note','No units yet.'));
-  for(const unit of course.units){
+  if(course.units.length)units.append(browserSortHeader(organizer,'units'));
+  for(const unit of organizer.sortItems(course.units,'units')){
     const unitMatch=match.units.get(unit.id),open=unitExpanded(unit,unitMatch);
     const section=el('section','teaching-unit'),unitRow=el('div','accordion-row unit-accordion-row'),unitName=el('div','accordion-name');
     const toggle=()=>onUnitToggle(unit,!open);
     const title=button(unit.title,toggle,'accordion-name-button');title.setAttribute('aria-expanded',String(open));unitName.append(title);
-    unitRow.append(expander(unit.title,open,toggle,'unit:'+unit.id),unitName,el('span','unit-content-count',itemsFor(unit).length+' items'));
+    unitRow.append(expander(unit.title,open,toggle,'unit:'+unit.id),unitName,el('span','form-note',open?'':classEndDate({...unit,schedule_timezone:course.schedule_timezone})||'No end date'),el('span','unit-content-count',open?'':itemsFor(unit).length+' items'));
     mark(unitRow,unitMatch?.title);section.append(unitRow);
     if(open){
       const body=el('div','unit-expanded-panel');
@@ -86,7 +99,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
         if(item.response_policy?.history_only)itemRow.append(el('span','form-note','Previous version · Read-only'));
         return itemRow;
       };
-      const items=itemsFor(unit);
+      const items=organizer.sortItems(itemsFor(unit),'content');if(items.length)body.append(browserSortHeader(organizer,'content'));
       for(const item of items){
         body.append(renderItem(item));
         if(item.replacement_children?.length){
@@ -106,7 +119,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
 export function createStudentClassBrowser({host,account,loadDashboard,request,preferenceClient,inactiveOnly=false,onOpen,onBeforePreference=async()=>true,onChange=()=>{}}){
   let courses=[],query='',period='all',disposed=false,loading=false;
   const expanded=new Set(),searchExpanded=new Map(),units=new Set(),searchUnits=new Map();
-  const search=el('input');search.type='search';search.placeholder='Search classes, units, lessons, assignments or tags';search.setAttribute('aria-label','Search classes');
+  const search=el('input');search.type='search';search.placeholder='Search classes, units, lessons and assignments';search.setAttribute('aria-label','Search classes');
   const filters=el('div','class-organization-scope'),status=el('p','form-note'),error=el('p','form-note'),rows=el('div','class-grid');
   status.setAttribute('role','status');error.setAttribute('role','alert');
   const periodSelect=el('select');periodSelect.setAttribute('aria-label','Inactive class period');
@@ -127,7 +140,7 @@ export function createStudentClassBrowser({host,account,loadDashboard,request,pr
     if(disposed)return;
     const base=organizer.classes().filter(c=>!inactiveOnly||c.student_organization?.active===false)
       .filter(c=>period==='all'||c.status===period);
-    const results=browserResults(base,query,c=>organizer.assigned(c).map(tag=>tag.name));
+    const results=browserResults(base,query,()=>[]);
     status.textContent=loading?'Loading classes…':`Showing ${results.length} of ${courses.length} classes`;
     renderBrowserRows(rows,results,match=>{
       const id=match.course.id,searching=!!query.trim();
@@ -138,6 +151,7 @@ export function createStudentClassBrowser({host,account,loadDashboard,request,pr
         onUnitToggle:(unit,open)=>{setBranchExpanded(units,searchUnits,unit.id,searching,open);render();},
         onPreference:async(c,p)=>{try{await mutate(c,p);}catch{}},onOpen});
     });
+    if(results.length)rows.prepend(browserSortHeader(organizer,'classes'));
     if(!results.length&&!loading)rows.append(el('p','form-note',query||base.length?'No classes match your search or filters.':inactiveOnly?'No inactive classes match the selected filters.':'No classes match the selected filters.'));
   }
   async function reload(){
