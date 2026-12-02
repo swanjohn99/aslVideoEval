@@ -97,10 +97,10 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     finally {logout.disabled = false;}
   });
   return {
-    setUser(user,{teacher=false}={}) {
+    setUser(user,{teacher=false,allowModeSwitch=true}={}) {
       activeUser=user;
       nextMode=teacher?'participating':'teaching';
-      mode.hidden=!user;
+      mode.hidden=!user||!allowModeSwitch;
       mode.textContent=teacher?'Switch to Student mode':'Switch to Teacher mode';
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
       defaults.textContent=defaultSubmissionLabel(user);
