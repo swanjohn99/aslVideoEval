@@ -18,7 +18,8 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
   const getTimezone=()=>fields.get('timezone')?.value||timezone;
   const getDeadline=()=>fields.get('deadline_time')?.value||deadlineTime;
   if(item.kind==='assignment'){
-    field('due','Due date (blank = no due date)',scheduleDate(item.due_at,timezone,true));
+    period=createWeekDuration({kind:item.kind,start:item.starts_at,end:item.due_at,timezone,deadlineTime,startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview(),endLabel:'Due date',noEndLabel:'No due date'});
+    element.append(period.group);
     field('grace_days','Grace period (calendar days)',item.grace_days??0,'number');
     element.append(node('p','Submission closes at the stored cutoff. Changing due date or grace explicitly replaces the cutoff; unrelated edits do not.'));
   }else if(['class','unit'].includes(item.kind)){
@@ -32,7 +33,10 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
   function changedPatch(currentItem=item){
     const patch={};
     for(const [key,input] of fields)if(input.value!==original.get(key)||!currentItem.submission_settings_configured&&['timezone','deadline_time'].includes(key))patch[key]=key==='grace_days'?Number(input.value):input.value||null;
-    return Object.assign(patch,period?.changedEnd());
+    const periodPatch=period?.changedEnd()||{};
+    if(item.kind==='assignment'&&Object.hasOwn(periodPatch,'end'))patch.due=periodPatch.end;
+    else Object.assign(patch,periodPatch);
+    return patch;
   }
   function updatePreview(){
     preview.replaceChildren();period?.refresh();
