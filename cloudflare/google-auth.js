@@ -66,8 +66,8 @@ async function googleUser(db, identity) {
   const displayName = String(identity.name || identity.email).trim().slice(0, 200) || identity.email;
   const sessionId = crypto.randomUUID();
   await db.batch([
-    db.prepare(`INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at,google_sub,studio_view,submission_defaults_pending)
-      VALUES(?,?,?,'','',?,?,?,'participating',1) ON CONFLICT(id) DO UPDATE SET
+    db.prepare(`INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at,google_sub,studio_view,submission_defaults_pending,onboarding_pending)
+      VALUES(?,?,?,'','',?,?,?,'participating',1,1) ON CONFLICT(id) DO UPDATE SET
       email=excluded.email,display_name=excluded.display_name,google_sub=excluded.google_sub,email_verified_at=excluded.email_verified_at`)
       .bind(id, identity.email, displayName, now, user?.created_at || now, identity.sub),
     db.prepare('UPDATE class_memberships SET user_id=? WHERE email=? COLLATE NOCASE AND user_id IS NULL').bind(id, identity.email),

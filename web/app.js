@@ -55,7 +55,7 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
-const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut});
+const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView});
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -1715,7 +1715,7 @@ function syncStudentEmptyStage() {
   empty.querySelector('h2').textContent = noAssignments
     ? 'Nothing is assigned to you yet as a student.' : 'No video selected';
   empty.querySelector('p').innerHTML = noAssignments
-    ? 'If you are a teacher, select <strong>Teacher</strong> at the top of the page to start creating assignments.'
+    ? 'If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.'
     : 'Upload your assignment video,<br>or choose an existing video from the list.';
   const textOnly=currentAssignment()?.video_response_required===false||currentAssignment()?.video_response_required===0;
   if(textOnly&&!noAssignments){empty.querySelector('h2').textContent='Written assignment';empty.querySelector('p').textContent='Save your writing as a private draft, then choose Submit assignment when ready.';}
@@ -2333,8 +2333,8 @@ function render() {
   if (emptyMode && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   if (emptyMode) {
     welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
-      ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Student</strong> at the top of the page to view the classes you are taking.'
-      : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Teacher</strong> at the top of the page to start creating assignments.';
+      ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Switch to Student mode</strong> in your account menu to view the classes you are taking.'
+      : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.';
     if(emptyMode==='student-workspace'){const text=welcome.querySelector('p');text.textContent='No classes in your workspace. ';text.append(button('Add to workspace',openStudentWorkspacePicker,'primary'));}
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
@@ -4590,9 +4590,6 @@ async function loadLmsContext() {
           if (lmsRequestedAssignment) params.set('assignment', lmsRequestedAssignment);
           window.history.replaceState(null, '', `${location.pathname}?${params}`);
         }
-        $('studio-view-student').setAttribute('aria-pressed', String(storage.view === 'participating'));
-        $('studio-view-teacher').setAttribute('aria-pressed', String(storage.view === 'teaching'));
-        $('studio-view-toggle').hidden = false;
       } else lmsClassTree = lmsDashboard;
     }
     isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
@@ -4821,23 +4818,14 @@ dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node 
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 async function switchStudioView(next) {
   if (!cloudStorage || !lmsUser || next === storage.view) return;
-  const toggle = $('studio-view-toggle');
-  if (toggle.getAttribute('aria-busy') === 'true') return;
-  const controls = [$('studio-view-student'), $('studio-view-teacher')];
-  controls.forEach(control => {control.disabled = true;});
-  toggle.setAttribute('aria-busy', 'true');
   try {
     if (isLmsTeacher && savedCount < editCount) await saveNow();
     await storage.request('/api/lms/studio-view', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({view: next})});
     location.assign('/studio');
   } catch (error) {
-    controls.forEach(control => {control.disabled = false;});
-    toggle.removeAttribute('aria-busy');
-    notify('Could not switch views: ' + error.message, true);
+    throw error;
   }
 }
-bindClick('studio-view-student', () => switchStudioView('participating'));
-bindClick('studio-view-teacher', () => switchStudioView('teaching'));
 bindClick('classes-link', () => location.assign(isLmsStudent?'/classes?view=participating':'/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
