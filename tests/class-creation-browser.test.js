@@ -7,7 +7,7 @@ import {resolve, extname} from 'node:path';
 import {chromium} from 'playwright';
 
 const root=resolve(import.meta.dirname,'../web');
-async function fixture(t,lifecycle=true){
+async function fixture(t,lifecycle=true,participating=false){
   const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     const stubs={
@@ -39,7 +39,7 @@ async function fixture(t,lifecycle=true){
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
-    if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:[]});}
+    if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:participating?courses.filter(c=>c.publication_state==='published').map(c=>({...c,student_organization:{active:c.id==='current',explicitly_added:false,favorite:false,revision:0}})):[]});}
     if(path==='/api/class-labels')return json({labels,memberships});
     if(path==='/api/class-labels/classes/current/tags'&&method==='PUT'){
       const body=request.postDataJSON();
@@ -47,7 +47,7 @@ async function fixture(t,lifecycle=true){
       memberships=memberships.filter(m=>m.class_id!=='current');memberships.push(...desired.map(label_id=>({label_id,class_id:'current'})));return json({ok:true});
     }
     if(path==='/api/content/class/current/lifecycle'&&method==='GET')return json({item:{...courses[0],kind:'class',title:courses[0].name,lifecycle_revision:0},hierarchy_revision:0,schedule_timezone:'UTC',submission_deadline_time:'17:00',descendants:[],subtree_summary:{class:1}});
-    if(path==='/api/class-organizer-preferences/teaching'){
+    if(path.startsWith('/api/class-organizer-preferences/')){
       if(method==='GET')return json({value:preferences,revision});
       preferences=request.postDataJSON().value;revision++;if(holdPreference)await holdPreference;
       return json({revision});
@@ -63,7 +63,7 @@ async function fixture(t,lifecycle=true){
     }
     return route.fulfill({status:404,json:{error:'Unexpected route: '+path}});
   });
-  await page.goto('http://127.0.0.1:'+server.address().port+'/classes');
+  await page.goto('http://127.0.0.1:'+server.address().port+'/classes'+(participating?'?view=participating':''));
   await page.locator('#dashboard:visible').waitFor();
   return {page,writes,courses,errors,preferences:()=>preferences,reads:()=>dashboardReads,
     fail:()=>{failNext=true;},holdCreate:value=>{holdCreate=value;},holdPreference:value=>{holdPreference=value;}};
@@ -242,6 +242,24 @@ test('shared outline exposes columns, compresses expanded headers and supports e
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     await mkdir('test-results/classes-redesign',{recursive:true});
     await page.screenshot({path:`test-results/classes-redesign/teacher-${width}.png`,fullPage:true});
+  }
+  assert.deepEqual(errors,[]);
+});
+
+test('student Add to workspace destination uses the shared outline without teacher commands',async t=>{
+  const {page,errors}=await fixture(t,true,true);
+  await page.getByRole('button',{name:'All',exact:true}).click();
+  assert.equal(await page.locator('.student-class').count(),2);
+  assert.equal(await page.locator('.rename-trigger').count(),0);
+  assert.equal(await page.getByRole('button',{name:/Manage student access|Publication options/}).count(),0);
+  assert.equal(await page.getByRole('checkbox',{name:'Show Past class in workspace'}).isVisible(),true);
+  await page.getByRole('button',{name:'Past class',exact:true}).click();
+  assert.equal(await page.getByRole('checkbox',{name:'Show Past class in workspace'}).isVisible(),true);
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await mkdir('test-results/classes-redesign',{recursive:true});
+    await page.screenshot({path:`test-results/classes-redesign/student-page-${width}.png`,fullPage:true});
   }
   assert.deepEqual(errors,[]);
 });

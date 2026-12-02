@@ -90,7 +90,7 @@ test('selected-class removal saves before mutation and preserves membership on s
    saveNow:async()=>events.push('saved'),studentPreferenceClient:{mutate:async()=>events.push('mutated')},
    afterStudentPreference:async()=>events.push('navigated')};
  runInNewContext(extract('async function prepareStudentPreference(','const workspaceRecentKey=')+
-   extract('async function changeStudentWorkspace(','function openStudentWorkspacePicker(')+
+   extract('async function changeStudentWorkspace(','function openStudentClasses(')+
    '\nthis.change=changeStudentWorkspace;',env);
  await env.change({id:'c'},{explicitly_added:false});assert.deepEqual(events,['saved','mutated','navigated']);
  events.length=0;env.saveNow=async()=>{throw new Error('Local draft save failed');};
