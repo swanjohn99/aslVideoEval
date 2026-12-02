@@ -1,3 +1,5 @@
+import {classTagStatements} from './class-tag-statements.js';
+import {normalizeVideoRetentionDays} from './video-retention.js';
 import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
 import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,normalizeDeadlineTime,rebaseCalendarTimezone} from '../web/schedule-dates.js';
@@ -119,7 +121,10 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(body.action==='draft')target.publication_state='draft';
   if(body.action==='delete')for(const n of selected)n.deleted_at??=now;
   if(body.action==='close'){target.ends_at=now;target.end_origin='manual_close';}
-  if(body.action==='schedule'){
+  const configuration=body.class_settings;
+  if(configuration!==undefined&&(target.kind!=='class'||body.action!=='schedule'||!configuration||typeof configuration!=='object'||Array.isArray(configuration)))conflict('Class settings require a class schedule command.','INVALID_REQUEST',400);
+  const scheduleChanged=body.action==='schedule'&&(!configuration||!body.schedule||Object.keys(body.schedule).length>0);
+  if(scheduleChanged){
     const schedule=body.schedule;if(!schedule||typeof schedule!=='object'||Array.isArray(schedule))conflict('A schedule is required.','INVALID_REQUEST',400);
     const allowed=target.kind==='class'?['start','end','timezone','deadline_time']:target.kind==='assignment'?['start','due','grace_days']:['start','end'];
     if(Object.keys(schedule).some(key=>!allowed.includes(key)))conflict('Unknown schedule field.','INVALID_REQUEST',400);
@@ -171,11 +176,31 @@ export async function contentLifecycleRoute(req,env,user,path){
       target.ends_at=shiftCalendarDays(target.due_at,target.grace_days,timezone);target.end_origin='schedule';
     }
   }
-  if(body.action!=='delete')validateLifecycleGraph(nodes,{target,action:body.action,previous:before.find(n=>n.kind===target.kind&&n.id===target.id)});
+  if(body.action!=='delete'&&(body.action!=='schedule'||scheduleChanged))validateLifecycleGraph(nodes,{target,action:body.action,previous:before.find(n=>n.kind===target.kind&&n.id===target.id)});
   const guard=crypto.randomUUID();
   const statements=[assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id]),
     assertContentStatement(env,`EXISTS(SELECT 1 FROM ${tables[target.kind]} WHERE id=? AND lifecycle_revision=?)`,[target.id,body.expected_revision]),
     st(env,'INSERT INTO content_schedule_guards(class_id,token) VALUES(?,?)',course.id,guard)];
+  if(configuration){
+    if(!body.schedule||typeof body.schedule!=='object'||Array.isArray(body.schedule)||Object.keys(configuration).some(k=>!['timing_revision','name','video_retention_days','add_emails','remove_membership_ids','tags'].includes(k)))conflict('Invalid class settings.','INVALID_REQUEST',400);
+    if(!Number.isSafeInteger(configuration.timing_revision)||configuration.timing_revision!==course.timing_revision)conflict('Class settings changed. Reopen the editor and try again.','LIFECYCLE_CONFLICT');
+    const name=configuration.name;
+    if(typeof name!=='string'||!name.trim()||name.length>200)conflict('Enter a class name of at most 200 characters.','INVALID_REQUEST',400);
+    let retention;try{retention=normalizeVideoRetentionDays(configuration.video_retention_days);}catch(error){conflict(error.message,'INVALID_REQUEST',400);}
+    const emails=configuration.add_emails,removed=configuration.remove_membership_ids;
+    if(!Array.isArray(emails)||emails.length>500||emails.some(email=>typeof email!=='string'||email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)||email.split('@').length!==2))conflict('Enter up to 500 valid email addresses.','INVALID_REQUEST',400);
+    if(!Array.isArray(removed)||removed.length>500||removed.some(id=>typeof id!=='string'||!id))conflict('Select up to 500 class members to remove.','INVALID_REQUEST',400);
+    const normalized=[...new Set(emails.map(email=>email.trim().toLowerCase()))];
+    if(normalized.includes(String(user.email||'').toLowerCase()))conflict('The class creator cannot be added as a participant.','INVALID_REQUEST',400);
+    statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND owner_id=? AND timing_revision=?)',[course.id,user.id,configuration.timing_revision]));
+    if(configuration.tags!==undefined)statements.push(...await classTagStatements(env,user,course.id,configuration.tags));
+    statements.push(st(env,'UPDATE classes SET name=?,video_retention_days=?,timing_revision=timing_revision+1 WHERE id=?',name.trim(),retention,course.id));
+    for(const email of normalized){
+      const account=await first(env,'SELECT id FROM users WHERE email=? COLLATE NOCASE',email);
+      statements.push(st(env,'INSERT OR IGNORE INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)',crypto.randomUUID(),course.id,email,account?.id||null,now));
+    }
+    if(removed.length)statements.push(st(env,'DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))',course.id,JSON.stringify([...new Set(removed)])));
+  }
   for(const old of before.filter(n=>n.kind==='assignment'&&affected.some(a=>a.id===n.id&&a.kind===n.kind)))statements.push(...closureStatements(env,old.id,now));
   for(const n of nodes){
     const old=before.find(x=>x.id===n.id&&x.kind===n.kind);if(JSON.stringify(n)===JSON.stringify(old))continue;
