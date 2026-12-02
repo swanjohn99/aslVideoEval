@@ -8,22 +8,27 @@ export function organizationStatus(course, now=Date.now()) {
 export function classStartDate(course) {
   return course.starts_at==null?'':scheduleDate(course.starts_at,course.schedule_timezone);
 }
-export function semesterShortcuts(courses) {
+export function semesterShortcuts(courses,dateFor=classStartDate) {
   const buckets=new Map();
   for(const course of courses){
-    const date=classStartDate(course);if(!date)continue;
+    const date=dateFor(course);if(!date)continue;
     const year=date.slice(0,4),month=Number(date.slice(5,7));
     const [name,from,to]=month<5?['Spring','01-01','04-30']:month<8?['Summer','05-01','07-31']:['Fall','08-01','12-31'];
     buckets.set(`${year}-${from}`,{name:`${name} ${year}`,from:`${year}-${from}`,to:`${year}-${to}`});
   }
   return [...buckets.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([,bucket])=>bucket);
 }
+// Class terms follow the start date, falling back to the end for legacy undated classes.
+function termDate(course){return classStartDate(course)||scheduleDate(course.ends_at,course.schedule_timezone,true);}
+export function inactiveSemesterShortcuts(courses,now=Date.now()){
+  return semesterShortcuts(courses.filter(course=>classFilterStatus(course,now)==='inactive'),termDate);
+}
 // Publication facet intentionally groups future published courses with published.
 export function classFilterStatus(course,now=Date.now()){
   if(course.publication_state==='draft')return 'draft';
   return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
-const ranges=['30d','3m','6m','12m','24m','all','custom'];
+const ranges=['30d','3m','6m','12m','24m','all','custom','semester'];
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
 export function organizerSelection(value,labels,view){
   const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
@@ -56,6 +61,7 @@ export function organizedClasses(courses,selection,memberships,now=Date.now(),fa
     const status=classFilterStatus(course,now);
     if(selection.statuses.length&&!selection.statuses.includes(status))return false;
     if(status!=='inactive'||!selection.statuses.includes('inactive')||selection.range==='all')return true;
+    if(selection.range==='semester'){const start=termDate(course);return !!start&&(!selection.from||start>=selection.from)&&(!selection.to||start<=selection.to);}
     const end=scheduleDate(course.ends_at,course.schedule_timezone,true);
     if(selection.range==='custom')return (!selection.from||end>=selection.from)&&(!selection.to||end<=selection.to);
     const today=scheduleDate(now,course.schedule_timezone);

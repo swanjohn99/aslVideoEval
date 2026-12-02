@@ -29,7 +29,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   return 'Published';
 }
 
-export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, additionalSecondaryActions = []}) {
+export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, showStatus = true, additionalSecondaryActions = []}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
   wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
@@ -39,7 +39,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   const timezone = course.schedule_timezone || 'UTC';
   const status = node('span'); status.className = 'form-note lifecycle-row-status';
   status.append(node('strong', publicationStatus(item, kind)), node('span', lifecycleScheduleText({...item, kind}, timezone)));
-  wrap.append(status);
+  if(showStatus)wrap.append(status);
   const menu = node('details'); menu.className = 'row-menu lifecycle-secondary-menu';
   const summary = node('summary', additionalSecondaryActions.length ? 'More options' : 'More actions'); summary.setAttribute('aria-label', additionalSecondaryActions.length ? `More options for ${name}` : `More publication actions for ${name}`);
   menu.append(summary);
@@ -66,7 +66,6 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
     actionButton('close', 'Close for Submission'));
   if(showSchedule)primary.append(actionButton('schedule', 'Schedule'));
   choices.append(actionButton('delete', 'Delete', false, true));
-  if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
   for (const [label, run] of additionalSecondaryActions) {
     choices.append(button(label, async () => {
       if (opening) return;
@@ -164,10 +163,10 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
 export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   host.dataset.embeddedSchedule='true';host.classList.add('shared-schedule-fields');
   const owner=node('form');owner.id='embedded-schedule-'+crypto.randomUUID();owner.hidden=true;document.body.append(owner);
-  const heading=node('h3','Schedule'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
-  status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
+  const heading=node('h3','Schedule'),detail=node('p'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
+  heading.tabIndex=-1;detail.className='form-note';if(kind==='class')detail.textContent=publicationStatus(course,kind)+' · '+lifecycleScheduleText({...course,kind},course.schedule_timezone||'UTC');status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
   const save=button('Save schedule',()=>void submit()),reset=button('Reload schedule',()=>void load(true)),revise=button('Refresh revisions; retain edits',()=>void revisions());
-  save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,fields,status,actions);
+  save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,...(kind==='class'?[detail]:[]),fields,status,actions);
   const path='/api/content/'+kind+'/'+encodeURIComponent(id)+'/lifecycle';
   let snapshot=null,editor=null,command=null,busy=false,disposed=false,baseline='';
   const currentValues=()=>JSON.stringify([...fields.querySelectorAll('input,select')].map(input=>input.value));
@@ -182,7 +181,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
       const descendants=next.descendants||[],protectedItems=[next.item,...descendants].filter(row=>row.protected_closure);
       const note=protectedItems.length?node('p','Protected closures: '+protectedItems.map(row=>row.title||row.id).join(', ')+'. Extensions never reopen accepted work.'):null;
       editor=createScheduleEditor({item:next.item,timezone:next.schedule_timezone||course.schedule_timezone||'UTC',deadlineTime:next.submission_deadline_time,descendants,beforePreview:note});
-      snapshot=next;fields.replaceChildren(editor.element);
+      snapshot=next;detail.textContent=publicationStatus(next.item,kind)+' · '+lifecycleScheduleText({...next.item,kind},next.schedule_timezone||course.schedule_timezone||'UTC');fields.replaceChildren(editor.element);
       for(const input of fields.querySelectorAll('input,select,button'))input.setAttribute('form',owner.id);
       baseline=currentValues();status.textContent='Save schedule separately from other edits. Scheduling does not publish.';save.textContent='Save schedule';revise.hidden=true;return true;
     }catch(error){if(!disposed)status.textContent=error.message;return false;}
@@ -224,6 +223,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   owner.onsubmit=event=>{event.preventDefault();void submit();};
   void load();
   return {
+    focus(){heading.focus();heading.scrollIntoView({block:'nearest'});},
     canLeave(){if(busy||command){status.textContent='Finish or retry the schedule save first.';return false;}return !dirty()||confirm('Discard unsaved schedule changes?');},
     canSaveOther(){if(busy||command||dirty()){status.textContent='Save or reload schedule changes before saving other settings.';host.scrollIntoView({block:'nearest'});return false;}return true;},
     dispose(){disposed=true;owner.remove();}
