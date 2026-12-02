@@ -1,4 +1,4 @@
-import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,recentClassYears,nextSort,sortBrowserItems} from './class-organization.js';
+import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,classEndDate,nextSort,sortBrowserItems} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
@@ -57,14 +57,16 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
         for(const control of years.querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.year===year));
         onJump(year);
       }
-      for(const year of ['all',...recentClassYears()]){
+      const relevantYears=[...new Set(organizedClasses(courses,selection,memberships,Date.now(),favorites,order).filter(course=>classFilterStatus(course)==='inactive').map(course=>classEndDate(course).slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a)).slice(0,5);
+      if(!relevantYears.includes(jumpYear))jumpYear='all';
+      for(const year of relevantYears.length>1?['all',...relevantYears]:[]){
         const control=filter(year==='all'?'All periods':year,jumpYear===year,'year:'+year,()=>jump(year));
         control.dataset.year=year;
         control.title=year==='all'?'Scroll to the top without changing filters':'Jump to classes ending around '+year+' without filtering';
         control.disabled=year!=='all'&&selection.range==='custom'&&(year<selection.from.slice(0,4)||year>selection.to.slice(0,4));
         years.append(control);
       }
-      periods.append(years);
+      if(years.childElementCount)periods.append(years);
       const rangeButton=button('Enter date range',()=>{
         if(metadataBusy||!beforeChange())return;
         activePicker?.();
@@ -181,9 +183,9 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     draw();
     return {focus(){input.focus();scope.scrollIntoView({block:'nearest'});},canLeave(){if(busy||command){note.textContent='Finish or retry saving tags first.';return false;}return !changed()||confirm('Discard unsaved tag changes?');},canSaveOther(){if(busy||command||changed()){note.textContent='Save or reset tag changes before saving other class settings.';scope.scrollIntoView({block:'nearest'});return false;}return true;},dispose(){disposed=true;scope.replaceChildren();}};
   }
-  function associations(course,onEdit){
+  function associations(course,onEdit,{clickable=false,showEditButton=true}={}){
     const row=document.createElement('div');row.className='class-organization-scope library-tag-row class-label-associations';
-    renderTagRow(row,assigned(course).map(l=>l.name),{disabled:metadataBusy,onEdit:anchor=>onEdit?onEdit():openTagPicker(course,anchor)});return row;
+    renderTagRow(row,assigned(course).map(l=>l.name),{disabled:metadataBusy,clickable,showEditButton,onEdit:anchor=>onEdit?onEdit():openTagPicker(course,anchor)});return row;
   }
   function favorite(course){
     const node=document.createElement('button');
