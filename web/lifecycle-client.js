@@ -615,8 +615,10 @@ export function createLifecycleClient(storage) {
       const snap=controller.snapshot();
       if(snap.identity?.assignmentId!==(activeAssignmentId||lastData?.state.session.assignment_id))continue;
       if(snap.ordinary){
-        const label=document.createElement('span');label.setAttribute('role','status');
-        label.textContent=snap.label+(snap.newerDraft?' · New recording draft not submitted':'')+(snap.error?' · '+snap.error:'');panel.append(label);
+        if(snap.newerDraft||snap.error||snap.state==='submit-queued-local'||snap.state==='submitted-synchronizing'){
+          const status=document.createElement('span');status.setAttribute('role','status');
+          status.textContent=[snap.state==='submit-queued-local'?'Submission pending on this device':snap.state==='submitted-synchronizing'?'Video synchronizing':'',snap.newerDraft?'New recording draft not submitted':'',snap.error].filter(Boolean).join(' · ');panel.append(status);
+        }
         if(snap.terminal)addButton('Reconcile retained work',()=>controller.reconcile());
         if(snap.canSubmit)addButton(snap.server?.bundle?'Resubmit assignment':'Submit assignment',async()=>{
           const contract=controller.snapshot().server?.submission_contract;
@@ -624,7 +626,6 @@ export function createLifecycleClient(storage) {
           if(!contract)throw new Error('Reconnect to load the assignment revision before submitting. Your draft is retained.');
           await controller.submit({writing,contract});
         });
-        if(snap.server?.bundle){const accepted=document.createElement('span');accepted.textContent='Accepted assignment revision '+snap.server.bundle.revision;panel.append(accepted);}
         if(snap.server?.bundle)addButton('View accepted work',async()=>{
           let root=panel.querySelector('[data-accepted-review]');
           if(!root){root=document.createElement('section');root.dataset.acceptedReview='true';root.style.width='100%';panel.append(root);}
