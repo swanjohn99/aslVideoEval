@@ -122,7 +122,8 @@ export default {
     }
     // Studio JS/CSS modules must always revalidate after a deploy. Otherwise a
     // browser may run an obsolete app.js even when the Worker deployment succeeded.
-    if (['/studio', '/student', '/index.html'].includes(url.pathname) ||
+    // The lifecycle manifest is also release-sensitive and must never be cached.
+    if (path === '/lifecycle-release.json' || ['/studio', '/student', '/index.html'].includes(url.pathname) ||
         /\.(?:js|mjs|css|html)$/.test(path)) {
       const response = new Response(assetResponse.body, assetResponse);
       response.headers.set('Cache-Control', 'no-store, max-age=0');
