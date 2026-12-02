@@ -792,7 +792,7 @@ function scheduleSpec(kind,course,unit,item){
 }
 function scheduleControls(kind,course,unit=null,item=null,classRow=false){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
-    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind!=='class',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[],
+    compact:true,request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind!=='class',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[],
     onSchedule:kind==='unit'?()=>openUnitSettings(course,unit,'schedule'):kind==='assignment'?control=>{
       if($('text-form').dataset.editId!==item.id||!assignmentEmbeddedSchedule)control.closest('.ordered-content-row')?.querySelector('.content-title')?.click();
       if($('text-form').dataset.editId===item.id)assignmentEmbeddedSchedule?.focus();
@@ -1023,7 +1023,8 @@ function openNewInlineLesson(unit){
 }
 function renderOrderedTeachingContent(course,unit,searchMatch){
   const list=document.createElement('div');list.className='ordered-teaching-content';
-  for(const item of unit.content_items||[]){
+  if(data.content_lifecycle_active&&(unit.content_items||[]).length)list.append(browserSortHeader(organizer,'content'));
+  for(const item of (data.content_lifecycle_active?organizer.sortItems(unit.content_items||[],'content'):unit.content_items||[])){
     const group=document.createElement('div');group.className='ordered-content-group';
     const row=document.createElement('div');row.className='ordered-content-row';if(item.replaces_assignment_id)row.classList.add('replacement-assignment-row');
     const type=document.createElement('span');type.className=`content-kind ${item.kind}`;type.textContent=item.kind==='lesson'?'Lesson':item.replaces_assignment_id?'Replacement':item.replacement_children?.length?'Original':'Assignment';

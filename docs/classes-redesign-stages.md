@@ -1,5 +1,28 @@
 # Classes redesign delivery stages
 
+## PR 201 follow-up: visible shared outline
+
+PR 201 delivered organizer preferences and sort controls but retained the old
+teacher layout. The follow-up applies shared row presentation to teacher and
+student browsers: aligned end/status cells, compact expanded parents, a single
+complete action menu, contextual creation, and explicit Focus class / Back to
+results. Student workspace checkboxes remain visible and personal metadata
+remains available in the full menu. Display sorting also covers teacher mixed
+content without writing authored order or detaching replacement chains.
+
+The presentation adapter moves existing command elements rather than cloning
+handlers or replacing server protocols. Lifecycle controls expose an opt-in
+compact presentation; other consumers keep their default presentation. Empty
+legacy lifecycle wrappers are removed to avoid triggering conflicting layout
+selectors. The Classes stylesheet URL changes to invalidate old cached styling.
+
+Acceptance includes real Chrome teacher creation, tag editing, lifecycle menu
+discoverability, expansion/focus, student picker membership and failure handling,
+plus screenshots at 1360, 375, and 320 pixels. Backend preference authorization
+and replacement tests retain their existing assertions. Dependency-injection
+tests seed the complete current schema instead of relying on legacy archival
+migration side effects. Generated screenshots and logs remain ignored.
+
 Reference: the supplied `clipresponse-final-mockup.html`. The prototype describes
 interaction and presentation; production permissions and lifecycle rules remain
 enforced by the existing modules and API.

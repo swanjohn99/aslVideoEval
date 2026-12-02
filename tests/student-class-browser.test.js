@@ -14,7 +14,7 @@ test('inactive picker reuses Classes rows, filters, ordered content and durable 
     try{res.setHeader('Content-Type',extname(file)==='.js'?'text/javascript':'text/css');res.end(await readFile(file));}catch{res.writeHead(404).end();}
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await chromium.launch({headless:true,...(process.platform==='win32'?{channel:'chrome'}:{})});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1100,height:900}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
@@ -39,7 +39,7 @@ test('inactive picker reuses Classes rows, filters, ordered content and durable 
   assert.equal(await dialog.getByRole('button',{name:/^(Draft|Publish|Edit|All|Active)$/}).count(),0);
   const names=()=>dialog.locator('.student-class .class-accordion-row .accordion-name-button').allTextContents();
   assert.deepEqual(await names(),['Future course','Past course']);
-  await dialog.getByRole('button',{name:/Newest end date first/}).click();
+  await dialog.getByRole('button',{name:'End date',exact:true}).click();
   assert.deepEqual(await names(),['Past course','Future course']);
   const year=String(new Date().getFullYear()-1);
   await dialog.getByRole('button',{name:year,exact:true}).click();
@@ -52,9 +52,10 @@ test('inactive picker reuses Classes rows, filters, ordered content and durable 
   assert.deepEqual(await names(),['Past course']);
   await dialog.getByRole('button',{name:/Clear date filter/}).click();
   assert.deepEqual(await names(),['Past course','Future course']);
-  await dialog.getByRole('searchbox').fill('Reference');
+  await dialog.getByRole('button',{name:/^Tags/}).click();
+  await dialog.getByRole('button',{name:'Reference (1)',exact:true}).click();
   assert.equal(await dialog.locator('article').count(),1);
-  await dialog.getByRole('searchbox').fill('');
+  await dialog.getByRole('button',{name:'Reference (1)',exact:true}).click();
   await dialog.locator('article').filter({hasText:'Past course'}).getByRole('button',{name:'Favorite class',exact:true}).click();
   await page.waitForFunction(()=>window.changes.length===1);
   await dialog.getByRole('button',{name:'☆ Favorites',exact:true}).click();

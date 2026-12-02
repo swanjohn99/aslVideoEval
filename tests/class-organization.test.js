@@ -24,7 +24,7 @@ test('All bypasses inactive range; defaults and migration preserve useful select
   assert.deepEqual(result({tab:'label:a'}),['active','old']);
   assert.deepEqual(result({tab:'current'}),['active','scheduled']);
   assert.deepEqual(organizerSelection({statuses:['draft','bogus','draft'],tagIds:['a','gone','a'],range:'bogus',from:'2026-02-30'},labels,'teaching'),
-    {statuses:['draft'],tagIds:['a'],favoritesOnly:false,range:'all',from:'',to:''});
+    {statuses:['draft'],tagIds:['a'],favoritesOnly:false,range:'all',from:'',to:'',tagsExpanded:false,sort:Object.fromEntries(['classes','units','content'].map(level=>[level,{key:'default',direction:'asc'}]))});
   assert.equal(classFilterStatus(courses[2],now),'published');
   assert.equal(classFilterStatus(courses[3],now),'inactive');
   assert.equal(organizerSelection({range:'custom',from:'2026-12-01',to:'2026-01-01'},labels,'teaching').range,'all');

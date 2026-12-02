@@ -1,4 +1,4 @@
-import {classEndDate,nearestClassYear} from './class-organization.js';
+import {classEndDate,classStartDate,nearestClassYear} from './class-organization.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
 import {orderClassesNewestFirst,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';
 import {createStudentPreferenceClient,inactiveClasses} from './student-class-preferences.js';
@@ -24,9 +24,83 @@ export function browserSortHeader(organizer,level){
   return row;
 }
 export function renderBrowserRows(host,results,renderRow){
+  host.classList.toggle('student-browser',results.some(match=>!!match.course.student_organization));
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);return row;}));
+  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course);row.dataset.browserClass=match.course.id;return row;}));
+  const applyFocus=()=>{
+    const focused=host.dataset.focusClass;
+    for(const row of host.querySelectorAll(':scope > [data-browser-class]'))row.hidden=!!focused&&row.dataset.browserClass!==focused;
+    let back=host.querySelector(':scope > .browser-back');
+    if(focused&&!back){back=button('← Back to results',()=>{delete host.dataset.focusClass;applyFocus();},'browser-back secondary');host.prepend(back);}
+    if(!focused)back?.remove();
+  };
+  for(const row of host.querySelectorAll(':scope > [data-browser-class]')){
+    const action=button('Focus class',()=>{host.dataset.focusClass=row.dataset.browserClass;const toggle=row.querySelector('.accordion-toggle');if(toggle?.getAttribute('aria-expanded')!=='true')toggle.click();else applyFocus();});
+    const options=row.querySelector('.browser-actions .row-menu-options');
+    if(options)options.append(action);else{const controls=row.querySelector('.hierarchy-row-actions');controls?.append(action);}
+  }
+  if(host.dataset.focusClass&&!results.some(m=>m.course.id===host.dataset.focusClass))delete host.dataset.focusClass;
+  applyFocus();
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
+}
+// Shared presentation only. Commands retain their existing permission checks,
+// revision fences and handlers in the teacher/student adapters.
+export function decorateBrowserBranch(card,course){
+  const decorate=(box,item,kind)=>{
+    const row=box.querySelector(':scope > .accordion-row');if(!row)return;
+    const title=row.querySelector('.accordion-name-button');
+    const expanded=title?.getAttribute('aria-expanded')==='true';
+    row.classList.add('browser-outline-row');row.classList.toggle('browser-expanded-row',expanded);
+    const metadata=row.querySelector(':scope > .class-row-metadata,:scope > .schedule-controls');
+    const actions=row.querySelector(':scope > .hierarchy-row-actions');
+    const lifecycle=row.querySelector('.content-lifecycle-controls');
+    const period=kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
+    const student=card.classList.contains('student-class');
+    let menu=actions?.querySelector(':scope > details.browser-actions');
+    if(!student&&actions){
+      menu=document.createElement('details');menu.className='row-menu browser-actions';
+      const summary=document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+      const options=el('div','row-menu-options');menu.append(summary,options);
+      // Move, never clone, existing commands so their handlers and mutable state survive.
+      const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
+      for(const control of candidates){
+        if(control.classList.contains('lifecycle-state-indicator'))continue;
+        if(control.tagName==='DETAILS'&&control.classList.contains('row-menu')&&!control.classList.contains('hierarchy-add-menu')){
+          options.append(...control.querySelector('.row-menu-options').children);control.remove();
+        }else options.append(control);
+      }
+      actions.append(menu);
+      lifecycle?.remove();
+      menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();menu.open=false;summary.focus();}});
+    }
+    const end=el('div','browser-end-cell');
+    const value=classEndDate({...item,schedule_timezone:course.schedule_timezone});
+    const date=value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'No end date';
+    if(kind==='class'&&period){const start=classStartDate(course);period.textContent=start?'Starts '+start:'Set start';}
+    if(!student&&period){const target=button(date,()=>period.click(),'browser-text-target');target.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(target);}
+    else end.textContent=date;
+    const status=el('div','browser-status-cell');
+    if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
+    else{
+      const state=item.publication_state==='published'?'Published':'Draft';
+      const target=button(state+' ▾',()=>{menu.open=true;menu.querySelector('.row-menu-options button')?.focus();},'browser-status-target');
+      target.dataset.publicationState=item.publication_state;
+      target.setAttribute('aria-label','Publication options for '+(item.name||item.title)+', currently '+state);status.append(target);
+    }
+    row.insertBefore(end,actions||null);row.insertBefore(status,actions||null);
+    if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());}
+    if(expanded&&actions&&!student){
+      const panel=box.querySelector(':scope > .class-expanded-panel,:scope > .unit-expanded-panel');
+      const add=[...menu.querySelector('.row-menu-options').children].find(n=>n.classList.contains('hierarchy-add-menu'));
+      if(panel&&add){const tools=el('div','browser-branch-tools');tools.append(add);panel.prepend(tools);}
+    }
+  };
+  decorate(card,course,'class');
+  for(const box of card.querySelectorAll('.teaching-unit')){
+    const id=box.querySelector('.unit-accordion-row')?.dataset.accordionId;
+    const unit=course.units.find(u=>u.id===id)||course.units[[...card.querySelectorAll('.teaching-unit')].indexOf(box)];
+    if(unit)decorate(box,unit,'unit');
+  }
 }
 // Scroll actual rendered cards, after search and tags, without changing the result set.
 export function jumpToClassYear(host,year){
@@ -74,6 +148,10 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
     check.onchange=async()=>{const desired=check.checked;check.checked=!!course.student_organization?.explicitly_added;check.disabled=true;try{await onPreference(course,{explicitly_added:desired});}finally{check.checked=!!course.student_organization?.explicitly_added;check.disabled=!online;}};
     label.append(check,document.createTextNode('Show in workspace'));controls.append(label);
   }
+  const personal=el('details','row-menu browser-actions'),personalSummary=el('summary','','⋯'),personalOptions=el('div','row-menu-options');
+  personalSummary.setAttribute('aria-label','All actions for '+course.name);
+  personal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();personal.open=false;personalSummary.focus();}});
+  personalOptions.append(organizer.favorite(course),organizer.associations(course));personal.append(personalSummary,personalOptions);controls.append(personal);
   row.append(expander(course.name,expanded,onClassToggle,'class:'+course.id),title,metadata,controls);mark(row,match.title);card.append(row);
   if(!expanded)return card;
   const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');

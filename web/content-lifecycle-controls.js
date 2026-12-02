@@ -1,4 +1,4 @@
-import {lifecycleScheduleText} from './schedule-summary.js';
+import {lifecycleScheduleText,lifecycleDate} from './schedule-summary.js';
 import {createScheduleEditor} from './schedule-editor.js';
 // Preserve existing public imports for Classes and Studio.
 export {lifecycleDate, lifecycleScheduleText} from './schedule-summary.js';
@@ -29,7 +29,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   return 'Published';
 }
 
-export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, showStatus = true, additionalSecondaryActions = [], onSchedule = null}) {
+export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true, showStatus = true, additionalSecondaryActions = [], onSchedule = null, compact = false}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
   wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
@@ -109,6 +109,18 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' && menu.open) { event.preventDefault(); event.stopPropagation(); menu.open = false; summary.focus(); }
   });
+  if(compact){
+    wrap.classList.add('compact-lifecycle');
+    for(const control of [...primary.children]){
+      if(control.classList.contains('lifecycle-state-indicator')){
+        const target=button(currentStatus+' ▾',()=>{menu.open=true;choices.querySelector('button')?.focus();});
+        target.className='lifecycle-state-indicator browser-status-target';control.replaceWith(target);
+      }else choices.prepend(control);
+    }
+    if(showSchedule){const label=kind==='assignment'?'Due: '+lifecycleDate(item.due_at,timezone,'No due date'):lifecycleDate(item.ends_at,timezone,'No end date');const date=actionButton('schedule',label);date.className='schedule-date-button browser-text-target';primary.prepend(date);}
+    summary.textContent='⋯';summary.setAttribute('aria-label','All actions for '+name);
+    wrap.querySelector('.lifecycle-row-status')?.remove();
+  }
   primary.append(menu); wrap.append(primary);
   return wrap;
 }

@@ -205,6 +205,44 @@
 
 :is(body.cloud-classes-mode,.student-workspace-dialog) .replacement-assignment-row>.schedule-controls{display:flex;flex-wrap:wrap}:is(body.cloud-classes-mode,.student-workspace-dialog) .replacement-assignment-row{flex-wrap:wrap}.replacement-assignment-row .schedule-controls button{min-width:0}
 
+/* Shared outline presentation: these rules deliberately replace the old card/action grids. */
+:is(body.cloud-classes-mode,.student-workspace-dialog) .cloud-class{border:0;border-bottom:1px solid #d9e0e8;border-radius:0;box-shadow:none;margin:0;background:#fff}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row{display:grid;grid-template-columns:32px minmax(180px,1fr) var(--browser-date-width,145px) var(--browser-status-width,155px) var(--browser-action-width,60px);gap:10px;align-items:center;padding:15px 8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.accordion-name{grid-column:2;grid-row:1;flex-wrap:wrap;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.accordion-toggle{grid-column:1;grid-row:1}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-end-cell{grid-column:3;grid-row:1;font-size:12px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-status-cell{grid-column:4;grid-row:1}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions{grid-column:5;grid-row:1;display:flex;justify-content:flex-end;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-secondary-metadata{grid-column:2/5;grid-row:2;display:flex;flex-wrap:wrap;gap:10px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-text-target,:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-secondary-metadata>button{border:0;background:transparent;padding:2px;color:#52647b;font-size:12px;text-decoration:underline dotted;text-underline-offset:3px;min-height:28px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-status-target{border:0;border-radius:5px;background:#eaf4ed;color:#205c3c;font-size:12px;padding:4px 8px;min-height:28px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-status-target[data-publication-state=draft]{background:#eef1f5;color:#52647b}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row>.browser-secondary-metadata,:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row>.browser-end-cell,:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row .rename-trigger{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-secondary-metadata .content-lifecycle-controls{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-actions>summary{background:transparent!important;border:0!important;color:#52647b!important}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .teaching-unit{border:0;border-top:1px solid #e3e9f0;border-radius:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header{display:grid;grid-template-columns:minmax(180px,1fr) var(--browser-date-width,145px) var(--browser-status-width,155px) var(--browser-action-width,60px);gap:10px;padding:8px 8px 8px 50px;border-bottom:1px solid #d9e0e8}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header button{text-align:left;border:0;background:transparent;color:#52647b;font-size:12px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .compact-lifecycle .lifecycle-primary-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-branch-tools{display:flex;justify-content:flex-end;padding:8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .student-browser{--browser-date-width:120px;--browser-status-width:90px;--browser-action-width:200px}
+@media(max-width:700px){
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row,:is(body.cloud-classes-mode,.student-workspace-dialog) .student-class .browser-outline-row{grid-template-columns:32px minmax(0,1fr) 48px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions{grid-column:3;grid-row:1;flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .student-class .browser-outline-row>.hierarchy-row-actions{grid-column:2/-1;grid-row:4;justify-content:flex-start}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-end-cell{grid-column:2;grid-row:3}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-status-cell{grid-column:2;grid-row:2}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-secondary-metadata{grid-column:2/-1;grid-row:4}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header{grid-template-columns:minmax(0,1fr) auto auto;padding-left:8px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-name-button{white-space:normal;overflow-wrap:anywhere}
+}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.class-row-metadata.browser-secondary-metadata{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:12px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.class-row-metadata.browser-secondary-metadata>button{width:auto;flex:none;grid-column:auto;min-height:28px;justify-content:flex-start;text-align:left;margin:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row>.class-row-metadata.browser-secondary-metadata{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header>button{width:auto;justify-content:flex-start;text-align:left;padding:6px;background:transparent}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .organizer-tag-heading{display:flex;align-items:center;justify-content:flex-start;gap:8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .organizer-tag-heading>button{width:auto;flex:none;min-height:32px;padding:5px 9px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions>.browser-actions{position:relative}
 /* Only the controls above Tags; shared by Classes and the student workspace picker. */
 .organizer-date-toolbar{align-items:center;gap:.4rem;min-width:0}
 .organizer-year-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;min-width:0}

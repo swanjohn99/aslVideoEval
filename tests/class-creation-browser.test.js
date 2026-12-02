@@ -73,6 +73,7 @@ test('new class switches every organizer tab to Draft immediately and keeps its 
   const f=await fixture(t),{page,writes}=f;
   const editor=page.locator('#text-dialog'),name=page.getByRole('textbox',{name:'Class name',exact:true});
   for(const tab of ['Published','Inactive','ASL (1)','Draft']){
+    if(tab==='ASL (1)')await page.getByRole('button',{name:/^Tags/}).click();
     await page.getByRole('button',{name:tab,exact:true}).click();
     await page.locator('#class-search').fill('No match');
     let release;f.holdPreference(new Promise(done=>{release=done;}));
@@ -122,12 +123,13 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   await page.locator('#class-creation-settings summary').click();
   await page.locator('#class-video-retention').selectOption('180');
   await page.locator('#class-scheduled').click();
-  await page.getByRole('textbox',{name:'Start date (YYYY-MM-DD)',exact:true}).fill('2030-02-02');
+  await page.locator('#class-period-fields input[type=date]').first().fill('2030-02-02');
+  await page.locator('#class-period-fields input[type=date]').last().fill('');
   await editor.getByRole('button',{name:'Create class',exact:true}).click();
   assert.equal(writes.length,0,'scheduled classes require both dates');
-  await page.getByRole('textbox',{name:'End date (YYYY-MM-DD)',exact:true}).fill('2030-01-01');
+  await page.locator('#class-period-fields input[type=date]').last().fill('2030-01-01');
   await editor.getByRole('button',{name:'Create class',exact:true}).click();assert.equal(writes.length,0);
-  await page.getByRole('textbox',{name:'End date (YYYY-MM-DD)',exact:true}).fill('2030-06-01');
+  await page.locator('#class-period-fields input[type=date]').last().fill('2030-06-01');
   f.fail();await editor.getByRole('button',{name:'Create class',exact:true}).click();
   await page.locator('#creation-error:visible').waitFor();
   assert.equal(await page.getByRole('textbox',{name:'Class name',exact:true}).inputValue(),'  New ASL class  ');
@@ -143,6 +145,7 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   assert.deepEqual(f.preferences().statuses,['draft']);
   await created.click();
   const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Expand New ASL class',exact:true})});
+  if(!await card.locator('.browser-branch-tools .hierarchy-add-menu').count()&&await card.locator('.browser-actions > summary').count())await card.locator('.browser-actions > summary').click();
   await card.locator('.hierarchy-add-menu > summary').click();
   await card.getByRole('button',{name:'Create new unit',exact:true}).click();
   assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
@@ -157,6 +160,7 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   assert.deepEqual(writes.at(-1).body,{class_id:'created-2',title:'Unit one'});
   // Reusing the shared dialog must restore the regular assignment interface.
   const unit=page.locator('.teaching-unit').filter({has:page.getByRole('button',{name:'Collapse Unit one',exact:true})});
+  if(!await unit.locator('.browser-branch-tools .hierarchy-add-menu').count())await unit.locator('.browser-actions > summary').click();
   await unit.getByLabel('Add assignment',{exact:true}).click();
   await unit.getByRole('button',{name:'Create new assignment',exact:true}).click();
   assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
@@ -178,6 +182,7 @@ test('legacy class filters reveal new classes and units without enabling the lif
   assert.equal(await page.locator('[data-class-period=current]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#class-organizer').isVisible(),false);
   const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Collapse Legacy class',exact:true})});
+  if(!await card.locator('.browser-branch-tools .hierarchy-add-menu').count()&&await card.locator('.browser-actions > summary').count())await card.locator('.browser-actions > summary').click();
   await card.locator('.hierarchy-add-menu > summary').click();
   await card.getByRole('button',{name:'Create new unit',exact:true}).click();
   await page.getByRole('textbox',{name:'Unit name',exact:true}).press('Escape');
@@ -186,12 +191,15 @@ test('legacy class filters reveal new classes and units without enabling the lif
 });
 
 
-test('class rows retain lifecycle and date buttons, with tags beside the star and inside Edit',async t=>{
+test('class rows retain lifecycle and date shortcuts, with complete commands in one menu',async t=>{
   const {page,errors}=await fixture(t);
   const row=page.locator('.class-accordion-row').filter({hasText:'Current class'});
   await row.waitFor();
   assert.equal(await row.locator('.lifecycle-row-status').count(),0);
-  for(const label of ['Draft','Publish','Close for Submission'])assert.equal(await row.getByRole('button',{name:new RegExp('^'+label+':')}).isVisible(),true);
+  assert.equal(await row.getByRole('button',{name:/Publication options/}).isVisible(),true);
+  await row.locator('.browser-actions > summary').click();
+  for(const label of ['Move to Draft','Close for Submission'])assert.equal(await row.getByRole('button',{name:new RegExp('^'+label+':')}).isVisible(),true);
+  await row.locator('.browser-actions > summary').click();
   assert.equal(await row.locator('.accordion-name .library-tag-chip').textContent(),'ASL');
   assert.equal(await page.getByText('Manage private labels',{exact:true}).count(),0);
   await row.getByRole('button',{name:'Edit tags'}).click();
@@ -209,5 +217,31 @@ test('class rows retain lifecycle and date buttons, with tags beside the star an
   assert.equal(await dialog.isVisible(),true);
   assert.equal(await dialog.locator('[data-embedded-schedule] h3').evaluate(el=>el===document.activeElement),true);
   await dialog.getByText('Published · Start: No start · End: Infinity',{exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test('shared outline exposes columns, compresses expanded headers and supports explicit focus at desktop and mobile',async t=>{
+  const {page,courses,errors}=await fixture(t);
+  courses[0].units=[{id:'unit-one',title:'Practice unit',publication_state:'published',position:1,starts_at:null,ends_at:null,assignments:[],lessons:[],content_items:[]}];
+  await page.reload();
+  await page.getByRole('button',{name:'All',exact:true}).click();
+  const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Current class',exact:true})});
+  await card.locator('.browser-end-cell').waitFor();
+  assert.equal(await card.locator('.browser-status-cell').innerText(),'Published ▾');
+  assert.equal(await card.locator('.browser-actions').count(),1);
+  await card.getByRole('button',{name:'Current class',exact:true}).click();
+  assert.equal(await card.locator('.class-accordion-row > .browser-secondary-metadata').isVisible(),false);
+  assert.equal(await card.getByRole('button',{name:'Practice unit',exact:true}).isVisible(),true);
+  await card.locator('.class-accordion-row > .hierarchy-row-actions > .browser-actions > summary').click();
+  await card.getByRole('button',{name:'Focus class',exact:true}).click();
+  assert.equal(await page.locator('.teaching-class:visible').count(),1);
+  await page.getByRole('button',{name:'← Back to results',exact:true}).click();
+  assert.ok(await page.locator('.teaching-class:visible').count()>1);
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await mkdir('test-results/classes-redesign',{recursive:true});
+    await page.screenshot({path:`test-results/classes-redesign/teacher-${width}.png`,fullPage:true});
+  }
   assert.deepEqual(errors,[]);
 });
