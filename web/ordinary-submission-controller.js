@@ -16,7 +16,6 @@ export function createOrdinarySubmissionController({journal,uploads,api,onChange
     return {identity,draft:clone(draft),intent:clone(intent),server:clone(server),error,ordinary:true,
       final:!!accepted||!!pending,canReplace:!locked,canSubmit:permitted&&!pending&&(!intent?.rejected||reconciled),
       state:locked?'locked':pending?'submit-queued-local':accepted?ready?'submitted':'submitted-synchronizing':'draft',
-      label:locked?'Locked / read-only · '+({evaluation_locked:'evaluation started',closure_locked:'closed submission cohort',assignment_replaced:'assignment replaced',not_available:'publication or submission window closed'}[server.response_policy.reason]||server.response_policy.reason||'server permission denied'):intent?.rejected?'Reconciliation required · local work retained':pending?'Submission pending on this device · no server acknowledgement':accepted?ready?'Submitted':'Submitted · video synchronizing':permitted?'Draft / changes not submitted':'Draft retained · reconnect to verify submission permission',
       newerDraft:!!draft&&draft.takeId!==intent?.takeId,terminal:!!intent?.rejected};
   };
   const announce=()=>onChange(snapshot());
