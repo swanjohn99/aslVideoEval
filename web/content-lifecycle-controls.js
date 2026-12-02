@@ -152,7 +152,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   host.dataset.embeddedSchedule='true';host.classList.add('shared-schedule-fields');
   const owner=node('form');owner.id='embedded-schedule-'+crypto.randomUUID();owner.hidden=true;document.body.append(owner);
   const heading=node('h3','Schedule'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
-  status.setAttribute('role','status');actions.className='actions';
+  status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
   const save=button('Save schedule',()=>void submit()),reset=button('Reload schedule',()=>void load(true)),revise=button('Refresh revisions; retain edits',()=>void revisions());
   save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,fields,status,actions);
   const path='/api/content/'+kind+'/'+encodeURIComponent(id)+'/lifecycle';
@@ -203,7 +203,9 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
     setBusy(false);
     editor=null;fields.replaceChildren();
     const loaded=await load();
+    if(disposed)return;setBusy(true);
     try{await onChange?.();}catch(error){status.textContent='Schedule saved, but refreshing the list failed: '+error.message;return;}
+    finally{if(!disposed)setBusy(false);}
     if(!disposed)status.textContent=loaded?'Schedule saved. Other edits remain separate.':'Schedule saved. Reload to view updated dates.';
   }
   owner.onsubmit=event=>{event.preventDefault();void submit();};
