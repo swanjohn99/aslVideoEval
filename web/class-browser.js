@@ -15,10 +15,10 @@ export function browserSortHeader(organizer,level){
   const row=el('div','browser-sort-header');
   row.setAttribute('role','group');row.setAttribute('aria-label','Sort '+level);
   const selected=organizer.sortFor(level);
-  for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':'End date'],['status','Status']]){
+  for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':level==='classes'?'Schedule':'End date'],['status','Status']]){
     const active=selected.key===key;
     const control=button(label+(active?(selected.direction==='asc'?' ↑':' ↓'):''),()=>organizer.setSort(level,key),'quiet');
-    control.setAttribute('aria-label',label+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
+    control.setAttribute('aria-label',(level==='classes'&&key==='date'?'Sort by end date':label)+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
     control.setAttribute('aria-pressed',String(active));row.append(control);
   }
   return row;
@@ -59,12 +59,12 @@ export function decorateBrowserBranch(card,course){
     let menu=actions?.querySelector(':scope > details.browser-actions');
     if(!student&&actions){
       menu=document.createElement('details');menu.className='row-menu browser-actions';
-      const summary=document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+      const summary=document.createElement('summary');summary.textContent='More ▾';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
       const options=el('div','row-menu-options');menu.append(summary,options);
       // Move, never clone, existing commands so their handlers and mutable state survive.
       const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
       for(const control of candidates){
-        if(control.classList.contains('lifecycle-state-indicator'))continue;
+        if(control.classList.contains('lifecycle-state-indicator')||(kind==='class'&&control.classList.contains('hierarchy-add-menu')))continue;
         if(control.tagName==='DETAILS'&&control.classList.contains('row-menu')&&!control.classList.contains('hierarchy-add-menu')){
           options.append(...control.querySelector('.row-menu-options').children);control.remove();
         }else options.append(control);
@@ -76,8 +76,8 @@ export function decorateBrowserBranch(card,course){
     const end=el('div','browser-end-cell');
     const value=classEndDate({...item,schedule_timezone:course.schedule_timezone});
     const date=value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'No end date';
-    if(kind==='class'&&period){const start=classStartDate(course);period.textContent=start?'Starts '+start:'Set start';}
-    if(!student&&period){const target=button(date,()=>period.click(),'browser-text-target');target.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(target);}
+    if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
+    else if(!student&&period){const target=button(date,()=>period.click(),'browser-text-target');target.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(target);}
     else end.textContent=date;
     const status=el('div','browser-status-cell');
     if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
@@ -88,8 +88,8 @@ export function decorateBrowserBranch(card,course){
       target.setAttribute('aria-label','Publication options for '+(item.name||item.title)+', currently '+state);status.append(target);
     }
     row.insertBefore(end,actions||null);row.insertBefore(status,actions||null);
-    if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());}
-    if(expanded&&actions&&!student){
+    if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else{metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());if(!metadata.childElementCount)metadata.remove();}}
+    if(kind!=='class'&&expanded&&actions&&!student){
       const panel=box.querySelector(':scope > .class-expanded-panel,:scope > .unit-expanded-panel');
       const add=[...menu.querySelector('.row-menu-options').children].find(n=>n.classList.contains('hierarchy-add-menu'));
       if(panel&&add){const tools=el('div','browser-branch-tools');tools.append(add);panel.prepend(tools);}
@@ -148,7 +148,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
     check.onchange=async()=>{const desired=check.checked;check.checked=!!course.student_organization?.explicitly_added;check.disabled=true;try{await onPreference(course,{explicitly_added:desired});}finally{check.checked=!!course.student_organization?.explicitly_added;check.disabled=!online;}};
     label.append(check,document.createTextNode('Show in workspace'));controls.append(label);
   }
-  const personal=el('details','row-menu browser-actions'),personalSummary=el('summary','','⋯'),personalOptions=el('div','row-menu-options');
+  const personal=el('details','row-menu browser-actions'),personalSummary=el('summary','','More ▾'),personalOptions=el('div','row-menu-options');
   personalSummary.setAttribute('aria-label','All actions for '+course.name);
   personal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();personal.open=false;personalSummary.focus();}});
   personalOptions.append(organizer.favorite(course),organizer.associations(course));personal.append(personalSummary,personalOptions);controls.append(personal);
