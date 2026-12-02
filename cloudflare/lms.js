@@ -2,6 +2,7 @@ import {contentLifecycleRoute,contentLifecycleActive,closureStatements} from './
 import {lifecycleLog,lifecycleErrorCode,lifecycleRoute} from './lifecycle-observability.js';
 import {assignmentReviewRoute,studentAssignmentReview,acceptQuizAnswer} from './assignment-review.js';
 import {classLabelsRoute} from './class-labels.js';
+import {projectStudentOrganizations,studentClassPreferencesRoute} from './student-class-preferences.js';
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
 import {writtenResponseRoutes} from './written-responses.js';
 import {replacementRoutes,replacementPolicy,projectReplacementPolicies,onAssignmentReplacementReleased,selectedTaskDefinition} from './assignment-replacements.js';
@@ -588,7 +589,7 @@ async function preferredStudioView(env, user) {
 export async function dashboard(env, user) {
   env=await sharedContentEnvironment(env,user);
   return {content_lifecycle_active:await contentLifecycleActive(env),studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
-    classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating'),
+    classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await projectStudentOrganizations(env,user,await classTree(env,user,'participating')),
     pending_media: await projectPendingMedia(env, user)};
 }
 export async function workspace(env, user, view) {
@@ -1703,6 +1704,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
   }
   const contentCommand=await contentLifecycleRoute(req.clone(),env,user,path);if(contentCommand)return contentCommand;
   const historicalReview=await assignmentReviewRoute(req,env,user,path);if(historicalReview)return historicalReview;
+  const studentPreference=await studentClassPreferencesRoute(req.clone(),env,user,path);if(studentPreference)return studentPreference;
   const labelCommand=await classLabelsRoute(req.clone(),env,user,path);if(labelCommand)return labelCommand;
   if(env.sharedContent&&(/\/replacements$/.test(path)||path.includes('/written-response'))){
     if(req.method!=='GET'&&!(await policyFor(env)).writes_available) return json({error:'Writes are temporarily unavailable'},503);
