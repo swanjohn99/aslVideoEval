@@ -30,6 +30,30 @@ export function classFilterStatus(course,now=Date.now()){
   return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
 }
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
+export function normalizeSort(value){
+  return {key:['default','name','date','status'].includes(value?.key)?value.key:'default',direction:value?.direction==='desc'?'desc':'asc'};
+}
+export function nextSort(value,key){
+  const current=normalizeSort(value);
+  return current.key!==key?{key,direction:'asc'}:current.direction==='asc'?{key,direction:'desc'}:{key:'default',direction:'asc'};
+}
+export function sortBrowserItems(items,selection,level='classes'){
+  const {key,direction}=normalizeSort(selection);
+  if(key==='default')return [...items];
+  const sign=direction==='asc'?1:-1;
+  const date=item=>level==='content'&&item.kind==='assignment'?item.due_at:item.ends_at;
+  const status=item=>item.student_organization?(item.student_organization.active?0:({future:1,past:2}[item.status]??3)):({draft:0,published:1}[item.publication_state]??2);
+  return items.map((item,index)=>({item,index})).sort((a,b)=>{
+    let cmp=0;
+    if(key==='date'){
+      const x=date(a.item),y=date(b.item);
+      if(x==null||y==null)return x==null&&y==null?a.index-b.index:x==null?1:-1;
+      cmp=Number(x)-Number(y);
+    }else if(key==='name')cmp=String(a.item.name??a.item.title??'').localeCompare(String(b.item.name??b.item.title??''));
+    else cmp=status(a.item)-status(b.item);
+    return sign*cmp||a.index-b.index||String(a.item.id).localeCompare(String(b.item.id));
+  }).map(entry=>entry.item);
+}
 export function organizerSelection(value,labels,view){
   const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
   const legacy=value?.tab;
@@ -40,7 +64,7 @@ export function organizerSelection(value,labels,view){
   const selected=Array.isArray(value?.tagIds)?value.tagIds:legacy?.startsWith?.('label:')?[legacy.slice(6)]:[];
   const from=date(value?.from),to=date(value?.to),custom=value?.range==='custom'&&from&&to&&from<=to;
   return {statuses,tagIds:[...new Set(selected.filter(id=>available.has(id)))],favoritesOnly:value?.favoritesOnly===true,
-    range:custom?'custom':'all',from:custom?from:'',to:custom?to:''};
+    range:custom?'custom':'all',from:custom?from:'',to:custom?to:'',tagsExpanded:value?.tagsExpanded===true,sort:Object.fromEntries(['classes','units','content'].map(level=>[level,normalizeSort(value?.sort?.[level])]))};
 }
 // Use the inclusive scheduled end date in the class timezone; no start/creation fallback.
 export function classEndDate(course){
