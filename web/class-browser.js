@@ -137,7 +137,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
   title.append(name);if(!expanded)title.append(organizer.favorite(course),organizer.associations(course));
   const metadata=el('div','class-row-metadata');
   const status=el('span','content-badge',org?.active?'Active':course.status==='future'?'Future':'Inactive');
-  metadata.append(status);if(!expanded)metadata.prepend(el('span','form-note',classEndDate(course)||'No end date'));
+  metadata.append(status);
   if(!expanded&&org?.open_assignment_count)metadata.append(el('span','form-note',org.open_assignment_count+' open assignment'+(org.open_assignment_count===1?'':'s')));
   const controls=el('div','hierarchy-row-actions');
   if(org?.active)controls.append(el('span','form-note','Always in workspace'));
