@@ -21,12 +21,16 @@ async function handleApi(req, env, path) {
     if(path==='/api/lifecycle/release'&&req.method==='GET'){
       // Library HTML requires authentication at its normal URL. Verify the
       // actual bound asset without exposing a new unauthenticated HTML route.
-      const asset=await env.ASSETS.fetch(new Request(new URL('/library.html',req.url)));
+      const protected_assets={};
+      for(const path of ['/library.html','/welcome.html']){
+      const asset=await env.ASSETS.fetch(new Request(new URL(path,req.url)));
       if(!asset.ok)throw new Error('Release asset unavailable.');
       const digest=await crypto.subtle.digest('SHA-256',await asset.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+      protected_assets[path]=hash;
+      }
       return json({release_id:env.LIFECYCLE_RELEASE_ID||null,schema_fingerprint:env.LIFECYCLE_SCHEMA_FINGERPRINT||null,
-        resource_fingerprint:env.LIFECYCLE_RESOURCE_FINGERPRINT||null,protected_assets:{'/library.html':hash},
+        resource_fingerprint:env.LIFECYCLE_RESOURCE_FINGERPRINT||null,protected_assets,
         contracts:CONTENT_LIFECYCLE_CONTRACTS});
     }
     const origin = req.headers.get('Origin');
