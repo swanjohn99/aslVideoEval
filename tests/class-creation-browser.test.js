@@ -30,7 +30,7 @@ async function fixture(t,lifecycle=true){
   const page=await browser.newPage({viewport:{width:1360,height:1000}}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   const user={id:'teacher',display_name:'Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'17:00'};
-  const course=(id,name,extra={})=>({id,name,status:'current',publication_state:'published',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'17:00',submission_settings_configured:true,starts_at:null,ends_at:null,members:[],units:[],...extra});
+  const course=(id,name,extra={})=>({id,name,status:'current',publication_state:'published',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'17:00',submission_settings_configured:true,timing_revision:0,starts_at:null,ends_at:null,members:[],units:[],...extra});
   const courses=[course('current','Current class'),course('draft','Existing draft',{publication_state:'draft'}),course('past','Past class',{status:'past',ends_at:1})];
   let labels=[{id:'label',name:'ASL',revision:0}],memberships=[{label_id:'label',class_id:'current'}];
   let preferences={tab:'current',period:'all',from:'',to:''},revision=0,failNext=false,holdCreate=null,holdPreference=null,dashboardReads=0;
@@ -41,8 +41,10 @@ async function fixture(t,lifecycle=true){
     if(path==='/api/auth/status')return json({user});
     if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:[]});}
     if(path==='/api/class-labels')return json({labels,memberships});
-    if(path==='/api/class-labels/classes/current/tags'&&method==='PUT'){
-      const body=request.postDataJSON();
+    if(path==='/api/content/class/current/lifecycle'&&method==='POST'){
+      const command=request.postDataJSON();writes.push({path,body:command});
+      const settings=command.class_settings;courses[0].name=settings.name;
+      const body=settings.tags;if(!body)return json({ok:true});
       const desired=body.tags.map(name=>{let label=labels.find(l=>l.name===name);if(!label){label={id:'tag-'+labels.length,name,revision:0};labels.push(label);}return label.id;});
       memberships=memberships.filter(m=>m.class_id!=='current');memberships.push(...desired.map(label_id=>({label_id,class_id:'current'})));return json({ok:true});
     }
@@ -187,7 +189,7 @@ test('legacy class filters reveal new classes and units without enabling the lif
 
 
 test('class rows retain lifecycle and date buttons, with tags beside the star and inside Edit',async t=>{
-  const {page,errors}=await fixture(t);
+  const {page,errors,writes}=await fixture(t);
   const row=page.locator('.class-accordion-row').filter({hasText:'Current class'});
   await row.waitFor();
   assert.equal(await row.locator('.lifecycle-row-status').count(),0);
@@ -198,12 +200,15 @@ test('class rows retain lifecycle and date buttons, with tags beside the star an
   const dialog=page.locator('#class-settings-dialog');
   assert.equal(await dialog.isVisible(),true);
   assert.equal(await dialog.locator('#class-settings-tag-new-tag-input').evaluate(el=>el===document.activeElement),true);
-  await dialog.getByText('Save schedule separately from other edits. Scheduling does not publish.',{exact:true}).waitFor();
+  await dialog.locator('[data-embedded-schedule] input[type=date]').first().waitFor();
+  assert.equal(await dialog.getByRole('button',{name:/^(Save schedule|Reload schedule|Save tags|Reset tags)$/}).count(),0);
   await dialog.locator('#class-settings-tag-new-tag-input').fill('University A');
   await dialog.locator('#class-settings-tag-add-tag').click();
-  await dialog.locator('#class-settings-tag-save-tags').click();
-  await dialog.getByText('Tags saved.',{exact:true}).waitFor();
-  await dialog.locator('#class-settings-close').click();
+  assert.equal(writes.length,0);
+  await dialog.getByRole('button',{name:'Save class',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].body.class_settings.tags.tags,['ASL','University A']);
   assert.deepEqual(await row.locator('.accordion-name .library-tag-chip').allTextContents(),['ASL','University A']);
   await row.getByRole('button',{name:'Edit class period for Current class'}).click();
   assert.equal(await dialog.isVisible(),true);
