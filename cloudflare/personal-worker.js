@@ -105,6 +105,12 @@ export default {
       catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/grant','/grant/','/grant.html'].includes(url.pathname)) {
+      if(!env.DB)return json({error:'Database unavailable.'},503);
+      const user=await actorFor(request,env.DB);
+      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/grant'+url.search),url.origin),302);
+      if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
+    }
     if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
       const user=await actorFor(request,env.DB);
       if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
@@ -147,3 +153,4 @@ export default {
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };
+
