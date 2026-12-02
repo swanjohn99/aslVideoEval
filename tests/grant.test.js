@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handleGrant} from '../cloudflare/grant.js';
+import {grantPlans} from '../web/grant-plans.js';
+const url='https://example.com/api/grant';
+const payload={business_name:'Tutor',website:'',statement:'I teach independent students through online lessons.',plan_id:'starter',agree:true,monthly_price:0};
+const request=(body=payload)=>new Request(url,{method:'POST',headers:{Origin:'https://example.com'},body:JSON.stringify(body)});
+test('grant tiers increase capacity, price and retention',()=>{for(let i=1;i<grantPlans.length;i++)for(const key of ['price','students','gb','days'])assert.ok(grantPlans[i][key]>grantPlans[i-1][key]);});
+test('requires authentication and valid application',async()=>{assert.equal((await handleGrant(request(),null,null)).status,401);assert.equal((await handleGrant(request({...payload,plan_id:'fake'}),null,{id:'u'})).status,400);});
+test('uses server pricing and rejects duplicate submissions',async()=>{let args,changes=1;const db={prepare:()=>({bind:(...a)=>{args=a;return {run:async()=>({meta:{changes}})}}})};const response=await handleGrant(request(),db,{id:'u'});assert.equal(response.status,201);assert.equal(args[5],9);assert.equal((await response.json()).application.status,'pending');changes=0;assert.equal((await handleGrant(request(),db,{id:'u'})).status,409);});
