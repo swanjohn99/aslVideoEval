@@ -18,6 +18,8 @@ import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
+import {browserResults,renderBrowserRows,studentClassRow} from './class-browser.js';
+import {createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {contentLifecycleControls,lifecycleScheduleText,mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 
 const $ = id => document.getElementById(id);
@@ -73,7 +75,7 @@ let quizRedirectPending = false;
 let assignmentVideoValidated = false;
 let assignmentValidationToken = 0;
 let availabilityRefreshTimer=null;
-function scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of [...(data?.classes_teaching||[]),...(data?.classes_participating||[])]){times.push(course.starts_at,course.ends_at);for(const unit of course.units||[]){times.push(unit.starts_at,unit.ends_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at,lesson.ends_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at,assignment.response_policy?.next_change_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}
+function scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of [...(data?.classes_teaching||[]),...(data?.classes_participating||[])]){times.push(course.starts_at,course.ends_at,course.student_organization?.next_change_at);for(const unit of course.units||[]){times.push(unit.starts_at,unit.ends_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at,lesson.ends_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at,assignment.response_policy?.next_change_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}
 // UI adapter for the same D1 destination lock used by student submissions.
 // This interface has no automatic lock setter in the present PR.
 function setAssignmentVideoLock(locked) {
@@ -741,7 +743,10 @@ function breadcrumbVisibilityButton(kind,item) {
 const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
-const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true)});
+const studentClassesView=new URLSearchParams(location.search).get('view')==='participating';
+const studentPreferenceClient=createStudentPreferenceClient();
+async function changeStudentPreference(course,patch){try{const result=await studentPreferenceClient.mutate(course,patch);await refresh();return result;}catch(error){message(error.message,true);renderDashboard();throw error;}}
+const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true),onStudentPreference:changeStudentPreference});
 function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
@@ -1100,22 +1105,13 @@ const expandedClassTitleObserver=new ResizeObserver(entries=>{
   for(const {target} of entries)updateExpandedClassTitle(target);
 });
 function renderOrganizedParticipatingClass(match){
-  const {course}=match,card=document.createElement('article');card.className='cloud-class';
-  const title=document.createElement('h2');title.textContent=course.name;
-  const expanded=searchingClasses()?(teachingUI.searchClassId===undefined?match.units.size>0:teachingUI.searchClassId===course.id):organizerOpenClasses.has(course.id);
-  const toggle=actionButton(expanded?'Collapse':'Expand',()=>{if(!dismissInlineEditor(false))return;if(searchingClasses())teachingUI.searchClassId=expanded?null:course.id;else if(expanded)organizerOpenClasses.delete(course.id);else organizerOpenClasses.add(course.id);renderDashboard();});toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${course.name}`);
-  card.append(title,toggle,organizer.badge(course),organizer.favorite(course),organizer.associations(course));
-  if(expanded)for(const unit of course.units){
-    const section=document.createElement('section'),unitMatch=match.units.get(unit.id),open=branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!!unitMatch?.items.size);
-    const unitToggle=actionButton(unit.title,()=>{setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),!open);renderDashboard();});unitToggle.setAttribute('aria-expanded',String(open));section.append(unitToggle);
-    if(open)for(const item of [...(unit.lessons||[]).map(item=>({...item,kind:'lesson'})),...(unit.assignments||[]).map(item=>({...item,kind:'assignment'}))]){
-      const link=document.createElement('a');link.className='button secondary';const params=new URLSearchParams({view:'participating',class:course.id,unit:unit.id});params.set(item.kind==='lesson'?'unit_lesson':'assignment',item.id);link.href='/studio?'+params;link.textContent=item.title;section.append(link);
-      const state=document.createElement('p');state.className='form-note';state.setAttribute('role','status');
-      state.textContent=lifecycleScheduleText(item,course.schedule_timezone||'UTC')+(item.kind==='assignment'?(item.response_policy?.can_respond===false?' · Read-only: '+(item.response_policy.reason||'server permission denied'):item.response_policy?.complete?' · Accepted work available in Studio':' · Open Studio to save drafts or submit'): '');section.append(state);
-    }
-    card.append(section);
-  }
-  return card;
+  const {course}=match,searching=searchingClasses();
+  const expanded=searching?(teachingUI.searchClassId===undefined?match.units.size>0:teachingUI.searchClassId===course.id):organizerOpenClasses.has(course.id);
+  const toggle=()=>{if(searching)teachingUI.searchClassId=expanded?null:course.id;else if(expanded)organizerOpenClasses.delete(course.id);else organizerOpenClasses.add(course.id);renderDashboard();restoreClassFocus('class:'+course.id);};
+  return studentClassRow(match,{organizer,expanded,searching,online:navigator.onLine!==false,onClassToggle:toggle,
+    unitExpanded:(unit,m)=>branchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,!!m?.items.size),
+    onUnitToggle:(unit,open)=>{setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searching,open);renderDashboard();restoreClassFocus('unit:'+unit.id);},
+    onPreference:async(c,p)=>{try{await changeStudentPreference(c,p);}catch{}}});
 }
 function renderTeachingClass(course,match,expandedClassId){
    const archived=Boolean(course.archived_at),searching=searchingClasses();
@@ -1254,7 +1250,7 @@ function renderDashboard() {
   $('auth').hidden = true; $('dashboard').hidden = !$('teaching-library-page').hidden; $('account-actions').hidden = false;
   document.body.classList.remove('landing-mode'); document.body.classList.add('cloud-classes-mode'); $('landing-nav').hidden = true;
   $('classes-header-controls').hidden = $('dashboard').hidden;
-  accountMenu.setUser(data.user, {teacher:true});
+  accountMenu.setUser(data.user, {teacher:!studentClassesView});
   // Refresh server data without replacing the mounted editor or its unsaved media.
   if(inlineAssignmentHost||unitLessonEditor.isInline()){refreshVisibleScheduleControls();return;}
   if(inlineCreationHost){refreshVisibleScheduleControls();return;}
@@ -1273,8 +1269,8 @@ function renderDashboard() {
   $('class-organizer').hidden=!activeOrganizer;
   $('add-class').hidden=activeOrganizer&&organizer.view==='participating';
   document.querySelector('#classes-header-controls > .teaching-menu').hidden=activeOrganizer&&organizer.view==='participating';
-  const courses=orderClassesNewestFirst(activeOrganizer?organizer.classes():data.classes_teaching),query=teachingUI.query.trim();
-  const results=searchTeachingClasses(courses,activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods,query);
+  const courses=activeOrganizer?organizer.classes():data.classes_teaching,query=teachingUI.query.trim();
+  const results=browserResults(courses,query,c=>activeOrganizer?organizer.assigned(c).map(t=>t.name):[],activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods);
   const teaching=$('teaching-classes'),active=document.activeElement;
   teaching.removeAttribute('role');
   teaching.closest('.classes-section').setAttribute('aria-label',activeOrganizer&&organizer.view==='participating'?'Classes you take':'Classes you teach');
@@ -1282,20 +1278,20 @@ function renderDashboard() {
   expandedClassTitleObserver.disconnect();
   // In search, automatically reveal only the first matching descendant until a class is explicitly toggled.
   const expandedClassId=query?(teachingUI.searchClassId===undefined?(results.find(match=>match.units.size>0)?.course.id??null):teachingUI.searchClassId):teachingUI.openClassId;
-  teaching.replaceChildren(...results.map(match=>activeOrganizer&&organizer.view==='participating'?renderOrganizedParticipatingClass(match):renderTeachingClass(match.course,match,expandedClassId)));
+  renderBrowserRows(teaching,results,match=>activeOrganizer&&organizer.view==='participating'?renderOrganizedParticipatingClass(match):renderTeachingClass(match.course,match,expandedClassId));
   for(const title of teaching.querySelectorAll('.class-accordion-row > .accordion-name > .accordion-name-button[aria-expanded="true"]')){
     updateExpandedClassTitle(title);
     expandedClassTitleObserver.observe(title);
   }
   const count=results.reduce((total,match)=>total+match.count,0);
-  $('class-search-status').textContent=activeOrganizer?`Showing ${results.length} of ${data.classes_teaching.length} classes${query?' · '+count+' matching titles':''}.`:query?`${results.length} ${results.length===1?'class':'classes'} found · ${count} matching ${count===1?'title':'titles'}.`:'';
-  if(!results.length)teaching.append(empty(!teachingUI.periods.size?'No categories selected. Choose a category or reset filters.':query?'No classes, units, lessons, or assignments match your search.':activeOrganizer&&data.classes_teaching.length?'No classes match the selected filters.':courses.length?'No classes in the selected categories.':'Create a class to start teaching.'));
+  $('class-search-status').textContent=activeOrganizer?`Showing ${results.length} of ${(studentClassesView?data.classes_participating:data.classes_teaching).length} classes${query?' · '+count+' matching titles':''}.`:query?`${results.length} ${results.length===1?'class':'classes'} found · ${count} matching ${count===1?'title':'titles'}.`:'';
+  if(!results.length)teaching.append(empty(studentClassesView?(query?'No classes match your search.':data.classes_participating.length?'No classes match the selected filters.':'You are not enrolled in any classes.'):!teachingUI.periods.size?'No categories selected. Choose a category or reset filters.':query?'No classes, units, lessons, or assignments match your search.':activeOrganizer&&data.classes_teaching.length?'No classes match the selected filters.':courses.length?'No classes in the selected categories.':'Create a class to start teaching.'));
   restoreClassFocus(key);
 }
 async function refresh() {
   data = await request('/api/lms/dashboard');
   if(data.content_lifecycle_active){
-    await organizer.load(data.user.id,'teaching',data.classes_teaching);
+    await organizer.load(data.user.id,studentClassesView?'participating':'teaching',studentClassesView?data.classes_participating:data.classes_teaching);
   }
   videoStorage.setUser(data.user);
   if (teachingLibraryAccount !== data.user.id) {
