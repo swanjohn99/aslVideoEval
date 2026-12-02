@@ -59,7 +59,7 @@ export function decorateBrowserBranch(card,course){
     let menu=actions?.querySelector(':scope > details.browser-actions');
     if(!student&&actions){
       menu=document.createElement('details');menu.className='row-menu browser-actions';
-      const summary=document.createElement('summary');summary.textContent='More ▾';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+      const summary=document.createElement('summary');summary.textContent=kind==='class'?'More ▾':'⋯';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
       const options=el('div','row-menu-options');menu.append(summary,options);
       // Move, never clone, existing commands so their handlers and mutable state survive.
       const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
