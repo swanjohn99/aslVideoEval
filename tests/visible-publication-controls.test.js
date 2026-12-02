@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {contentLifecycleControls, publicationStatus} from '../web/content-lifecycle-controls.js';
 
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; this.classList = {add() {}}; }
   append(...children) { this.children.push(...children); }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(key, value) { this.listeners[key] = value; }
