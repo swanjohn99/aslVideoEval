@@ -501,7 +501,7 @@ async function classTree(env, user, view) {
   const attempts = view === 'participating' ? await rows(statement(env,
     'SELECT id,assignment_id,status,started_at,submitted_at,attempt_count FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
   const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
-  const teachingOrderRows = view === 'teaching' && units.length ? await rows(statement(env, `SELECT unit_id,item_kind,item_id,ordinal FROM unit_content_order
+  const teachingOrderRows = units.length ? await rows(statement(env, `SELECT unit_id,item_kind,item_id,ordinal FROM unit_content_order
     WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal`, JSON.stringify(units.map(unit => unit.id)))) : [];
   const teachingOrderByUnit = new Map();
   for (const item of teachingOrderRows) {
@@ -552,7 +552,7 @@ async function classTree(env, user, view) {
     // Current units are available even before content is added. Preserve the existing
     // navigation for released assignments and historical content outside the current period.
     if(view==='participating')course.units=course.units.filter(unit=>unit.status==='current'||unit.lessons.length||unit.assignments.length);
-    if (view === 'teaching' && course.units.length) {
+    if (course.units.length) {
       for (const unit of course.units) {
         const lessonById = new Map(unit.lessons.map(item => [item.id,item]));
         const assignmentById = new Map(unit.assignments.map(item => [item.id,item]));
@@ -579,6 +579,28 @@ async function classTree(env, user, view) {
       const children=unit.assignments.filter(a=>a.replaces_assignment_id);
       unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
     }
+  }
+  if(view==='participating')for(const course of classes)for(const unit of course.units){
+    // Use the finalized student projections, never the teacher content or
+    // roster. Keep replacement versions under an accessible root in order.
+    const byId=new Map(unit.assignments.map(item=>[item.id,item]));
+    const rawById=new Map(assignments.filter(item=>item.unit_id===unit.id).map(item=>[item.id,item]));
+    const groups=new Map();
+    for(const item of unit.assignments){
+      const raw=rawById.get(item.id);
+      if(raw?.replaces_assignment_id&&byId.has(raw.replacement_group_id)){
+        const group=groups.get(raw.replacement_group_id)||[];
+        group.push({...item,kind:'assignment',replacement_sequence:raw.replacement_sequence});
+        groups.set(raw.replacement_group_id,group);
+      }
+    }
+    const childIds=new Set([...groups.values()].flat().map(item=>item.id));
+    unit.content_items=unit.content_items.filter(item=>!childIds.has(item.id)).flatMap(item=>{
+      if(item.kind!=='assignment')return [item];
+      const current=byId.get(item.id);if(!current)return [];
+      return [{kind:'assignment',...current,creation_order:item.creation_order,
+        replacement_children:(groups.get(item.id)||[]).sort((a,b)=>a.replacement_sequence-b.replacement_sequence)}];
+    });
   }
   return classes;
 }
