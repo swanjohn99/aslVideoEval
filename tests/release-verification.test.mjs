@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {verifyDeployedRelease} from '../scripts/release-verification.mjs';
 const hash=body=>createHash('sha256').update(body).digest('hex');
-const manifest={release_id:'new',schema_fingerprint:'schema',contracts:{v:2},assets:{'/a.js':hash('new asset'),'/library.html':hash('protected')}};
+const manifest={release_id:'new',schema_fingerprint:'schema',contracts:{v:2},assets:{'/a.js':hash('new asset'),'/library.html':hash('protected'),'/welcome.html':hash('welcome')}};
 function fixture(asset,overrides={}){
   let attempts=0;const waits=[],paths=[];
   const fetchImpl=async(url,options)=>{
     const path=new URL(url).pathname;paths.push(path);
     assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
-    if(path==='/api/lifecycle/release'){attempts++;return Response.json({...manifest,protected_assets:{'/library.html':hash('protected')},...overrides});}
+    if(path==='/api/lifecycle/release'){attempts++;return Response.json({...manifest,protected_assets:{'/library.html':hash('protected'),'/welcome.html':hash('welcome')},...overrides});}
     if(path==='/lifecycle-release.json')return Response.json(manifest);
     if(path==='/a.js')return new Response(asset(attempts));
     throw Error('Unexpected public fetch '+path);
@@ -21,6 +21,7 @@ test('transient stale asset retries the whole canonical release and verifies has
   assert.equal(await verifyDeployedRelease(f.options),manifest);
   assert.deepEqual(f.waits,[1]);assert.equal(f.attempts(),2);
   assert.equal(f.paths.includes('/library.html'),false);
+  assert.equal(f.paths.includes('/welcome.html'),false);
 });
 test('persistent wrong bytes never pass, with actual and expected hash diagnostics',async()=>{
   const f=fixture(()=> 'old asset');
@@ -28,7 +29,7 @@ test('persistent wrong bytes never pass, with actual and expected hash diagnosti
   assert.deepEqual(f.waits,[1,2]);assert.equal(f.attempts(),3);
 });
 test('wrong protected asset and wrong release identity fail closed',async()=>{
-  for(const overrides of [{protected_assets:{}},{release_id:'old'}]){
+  for(const overrides of [{protected_assets:{}},{protected_assets:{'/library.html':hash('protected'),'/welcome.html':hash('wrong welcome')}},{release_id:'old'}]){
     const f=fixture(()=> 'new asset',overrides);
     await assert.rejects(verifyDeployedRelease(f.options),/Maintenance remains enabled/);
   }
