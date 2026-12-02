@@ -1,5 +1,4 @@
 import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
-import {openInactiveClassDialog} from './class-browser.js';
 import {workspaceClasses,createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
@@ -160,7 +159,7 @@ let studioRestoringScroll = false, studioInitialized = false;
 const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 const studioStartupParams = new URLSearchParams(location.search);
-let temporaryStudentClassId=null,studentWorkspacePicker=null,studentOrganizationTimer=null;
+let temporaryStudentClassId=null,studentOrganizationTimer=null;
 const studentWorkspaceEnabled=()=>cloudStorage&&isLmsStudent&&!!lmsDashboard?.content_lifecycle_active;
 const displayStudioClasses=()=>studentWorkspaceEnabled()?workspaceClasses(lmsClassTree?.classes||[],temporaryStudentClassId):lmsClassTree?.classes||[];
 const studentWorkspaceOnly=()=>workspaceClasses(lmsClassTree?.classes||[]);
@@ -169,10 +168,6 @@ const studentPreferenceClient=createStudentPreferenceClient({online:()=>!studioC
   const existing=lmsDashboard?.classes_participating?.find(c=>c.id===course.id);
   if(existing)existing.student_organization=course.student_organization;
 }});
-async function classBrowserRequest(path,options={}){
-  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
-  const result=await r.json();if(!r.ok){const error=new Error(result.error?.message||result.error||'Class organization request failed.');error.status=r.status;throw error;}return result;
-}
 function scheduleStudentOrganizationRefresh(){
   clearTimeout(studentOrganizationTimer);
   if(!studentWorkspaceEnabled()||studioConnectivity.isOffline())return;
@@ -182,8 +177,7 @@ function scheduleStudentOrganizationRefresh(){
 async function refreshStudentOrganization(){
   if(!studentWorkspaceEnabled()||studioConnectivity.isOffline())return;
   try{
-    if(studentWorkspacePicker?.dialog.open)await studentWorkspacePicker.reload();
-    else await refreshCloudWorkspace();
+    await refreshCloudWorkspace();
   }catch(error){console.warn('Student organization refresh:',error.message);}
 }
 async function prepareStudentPreference(course,patch){
@@ -218,7 +212,6 @@ async function afterStudentPreference(course,patch){
       const target=lmsDashboard.classes_participating.find(c=>c.id===course.id);
       if(!target)throw new Error('Class is no longer available.');
       await studentPreferenceClient.mutate(target,{explicitly_added:true});notice.hidden=true;render();
-      if(studentWorkspacePicker?.dialog.open)await studentWorkspacePicker.reload();
     }catch(error){notify(error.message,true);}},'quiet small');
     notice.append(undo);notice.hidden=false;
   }
@@ -229,18 +222,7 @@ async function changeStudentWorkspace(course,patch){
   try{await studentPreferenceClient.mutate(course,patch);await afterStudentPreference(course,patch);}
   catch(error){notify(error.message,true);render();}
 }
-function openStudentWorkspacePicker(){
-  if(!studentWorkspaceEnabled()||studentWorkspacePicker?.dialog.open)return;
-  if(studioConnectivity.isOffline()){notify('Connect to the internet to organize your workspace.',true);return;}
-  studentWorkspacePicker=openInactiveClassDialog({account:lmsUser.id,request:classBrowserRequest,preferenceClient:studentPreferenceClient,
-    loadDashboard:async()=>{await refreshLmsNavigation();render();return lmsDashboard;},
-    onBeforePreference:prepareStudentPreference,onChange:afterStudentPreference,
-    onOpen:async(course,unit,item)=>{
-      studentWorkspacePicker.dialog.close();temporaryStudentClassId=course.id;
-      const target={kind:item.kind==='lesson'?'lessons':'assignments',classId:course.id,unitId:unit.id,itemId:item.id};
-      await requestStudioNavigation(target);
-    }});
-}
+function openStudentClasses(){location.assign('/classes?view=participating');}
 function renderStudentWorkspaceActions(box,course){
   if(!studentWorkspaceEnabled()||!course?.student_organization||course.student_organization.active)return;
   const added=course.student_organization.explicitly_added;
@@ -2335,7 +2317,7 @@ function render() {
     welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
       ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Switch to Student mode</strong> in your account menu to view the classes you are taking.'
       : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.';
-    if(emptyMode==='student-workspace'){const text=welcome.querySelector('p');text.textContent='No classes in your workspace. ';text.append(button('Add to workspace',openStudentWorkspacePicker,'primary'));}
+    if(emptyMode==='student-workspace'){const text=welcome.querySelector('p');text.textContent='No classes in your workspace. ';text.append(button('Add to workspace',openStudentClasses,'primary'));}
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
     $('video-list-panel').hidden = true;
@@ -4670,7 +4652,7 @@ async function boot() {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
     $('classes-link').hidden = browserStorage || !isLmsTeacher;
-    $('student-workspace-add').hidden=!studentWorkspaceEnabled();$('student-workspace-add').onclick=openStudentWorkspacePicker;
+    $('student-workspace-add').hidden=browserStorage||!isLmsStudent;$('student-workspace-add').onclick=openStudentClasses;
     scheduleStudentOrganizationRefresh();
     if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
