@@ -29,7 +29,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   return 'Published';
 }
 
-export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError}) {
+export function contentLifecycleControls({kind, item, course, request, beforeChange = () => true, onChange, onError, showSchedule = true}) {
   const wrap = node('div'); wrap.className = 'content-lifecycle-controls schedule-controls';
   wrap.dataset.scheduleKind = kind; wrap.dataset.scheduleEntity = item.id;
   wrap.dataset.scheduleCourse = course.id; wrap.dataset.scheduleUnit = kind === 'unit' ? item.id : item.unit_id || '';
@@ -63,7 +63,8 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   };
   const primary = node('div'); primary.className = 'lifecycle-primary-actions';
   primary.append(actionButton('draft', 'Draft'), actionButton('publish', 'Publish'),
-    actionButton('close', 'Close for Submission'), actionButton('schedule', 'Schedule'));
+    actionButton('close', 'Close for Submission'));
+  if(showSchedule)primary.append(actionButton('schedule', 'Schedule'));
   choices.append(actionButton('delete', 'Delete', false, true));
   if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
   menu.addEventListener('keydown', event => {
@@ -143,4 +144,73 @@ function openLifecycleDialog({snapshot, path, action, label, recursive, timezone
   };
   dialog.append(form); document.body.append(dialog);
   dialog.addEventListener('close', () => dialog.remove(), {once: true}); dialog.showModal();
+}
+
+/** Host the shared schedule editor inside an existing edit view. The associated
+ * form is separate so authored edits and lifecycle transactions cannot mix. */
+export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
+  host.dataset.embeddedSchedule='true';host.classList.add('shared-schedule-fields');
+  const owner=node('form');owner.id='embedded-schedule-'+crypto.randomUUID();owner.hidden=true;document.body.append(owner);
+  const heading=node('h3','Schedule'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
+  status.setAttribute('role','status');actions.className='actions';
+  const save=button('Save schedule',()=>void submit()),reset=button('Reload schedule',()=>void load(true)),revise=button('Refresh revisions; retain edits',()=>void revisions());
+  save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,fields,status,actions);
+  const path='/api/content/'+kind+'/'+encodeURIComponent(id)+'/lifecycle';
+  let snapshot=null,editor=null,command=null,busy=false,disposed=false,baseline='';
+  const currentValues=()=>JSON.stringify([...fields.querySelectorAll('input,select')].map(input=>input.value));
+  const dirty=()=>!!editor&&currentValues()!==baseline;
+  function setBusy(value){busy=value;save.disabled=value||!editor;reset.disabled=value||!!command;revise.disabled=value||!!command;editor?.setDisabled(value||!!command);}
+  async function load(ask=false){
+    if(disposed||busy||command)return false;
+    if(ask&&dirty()&&!confirm('Discard unsaved schedule edits and reload?'))return false;
+    setBusy(true);
+    try{
+      const next=await request(path);if(disposed)return false;
+      const descendants=next.descendants||[],protectedItems=[next.item,...descendants].filter(row=>row.protected_closure);
+      const note=protectedItems.length?node('p','Protected closures: '+protectedItems.map(row=>row.title||row.id).join(', ')+'. Extensions never reopen accepted work.'):null;
+      editor=createScheduleEditor({item:next.item,timezone:next.schedule_timezone||course.schedule_timezone||'UTC',deadlineTime:next.submission_deadline_time,descendants,beforePreview:note});
+      snapshot=next;fields.replaceChildren(editor.element);
+      for(const input of fields.querySelectorAll('input,select,button'))input.setAttribute('form',owner.id);
+      baseline=currentValues();status.textContent='Save schedule separately from other edits. Scheduling does not publish.';save.textContent='Save schedule';revise.hidden=true;return true;
+    }catch(error){if(!disposed)status.textContent=error.message;return false;}
+    finally{if(!disposed)setBusy(false);}
+  }
+  async function revisions(){
+    if(busy||command||disposed)return;setBusy(true);
+    try{snapshot=await request(path);status.textContent='Revisions refreshed. Review retained edits before saving.';revise.hidden=true;}
+    catch(error){status.textContent=error.message;}
+    finally{if(!disposed)setBusy(false);}
+  }
+  async function submit(){
+    if(disposed||busy||!editor)return;
+    if(!command&&!editor.validate()){status.textContent='Choose valid dates and a positive whole-week duration.';return;}
+    if(!command){
+      const patch=editor.changedPatch(snapshot.item);
+      if(!Object.keys(patch).length){status.textContent='No schedule changes.';baseline=currentValues();return;}
+      command=JSON.stringify({contract_version:1,client_request_id:crypto.randomUUID(),action:'schedule',expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision,schedule:patch});
+    }
+    setBusy(true);
+    try{await request(path,{method:'POST',body:command});command=null;baseline=currentValues();}
+    catch(error){
+      if(disposed)return;
+      const names=(error.conflicting_ids||[]).map(id=>[snapshot.item,...(snapshot.descendants||[])].find(row=>row.id===id)?.title||id);
+      status.textContent=error.message+(names.length?' Conflicting items: '+names.join(', ')+'.':'')+' Your edits are retained.';
+      if(error.status){command=null;save.textContent='Save schedule';revise.hidden=false;}
+      else save.textContent='Retry same command';
+      setBusy(false);return;
+    }
+    if(disposed)return;
+    setBusy(false);
+    editor=null;fields.replaceChildren();
+    const loaded=await load();
+    try{await onChange?.();}catch(error){status.textContent='Schedule saved, but refreshing the list failed: '+error.message;return;}
+    if(!disposed)status.textContent=loaded?'Schedule saved. Other edits remain separate.':'Schedule saved. Reload to view updated dates.';
+  }
+  owner.onsubmit=event=>{event.preventDefault();void submit();};
+  void load();
+  return {
+    canLeave(){if(busy||command){status.textContent='Finish or retry the schedule save first.';return false;}return !dirty()||confirm('Discard unsaved schedule changes?');},
+    canSaveOther(){if(busy||command||dirty()){status.textContent='Save or reload schedule changes before saving other settings.';host.scrollIntoView({block:'nearest'});return false;}return true;},
+    dispose(){disposed=true;owner.remove();}
+  };
 }
