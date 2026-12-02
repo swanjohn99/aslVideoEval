@@ -30,6 +30,8 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     studioTabbed:()=>tabbed,studioScope:()=> 'teacher',studioNavigation:createStudioNavigation(),
     studioLessons:()=>[],lmsAssignmentContext:()=>null,emptyClassesMode:()=>null,
     allLmsClasses:()=>env.lmsClassTree.classes,searchableBreadcrumb:control=>control,
+    displayStudioClasses:()=>env.lmsClassTree.classes,studentWorkspaceEnabled:()=>false,
+    renderStudentWorkspaceActions(){},
     updateTeacherUploadVisibility(){},cacheCurrentTeacherAssignment(){},
     feedbackHandoff:{cancel(){}},render(){},historyReplace:url=>{env.url=url;},
     studioReleaseFilter:dashboard=>dashboard,

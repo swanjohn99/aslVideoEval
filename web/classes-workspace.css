@@ -1,71 +1,71 @@
 /* Classes hierarchy: the supplied prototype's row structure and dimensions.
    Shared media editors and Library routes retain their own styles. */
-body.cloud-classes-mode:not(.teaching-library-route){font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;color:#202b3b;background:#f5f7fa}
-body.cloud-classes-mode:not(.teaching-library-route) .cloud-main{max-width:1500px;width:100%;box-sizing:border-box;padding:16px 24px 48px;margin:auto}
-body.cloud-classes-mode .classes-section{padding:0}
-body.cloud-classes-mode .class-grid{display:block}
-body.cloud-classes-mode .cloud-class{container-type:inline-size;margin:9px 0;border:1px solid #d9e0e8;border-radius:9px;background:#fff;box-shadow:0 1px 2px #172b4410;padding:0}
-body.cloud-classes-mode .class-accordion-row,body.cloud-classes-mode .unit-accordion-row{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:10px;min-height:0}
-body.cloud-classes-mode .accordion-name{display:flex;flex-direction:row;align-items:center;flex:1;min-width:105px;gap:2px}
-body.cloud-classes-mode .accordion-toggle{width:32px;flex:0 0 32px;min-height:34px;height:34px}
-body.cloud-classes-mode .accordion-name-button{display:block;flex:1;min-width:0;width:auto;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 2px;font-size:14px;font-weight:650;border:0;background:transparent}
-body.cloud-classes-mode .rename-trigger{width:28px;min-height:30px;padding:4px;flex:none;border:0;background:transparent;color:#647184;font-size:17px}
-body.cloud-classes-mode .class-row-metadata,body.cloud-classes-mode .hierarchy-row-actions{display:flex;align-items:center;flex-shrink:0;gap:5px}
-body.cloud-classes-mode .class-row-metadata button,body.cloud-classes-mode .hierarchy-row-actions button,body.cloud-classes-mode .hierarchy-row-actions summary{min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;border:1px solid #cbd4e0;border-radius:6px;background:#fff;color:#263449;font-weight:500;white-space:nowrap}
-body.cloud-classes-mode .class-row-metadata .scheduled{background:#eff5ff;color:#1d4ed8;border-color:#a9c2f9}
-body.cloud-classes-mode .hierarchy-row-actions .primary,body.cloud-classes-mode .hierarchy-add-menu>summary{background:#2563eb;border-color:#2563eb;color:white}
-body.cloud-classes-mode .hierarchy-row-actions summary{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:34px}
-body.cloud-classes-mode .row-menu{position:relative;flex:none}
-body.cloud-classes-mode .row-menu-options{position:absolute;right:0;top:calc(100% + 5px);width:234px;min-width:0;padding:5px;z-index:45;border:1px solid #d9e0e8;border-radius:7px;background:#fff;box-shadow:0 8px 25px #192c4622}
-body.cloud-classes-mode .row-menu-options button{display:flex;width:100%;justify-content:flex-start;border:0;white-space:normal;text-align:left}
-body.cloud-classes-mode .class-expanded-panel{border-top:1px solid #e5e9ef;padding:3px 10px 11px 28px}
-body.cloud-classes-mode .hierarchy-full-title{font-weight:600;padding:9px 0;overflow-wrap:anywhere}
-body.cloud-classes-mode .teaching-units{padding:0}
-body.cloud-classes-mode .teaching-unit{border:1px solid #dce3eb;border-radius:7px;margin-top:7px;background:#fff}
-body.cloud-classes-mode .unit-accordion-row{padding:7px 8px}
-body.cloud-classes-mode .unit-expanded-panel{padding:0 10px 8px 29px}
-body.cloud-classes-mode .unit-accordion-row .schedule-controls{flex:none;display:flex}
-body.cloud-classes-mode .unit-accordion-row .schedule-controls button{font-size:12px;min-height:34px;min-width:0;padding:6px 10px;border:1px solid #cbd4e0;border-radius:6px}
-body.cloud-classes-mode .ordered-content-row{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;border-top:1px solid #e9edf2;padding:7px 0}
-body.cloud-classes-mode .ordered-content-row .content-kind{display:block;flex:0 0 70px;font-size:11px;color:#647184;border:0;padding:0;font-weight:400}
-body.cloud-classes-mode .ordered-content-row .content-title{flex:1;min-width:0;border:0;background:transparent;justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:14px}
-body.cloud-classes-mode .ordered-content-row>.schedule-controls{display:none}
-body.cloud-classes-mode .content-badge{font-size:12px;color:#647184;background:transparent;border:0}
-body.cloud-classes-mode .inline-rename{display:flex;flex:1;gap:5px;max-width:none;width:100%;min-width:0}
-body.cloud-classes-mode .inline-rename input{flex:1;width:0;min-width:0;font:inherit;padding:9px 10px;border:1px solid #c6d0de;border-radius:6px}
-body.cloud-classes-mode .inline-rename button{min-height:34px;font-size:12px;padding:6px 10px}
-body.cloud-classes-mode .class-period-filters{display:flex;gap:5px;margin-bottom:14px;flex-wrap:wrap}
-body.cloud-classes-mode .class-period-filters button{font-size:14px;min-height:34px;padding:6px 10px;border-radius:6px}
-body.cloud-classes-mode .class-period-filters button[aria-pressed=true]{background:#e8efff;color:#1d4ed8;border-color:#b9ccfa}
-body.cloud-classes-mode button:focus-visible,body.cloud-classes-mode summary:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
-body.cloud-classes-mode .class-settings-dialog{width:min(680px,calc(100% - 28px));max-height:88dvh;border:1px solid #d9e0e8;border-radius:12px;box-shadow:0 20px 80px #16263c44;color:#202b3b}
-body.cloud-classes-mode .class-settings-head{padding:12px 16px}
-body.cloud-classes-mode .class-settings-body{padding:0 18px 20px}
-body.cloud-classes-mode .class-settings-section{padding:17px 0}
-body.cloud-classes-mode .class-settings-member{padding:9px 0}
-body.cloud-classes-mode .class-settings-member-identity{flex:1}
-body.cloud-classes-mode .class-settings-member-identity strong{font-weight:400}
-body.cloud-classes-mode .class-settings-member input[hidden]{display:none}
-body.cloud-classes-mode .unit-settings-dialog .class-settings-body>label{display:grid;gap:6px;margin:12px 0}
-body.cloud-classes-mode .unit-settings-dialog input{box-sizing:border-box;width:100%;padding:9px 10px}
+:is(body.cloud-classes-mode,.student-workspace-dialog):not(.teaching-library-route){font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;color:#202b3b;background:#f5f7fa}
+:is(body.cloud-classes-mode,.student-workspace-dialog):not(.teaching-library-route) .cloud-main{max-width:1500px;width:100%;box-sizing:border-box;padding:16px 24px 48px;margin:auto}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .classes-section{padding:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-grid{display:block}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .cloud-class{container-type:inline-size;margin:9px 0;border:1px solid #d9e0e8;border-radius:9px;background:#fff;box-shadow:0 1px 2px #172b4410;padding:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row,:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:10px;min-height:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-name{display:flex;flex-direction:row;align-items:center;flex:1;min-width:105px;gap:2px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-toggle{width:32px;flex:0 0 32px;min-height:34px;height:34px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-name-button{display:block;flex:1;min-width:0;width:auto;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 2px;font-size:14px;font-weight:650;border:0;background:transparent}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .rename-trigger{width:28px;min-height:30px;padding:4px;flex:none;border:0;background:transparent;color:#647184;font-size:17px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{display:flex;align-items:center;flex-shrink:0;gap:5px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata button,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions button,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions summary{min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;border:1px solid #cbd4e0;border-radius:6px;background:#fff;color:#263449;font-weight:500;white-space:nowrap}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata .scheduled{background:#eff5ff;color:#1d4ed8;border-color:#a9c2f9}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions .primary,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-add-menu>summary{background:#2563eb;border-color:#2563eb;color:white}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions summary{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:34px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu{position:relative;flex:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options{position:absolute;right:0;top:calc(100% + 5px);width:234px;min-width:0;padding:5px;z-index:45;border:1px solid #d9e0e8;border-radius:7px;background:#fff;box-shadow:0 8px 25px #192c4622}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options button{display:flex;width:100%;justify-content:flex-start;border:0;white-space:normal;text-align:left}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-expanded-panel{border-top:1px solid #e5e9ef;padding:3px 10px 11px 28px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-full-title{font-weight:600;padding:9px 0;overflow-wrap:anywhere}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .teaching-units{padding:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .teaching-unit{border:1px solid #dce3eb;border-radius:7px;margin-top:7px;background:#fff}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{padding:7px 8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-expanded-panel{padding:0 10px 8px 29px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row .schedule-controls{flex:none;display:flex}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row .schedule-controls button{font-size:12px;min-height:34px;min-width:0;padding:6px 10px;border:1px solid #cbd4e0;border-radius:6px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;border-top:1px solid #e9edf2;padding:7px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row .content-kind{display:block;flex:0 0 70px;font-size:11px;color:#647184;border:0;padding:0;font-weight:400}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row .content-title{flex:1;min-width:0;border:0;background:transparent;justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:14px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.schedule-controls{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .content-badge{font-size:12px;color:#647184;background:transparent;border:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .inline-rename{display:flex;flex:1;gap:5px;max-width:none;width:100%;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .inline-rename input{flex:1;width:0;min-width:0;font:inherit;padding:9px 10px;border:1px solid #c6d0de;border-radius:6px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .inline-rename button{min-height:34px;font-size:12px;padding:6px 10px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-period-filters{display:flex;gap:5px;margin-bottom:14px;flex-wrap:wrap}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-period-filters button{font-size:14px;min-height:34px;padding:6px 10px;border-radius:6px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-period-filters button[aria-pressed=true]{background:#e8efff;color:#1d4ed8;border-color:#b9ccfa}
+:is(body.cloud-classes-mode,.student-workspace-dialog) button:focus-visible,:is(body.cloud-classes-mode,.student-workspace-dialog) summary:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-dialog{width:min(680px,calc(100% - 28px));max-height:88dvh;border:1px solid #d9e0e8;border-radius:12px;box-shadow:0 20px 80px #16263c44;color:#202b3b}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-head{padding:12px 16px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-body{padding:0 18px 20px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-section{padding:17px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-member{padding:9px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-member-identity{flex:1}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-member-identity strong{font-weight:400}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-settings-member input[hidden]{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-settings-dialog .class-settings-body>label{display:grid;gap:6px;margin:12px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-settings-dialog input{box-sizing:border-box;width:100%;padding:9px 10px}
 @container(max-width:1100px){
- body.cloud-classes-mode .class-accordion-row,body.cloud-classes-mode .unit-accordion-row{flex-wrap:wrap}
- body.cloud-classes-mode .accordion-name{flex-basis:calc(100% - 44px)}
- body.cloud-classes-mode .class-row-metadata{flex:1;flex-wrap:wrap}
- body.cloud-classes-mode .hierarchy-row-actions{margin-left:auto;flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row,:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-name{flex-basis:calc(100% - 44px)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata{flex:1;flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{margin-left:auto;flex-wrap:wrap}
 }
 @container(max-width:600px){
- body.cloud-classes-mode .class-row-metadata,body.cloud-classes-mode .hierarchy-row-actions{flex-basis:100%;margin-left:0;flex-wrap:wrap}
- body.cloud-classes-mode .class-expanded-panel{padding-left:10px}
- body.cloud-classes-mode .unit-expanded-panel{padding-left:10px}
- body.cloud-classes-mode .ordered-content-row{flex-wrap:wrap}
- body.cloud-classes-mode .row-menu-options{width:min(234px,70vw)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{flex-basis:100%;margin-left:0;flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-expanded-panel{padding-left:10px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-expanded-panel{padding-left:10px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row{flex-wrap:wrap}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options{width:min(234px,70vw)}
 }
-@media(max-width:600px){body.cloud-classes-mode:not(.teaching-library-route) .cloud-main{padding:12px 10px 40px}}
+@media(max-width:600px){:is(body.cloud-classes-mode,.student-workspace-dialog):not(.teaching-library-route) .cloud-main{padding:12px 10px 40px}}
 
 /* Stable column widths: labels must not move neighboring controls between rows.
    Keep the markup and disclosure menus intact; only lay out their existing groups. */
-body.cloud-classes-mode{
+:is(body.cloud-classes-mode,.student-workspace-dialog){
  --hierarchy-row-gap:5px;
  --hierarchy-edit-width:56px;
  --hierarchy-more-width:125px;
@@ -76,101 +76,101 @@ body.cloud-classes-mode{
  --class-deadline-width:200px;
  --class-students-width:100px;
 }
-body.cloud-classes-mode .class-accordion-row,
-body.cloud-classes-mode .unit-accordion-row{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row,
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{
  display:grid;grid-template-columns:32px minmax(0,1fr) auto auto;
  align-items:center;gap:6px;
 }
-body.cloud-classes-mode .accordion-name{min-width:0}
-body.cloud-classes-mode .class-row-metadata,
-body.cloud-classes-mode .hierarchy-row-actions{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .accordion-name{min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata,
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{
  display:grid;gap:var(--hierarchy-row-gap);align-items:stretch;margin-left:0;min-width:0;
 }
-body.cloud-classes-mode .class-row-metadata{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata{
  grid-template-columns:var(--class-period-width) var(--class-deadline-width) var(--class-students-width);
 }
-body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row>.hierarchy-row-actions{
  grid-template-columns:var(--hierarchy-edit-width) var(--hierarchy-unit-width) var(--hierarchy-more-width);
 }
-body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.hierarchy-row-actions{
  grid-template-columns:var(--hierarchy-edit-width) var(--hierarchy-assignment-width) var(--hierarchy-lesson-width) var(--hierarchy-more-width);
 }
-body.cloud-classes-mode .unit-accordion-row>.schedule-controls{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.schedule-controls{
  display:grid;grid-template-columns:154px;
 }
-body.cloud-classes-mode .class-row-metadata>button,
-body.cloud-classes-mode .unit-accordion-row>.schedule-controls>button,
-body.cloud-classes-mode .hierarchy-row-actions>button,
-body.cloud-classes-mode .hierarchy-row-actions>.row-menu>summary{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata>button,
+:is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.schedule-controls>button,
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions>button,
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions>.row-menu>summary{
  box-sizing:border-box;width:100%;min-width:0;min-height:34px;
  padding:6px 8px;text-align:center;
 }
-body.cloud-classes-mode .class-row-metadata>button{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata>button{
  white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
 }
-body.cloud-classes-mode .hierarchy-row-actions>.row-menu{min-width:0}
-body.cloud-classes-mode .ordered-content-row{
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions>.row-menu{min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row{
  display:grid;grid-template-columns:70px minmax(0,1fr) 84px;
 }
-body.cloud-classes-mode .ordered-content-row>.content-badge{grid-column:3;text-align:right}
-body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2;min-width:0;overflow-wrap:anywhere}
-body.cloud-classes-mode .ordered-content-row>.assignment-upload-status:empty{display:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.content-badge{grid-column:3;text-align:right}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2;min-width:0;overflow-wrap:anywhere}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.assignment-upload-status:empty{display:none}
 @container(max-width:1100px){
- body.cloud-classes-mode .class-accordion-row,
- body.cloud-classes-mode .unit-accordion-row{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row,
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{
   grid-template-columns:32px minmax(0,1fr) auto;
  }
- body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions,
- body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row>.hierarchy-row-actions,
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.hierarchy-row-actions{
   grid-column:3;grid-row:1;
  }
- body.cloud-classes-mode .class-row-metadata{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata{
   grid-column:1/-1;grid-row:2;
   grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(86px,.54fr);
  }
- body.cloud-classes-mode .unit-accordion-row>.schedule-controls{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.schedule-controls{
   grid-column:1/-1;grid-row:2;justify-content:start;
  }
  /* An inline rename needs the full title area on compact cards. */
- body.cloud-classes-mode .class-accordion-row:has(.inline-rename)>.accordion-name,
- body.cloud-classes-mode .unit-accordion-row:has(.inline-rename)>.accordion-name{grid-column:2/-1}
- body.cloud-classes-mode .class-accordion-row:has(.inline-rename)>.hierarchy-row-actions,
- body.cloud-classes-mode .unit-accordion-row:has(.inline-rename)>.hierarchy-row-actions{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row:has(.inline-rename)>.accordion-name,
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row:has(.inline-rename)>.accordion-name{grid-column:2/-1}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row:has(.inline-rename)>.hierarchy-row-actions,
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row:has(.inline-rename)>.hierarchy-row-actions{
   grid-column:1/-1;grid-row:3;
  }
 }
 @container(max-width:700px){
- body.cloud-classes-mode .unit-accordion-row{grid-template-columns:32px minmax(0,1fr)}
- body.cloud-classes-mode .unit-accordion-row>.hierarchy-row-actions{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row{grid-template-columns:32px minmax(0,1fr)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.hierarchy-row-actions{
   grid-column:1/-1;grid-row:3;
   grid-template-columns:repeat(2,minmax(0,1fr));
  }
- body.cloud-classes-mode .unit-accordion-row>.schedule-controls{grid-template-columns:minmax(0,1fr)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .unit-accordion-row>.schedule-controls{grid-template-columns:minmax(0,1fr)}
 }
 @container(max-width:600px){
- body.cloud-classes-mode .class-accordion-row{grid-template-columns:32px minmax(0,1fr)}
- body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row{grid-template-columns:32px minmax(0,1fr)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row>.hierarchy-row-actions{
   grid-column:1/-1;grid-row:3;
   grid-template-columns:minmax(0,.7fr) minmax(0,1fr) minmax(0,1.45fr);
  }
  /* Anchor narrow-screen disclosures to the entire action group, not a short button. */
- body.cloud-classes-mode .hierarchy-row-actions{position:relative}
- body.cloud-classes-mode .hierarchy-row-actions>.row-menu{position:static}
- body.cloud-classes-mode .ordered-content-row{grid-template-columns:64px minmax(0,1fr) 76px}
- body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2}
- body.cloud-classes-mode .ordered-content-row>.assignment-upload-status:empty{display:none}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{position:relative}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions>.row-menu{position:static}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row{grid-template-columns:64px minmax(0,1fr) 76px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.assignment-upload-status{grid-column:2/-1;grid-row:2}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.assignment-upload-status:empty{display:none}
 }
 @container(max-width:480px){
- body.cloud-classes-mode .class-row-metadata{
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata{
   grid-template-columns:minmax(0,1.7fr) minmax(76px,1fr);
  }
- body.cloud-classes-mode .class-row-metadata>button:first-child{grid-column:1/-1}
- body.cloud-classes-mode .class-row-metadata>button:not(:first-child){min-height:48px}
- body.cloud-classes-mode .class-accordion-row>.hierarchy-row-actions{gap:4px}
- body.cloud-classes-mode .hierarchy-row-actions>.row-menu>summary{padding-inline:4px}
- body.cloud-classes-mode .ordered-content-row{grid-template-columns:64px minmax(0,1fr)}
- body.cloud-classes-mode .ordered-content-row>.content-badge{grid-column:2;grid-row:2;text-align:left}
- body.cloud-classes-mode .ordered-content-row>.assignment-upload-status{grid-column:2;grid-row:3}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata>button:first-child{grid-column:1/-1}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata>button:not(:first-child){min-height:48px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row>.hierarchy-row-actions{gap:4px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions>.row-menu>summary{padding-inline:4px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row{grid-template-columns:64px minmax(0,1fr)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.content-badge{grid-column:2;grid-row:2;text-align:left}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .ordered-content-row>.assignment-upload-status{grid-column:2;grid-row:3}
 }
 
 .assignment-draft-controls { min-width:0; display:grid; gap:.65rem; margin-block:1rem; }
@@ -180,27 +180,27 @@ body.cloud-classes-mode .ordered-content-row>.assignment-upload-status:empty{dis
 .assignment-draft-controls fieldset { min-width:0; display:grid; gap:.5rem; }
 
 /* New class/unit drafts follow the Library's expanded entry pattern. */
-body.cloud-classes-mode .inline-creation-host{min-width:0;margin:9px 0}
-body.cloud-classes-mode #text-dialog.hierarchy-creation-editor[open]{padding:0;border:1px solid #b9cce2;border-radius:11px;scroll-margin-top:8rem}
-body.cloud-classes-mode .hierarchy-creation-editor #text-form{gap:0;min-width:0}
-body.cloud-classes-mode .hierarchy-creation-editor .text-editor-header{display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px 10px;align-items:center;padding:12px;background:#eff5ff;border-radius:10px 10px 0 0}
-body.cloud-classes-mode .hierarchy-creation-editor #creation-collapse{grid-column:1;grid-row:1/3;width:34px;min-height:34px;padding:4px}
-body.cloud-classes-mode .hierarchy-creation-editor #text-title{grid-column:2;grid-row:1;margin:0;font-size:12px;font-weight:600;color:#526581}
-body.cloud-classes-mode .hierarchy-creation-editor #name-label{grid-column:2;grid-row:2;min-width:0}
-body.cloud-classes-mode .hierarchy-creation-editor #text-name-label{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-body.cloud-classes-mode .hierarchy-creation-editor #name-label input{font:inherit;font-size:16px;font-weight:600;background:#fff;width:100%;min-width:0}
-body.cloud-classes-mode .hierarchy-creation-editor #class-creation-settings{margin:14px 16px 0 56px;min-width:0}
-body.cloud-classes-mode .hierarchy-creation-editor #class-creation-settings>summary{cursor:pointer;font-weight:600;min-height:34px;padding:6px 0}
-body.cloud-classes-mode .hierarchy-creation-editor #class-creation-settings>label{margin:10px 0}
-body.cloud-classes-mode .hierarchy-creation-editor #class-period-fields{min-width:0;margin:12px 0;padding:12px;border:1px solid #d9e0e8;border-radius:8px}
-body.cloud-classes-mode .hierarchy-creation-editor #creation-status,body.cloud-classes-mode .hierarchy-creation-editor #creation-error{margin:12px 16px 12px 56px;overflow-wrap:anywhere}
-body.cloud-classes-mode .hierarchy-creation-editor .actions{margin:0;padding:12px 16px;border-top:1px solid #e3ebf1;justify-content:flex-end;flex-wrap:wrap}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .inline-creation-host{min-width:0;margin:9px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) #text-dialog.hierarchy-creation-editor[open]{padding:0;border:1px solid #b9cce2;border-radius:11px;scroll-margin-top:8rem}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #text-form{gap:0;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor .text-editor-header{display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px 10px;align-items:center;padding:12px;background:#eff5ff;border-radius:10px 10px 0 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #creation-collapse{grid-column:1;grid-row:1/3;width:34px;min-height:34px;padding:4px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #text-title{grid-column:2;grid-row:1;margin:0;font-size:12px;font-weight:600;color:#526581}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #name-label{grid-column:2;grid-row:2;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #text-name-label{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #name-label input{font:inherit;font-size:16px;font-weight:600;background:#fff;width:100%;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #class-creation-settings{margin:14px 16px 0 56px;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #class-creation-settings>summary{cursor:pointer;font-weight:600;min-height:34px;padding:6px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #class-creation-settings>label{margin:10px 0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #class-period-fields{min-width:0;margin:12px 0;padding:12px;border:1px solid #d9e0e8;border-radius:8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #creation-status,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #creation-error{margin:12px 16px 12px 56px;overflow-wrap:anywhere}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor .actions{margin:0;padding:12px 16px;border-top:1px solid #e3ebf1;justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:600px){
- body.cloud-classes-mode .hierarchy-creation-editor #class-creation-settings{margin-left:12px;margin-right:12px}
- body.cloud-classes-mode .hierarchy-creation-editor #creation-status,body.cloud-classes-mode .hierarchy-creation-editor #creation-error{margin-left:12px;margin-right:12px}
- body.cloud-classes-mode .hierarchy-creation-editor .shared-schedule-fields{grid-template-columns:minmax(0,1fr)}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #class-creation-settings{margin-left:12px;margin-right:12px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #creation-status,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor #creation-error{margin-left:12px;margin-right:12px}
+ :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-creation-editor .shared-schedule-fields{grid-template-columns:minmax(0,1fr)}
 }
 
 .written-response textarea,.written-review textarea{display:block;width:100%;max-width:100%;box-sizing:border-box}.written-review-panel{padding:20px;max-width:1100px;margin:auto}.written-review{padding:16px;border:1px solid var(--line,#888);margin-block:16px;white-space:pre-wrap}.written-review button{margin:4px}
 
-body.cloud-classes-mode .replacement-assignment-row>.schedule-controls{display:flex;flex-wrap:wrap}body.cloud-classes-mode .replacement-assignment-row{flex-wrap:wrap}.replacement-assignment-row .schedule-controls button{min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .replacement-assignment-row>.schedule-controls{display:flex;flex-wrap:wrap}:is(body.cloud-classes-mode,.student-workspace-dialog) .replacement-assignment-row{flex-wrap:wrap}.replacement-assignment-row .schedule-controls button{min-width:0}

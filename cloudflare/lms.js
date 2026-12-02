@@ -2,6 +2,7 @@ import {contentLifecycleRoute,contentLifecycleActive,closureStatements} from './
 import {lifecycleLog,lifecycleErrorCode,lifecycleRoute} from './lifecycle-observability.js';
 import {assignmentReviewRoute,studentAssignmentReview,acceptQuizAnswer} from './assignment-review.js';
 import {classLabelsRoute} from './class-labels.js';
+import {projectStudentOrganizations,studentClassPreferencesRoute} from './student-class-preferences.js';
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
 import {writtenResponseRoutes} from './written-responses.js';
 import {replacementRoutes,replacementPolicy,projectReplacementPolicies,onAssignmentReplacementReleased,selectedTaskDefinition} from './assignment-replacements.js';
@@ -500,7 +501,7 @@ async function classTree(env, user, view) {
   const attempts = view === 'participating' ? await rows(statement(env,
     'SELECT id,assignment_id,status,started_at,submitted_at,attempt_count FROM evaluation_attempts WHERE participant_id=?', user.id)) : [];
   const attemptByAssignment = new Map(attempts.map(attempt => [attempt.assignment_id, attempt]));
-  const teachingOrderRows = view === 'teaching' && units.length ? await rows(statement(env, `SELECT unit_id,item_kind,item_id,ordinal FROM unit_content_order
+  const teachingOrderRows = units.length ? await rows(statement(env, `SELECT unit_id,item_kind,item_id,ordinal FROM unit_content_order
     WHERE unit_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal`, JSON.stringify(units.map(unit => unit.id)))) : [];
   const teachingOrderByUnit = new Map();
   for (const item of teachingOrderRows) {
@@ -551,7 +552,7 @@ async function classTree(env, user, view) {
     // Current units are available even before content is added. Preserve the existing
     // navigation for released assignments and historical content outside the current period.
     if(view==='participating')course.units=course.units.filter(unit=>unit.status==='current'||unit.lessons.length||unit.assignments.length);
-    if (view === 'teaching' && course.units.length) {
+    if (course.units.length) {
       for (const unit of course.units) {
         const lessonById = new Map(unit.lessons.map(item => [item.id,item]));
         const assignmentById = new Map(unit.assignments.map(item => [item.id,item]));
@@ -579,6 +580,28 @@ async function classTree(env, user, view) {
       unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
     }
   }
+  if(view==='participating')for(const course of classes)for(const unit of course.units){
+    // Use the finalized student projections, never the teacher content or
+    // roster. Keep replacement versions under an accessible root in order.
+    const byId=new Map(unit.assignments.map(item=>[item.id,item]));
+    const rawById=new Map(assignments.filter(item=>item.unit_id===unit.id).map(item=>[item.id,item]));
+    const groups=new Map();
+    for(const item of unit.assignments){
+      const raw=rawById.get(item.id);
+      if(raw?.replaces_assignment_id&&byId.has(raw.replacement_group_id)){
+        const group=groups.get(raw.replacement_group_id)||[];
+        group.push({...item,kind:'assignment',replacement_sequence:raw.replacement_sequence});
+        groups.set(raw.replacement_group_id,group);
+      }
+    }
+    const childIds=new Set([...groups.values()].flat().map(item=>item.id));
+    unit.content_items=unit.content_items.filter(item=>!childIds.has(item.id)).flatMap(item=>{
+      if(item.kind!=='assignment')return [item];
+      const current=byId.get(item.id);if(!current)return [];
+      return [{kind:'assignment',...current,creation_order:item.creation_order,
+        replacement_children:(groups.get(item.id)||[]).sort((a,b)=>a.replacement_sequence-b.replacement_sequence)}];
+    });
+  }
   return classes;
 }
 async function preferredStudioView(env, user) {
@@ -588,7 +611,7 @@ async function preferredStudioView(env, user) {
 export async function dashboard(env, user) {
   env=await sharedContentEnvironment(env,user);
   return {content_lifecycle_active:await contentLifecycleActive(env),studio_view: await preferredStudioView(env, user), user: {id: user.id, email: user.email, display_name: user.display_name,...submissionDefaults(await first(env,'SELECT * FROM users WHERE id=?',user.id))},
-    classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await classTree(env, user, 'participating'),
+    classes_teaching: await classTree(env, user, 'teaching'), classes_participating: await projectStudentOrganizations(env,user,await classTree(env,user,'participating')),
     pending_media: await projectPendingMedia(env, user)};
 }
 export async function workspace(env, user, view) {
@@ -1703,6 +1726,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
   }
   const contentCommand=await contentLifecycleRoute(req.clone(),env,user,path);if(contentCommand)return contentCommand;
   const historicalReview=await assignmentReviewRoute(req,env,user,path);if(historicalReview)return historicalReview;
+  const studentPreference=await studentClassPreferencesRoute(req.clone(),env,user,path);if(studentPreference)return studentPreference;
   const labelCommand=await classLabelsRoute(req.clone(),env,user,path);if(labelCommand)return labelCommand;
   if(env.sharedContent&&(/\/replacements$/.test(path)||path.includes('/written-response'))){
     if(req.method!=='GET'&&!(await policyFor(env)).writes_available) return json({error:'Writes are temporarily unavailable'},503);

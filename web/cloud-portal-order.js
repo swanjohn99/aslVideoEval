@@ -21,13 +21,13 @@ export function readClassPeriods(saved) {
   return new Set(saved.length&&!valid.length?defaults:valid);
 }
 
-export function searchTeachingClasses(courses,periods,search='') {
+export function searchTeachingClasses(courses,periods,search='',tagNames=()=>[]) {
   const query=String(search).trim().toLocaleLowerCase();
   const matches=value=>Boolean(query)&&String(value??'').toLocaleLowerCase().includes(query);
   const results=[];
   for(const course of courses){
     if(!periods.has(course.archived_at?'archived':course.status||'current'))continue;
-    const title=matches(course.name);
+    const title=matches(course.name)||tagNames(course).some(matches);
     const units=new Map();
     let count=Number(title);
     if(query)for(const unit of course.units||[]){
