@@ -67,3 +67,31 @@ export function openAssignmentCount(course,now=Date.now()) {
   return (course.units||[]).filter(unit=>unit.publication_state==='published'&&unit.deleted_at==null).flatMap(unit=>(unit.assignments||[]).filter(item=>item.deleted_at==null&&item.publication_state==='published'&&
     Math.max(course.starts_at??0,unit.starts_at??0,item.schedule_starts_at??item.release_at??0)<=now&&(item.closes_at==null||item.closes_at>now))).length;
 }
+
+ // Studio uses calendar-year history and AND across selected tags, without
+ // changing the existing Classes/Library OR-within-tags behavior.
+export function studioInactiveYear(course,now=Date.now()){
+  return classFilterStatus(course,now)==='inactive'&&course.ends_at!=null
+    ? scheduleDate(course.ends_at,course.schedule_timezone,true).slice(0,4):null;
+}
+export function studioYears(courses,now=Date.now()){
+  return [...new Set(courses.map(c=>studioInactiveYear(c,now)).filter(Boolean))].sort((a,b)=>b.localeCompare(a));
+}
+export function studioOrganizerSelection(value,labels,courses,now=Date.now()){
+  const years=studioYears(courses,now),available=new Set(labels.map(l=>l.id));
+  return {inactive:value?.inactive===true,year:years.includes(value?.year)?value.year:years[0]||null,
+    tagIds:[...new Set((Array.isArray(value?.tagIds)?value.tagIds:[]).filter(id=>available.has(id)))],
+    favoritesOnly:value?.favoritesOnly===true};
+}
+export function studioOrganizedClasses(courses,selection,memberships,now=Date.now(),favorites=[]){
+  const byClass=new Map(),favoriteIds=new Set(favorites);
+  for(const m of memberships){if(!byClass.has(m.class_id))byClass.set(m.class_id,[]);byClass.get(m.class_id).push(m.label_id);}
+  return courses.filter(course=>{
+    if(course.deleted_at!=null||course.archived_at)return false;
+    const status=classFilterStatus(course,now);
+    if(selection.inactive?status!=='inactive'||studioInactiveYear(course,now)!==selection.year:status==='inactive')return false;
+    const entry={tags:byClass.get(course.id)||[],favorite:favoriteIds.has(course.id)};
+    return matchesTagsAndFavorite(entry,{favoritesOnly:selection.favoritesOnly})&&
+      selection.tagIds.every(id=>matchesTagsAndFavorite(entry,{tags:[id]}));
+  });
+}

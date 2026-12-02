@@ -4,6 +4,7 @@ import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
+import {createClassOrganizer} from './class-organizer-ui.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
 import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
@@ -157,6 +158,21 @@ let studioKind = 'assignments', studioEmptyContext = null, studioPending = null,
 let studioRestoringScroll = false, studioInitialized = false;
 const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
+let studioClassOrganizer=null;
+const studioEligibleClasses=()=>visibleBreadcrumbClasses((lmsClassTree?.classes||[]).filter(row=>!row.archived_at));
+function studioVisibleClasses(){return studioClassOrganizer?studioClassOrganizer.classes():studioEligibleClasses();}
+function refreshStudioClassFilters(patch){
+  if(!state||!studioTabbed())return;
+  renderTeacherClassPath();renderProgress();
+  if(patch&&(Object.hasOwn(patch,'year')||Object.hasOwn(patch,'inactive')&&patch.inactive))$('video-path').querySelector('.breadcrumb-switcher')?.click();
+}
+async function loadStudioClassOrganizer(){
+  if(!studioTabbed()||!lmsDashboard?.content_lifecycle_active)return;
+  const host=$('studio-class-organizer');if(!host)return;
+  studioClassOrganizer=createClassOrganizer({host,studio:true,request:(...args)=>storage.request(...args),onChange:refreshStudioClassFilters,onError:message=>notify(message,true),beforeChange:()=>!studioTransition&&!busy&&!teacherRecorderActive});
+  await studioClassOrganizer.load(lmsUser.id,storage.view,studioEligibleClasses());
+}
+
 const studioStartupParams = new URLSearchParams(location.search);
 const studioLessons = () => {
   const classes=lmsClassTree?.classes||[];
@@ -1026,9 +1042,12 @@ function renderProgress(view = buildSubmissionView()) {
 
   // The teacher inbox spans all assignments; student views preserve the
   // existing selected-assignment/all-participating behavior.
-  const sidebarSubmissions = teacherSidebar ? state.submissions : view.submissions;
+  const filteredCourses=tabbed&&studioClassOrganizer?studioVisibleClasses():null;
+  const allowedAssignments=filteredCourses?new Set(filteredCourses.flatMap(c=>c.units.flatMap(u=>u.assignments.map(a=>a.id)))):null;
+  const allowedClasses=filteredCourses?new Set(filteredCourses.map(c=>c.id)):null;
+  const sidebarSubmissions = (teacherSidebar ? state.submissions : view.submissions).filter(item=>!allowedAssignments||allowedAssignments.has(item.assignment_id));
   const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
-  const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
+  const missing = allParticipating || currentAssignment()?.demo || allowedAssignments&&!allowedAssignments.has(state.session.assignment_id) ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
   if (!teacherSidebar && !allParticipating) videos.sort((a, b) => Number(!!a.is_archive) - Number(!!b.is_archive)
     || Number(!!a.notSubmitted) - Number(!!b.notSubmitted)
@@ -1037,7 +1056,7 @@ function renderProgress(view = buildSubmissionView()) {
   const placeholders = [], placeholderAssignmentIds=[];
   if (allParticipating) {
     const submittedAssignmentIds = new Set(state.submissions.map(item => item.assignment_id));
-    for (const course of lmsClassTree?.classes || []) {
+    for (const course of filteredCourses || lmsClassTree?.classes || []) {
       if (!lessonsActive && !course.units.length) placeholders.push(emptyHierarchyCard(course.name, 'Class has no units yet'));
       for (const unit of course.units) {
         if (!lessonsActive && !unit.assignments.length && !unitLessons.some(item => item.unit_id === unit.id))
@@ -1052,7 +1071,7 @@ function renderProgress(view = buildSubmissionView()) {
     }
   }
   const quizAssignments = teacherSidebar
-    ? (lmsClassTree?.classes || []).flatMap(course => course.units.flatMap(unit => unit.assignments))
+    ? (filteredCourses || lmsClassTree?.classes || []).flatMap(course => course.units.flatMap(unit => unit.assignments))
     : [];
   const teacherEntries = teacherSidebar ? sortTeacherSidebarEntries({
     submissions: videos,
@@ -1065,7 +1084,7 @@ function renderProgress(view = buildSubmissionView()) {
   }) : [];
   // Assignment submissions keep their own activity order. Unit lessons use
   // the teacher's saved positions, grouped by their class and unit in both views.
-  const unitEntries=tabbed?studioLessons():unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
+  const unitEntries=tabbed?studioLessons().filter(row=>!allowedClasses||allowedClasses.has(row.item.class_id)):unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   const assignmentEntries=teacherSidebar?teacherEntries:[...videos.filter(item=>!item.notSubmitted).map(item=>({type:'submission',item})),...videos.filter(item=>item.notSubmitted).map(item=>({type:'missing',item}))];
   const actual=tabbed?(lessonsActive?unitEntries:assignmentEntries):(teacherSidebar?[...teacherEntries,...unitEntries]:[...assignmentEntries.filter(row=>row.type==='submission'),...unitEntries,...assignmentEntries.filter(row=>row.type==='missing')]);
   if(tabbed)updateStudioTabs(unitEntries.length,new Set([...placeholderAssignmentIds,...assignmentEntries.map(row=>row.type==='quiz'?row.item.id:row.item.assignment_id).filter(Boolean)].map(id=>lmsAssignmentContext(id)?.assignment.replacement_group_id||id)).size);
@@ -1466,7 +1485,7 @@ function renderTeacherClassPath() {
 }
 function renderStudioBreadcrumb(box) {
   const context=studioContext(), {course,unit}=studioUnit(context);
-  const classes=visibleBreadcrumbClasses((lmsClassTree?.classes||[]).filter(row=>!row.archived_at));
+  const classes=studioVisibleClasses();
   const units=course?visibleBreadcrumbUnits(course):[];
   const select=(label,choices,selected,change,empty)=>{
     const control=element('select','path-choice');control.setAttribute('aria-label',label);
@@ -1477,14 +1496,14 @@ function renderStudioBreadcrumb(box) {
     control.value=choices.some(([id])=>id===selected)?selected:'';
     control.disabled=!choices.length;
     control.addEventListener('change',()=>{const value=control.value;control.value=choices.some(([id])=>id===selected)?selected:'';if(value)void change(value);});
-    box.append(searchableBreadcrumb(control,label));
+    box.append(searchableBreadcrumb(control,label,label==='Class'?studioClassOrganizer:null));
   };
   const join=()=>box.append(element('span','path-separator','›'));
   select('Class',classes.map(row=>[row.id,row.name]),course?.id,id=>{
     const next=classes.find(row=>row.id===id);if(next)return navigateStudioContext(studioKind,{classId:id,unitId:visibleBreadcrumbUnits(next)[0]?.id||null});
   },'No visible classes');
   if(course?.archived_at)box.append(element('span','archived-class-breadcrumb',course.name+' · Archived'));
-  if(course && !classes.some(row=>row.id===course.id) && !course.archived_at){updateTeacherUploadVisibility();return;}
+  if(course && !classes.some(row=>row.id===course.id) && !course.archived_at){if(studioClassOrganizer)box.append(element('span','muted','Open class outside filters'));updateTeacherUploadVisibility();return;}
   join();
   select('Unit',units.map(row=>[row.id,row.title]),unit?.id,id=>navigateStudioContext(studioKind,{classId:course.id,unitId:id}),'No visible units');
   if(unit && !units.some(row=>row.id===unit.id)){updateTeacherUploadVisibility();return;}
@@ -2237,6 +2256,7 @@ function render() {
   const welcome = $('teacher-empty-classes');
   welcome.hidden = !emptyMode;
   $('video-path').hidden = !!emptyMode;
+  if($('studio-class-organizer'))$('studio-class-organizer').hidden=!!emptyMode||!studioClassOrganizer;
   if (emptyMode && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   if (emptyMode) {
     welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
@@ -4577,6 +4597,7 @@ function cacheCurrentTeacherAssignment() {
 async function boot() {
   try {
     await loadLmsContext();
+    await loadStudioClassOrganizer();
     if (cloudStorage) $('classes-link').setAttribute('href', isLmsStudent?'/classes?view=participating':'/classes');
     if (isLmsStudent) applyVideoMode('student');
     $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
@@ -5280,7 +5301,7 @@ async function refreshResponsePermissions(){
     }catch{}finally{policyRefreshFlight=null;}
   })();return policyRefreshFlight;
 }
-window.addEventListener('focus',()=>void refreshResponsePermissions());
+window.addEventListener('focus',()=>{void refreshResponsePermissions();if(!studioConnectivity.isOffline())void studioClassOrganizer?.refreshMetadata();});
 window.addEventListener('online',()=>void refreshResponsePermissions());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions();});
 let refreshingCloudWorkspace = false;
@@ -5292,6 +5313,7 @@ async function refreshLmsNavigation() {
   if(studioTransition)return;
   lmsDashboard=dashboard;
   lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
+  studioClassOrganizer?.setCourses(studioEligibleClasses());
   if(studioTabbed() && studioEmptyContext && !studioEmptyContext.unitId && studioContext().unitId){
     setStudioEmpty(studioKind,studioContext());
   }
