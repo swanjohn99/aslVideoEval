@@ -130,7 +130,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     draw();positionTagPopover(pop,anchor);
   }
   function resetToReveal(){return change({statuses:[],tagIds:[],favoritesOnly:false});}
-  function mountTags(course,scope){
+  function mountTags(course,scope,{deferred=false}={}){
     const prefix='class-settings-tag',original=assigned(course);
     let draft=original.map(l=>l.name),baseline=[...draft],expected=original.map(({id,revision})=>({id,revision})),busy=false,disposed=false,command=null;
     scope.dataset.embeddedTags='true';scope.classList.add('class-organization-scope');
@@ -153,7 +153,8 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       finally{busy=metadataBusy=false;if(!disposed){draw();onChange();}}
     }
     draw();
-    return {focus(){input.focus();scope.scrollIntoView({block:'nearest'});},canLeave(){if(busy||command){note.textContent='Finish or retry saving tags first.';return false;}return !changed()||confirm('Discard unsaved tag changes?');},canSaveOther(){if(busy||command||changed()){note.textContent='Save or reset tag changes before saving other class settings.';scope.scrollIntoView({block:'nearest'});return false;}return true;},dispose(){disposed=true;scope.replaceChildren();}};
+    if(deferred){controls.cancel.remove();controls.save.remove();}
+    return {isDirty:changed,prepare(){if(input.value.trim())throw new Error('Add the entered tag before saving.');return JSON.stringify(draft)===JSON.stringify(baseline)?undefined:{tags:[...draft],expected_labels:expected};},focus(){input.focus();scope.scrollIntoView({block:'nearest'});},canLeave(){if(busy||command){note.textContent='Finish or retry saving tags first.';return false;}return !changed()||confirm('Discard unsaved tag changes?');},canSaveOther(){if(busy||command||changed()){note.textContent='Save or reset tag changes before saving other class settings.';scope.scrollIntoView({block:'nearest'});return false;}return true;},dispose(){disposed=true;scope.replaceChildren();}};
   }
   function associations(course,onEdit){
     const row=document.createElement('div');row.className='class-organization-scope library-tag-row class-label-associations';
