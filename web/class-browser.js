@@ -1,3 +1,4 @@
+import {classEndDate,nearestClassYear} from './class-organization.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
 import {orderClassesNewestFirst,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';
 import {createStudentPreferenceClient,inactiveClasses} from './student-class-preferences.js';
@@ -7,13 +8,31 @@ const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.cla
 const button=(text,action,cls='secondary')=>{const node=el('button',cls,text);node.type='button';node.onclick=action;return node;};
 const focus=(node,key)=>{node.dataset.classFocusKey=key;return node;};
 const mark=(node,match)=>{if(match)node.classList.add('class-search-match');};
-export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=periods){
-  return searchTeachingClasses(orderClassesNewestFirst(courses),allowedPeriods,query,tagNames);
+export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=periods,{preserveClassOrder=true}={}){
+  return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query,tagNames);
 }
 export function renderBrowserRows(host,results,renderRow){
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(renderRow));
+  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);return row;}));
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
+}
+// Scroll actual rendered cards, after search and tags, without changing the result set.
+export function jumpToClassYear(host,year){
+  const rows=[...host.querySelectorAll(':scope > [data-class-end-year]')];
+  const scrollHost=host.closest('.student-workspace-browser');
+  const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';
+  if(year==='all'){
+    (scrollHost||window).scrollTo({top:0,behavior});return;
+  }
+  const targetYear=nearestClassYear(year,rows.map(row=>row.dataset.classEndYear));
+  const target=targetYear&&rows.find(row=>row.dataset.classEndYear===targetYear);
+  if(!target)return;
+  const top=target.getBoundingClientRect().top;
+  if(scrollHost)scrollHost.scrollTo({top:scrollHost.scrollTop+top-scrollHost.getBoundingClientRect().top-8,behavior});
+  else{
+    const header=document.querySelector('.portal-topbar');
+    window.scrollTo({top:window.scrollY+top-(header?.getBoundingClientRect().height||0)-8,behavior});
+  }
 }
 function expander(name,expanded,action,key){
   const toggle=focus(button('›',action,'accordion-toggle'),key);
@@ -97,7 +116,7 @@ export function createStudentClassBrowser({host,account,loadDashboard,request,pr
   const report=message=>{error.textContent=message;};
   const clearSearch=()=>{query='';search.value='';searchExpanded.clear();searchUnits.clear();};
   const organizer=createClassOrganizer({host:filters,request,onChange:render,onClearSearch:clearSearch,onError:report,inactiveOnly,
-    onStudentPreference:mutate,beforeChange:()=>!disposed});
+    onStudentPreference:mutate,beforeChange:()=>!disposed,onJump:year=>jumpToClassYear(rows,year)});
   async function mutate(course,patch){
     if(!await onBeforePreference(course,patch))return course.student_organization;
     error.textContent='';

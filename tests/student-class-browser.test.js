@@ -23,7 +23,7 @@ test('inactive picker reuses Classes rows, filters, ordered content and durable 
     const org=(active,added=false)=>({active,in_workspace:active||added,explicitly_added:added,favorite:false,revision:0});
     const unit={id:'u',title:'Mixed unit',assignments:[{id:'a',title:'Practice response'}],lessons:[{id:'l',title:'First lesson'}],content_items:[{kind:'assignment',id:'a',title:'Practice response'},{kind:'lesson',id:'l',title:'First lesson'}]};
     const courses=[{id:'active',name:'Active course',status:'current',publication_state:'published',units:[],student_organization:org(true)},
-      {id:'past',name:'Past course',status:'past',publication_state:'published',starts_at:1,ends_at:2,units:[unit],student_organization:org(false)},
+      {id:'past',name:'Past course',status:'past',publication_state:'published',starts_at:Date.UTC(2024,0,1),ends_at:Date.UTC(2024,6,1),units:[unit],student_organization:org(false)},
       {id:'future',name:'Future course',status:'future',publication_state:'published',starts_at:Date.now()+86400000,units:[],student_organization:org(false)}];
     window.changes=[];window.failReload=false;
     document.getElementById('open').onclick=()=>{window.picker=openInactiveClassDialog({account:'student',
@@ -37,6 +37,21 @@ test('inactive picker reuses Classes rows, filters, ordered content and durable 
   await dialog.getByRole('button',{name:'Past course',exact:true}).waitFor();
   assert.equal(await dialog.getByText('Active course',{exact:true}).count(),0);
   assert.equal(await dialog.getByRole('button',{name:/^(Draft|Publish|Edit|All|Active)$/}).count(),0);
+  const names=()=>dialog.locator('.student-class .class-accordion-row .accordion-name-button').allTextContents();
+  assert.deepEqual(await names(),['Future course','Past course']);
+  await dialog.getByRole('button',{name:/Newest end date first/}).click();
+  assert.deepEqual(await names(),['Past course','Future course']);
+  const year=String(new Date().getFullYear()-1);
+  await dialog.getByRole('button',{name:year,exact:true}).click();
+  assert.deepEqual(await names(),['Past course','Future course']);
+  assert.equal(await dialog.getByRole('button',{name:year,exact:true}).getAttribute('aria-pressed'),'true');
+  await dialog.getByRole('button',{name:'Enter date range'}).click();
+  await dialog.locator('.organizer-date-popover input[aria-label="From"]').fill('2024-01-01');
+  await dialog.locator('.organizer-date-popover input[aria-label="To"]').fill('2024-12-31');
+  await dialog.getByRole('button',{name:'Apply filter'}).click();
+  assert.deepEqual(await names(),['Past course']);
+  await dialog.getByRole('button',{name:/Clear date filter/}).click();
+  assert.deepEqual(await names(),['Past course','Future course']);
   await dialog.getByRole('searchbox').fill('Reference');
   assert.equal(await dialog.locator('article').count(),1);
   await dialog.getByRole('searchbox').fill('');

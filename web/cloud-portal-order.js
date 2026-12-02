@@ -1,9 +1,9 @@
-// The class dashboard is newest-first; the studio keeps its own ordering.
+// Legacy class ordering is creation-newest-first; the shared organizer supplies its own order.
 const descending = (entries, field) => [...entries].sort((a, b) =>
   (Number(b[field]) || 0) - (Number(a[field]) || 0)||String(a.id).localeCompare(String(b.id)));
 
-export function orderClassesNewestFirst(classes) {
-  return descending(classes, 'created_at').map(course => ({
+export function orderClassesNewestFirst(classes,{preserveClassOrder=false}={}) {
+  return (preserveClassOrder?classes:descending(classes, 'created_at')).map(course => ({
     ...course,
     units: descending(course.units, 'position').map(unit => ({
       ...unit,

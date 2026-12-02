@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {organizerSelection,organizedClasses,classFilterStatus} from '../web/class-organization.js';
+import {organizerSelection,organizedClasses,classFilterStatus,classEndDate,recentClassYears,nearestClassYear,orderClassesByEnd} from '../web/class-organization.js';
 import {matchesTagsAndFavorite,addTagValues} from '../web/collection-tag-model.js';
 
 const now=Date.parse('2026-12-01T17:00:00Z');
@@ -11,22 +11,34 @@ const memberships=[{label_id:'a',class_id:'active'},{label_id:'b',class_id:'acti
 const favorites=['active','old','recent'];
 const result=value=>organizedClasses(courses,organizerSelection(value,labels,'teaching'),memberships,now,favorites).map(c=>c.id);
 
-test('OR within tags and statuses; AND across facets; inactive dates never restrict published or draft courses',()=>{
-  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a','b'],range:'6m'}),['active','recent']);
-  assert.deepEqual(result({statuses:['draft','published','inactive'],range:'6m'}),['active','draft','recent','scheduled']);
-  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a'],range:'6m'}),['active']);
-  assert.deepEqual(result({statuses:['inactive'],range:'all',favoritesOnly:true}),['old','recent']);
-  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a','b'],range:'all',favoritesOnly:true}),['active','old','recent']);
+test('OR within tags and statuses; AND across facets; old range preferences no longer hide classes',()=>{
+  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a','b'],range:'6m'}),['active','recent','old']);
+  assert.deepEqual(result({statuses:['draft','published','inactive'],range:'6m'}),['active','draft','scheduled','recent','old']);
+  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a'],range:'6m'}),['active','old']);
+  assert.deepEqual(result({statuses:['inactive'],range:'all',favoritesOnly:true}),['recent','old']);
+  assert.deepEqual(result({statuses:['published','inactive'],tagIds:['a','b'],range:'all',favoritesOnly:true}),['active','recent','old']);
 });
 test('All bypasses inactive range; defaults and migration preserve useful selection',()=>{
-  assert.deepEqual(result({statuses:[],range:'30d'}),['active','draft','old','recent','scheduled']);
+  assert.deepEqual(result({statuses:[],range:'30d'}),['active','draft','scheduled','recent','old']);
   assert.deepEqual(result(null),['active','draft','scheduled']);
   assert.deepEqual(result({tab:'label:a'}),['active','old']);
   assert.deepEqual(result({tab:'current'}),['active','scheduled']);
   assert.deepEqual(organizerSelection({statuses:['draft','bogus','draft'],tagIds:['a','gone','a'],range:'bogus',from:'2026-02-30'},labels,'teaching'),
-    {statuses:['draft'],tagIds:['a'],favoritesOnly:false,range:'6m',from:'',to:''});
+    {statuses:['draft'],tagIds:['a'],favoritesOnly:false,range:'all',from:'',to:''});
   assert.equal(classFilterStatus(courses[2],now),'published');
   assert.equal(classFilterStatus(courses[3],now),'inactive');
+  assert.equal(organizerSelection({range:'custom',from:'2026-12-01',to:'2026-01-01'},labels,'teaching').range,'all');
+});
+test('end-date ordering ignores creation, treats unscheduled ends as infinity, and reverses finite order',()=>{
+  const values=[course('a',{ends_at:100,created_at:999}),course('b',{ends_at:200,created_at:1}),course('open')];
+  assert.deepEqual(orderClassesByEnd(values).map(c=>c.id),['open','b','a']);
+  assert.deepEqual(orderClassesByEnd(values,'asc').map(c=>c.id),['a','b','open']);
+  assert.deepEqual(recentClassYears(new Date(2026,11,1)),['2026','2025','2024','2023','2022']);
+  assert.equal(nearestClassYear('2024',['2026','2022','2023']),'2023');
+  assert.equal(nearestClassYear('2024',['','2024','2023']),'2024');
+  assert.equal(nearestClassYear('2024',['']),null);
+  assert.equal(classEndDate(course('future',{starts_at:now+1})),'');
+  assert.deepEqual(result({statuses:['published','inactive'],range:'custom',from:'2026-08-31',to:'2026-08-31'}),['recent']);
 });
 test('custom dates are inclusive in class timezone and use the effective end, not creation/start',()=>{
   assert.deepEqual(result({statuses:['inactive'],range:'custom',from:'2026-08-31',to:'2026-08-31'}),['recent']);

@@ -18,7 +18,7 @@ import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
-import {browserResults,renderBrowserRows,studentClassRow} from './class-browser.js';
+import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear} from './class-browser.js';
 import {createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {contentLifecycleControls,lifecycleScheduleText,mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 
@@ -746,7 +746,7 @@ const organizerOpenClasses=new Set();
 const studentClassesView=new URLSearchParams(location.search).get('view')==='participating';
 const studentPreferenceClient=createStudentPreferenceClient();
 async function changeStudentPreference(course,patch){try{const result=await studentPreferenceClient.mutate(course,patch);await refresh();return result;}catch(error){message(error.message,true);renderDashboard();throw error;}}
-const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true),onStudentPreference:changeStudentPreference});
+const organizer=createClassOrganizer({host:$('class-organizer'),request,onChange:()=>{clearSearchExpansion();renderDashboard();},onClearSearch:()=>{updateClassSearch('');$('class-search').value='';},beforeChange:()=>dismissInlineEditor(false),onError:text=>message(text,true),onStudentPreference:changeStudentPreference,onJump:year=>jumpToClassYear($('teaching-classes'),year)});
 function clearSearchExpansion(){teachingUI.searchClassId=undefined;teachingUI.searchUnits.clear();}
 function updateClassSearch(value){teachingUI.query=value;clearSearchExpansion();}
 function saveClassPeriods(){try{localStorage.setItem(`clipresponse-class-periods:${data.user.id}`,JSON.stringify([...teachingUI.periods]));}catch{}}
@@ -1270,7 +1270,7 @@ function renderDashboard() {
   $('add-class').hidden=activeOrganizer&&organizer.view==='participating';
   document.querySelector('#classes-header-controls > .teaching-menu').hidden=activeOrganizer&&organizer.view==='participating';
   const courses=activeOrganizer?organizer.classes():data.classes_teaching,query=teachingUI.query.trim();
-  const results=browserResults(courses,query,c=>activeOrganizer?organizer.assigned(c).map(t=>t.name):[],activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods);
+  const results=browserResults(courses,query,c=>activeOrganizer?organizer.assigned(c).map(t=>t.name):[],activeOrganizer?new Set(['current','past','future','archived','draft','inactive']):teachingUI.periods,{preserveClassOrder:activeOrganizer});
   const teaching=$('teaching-classes'),active=document.activeElement;
   teaching.removeAttribute('role');
   teaching.closest('.classes-section').setAttribute('aria-label',activeOrganizer&&organizer.view==='participating'?'Classes you take':'Classes you teach');
