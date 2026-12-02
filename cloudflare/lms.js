@@ -1773,7 +1773,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
   if (path === '/api/lms/studio-view' && req.method === 'PUT') {
     const view = (await req.json()).view;
     if (!['teaching', 'participating'].includes(view)) throw new HttpError('Choose a teaching or participating view.');
-    await run(env, 'UPDATE users SET studio_view=? WHERE id=?', view, user.id);
+    await run(env, 'UPDATE users SET studio_view=?, onboarding_pending=0 WHERE id=?', view, user.id);
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
