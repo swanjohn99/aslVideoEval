@@ -63,6 +63,7 @@ export function createWeekDuration({kind,start,end,timezone,deadlineTime='00:00'
       if(mode.value==='stored')return {};
       if(mode.value==='none')return initial.mode==='none'?{}:{end:null};
       if(initial.mode==='weeks'&&mode.value==='weeks'&&Number(duration.value)===initial.weeks&&(startInput.value===initial.startDate||kind==='assignment'&&!explicitDuration))return {};
+      if(kind==='assignment'&&mode.value==='custom'&&endInput.value===initial.endDate&&startInput.value===initial.startDate)return {};
       return {end:date()};
     },
     setDisabled(value){locked=value;mode.disabled=value;refresh();}
