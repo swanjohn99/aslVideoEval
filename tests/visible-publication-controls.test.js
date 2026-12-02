@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {contentLifecycleControls, publicationStatus} from '../web/content-lifecycle-controls.js';
 
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; this.classList = {add() {}}; }
   append(...children) { this.children.push(...children); }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(key, value) { this.listeners[key] = value; }
@@ -25,12 +25,18 @@ test('all four teacher row kinds have visible primary actions and a secondary di
     for (const kind of ['class', 'unit', 'lesson', 'assignment']) {
       const row = contentLifecycleControls({kind, item, course, request: async () => snapshot(kind)});
       const [status, group] = row.children;
-      assert.match(textOf(status), /Published/);
+      assert.match(textOf(status), /Start:/);
+      assert.doesNotMatch(textOf(status), /Published/);
       assert.equal(row.attributes.role, 'group');
       assert.equal(row.dataset.scheduleUnit, kind === 'unit' ? item.id : item.unit_id);
       const [draft, publish, close, schedule, menu] = group.children;
-      assert.deepEqual(labels([draft, publish, close, schedule]), ['Draft', 'Publish', 'Close for Submission', 'Schedule']);
-      assert.ok([draft, publish, close, schedule].every(el => el.tag === 'button' && el.type === 'button'));
+      assert.deepEqual(labels([draft, close, schedule]), ['Move to Draft', 'Close for Submission', 'Schedule']);
+      assert.ok([draft, close, schedule].every(el => el.tag === 'button' && el.type === 'button'));
+      assert.equal(publish.tag, 'span');
+      assert.equal(publish.dataset.lifecycleState, 'publish');
+      assert.match(textOf(publish), /✓ Published/);
+      assert.equal(publish.children[0].attributes['aria-hidden'], 'true');
+      assert.equal(publish.onclick, undefined);
       assert.equal(menu.tag, 'details');
       assert.deepEqual(labels(menu.children[1].children), ['Delete', ...(['class', 'unit'].includes(kind) ? ['Publish All'] : [])]);
       menu.open = true;
@@ -48,6 +54,33 @@ test('status distinguishes draft, scheduled and elapsed local cutoffs', () => {
   assert.equal(publicationStatus({...item, starts_at:10}, 'lesson', 100), 'Published');
 });
 
+test('draft, closed and scheduled rows expose status without losing meaningful actions', () => {
+  const old = globalThis.document;
+  globalThis.document = {body: new Element('body'), createElement: tag => new Element(tag)};
+  try {
+    for (const kind of ['class', 'unit', 'lesson', 'assignment']) {
+      const now = Date.now();
+      const startKey = kind === 'assignment' ? 'schedule_starts_at' : 'starts_at';
+      const endKey = kind === 'assignment' ? 'closes_at' : 'ends_at';
+      for (const [variant, state, label, actions] of [
+        [{publication_state:'draft'}, 'draft', 'Draft', ['Publish', 'Close for Submission']],
+        [{[endKey]:now-10000}, 'close', 'Closed', ['Move to Draft', 'Publish']],
+        [{[startKey]:now+86400000}, 'publish', 'Published · Scheduled', ['Move to Draft', 'Publish now', 'Close for Submission']]
+      ]) {
+        const row = contentLifecycleControls({kind, item:{...item,...variant}, course, request:async()=>snapshot(kind), showStatus:false, showSchedule:false});
+        assert.equal(row.children.length, 1);
+        const children = row.children[0].children;
+        const indicator = children.find(el => el.dataset.lifecycleState);
+        assert.equal(indicator.tag, 'span');
+        assert.equal(indicator.dataset.lifecycleState, state);
+        assert.equal(indicator.children[1].textContent, label);
+        assert.equal(indicator.onclick, undefined);
+        assert.deepEqual(labels(children.filter(el => el.tag === 'button')), actions);
+      }
+    }
+  } finally { globalThis.document = old; }
+});
+
 test('primary actions respect unsaved edits and use fenced immutable publish and close commands', async () => {
   const old = globalThis.document;
   globalThis.document = {body: new Element('body'), createElement: tag => new Element(tag)};
@@ -61,7 +94,7 @@ test('primary actions respect unsaved edits and use fenced immutable publish and
       if (posts.length === 1) throw new Error('Network unavailable');
       return {};
     };
-    const row = contentLifecycleControls({kind:'class', item, course, request, beforeChange: () => allowed, onChange: () => changes++});
+    const row = contentLifecycleControls({kind:'class', item:{...item, publication_state:'draft'}, course, request, beforeChange: () => allowed, onChange: () => changes++});
     const [, publish, close, , menu] = row.children[1].children;
     await publish.onclick();
     assert.equal(reads, 0);

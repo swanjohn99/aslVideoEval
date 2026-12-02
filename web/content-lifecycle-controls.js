@@ -37,9 +37,15 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   wrap.setAttribute('role', 'group'); wrap.setAttribute('aria-label', `Publication controls for ${kind}: ${name}`);
   wrap.onclick = event => event.stopPropagation();
   const timezone = course.schedule_timezone || 'UTC';
-  const status = node('span'); status.className = 'form-note lifecycle-row-status';
-  status.append(node('strong', publicationStatus(item, kind)), node('span', lifecycleScheduleText({...item, kind}, timezone)));
-  if(showStatus)wrap.append(status);
+  // The status always appears in the action row, even when its schedule summary is hidden.
+  const currentStatus = publicationStatus(item, kind);
+  const currentAction = currentStatus === 'Draft' ? 'draft'
+    : currentStatus === 'Published · Closed for submission' ? 'close' : 'publish';
+  if(showStatus){
+    const scheduleSummary = node('span', lifecycleScheduleText({...item, kind}, timezone));
+    scheduleSummary.className = 'form-note lifecycle-row-status';
+    wrap.append(scheduleSummary);
+  }
   const menu = node('details'); menu.className = 'row-menu lifecycle-secondary-menu';
   const summary = node('summary', additionalSecondaryActions.length ? 'More options' : 'More actions'); summary.setAttribute('aria-label', additionalSecondaryActions.length ? `More options for ${name}` : `More publication actions for ${name}`);
   menu.append(summary);
@@ -63,8 +69,28 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
     return control;
   };
   const primary = node('div'); primary.className = 'lifecycle-primary-actions';
-  primary.append(actionButton('draft', 'Draft'), actionButton('publish', 'Publish'),
-    actionButton('close', 'Close for Submission'));
+  for (const [action, label, statusLabel] of [
+    ['draft', 'Move to Draft', 'Draft'],
+    ['publish', 'Publish', currentStatus === 'Published · Scheduled' ? currentStatus : 'Published'],
+    ['close', 'Close for Submission', 'Closed']
+  ]) {
+    if (action !== currentAction) {
+      primary.append(actionButton(action, label));
+      continue;
+    }
+    const indicator = node('span');
+    indicator.className = 'lifecycle-state-indicator lifecycle-state-' + action;
+    indicator.dataset.lifecycleState = action;
+    indicator.title = 'Current publication status of this item; ancestor restrictions may still apply.';
+    const check = node('span', '✓'); check.setAttribute('aria-hidden', 'true');
+    indicator.append(check, node('span', statusLabel));
+    primary.append(indicator);
+    // Publishing an already-published but future-scheduled item still has a
+    // meaningful effect (start now). Keep that command distinct from status.
+    if (action === 'publish' && currentStatus === 'Published · Scheduled') {
+      primary.append(actionButton('publish', 'Publish now'));
+    }
+  }
   if(showSchedule){const schedule=actionButton('schedule','Schedule');schedule.classList.add('schedule-date-button');primary.append(schedule);}
   choices.append(actionButton('delete', 'Delete', false, true));
   for (const [label, run] of additionalSecondaryActions) {
