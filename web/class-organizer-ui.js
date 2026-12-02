@@ -1,4 +1,4 @@
-import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,classEndDate,nextSort,sortBrowserItems} from './class-organization.js';
+import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,relevantClassYears,nextSort,sortBrowserItems} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
@@ -57,7 +57,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
         for(const control of years.querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.year===year));
         onJump(year);
       }
-      const relevantYears=[...new Set(organizedClasses(courses,selection,memberships,Date.now(),favorites,order).filter(course=>classFilterStatus(course)==='inactive').map(course=>classEndDate(course).slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a)).slice(0,5);
+      const relevantYears=relevantClassYears(organizedClasses(courses,selection,memberships,Date.now(),favorites,order));
       if(!relevantYears.includes(jumpYear))jumpYear='all';
       for(const year of relevantYears.length>1?['all',...relevantYears]:[]){
         const control=filter(year==='all'?'All periods':year,jumpYear===year,'year:'+year,()=>jump(year));
