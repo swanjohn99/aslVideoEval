@@ -94,7 +94,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     }
     fit();tagResize=new ResizeObserver(fit);tagResize.observe(tags);
     if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
-    if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);if(panel.contains(target))overflow.open=true;target?.focus({preventScroll:true});}
+    if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);if(target&&panel.contains(target))overflow.open=true;target?.focus({preventScroll:true});}
   }
   async function reloadLabels(){
     const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=remote.favorites||[];
@@ -150,7 +150,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
         await reloadLabels();command=null;
         const saved=assigned(course);baseline=saved.map(l=>l.name);draft=[...baseline];expected=saved.map(({id,revision})=>({id,revision}));note.textContent='Tags saved.';
       }catch(error){if(error.status)command=null;note.textContent=error.message+' Your tag edits are retained.';}
-      finally{busy=metadataBusy=false;if(!disposed)draw();}
+      finally{busy=metadataBusy=false;if(!disposed){draw();onChange();}}
     }
     draw();
     return {focus(){input.focus();scope.scrollIntoView({block:'nearest'});},canLeave(){if(busy||command){note.textContent='Finish or retry saving tags first.';return false;}return !changed()||confirm('Discard unsaved tag changes?');},canSaveOther(){if(busy||command||changed()){note.textContent='Save or reset tag changes before saving other class settings.';scope.scrollIntoView({block:'nearest'});return false;}return true;},dispose(){disposed=true;scope.replaceChildren();}};

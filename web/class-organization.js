@@ -8,10 +8,10 @@ export function organizationStatus(course, now=Date.now()) {
 export function classStartDate(course) {
   return course.starts_at==null?'':scheduleDate(course.starts_at,course.schedule_timezone);
 }
-export function semesterShortcuts(courses) {
+export function semesterShortcuts(courses,dateFor=classStartDate) {
   const buckets=new Map();
   for(const course of courses){
-    const date=classStartDate(course);if(!date)continue;
+    const date=dateFor(course);if(!date)continue;
     const year=date.slice(0,4),month=Number(date.slice(5,7));
     const [name,from,to]=month<5?['Spring','01-01','04-30']:month<8?['Summer','05-01','07-31']:['Fall','08-01','12-31'];
     buckets.set(`${year}-${from}`,{name:`${name} ${year}`,from:`${year}-${from}`,to:`${year}-${to}`});
@@ -21,7 +21,7 @@ export function semesterShortcuts(courses) {
 // Class terms follow the start date, falling back to the end for legacy undated classes.
 function termDate(course){return classStartDate(course)||scheduleDate(course.ends_at,course.schedule_timezone,true);}
 export function inactiveSemesterShortcuts(courses,now=Date.now()){
-  return semesterShortcuts(courses.filter(course=>classFilterStatus(course,now)==='inactive').map(course=>({...course,starts_at:course.starts_at??course.ends_at})));
+  return semesterShortcuts(courses.filter(course=>classFilterStatus(course,now)==='inactive'),termDate);
 }
 // Publication facet intentionally groups future published courses with published.
 export function classFilterStatus(course,now=Date.now()){

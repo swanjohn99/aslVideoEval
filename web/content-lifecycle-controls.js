@@ -166,7 +166,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   const heading=node('h3','Schedule'),detail=node('p'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
   heading.tabIndex=-1;detail.className='form-note';if(kind==='class')detail.textContent=publicationStatus(course,kind)+' · '+lifecycleScheduleText({...course,kind},course.schedule_timezone||'UTC');status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
   const save=button('Save schedule',()=>void submit()),reset=button('Reload schedule',()=>void load(true)),revise=button('Refresh revisions; retain edits',()=>void revisions());
-  save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,detail,fields,status,actions);
+  save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);host.replaceChildren(heading,...(kind==='class'?[detail]:[]),fields,status,actions);
   const path='/api/content/'+kind+'/'+encodeURIComponent(id)+'/lifecycle';
   let snapshot=null,editor=null,command=null,busy=false,disposed=false,baseline='';
   const currentValues=()=>JSON.stringify([...fields.querySelectorAll('input,select')].map(input=>input.value));

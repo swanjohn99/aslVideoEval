@@ -2,6 +2,7 @@ import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
 import {contentLifecycleActive} from './content-lifecycle.js';
 import {organizerSelection} from '../web/class-organization.js';
+import {tagKey} from '../web/collection-tag-model.js';
 const first=(env,sql,...args)=>st(env,sql,...args).first();
 const json=value=>Response.json(value,{headers:{'Cache-Control':'private, no-store'}});
 export async function classLabelsRoute(req,env,user,path){
@@ -23,7 +24,7 @@ export async function classLabelsRoute(req,env,user,path){
       return json(await op.commit(statements,{favorite:body.favorite}));
     }
     if(!Array.isArray(body.tags)||body.tags.length>12||body.tags.some(t=>typeof t!=='string'||!t.trim()||t.trim().length>80)||!Array.isArray(body.expected_labels))conflict('Choose up to 12 valid tags.','INVALID_REQUEST',400);
-    const key=t=>t.trim().toLocaleLowerCase(),names=body.tags.map(t=>t.trim());
+    const key=tagKey,names=body.tags.map(t=>t.trim());
     if(new Set(names.map(key)).size!==names.length)conflict('Duplicate tags.','INVALID_REQUEST',400);
     const catalog=(await st(env,'SELECT id,name,revision,position FROM class_labels WHERE owner_id=?',user.id).all()).results;
     const current=(await st(env,'SELECT l.id,l.revision FROM class_labels l JOIN class_label_memberships m ON m.label_id=l.id WHERE l.owner_id=? AND m.class_id=?',user.id,classId).all()).results;
