@@ -1,9 +1,10 @@
 import {sameTag,tagKey} from './collection-tag-model.js';
-export function renderTagRow(host,tags,{disabled=false,onEdit}){
+export function renderTagRow(host,tags,{disabled=false,onEdit,clickable=false,showEditButton=true}){
   host.replaceChildren();
   for(const value of tags||[]){
-    const chip=document.createElement('span');chip.className='library-tag-chip';chip.textContent=value;host.append(chip);
+    const chip=document.createElement(clickable?'button':'span');chip.className='library-tag-chip';chip.textContent=value;if(clickable){chip.type='button';chip.disabled=disabled;chip.setAttribute('aria-haspopup','dialog');chip.setAttribute('aria-label','Edit tags: '+value);chip.onclick=()=>onEdit(chip);}host.append(chip);
   }
+  if(!showEditButton)return;
   const button=document.createElement('button');button.type='button';button.className='quiet library-edit-tags';button.textContent='Edit tags';button.disabled=disabled;
   button.setAttribute('aria-haspopup','dialog');button.onclick=()=>onEdit(button);host.append(button);
 }
