@@ -10,6 +10,7 @@
     "test:personal": "node --test tests/google-auth.test.js",
     "test:library:browser": "node --test tests/teaching-library-browser.test.js",
     "test:classes:browser": "node --test tests/class-creation-browser.test.js",
+    "test:student-workspace": "node --test tests/student-class-workspace.test.js tests/student-class-preferences-integration.test.js tests/student-class-browser.test.js tests/studio-breadcrumb.test.js tests/studio-navigation.test.js tests/class-organization.test.js tests/cloud-portal-order.test.js",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "test:all": "npm run test:availability && npm run test:core && npm run test:cloudflare && npm run test:personal && node --test tests/app-auth.test.js tests/microsoft-auth.test.js tests/camera-recorder.test.js && npm run test:shared-content && npm run test:lifecycle && npm run test:lifecycle:integration && npm run test:replacements",
     "build:video": "node scripts/build-video-vendor.mjs",

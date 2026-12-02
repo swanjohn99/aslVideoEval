@@ -101,7 +101,7 @@ export function createStudentClassBrowser({host,account,loadDashboard,request,pr
   async function mutate(course,patch){
     if(!await onBeforePreference(course,patch))return course.student_organization;
     error.textContent='';
-    try{const result=await preferenceClient.mutate(course,patch);await reload();await onChange(course,patch);return result;}
+    try{const result=await preferenceClient.mutate(course,patch);await onChange(course,patch);await reload();return result;}
     catch(e){report(e.message);render();throw e;}
   }
   function render(){

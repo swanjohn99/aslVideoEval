@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {studentOrganizationQuery,organizationFromRow} from '../cloudflare/student-class-preferences.js';
 import {workspaceClasses,inactiveClasses,nextOrganizationChange,createStudentPreferenceClient} from '../web/student-class-preferences.js';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 
 const now=10000;
 function fixture(){
@@ -78,4 +80,21 @@ test('uncertain preference requests retry the same command; conflict uses refres
  assert.equal(JSON.parse(bodies[2]).expected_revision,2);
  assert.notEqual(JSON.parse(bodies[0]).client_request_id,JSON.parse(bodies[2]).client_request_id);
  assert.equal(course.student_organization.explicitly_added,true);
+});
+
+test('selected-class removal saves before mutation and preserves membership on save failure or busy activity',async()=>{
+ const source=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+ const extract=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+ const events=[],env={busy:false,renderTask:null,studioTransition:null,teacherRecorderActive:false,
+   studioContext:()=>({classId:'c'}),currentDialog:()=>null,notify:message=>events.push(message),render(){},
+   saveNow:async()=>events.push('saved'),studentPreferenceClient:{mutate:async()=>events.push('mutated')},
+   afterStudentPreference:async()=>events.push('navigated')};
+ runInNewContext(extract('async function prepareStudentPreference(','const workspaceRecentKey=')+
+   extract('async function changeStudentWorkspace(','function openStudentWorkspacePicker(')+
+   '\nthis.change=changeStudentWorkspace;',env);
+ await env.change({id:'c'},{explicitly_added:false});assert.deepEqual(events,['saved','mutated','navigated']);
+ events.length=0;env.saveNow=async()=>{throw new Error('Local draft save failed');};
+ await env.change({id:'c'},{explicitly_added:false});assert.deepEqual(events,['Local draft save failed']);
+ events.length=0;env.busy=true;
+ await env.change({id:'c'},{explicitly_added:false});assert.deepEqual(events,['Finish the current activity before removing this class.']);
 });

@@ -1,7 +1,7 @@
 # Content lifecycle release operations (PRD 7)
 
-Implementation is ready for owner staging acceptance; release acceptance and
-activation are **pending**. Integrated scheduling/publication staging deployment
+Implementation is ready for owner staging acceptance; owner acceptance and
+production activation are **pending**. Integrated scheduling/publication staging deployment
 and observed checks are recorded in
 [the integration verification log](manual-tests/scheduling-publication-integration.md).
 Staging preview does not authorize production activation. The owner must complete

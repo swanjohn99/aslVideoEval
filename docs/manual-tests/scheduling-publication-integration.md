@@ -95,6 +95,22 @@ The final integration fix joins effective lesson/assignment titles while retaini
 raw lifecycle state. Both SQL projections compile against the complete schema;
 JavaScript syntax and asset rebuild passed. Final release evidence follows.
 
+Title-fix release `d289884effcf9e13d553b592be78455897a0b1af10b31fb040be3a4a4b0c02d6`
+at `89849c9` passed run
+[46753575755](https://github.com/swanjohn99/aslVideoEval/actions/runs/46753575755),
+attempt 2. Final lesson confirmation recheck displayed Schedule: Missing start
+lesson. Attempt 1 had failed closed on the immediate identity check; the expected
+build ID subsequently matched both public manifests before retrying.
+
+The final narrow Classes pass included an accepted assignment with Create
+replacement. The prototype's `flex:1` title rule crowded its name beside that
+secondary action. Commit `6748a81` adds a lifecycle-row-only 12rem flex basis,
+allowing the replacement action to wrap. Asset/manifest rebuild and whitespace
+checks passed. Final preview run:
+[46754283570](https://github.com/swanjohn99/aslVideoEval/actions/runs/46754283570).
+Its first attempt likewise failed closed during propagation; expected build and
+both public manifests agreed before the existing workflow was retried.
+
 ## Remaining owner acceptance
 
 The owner acceptance JSON stays pending. The complete PRD 7 matrix (including

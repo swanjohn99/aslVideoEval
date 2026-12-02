@@ -113,6 +113,8 @@ export async function studentClassPreferencesRoute(req,env,user,path){
     return reply(committed);
   }catch(error){
     if(error.status!==409)throw error;
+    const policy=await st(db,'SELECT writes_available FROM lifecycle_policy WHERE singleton=1').first();
+    if(!policy?.writes_available)return json({error:{code:'LIFECYCLE_MAINTENANCE',message:'Workspace changes are temporarily unavailable. Retry this change.'}},503);
     const fresh=await read();
     if(!fresh)return json({error:{code:'FORBIDDEN',message:'Class unavailable.'}},403);
     return body.explicitly_added===false&&fresh.active
