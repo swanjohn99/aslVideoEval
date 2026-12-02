@@ -16,7 +16,13 @@ export async function signOutAccount() {
   location.assign('/login');
 }
 
-export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []} = {}) {
+export async function persistAccountMode(view) {
+  const response=await fetch('/api/lms/studio-view',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({view})});
+  if(!response.ok)throw new Error('Could not save your mode. Please try again.');
+  location.assign('/studio');
+}
+
+export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = [], onSwitchMode = persistAccountMode} = {}) {
   const doc = host.ownerDocument;
   if (!doc.querySelector('link[data-clipresponse-account-menu]')) {
     const link = doc.createElement('link');
@@ -40,6 +46,15 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   logout.textContent = 'Sign out';
   logout.className = 'account-menu-signout';
   panel.append(identity);
+  const mode = doc.createElement('button');
+  mode.type='button';mode.hidden=true;
+  let nextMode;
+  mode.addEventListener('click',async()=>{
+    if(mode.disabled)return;
+    mode.disabled=true;menu.open=false;
+    try{await onSwitchMode(nextMode);}catch(error){doc.defaultView.alert(error.message || 'Could not switch modes.');}finally{mode.disabled=false;}
+  });
+  panel.append(mode);
   let activeUser=null;
   const defaults=doc.createElement('button');
   defaults.type='button';defaults.hidden=true;defaults.className='account-submission-defaults';defaults.setAttribute('aria-haspopup','dialog');
@@ -84,6 +99,9 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   return {
     setUser(user,{teacher=false}={}) {
       activeUser=user;
+      nextMode=teacher?'participating':'teaching';
+      mode.hidden=!user;
+      mode.textContent=teacher?'Switch to Student mode':'Switch to Teacher mode';
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
       defaults.textContent=defaultSubmissionLabel(user);
       host.hidden = !user;
