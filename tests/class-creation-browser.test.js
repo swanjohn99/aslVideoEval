@@ -177,3 +177,24 @@ test('legacy class filters reveal new classes and units without enabling the lif
   assert.equal(await card.getByRole('button',{name:'Collapse Legacy class',exact:true}).evaluate(el=>el===document.activeElement),true);
   assert.deepEqual(f.errors,[]);
 });
+
+
+test('class rows retain lifecycle and date buttons, with tags beside the star and inside Edit',async t=>{
+  const {page,errors}=await fixture(t);
+  const row=page.locator('.class-accordion-row').filter({hasText:'Current class'});
+  await row.waitFor();
+  assert.equal(await row.locator('.lifecycle-row-status').count(),0);
+  for(const label of ['Draft','Publish','Close for Submission'])assert.equal(await row.getByRole('button',{name:new RegExp('^'+label+':')}).isVisible(),true);
+  assert.equal(await row.locator('.accordion-name .library-tag-chip').textContent(),'ASL');
+  assert.equal(await page.getByText('Manage private labels',{exact:true}).count(),0);
+  await row.getByRole('button',{name:'Edit tags'}).click();
+  const dialog=page.locator('#class-settings-dialog');
+  assert.equal(await dialog.isVisible(),true);
+  assert.equal(await dialog.locator('#class-settings-tag-new-tag-input').evaluate(el=>el===document.activeElement),true);
+  await dialog.getByText('Unexpected route:',{exact:false}).waitFor();
+  await dialog.locator('#class-settings-close').click();
+  await row.getByRole('button',{name:'Edit class period for Current class'}).click();
+  assert.equal(await dialog.isVisible(),true);
+  assert.equal(await dialog.locator('[data-embedded-schedule] h3').evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(errors,[]);
+});

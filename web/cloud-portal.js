@@ -787,7 +787,7 @@ function scheduleSpec(kind,course,unit,item){
 }
 function scheduleControls(kind,course,unit=null,item=null,classRow=false){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
-    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[]});
+    request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind==='lesson',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[]});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
@@ -1139,7 +1139,7 @@ function renderTeachingClass(course,match,expandedClassId){
   const students=actionButton(`${course.members.length} student${course.members.length===1?'':'s'}`,()=>openClassSettings(course,'roster'));students.setAttribute('aria-label',`Manage student access for ${course.name}`);metadata.append(period,deadline,students);
   const actions=document.createElement('div');actions.className='hierarchy-row-actions';actions.append(edit,hierarchyAddMenu('Unit',()=>openNewInlineCreation('unit',course),()=>unitLibrary.open({id:'',classId:course.id})));if(!data.content_lifecycle_active)actions.append(teachingMenu(course));
   row.append(toggle,name,metadata,actions);markSearchMatch(row,match.title);row.querySelector('.accordion-toggle').setAttribute('aria-controls',`class-panel-${course.id}`);card.append(row);
-  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course,null,null,true));name.append(organizer.favorite(course));actions.append(organizer.associations(course));}
+  if(data.content_lifecycle_active){metadata.append(organizer.badge(course),scheduleControls('class',course,null,null,true));name.append(organizer.favorite(course),organizer.associations(course,()=>openClassSettings(course,'tags')));}
   if(expanded){const panel=document.createElement('div');panel.id=`class-panel-${course.id}`;panel.className='class-expanded-panel';
     const fullTitle=document.createElement('div');fullTitle.className='hierarchy-full-title';fullTitle.hidden=true;fullTitle.textContent=course.name;panel.append(fullTitle);
     const units=document.createElement('div');units.className='teaching-units';
@@ -1186,12 +1186,12 @@ function renderClassSettingsRoster(course){
     const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Pending sign-in':'Has an account';identity.append(email,status);row.append(remove,identity,toggle);if(remove.checked)row.classList.add('selected-for-removal');list.append(row);
   }
 }
-let classSettingsBaseline='',classEmbeddedSchedule=null,assignmentEmbeddedSchedule=null;
+let classSettingsBaseline='',classEmbeddedSchedule=null,classEmbeddedTags=null,assignmentEmbeddedSchedule=null;
 function classSettingsSnapshot(){
-  return JSON.stringify([...$('class-settings-form').querySelectorAll('input,select,textarea')].filter(field=>!field.closest('[data-embedded-schedule]')).map(field=>field.type==='checkbox'?field.checked:field.value));
+  return JSON.stringify([...$('class-settings-form').querySelectorAll('input,select,textarea')].filter(field=>!field.closest('[data-embedded-schedule],[data-embedded-tags]')).map(field=>field.type==='checkbox'?field.checked:field.value));
 }
 function closeClassSettings(){
-  if($('class-settings-save').disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canLeave())return;
+  if($('class-settings-save').disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canLeave()||classEmbeddedTags&&!classEmbeddedTags.canLeave())return;
   if(classSettingsSnapshot()!==classSettingsBaseline&&!confirm('Discard your unsaved class settings and roster changes? Nothing will be saved.'))return;
   $('class-settings-dialog').close();
 }
@@ -1212,6 +1212,9 @@ function openClassSettings(course,focus='details'){
   if(data.content_lifecycle_active){const host=document.createElement('div');$('class-settings-dates').append(host);
     classEmbeddedSchedule=mountEmbeddedSchedule({host,kind:'class',id:course.id,course,request,onChange:async()=>{await refresh();const updated=data.classes_teaching.find(row=>row.id===course.id);if(updated)teachingUI.settingsClass={...course,timing_revision:updated.timing_revision};}});
   }
+  classEmbeddedTags?.dispose();classEmbeddedTags=null;
+  $('class-settings-tags').hidden=!data.content_lifecycle_active;
+  if(data.content_lifecycle_active)classEmbeddedTags=organizer.mountTags(course,$('class-settings-tags'));
   const refreshPeriodSettings=()=>classSettingsSchedule.setSettings(zoneSelect.value,$('class-settings-deadline').value);
   zoneSelect.onchange=refreshPeriodSettings;$('class-settings-deadline').oninput=refreshPeriodSettings;
   $('class-settings-deadline').value=course.submission_deadline_time||data?.user?.default_submission_deadline_time||'17:00';
@@ -1220,10 +1223,12 @@ function openClassSettings(course,focus='details'){
   if(![...retention.options].some(option=>option.value===retentionDays)){const option=document.createElement('option');option.value=retentionDays;option.textContent=retentionDays+' days';retention.add(option);}
   retention.value=retentionDays;$('class-settings-add-emails').value='';$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
   renderClassSettingsRoster(course);classSettingsBaseline=classSettingsSnapshot();$('class-settings-save').textContent='Save class';$('class-settings-dialog').showModal();
-  const target=focus==='roster'?$('class-settings-add-emails'):data.content_lifecycle_active?$('class-settings-name'):focus==='period'?classSettingsSchedule.begin.input:focus==='deadline'?$('class-settings-deadline'):$('class-settings-name');target.focus();
+  if(focus==='tags'&&classEmbeddedTags){classEmbeddedTags.focus();return;}
+  if((focus==='period'||focus==='deadline')&&classEmbeddedSchedule){classEmbeddedSchedule.focus();return;}
+  const target=focus==='roster'?$('class-settings-add-emails'):focus==='period'?classSettingsSchedule.begin.input:focus==='deadline'?$('class-settings-deadline'):$('class-settings-name');target.focus();
 }
 async function submitClassSettings(event){
-  event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canSaveOther())return;
+  event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canSaveOther()||classEmbeddedTags&&!classEmbeddedTags.canSaveOther())return;
   const name=$('class-settings-name').value.trim(),start=classSettingsSchedule.begin.raw();
   let end=null;try{end=classSettingsSchedule.finish.raw();}catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;return;}
   $('class-settings-error').hidden=true;
@@ -1339,7 +1344,7 @@ $('class-search-reset').onclick=()=>{if(!dismissInlineEditor(false))return;teach
 $('class-settings-form').addEventListener('submit',submitClassSettings);
 $('class-settings-cancel').onclick=$('class-settings-close').onclick=closeClassSettings;
 $('class-settings-dialog').addEventListener('cancel',event=>{event.preventDefault();closeClassSettings();});
-$('class-settings-dialog').addEventListener('close',()=>{classEmbeddedSchedule?.dispose();classEmbeddedSchedule=null;if(!$('class-settings-save').disabled){teachingUI.settingsRemoveIds.clear();teachingUI.settingsClass=null;}});
+$('class-settings-dialog').addEventListener('close',()=>{classEmbeddedSchedule?.dispose();classEmbeddedSchedule=null;classEmbeddedTags?.dispose();classEmbeddedTags=null;if(!$('class-settings-save').disabled){teachingUI.settingsRemoveIds.clear();teachingUI.settingsClass=null;}});
 $('assignment-delete').onclick=async()=>{
   const form=$('text-form'),id=form.dataset.editId,control=$('assignment-delete');
   if(!id||form.elements.action.value!=='assignment'||control.disabled||form.dataset.saving==='true'||form.dataset.deleting==='true')return;

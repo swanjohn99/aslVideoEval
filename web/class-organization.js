@@ -18,6 +18,19 @@ export function semesterShortcuts(courses) {
   }
   return [...buckets.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([,bucket])=>bucket);
 }
+// Academic-period shortcuts use the same local end dates as inactive filtering.
+export function inactiveSemesterShortcuts(courses,now=Date.now()){
+  const buckets=new Map();
+  for(const course of courses){
+    if(classFilterStatus(course,now)!=='inactive'||course.ends_at==null)continue;
+    const end=scheduleDate(course.ends_at,course.schedule_timezone,true);
+    if(!end)continue;
+    const year=end.slice(0,4),month=Number(end.slice(5,7));
+    const [name,from,to]=month<5?['Spring','01-01','04-30']:month<8?['Summer','05-01','07-31']:['Fall','08-01','12-31'];
+    buckets.set(year+'-'+from,{name:name+' '+year,from:year+'-'+from,to:year+'-'+to});
+  }
+  return [...buckets.values()].sort((a,b)=>b.from.localeCompare(a.from));
+}
 // Publication facet intentionally groups future published courses with published.
 export function classFilterStatus(course,now=Date.now()){
   if(course.publication_state==='draft')return 'draft';
