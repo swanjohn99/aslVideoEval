@@ -1,5 +1,5 @@
 import {assignmentDefaults,createAssignmentDraftControls} from './assignment-draft-controls.js';
-import {mountAccountMenu} from './account-menu.js';
+import {mountAccountMenu,persistAccountMode} from './account-menu.js';
 import {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';
 import {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';
 import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';
@@ -447,7 +447,7 @@ function useTeachingLibraryVideo(entry) {
     requestAnimationFrame(()=>$('assignment-lesson-title').focus({preventScroll:true}));
 }
 function authMessage(text, error = false) { const box = $('auth-message'); box.textContent = text; box.className = error ? 'status error' : 'status'; }
-const accountMenu = mountAccountMenu($('account-menu-host'));
+const accountMenu = mountAccountMenu($('account-menu-host'),{onSwitchMode:async view=>{if(dismissInlineEditor(false))await persistAccountMode(view);}});
 function showAuth() {
   $('auth').hidden = false; $('dashboard').hidden = true; $('teaching-library-page').hidden = true;
   document.body.classList.remove('teaching-library-route', 'cloud-classes-mode'); $('account-actions').hidden = true;
