@@ -1,3 +1,4 @@
+import {handleGrant} from './grant.js';
 import {SharedContentError} from './shared-content.js';
 import {submissionDefaults,persistSubmissionDefaults} from './submission-defaults.js';
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
@@ -9,6 +10,7 @@ import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 
 const routes = {
+  '/grant': '/grant.html',
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
   '/welcome': '/welcome.html', '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
@@ -34,6 +36,7 @@ async function handleApi(req, env, path) {
     if (path.startsWith('/api/auth/google/')) return await handleGoogleAuth(req, env, path);
     if (path.startsWith('/api/auth/microsoft/')) return await handleMicrosoftAuth(req, env, path);
     const user = await actorFor(req, env.DB);
+    if (path === '/api/grant') return await handleGrant(req, env.DB, user);
     if (path === '/api/auth/apps' && req.method === 'GET') {
       if (!user) throw new HttpError('Sign in is required.', 401);
       const result = {};
