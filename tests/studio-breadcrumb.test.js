@@ -151,9 +151,11 @@ test('archived classes remain absent from switching choices while direct archive
 test('Studio leaves content publication and scheduling administration in Classes',()=>{
   const styles=readFileSync(new URL('../web/lifecycle-ui.css',import.meta.url),'utf8');
   const classesSource=readFileSync(new URL('../web/cloud-portal.js',import.meta.url),'utf8');
-  assert.doesNotMatch(source,/syncTeacherLifecycleControls|teacher-content-lifecycle|studio-publication-|content-lifecycle-controls\\.js/);
+  for(const marker of ['syncTeacherLifecycleControls','teacher-content-lifecycle','studio-publication-','content-lifecycle-controls.js']){
+    assert.ok(!source.includes(marker),marker);
+  }
   assert.doesNotMatch(styles,/teacher-content-lifecycle|studio-publication-/);
-  assert.match(classesSource,/contentLifecycleControls\\(/);
-  assert.match(source,/storage\\?\\.lifecycle\\?\\.renderControls\\(/);
-  assert.match(source,/syncWrittenReviewPanel\\(\\);/);
+  assert.ok(classesSource.includes('contentLifecycleControls('));
+  assert.ok(source.includes('storage?.lifecycle?.renderControls('));
+  assert.ok(source.includes('syncWrittenReviewPanel();'));
 });
