@@ -7,7 +7,7 @@ import {displayScheduleDate} from './schedule-dates.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
-import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from './breadcrumb-visibility.js';
+import {studioReleaseFilter,studioUnits} from './studio-publication.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -135,7 +135,6 @@ const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-tea
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
-function studioReleaseFilter(dashboard){for(const course of dashboard?.classes_teaching||[])for(const unit of course.units||[])unit.assignments=unit.assignments.filter(item=>item.released!==false&&item.release_at!==null);return dashboard;}
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 // Do not infer ownership from visibility: teachers also watch students' media.
 function uploadedByCurrentViewer(assetId) {
@@ -201,7 +200,7 @@ async function afterStudentPreference(course,patch){
   if(patch.explicitly_added===false&&studioContext().classId===course.id){
     temporaryStudentClassId=null;
     const next=nextWorkspaceCourse(course.id);
-    const context={classId:next?.id||null,unitId:next?visibleBreadcrumbUnits(next)[0]?.id||null:null};
+    const context={classId:next?.id||null,unitId:next?studioUnits(next)[0]?.id||null:null};
     const moved=await navigateStudioContext(studioKind,context);
     if(!moved){temporaryStudentClassId=course.id;render();}
   }else render();
@@ -235,12 +234,12 @@ const studioLessons = () => {
 function studioContext() {
   if(studioEmptyContext){
     const course=(lmsClassTree?.classes||[]).find(row=>row.id===studioEmptyContext.classId);
-    return {...studioEmptyContext,unitId:studioEmptyContext.unitId || visibleBreadcrumbUnits(course)[0]?.id || null};
+    return {...studioEmptyContext,unitId:studioEmptyContext.unitId || studioUnits(course)[0]?.id || null};
   }
   const current = unitDiscussionContext || lmsAssignmentContext(state?.session.assignment_id);
   if (current?.course) return {classId:current.course.id,unitId:current.unit?.id || null};
   const course=displayStudioClasses().find(row=>row.id===lmsClassId) || displayStudioClasses()[0];
-  return {classId:course?.id || null,unitId:visibleBreadcrumbUnits(course || {units:[]})[0]?.id || null};
+  return {classId:course?.id || null,unitId:studioUnits(course || {units:[]})[0]?.id || null};
 }
 function studioUnit(context) {
   const course=(lmsClassTree?.classes||[]).find(row=>row.id===context?.classId);
@@ -391,7 +390,12 @@ function updateStudioTabs(lessonCount,assignmentCount) {
     $('studio-'+kind+'-panel').hidden=!active;
   }
 }
-function workspaceUnitEntries(data){return {unitLessons:data.unit_lessons||[]};}
+function workspaceUnitEntries(data){
+  const lessons=data.unit_lessons||[];
+  if(!cloudStorage||!isLmsTeacher||!lmsDashboard?.content_lifecycle_active)return {unitLessons:lessons};
+  const ids=new Set((lmsClassTree?.classes||[]).flatMap(c=>c.units.flatMap(u=>(u.lessons||[]).map(l=>l.id))));
+  return {unitLessons:lessons.filter(l=>ids.has(l.id))};
+}
 let studentMediaPrefetch = null;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
@@ -1098,7 +1102,7 @@ function renderProgress(view = buildSubmissionView()) {
 
   // The teacher inbox spans all assignments; student views preserve the
   // existing selected-assignment/all-participating behavior.
-  const sidebarSubmissions = teacherSidebar ? state.submissions : view.submissions;
+  const sidebarSubmissions = teacherSidebar ? state.submissions.filter(item=>!lmsDashboard?.content_lifecycle_active||!!lmsAssignmentContext(item.assignment_id)) : view.submissions;
   const submittedNames = new Set(view.submissions.map(item => normalize(item.name)));
   const missing = allParticipating || currentAssignment()?.demo ? [] : notSubmitted.filter(item => !submittedNames.has(normalize(item.name)));
   const videos = [...sidebarSubmissions, ...missing.map(item => ({...item, notSubmitted: true}))];
@@ -1364,9 +1368,8 @@ function renderTeacherClassPath() {
   // Archived classes stay available to direct links and the current workspace,
   // but never appear as choices for switching to another class.
   const currentArchivedClass=allClasses.find(course=>course.id===currentClassId&&course.archived_at);
-  const classes = visibleBreadcrumbClasses(allClasses.filter(course => !course.archived_at));
-  // A direct link or sidebar tile may still open hidden content. Do not insert it
-  // into the breadcrumb options or silently select a different active item.
+  const classes = allClasses.filter(course => !course.archived_at);
+  // Archived direct links retain their existing navigation behavior.
   const prepareChoice = (control,label,choices,selected) => {
     if (['Class','Unit'].includes(label) && !choices.some(([id])=>id===selected)) {
       const placeholder=element('option','',choices.length ? 'Select '+label.toLowerCase() : 'No visible '+(label==='Class'?'classes':'units'));
@@ -1386,7 +1389,7 @@ function renderTeacherClassPath() {
     select('Class', classes.map(item => [item.id, `${item.name}`]), course.archived_at?'':course.id, id => {
       const next = classes.find(item => item.id === id); if (!next) return; if (next.relationship !== storage.view) {location.assign(`/studio?view=${next.relationship}&class=${encodeURIComponent(id)}`); return;}
       lmsClassId = next.id;
-      const nextUnits=visibleBreadcrumbUnits(next);
+      const nextUnits=studioUnits(next);
       const firstUnit = nextUnits.find(item => item.id === unit.id) || nextUnits[0];
       if (firstUnit) selectUnitContext(next, firstUnit);
       else {
@@ -1398,7 +1401,7 @@ function renderTeacherClassPath() {
     });
     if(course.archived_at)box.append(element('span','archived-class-breadcrumb',`${course.name} · Archived`));
     if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
-    const visibleUnits=visibleBreadcrumbUnits(course);
+    const visibleUnits=studioUnits(course);
     box.append(element('span', 'path-separator', '›'));
     select('Unit', visibleUnits.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, visibleUnits.find(item => item.id === id)));
     if (!visibleUnits.some(item=>item.id===unit.id)) {updateTeacherUploadVisibility();return;}
@@ -1475,7 +1478,7 @@ function renderTeacherClassPath() {
   select('Class', courseChoices, fallbackCourse.id, async classId => {
     const course = classes.find(item => item.id === classId);
     if (!course) return;
-    const unit = visibleBreadcrumbUnits(course)[0];
+    const unit = studioUnits(course)[0];
     const assignmentId = unit?.assignments[0]?.id || null;
     if (course.relationship !== storage.view) {
       if (isLmsTeacher) {
@@ -1511,7 +1514,7 @@ function renderTeacherClassPath() {
   const course = active || fallbackCourse;
   if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
   join();
-  const visibleUnits=visibleBreadcrumbUnits(course);
+  const visibleUnits=studioUnits(course);
   const units = visibleUnits;
   const fallbackUnit = units[0];
   if (!fallbackUnit) {
@@ -1538,8 +1541,8 @@ function renderTeacherClassPath() {
 }
 function renderStudioBreadcrumb(box) {
   const context=studioContext(), {course,unit}=studioUnit(context);
-  const classes=visibleBreadcrumbClasses(displayStudioClasses().filter(row=>!row.archived_at));
-  const units=course?visibleBreadcrumbUnits(course):[];
+  const classes=displayStudioClasses().filter(row=>!row.archived_at);
+  const units=course?studioUnits(course):[];
   const select=(label,choices,selected,change,empty)=>{
     const control=element('select','path-choice');control.setAttribute('aria-label',label);
     if(!choices.some(([id])=>id===selected)){
@@ -1553,7 +1556,7 @@ function renderStudioBreadcrumb(box) {
   };
   const join=()=>box.append(element('span','path-separator','›'));
   select('Class',classes.map(row=>[row.id,row.name]),course?.id,id=>{
-    const next=classes.find(row=>row.id===id);if(next)return navigateStudioContext(studioKind,{classId:id,unitId:visibleBreadcrumbUnits(next)[0]?.id||null});
+    const next=classes.find(row=>row.id===id);if(next)return navigateStudioContext(studioKind,{classId:id,unitId:studioUnits(next)[0]?.id||null});
   },'No visible classes');
   if(course?.archived_at)box.append(element('span','archived-class-breadcrumb',course.name+' · Archived'));
   if(course && !classes.some(row=>row.id===course.id) && !course.archived_at){updateTeacherUploadVisibility();return;}
@@ -3559,6 +3562,10 @@ function applyWorkspace(data) {
   if (!submission() && !preserveEmpty) state.session.submission_id = submissions()[0]?.id || null;
   // Loading a workspace must not select unrelated content behind an empty unit.
   if(studioTabbed() && studioEmptyContext)setStudioEmpty(studioKind,studioContext());
+  if(studioTabbed() && isLmsTeacher && lmsDashboard?.content_lifecycle_active && !studioEmptyContext){
+    const valid=studioKind==='lessons'?studioLessons().some(row=>row.item.id===selectedUnitLesson?.id):!!lmsAssignmentContext(state.session.assignment_id);
+    if(!valid){unitDiscussionContext=null;selectedUnitLesson=null;state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;setStudioEmpty(studioKind,studioContext());}
+  }
   history = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data);
   selectedAsset = assetId === submission()?.asset_id ? assetId : null;
@@ -4734,7 +4741,7 @@ async function boot() {
       if(explicitLesson){studioKind='lessons';selectedUnitLesson=explicitLesson;lmsClassId=explicitLesson.class_id;unitDiscussionContext=studioUnit({classId:explicitLesson.class_id,unitId:explicitLesson.unit_id});state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;}
       else if(explicitAssignment&&state.assignments.some(row=>row.id===explicitAssignment.assignment.id)){studioKind='assignments';selectedUnitLesson=unitDiscussionContext=null;lmsClassId=explicitAssignment.course.id;state.session.assignment_id=explicitAssignment.assignment.id;state.session.submission_id=state.submissions.find(row=>row.assignment_id===explicitAssignment.assignment.id)?.id||null;state.session.feedback_id=null;}
       else if(typed || requestedUnit || (isLmsStudent&&requestedCourse)){
-        const kind=typed||(requestedUnit?'lessons':'assignments'),context=requestedCourse?{classId:requestedCourse.id,unitId:requestedUnit?.id||visibleBreadcrumbUnits(requestedCourse)[0]?.id||null}:studioContext();
+        const kind=typed||(requestedUnit?'lessons':'assignments'),context=requestedCourse?{classId:requestedCourse.id,unitId:requestedUnit?.id||studioUnits(requestedCourse)[0]?.id||null}:studioContext();
         studioKind=kind;const target=studioResolve(kind,context,false);
         if(!target.itemId)setStudioEmpty(kind,context);
         else if(kind==='lessons'){selectedUnitLesson=studioLessons().find(row=>row.item.id===target.itemId)?.item;unitDiscussionContext=studioUnit(context);state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;}
@@ -4744,6 +4751,10 @@ async function boot() {
         const context=studioContext(),target=studioResolve('assignments',context,false);
         if(!target.itemId)setStudioEmpty('assignments',context);
         else{state.session.assignment_id=target.itemId;state.session.submission_id=target.submissionId;state.session.feedback_id=null;}
+      }
+      if(isLmsTeacher&&lmsDashboard?.content_lifecycle_active&&!studioEmptyContext){
+        const valid=studioKind==='lessons'?studioLessons().some(row=>row.item.id===selectedUnitLesson?.id):!!lmsAssignmentContext(state.session.assignment_id);
+        if(!valid){unitDiscussionContext=null;selectedUnitLesson=null;state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;setStudioEmpty(studioKind,studioContext());}
       }
       studioInitialized=true;rememberStudioSelection();
     }

@@ -125,11 +125,10 @@ test('library selection preserves lesson routing across close and imports direct
   assert.doesNotMatch(unit,/source_library_id:entry\.id/);
 });
 
-test('single lesson authoring hides unit management and uses compact shared action styles',()=>{
-  assert.match(unit,/single=!!\(addNew\|\|lessonId\)/);
-  assert.match(unit,/\$\('unit-lesson-management'\)\.hidden=single/);
-  assert.match(html,/id="unit-lesson-management"/);
-  assert.match(portal,/add\('Manage lessons'/);
+test('single lesson authoring removes bulk management and uses compact shared action styles',()=>{
+  assert.doesNotMatch(unit,/unit-lesson-management|renderRows|inlineEditor|Manage lessons/);
+  assert.doesNotMatch(html,/unit-lesson-management|unit-lesson-rows/);
+  assert.doesNotMatch(portal,/Manage lessons|breadcrumbVisibilityButton/);
   assert.match(css,/\.cloud-portal \.unit-lesson-preview-actions > button,[\s\S]*?font-size:\.75rem/);
   assert.match(css,/\.cloud-portal #unit-lessons-dialog\.single-lesson-editor/);
 });

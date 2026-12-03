@@ -736,23 +736,6 @@ async function deleteClassContent(kind,id){
   if(!confirm(`Delete ${summary}? Online access ends immediately, including saved links. Required submissions, feedback, locks, and authored history are retained. There is no Restore.`))return false;
   await request(path,{method:'POST',body:JSON.stringify({contract_version:1,client_request_id:crypto.randomUUID(),action:'delete',expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision})});return true;
 }
-function breadcrumbVisibilityButton(kind,item) {
-  const hidden = !!item.breadcrumb_hidden;
-  const label = kind === 'classes' ? 'class' : 'unit';
-  const button = actionButton(hidden ? 'Unhide' : 'Hide', async () => {
-    button.disabled = true;
-    try {
-      await request('/api/'+kind+'/'+encodeURIComponent(item.id), {
-        method:'PATCH', body:JSON.stringify({breadcrumb_hidden:!hidden})
-      });
-      await refresh();
-    } catch(error) { message(error.message,true); }
-    finally { button.disabled = false; }
-  });
-  button.title = (hidden ? 'Restore ' : 'Hide ') + label + (hidden ? ' in' : ' from') + ' your Studio breadcrumb';
-  button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
-  return button;
-}
 const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),contentNameDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
@@ -1002,9 +985,7 @@ function teachingMenu(course,unit=null){
     choices.append(deleteButton('classes',course.id,course.units.some(u=>u.archived_content_count||u.assignments.some(a=>a.has_submissions))));
     for(const [label,run] of classMenuActions(course))add(label,run);
   }else{
-    add('Manage lessons',()=>void unitLessonEditor.open({id:unit.id,title:unit.title}));
     add('Save Unit to Unit Library',()=>void unitLibrary.saveCurrent(unit));
-    choices.append(breadcrumbVisibilityButton('units',unit));
     if(!data.content_lifecycle_active)choices.append(deleteButton('units',unit.id,!!unit.archived_content_count||unit.assignments.some(a=>a.has_submissions)));
   }
   menu.append(choices);return menu;
