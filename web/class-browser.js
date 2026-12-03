@@ -100,6 +100,7 @@ export function decorateBrowserBranch(card,course){
     const lifecycle=row.querySelector('.content-lifecycle-controls');
     const period=kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
     const student=card.classList.contains('student-class');
+    const publicationMenu=lifecycle?.querySelector('.publication-status-menu');
     let menu=actions?.querySelector(':scope > details.browser-actions');
     if(!student&&actions){
       menu=document.createElement('details');menu.className='row-menu browser-actions';
@@ -108,7 +109,7 @@ export function decorateBrowserBranch(card,course){
       // Move, never clone, existing commands so their handlers and mutable state survive.
       const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
       for(const control of candidates){
-        if(control.classList.contains('lifecycle-state-indicator')||(kind==='class'&&control.classList.contains('hierarchy-add-menu')))continue;
+        if(control===publicationMenu||control.classList.contains('lifecycle-state-indicator')||(kind==='class'&&control.classList.contains('hierarchy-add-menu')))continue;
         if(control.tagName==='DETAILS'&&control.classList.contains('row-menu')&&!control.classList.contains('hierarchy-add-menu')){
           options.append(...control.querySelector('.row-menu-options').children);control.remove();
         }else options.append(control);
@@ -125,12 +126,8 @@ export function decorateBrowserBranch(card,course){
     else end.textContent=date;
     const status=el('div','browser-status-cell');
     if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
-    else{
-      const state=item.publication_state==='published'?'Published':'Draft';
-      const target=button(state+' ▾',()=>{menu.open=true;menu.querySelector('.row-menu-options button')?.focus();},'browser-status-target');
-      target.dataset.publicationState=item.publication_state;
-      target.setAttribute('aria-label','Publication options for '+(item.name||item.title)+', currently '+state);status.append(target);
-    }
+    else if(publicationMenu){status.append(publicationMenu);}
+    else{status.append(el('span','content-badge',item.publication_state==='published'?'Published':'Draft'));}
     row.insertBefore(end,actions||null);row.insertBefore(status,actions||null);
     if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else{metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());if(!metadata.childElementCount)metadata.remove();}}
     if(kind!=='class'&&expanded&&actions&&!student){
