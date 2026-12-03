@@ -362,3 +362,55 @@ test('library listings batch mixed authored revisions and nested children withou
  assert.deepEqual(await empty.json(),{entries:[]});
  assert.equal(queries.length,1);
 });
+
+test('dashboard batches replacement heads, student policies and historical review across visible units',async t=>{
+ const {db,run,send,teacher,student,content,create}=await fixture(t);
+ const open=await create('dashboard-open');
+ await run("INSERT INTO classes(id,name,owner_id,created_at,publication_state) VALUES('second','Second class','teacher',1,'published')");
+ await run("INSERT INTO units(id,class_id,title,position,publication_state) VALUES('second-unit','second','Second unit',0,'published'),('empty-unit','class','Empty unit',1,'published')");
+ await run("INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES('second-member','second','student@example.test','student',1)");
+ const createInSecond=async key=>(await (await send('POST','/api/assignments',{unit_id:'second-unit',client_creation_id:key,content:content(key)})).json());
+ const closed=await createInSecond('dashboard-closed'),draft=await createInSecond('dashboard-draft');
+ assert.ok(open.id&&closed.id&&draft.id);
+ await run("UPDATE classes SET publication_state='published' WHERE id='class'");
+ await run("UPDATE units SET publication_state='published' WHERE id='unit'");
+ await run("UPDATE assignments SET publication_state='published',release_at=1,schedule_starts_at=1 WHERE id IN (?,?)",open.id,closed.id);
+ await run("UPDATE assignments SET closes_at=1000 WHERE id=?",closed.id);
+ await run('UPDATE content_lifecycle_policy SET active=1 WHERE singleton=1');
+ const queries=[];
+ const tracked={DB:{
+  prepare(sql){queries.push(sql);return db.prepare(sql);},
+  batch(statements){return db.batch(statements);},
+  exec(sql){return db.exec(sql);}
+ }};
+ const count=fragment=>queries.filter(sql=>sql.includes(fragment)).length;
+ const teacherTree=await dashboard(tracked,teacher);
+ assert.equal(teacherTree.classes_teaching.flatMap(c=>c.units).length,3);
+ assert.equal(count('AS mandatory_floor'),1,'one teaching replacement-head query for all units');
+ const teacherAssignments=teacherTree.classes_teaching.flatMap(c=>c.units.flatMap(u=>u.assignments));
+ assert.equal(teacherAssignments.find(a=>a.id===open.id).participation_status,'open');
+ assert.equal(teacherAssignments.find(a=>a.id===draft.id).participation_status,'draft');
+ assert.equal(count('group_targets AS MATERIALIZED'),0);
+ queries.length=0;
+ const studentTree=await dashboard(tracked,student);
+ assert.equal(count('group_targets AS MATERIALIZED'),1,'one student policy query across both classes');
+ assert.equal(count('assignment_frozen_submissions f WHERE f.assignment_id=a.id'),1,'one historical-review query across both classes');
+ assert.equal(count('AS mandatory_floor'),0,'no teacher head query without teaching units');
+ const studentUnits=studentTree.classes_participating.flatMap(c=>c.units);
+ const studentAssignments=studentUnits.flatMap(u=>u.assignments);
+ const openItem=studentAssignments.find(a=>a.id===open.id),closedItem=studentAssignments.find(a=>a.id===closed.id);
+ assert.equal(openItem.response_policy.applicable_assignment_id,open.id);
+ assert.equal(openItem.historical_review,false);
+ assert.equal(openItem.can_submit,true);
+ assert.equal(closedItem.response_policy.applicable_assignment_id,closed.id);
+ assert.equal(closedItem.historical_review,true);
+ assert.equal(closedItem.can_submit,false);
+ assert.equal(studentAssignments.some(a=>a.id===draft.id),false);
+ const closedTile=studentUnits.flatMap(u=>u.content_items).find(a=>a.id===closed.id);
+ assert.equal(closedTile.historical_review,true);
+ queries.length=0;
+ await dashboard(tracked,{id:'other'});
+ assert.equal(count('AS mandatory_floor'),0);
+ assert.equal(count('group_targets AS MATERIALIZED'),0);
+ assert.equal(count('assignment_frozen_submissions f WHERE f.assignment_id=a.id'),0);
+});
