@@ -5,8 +5,7 @@
 PR 201 delivered organizer preferences and sort controls but retained the old
 teacher layout. The follow-up applies shared row presentation to teacher and
 student browsers: aligned end/status cells, compact expanded parents, a single
-complete action menu, contextual creation, and explicit Focus class / Back to
-results. Student workspace checkboxes remain visible and personal metadata
+complete action menu, contextual creation, and class expansion without a separate focus mode. Student workspace checkboxes remain visible and personal metadata
 remains available in the full menu. Display sorting also covers teacher mixed
 content without writing authored order or detaching replacement chains.
 

@@ -262,3 +262,24 @@ test('student Add to workspace destination uses the shared outline without teach
   }
   assert.deepEqual(errors,[]);
 });
+
+test('class add controls are neutral, menu commands have decorative icons and expansion needs no focus action',async t=>{
+  const f=await fixture(t),{page}=f;
+  const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Expand Current class',exact:true})});
+  await card.waitFor();
+  const add=card.getByLabel('Add unit',{exact:true});
+  assert.equal(await add.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(255, 255, 255)');
+  await add.click();
+  const create=card.getByRole('button',{name:'Create new unit',exact:true});
+  assert.equal(await create.locator('svg.class-menu-icon[aria-hidden="true"]').count(),1);
+  await add.click();
+  await card.locator('.browser-actions > summary').click();
+  assert.equal(await card.getByRole('button',{name:'Focus class',exact:true}).count(),0);
+  const copy=card.getByRole('button',{name:'Copy class',exact:true});
+  assert.equal(await copy.locator('svg.class-menu-icon[aria-hidden="true"]').count(),1);
+  await card.locator('.browser-actions > summary').click();
+  await card.getByRole('button',{name:'Expand Current class',exact:true}).click();
+  await page.getByRole('button',{name:'Collapse Current class',exact:true}).waitFor();
+  assert.equal(await page.locator('.browser-back').count(),0);
+  assert.deepEqual(f.errors,[]);
+});

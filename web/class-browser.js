@@ -23,24 +23,66 @@ export function browserSortHeader(organizer,level){
   }
   return row;
 }
+// Decorative line icons preserve the original accessible label and command handler.
+const menuIconPaths={
+  edit:'M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z',
+  clock:'M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  copy:'M8 7H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2 M9 2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z',
+  download:'M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4',
+  publish:'M12 20V4m-6 6 6-6 6 6 M4 20h16',
+  all:'m3 12 4 4L17 6 m-5 12 2 2 8-8',
+  draft:'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6',
+  close:'M6 11h12a2 2 0 0 1 2 2v7H4v-7a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 8 0v4',
+  delete:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  calendar:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',
+  library:'M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 4 15-4 1z',
+  plus:'M12 5v14 M5 12h14',
+  eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  hide:'M3 3l18 18 M10 5c7-1 12 7 12 7s-2 3-5 5 M6 6c-2 2-4 6-4 6s4 7 10 7l2-.2',
+  lessons:'M12 5v16 M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2z',
+  video:'M3 5h13v14H3z M16 10l5-4v12l-5-4',
+  import:'M12 3v12m-5-5 5 5 5-5 M4 17v4h16v-4',
+  tag:'M3 3h8l10 10-8 8L3 11z M7 7h.01',
+};
+function menuIconKey(label){
+  const text=label.trim().toLowerCase();
+  if(text.startsWith('submission at')||text==='set submission deadline')return 'clock';
+  if(text==='edit'||text.startsWith('edit '))return text.includes('tags')?'tag':'edit';
+  if(text.startsWith('copy '))return 'copy';
+  if(text.startsWith('download '))return 'download';
+  if(text==='publish all')return 'all';
+  if(text.startsWith('publish'))return 'publish';
+  if(text.includes('draft'))return 'draft';
+  if(text.startsWith('close for submission'))return 'close';
+  if(text.startsWith('delete'))return 'delete';
+  if(text==='schedule')return 'calendar';
+  if(text.startsWith('create new'))return 'plus';
+  if(text==='manage lessons')return 'lessons';
+  if(text.includes('library'))return 'library';
+  if(text==='hide')return 'hide';
+  if(text==='unhide')return 'eye';
+  if(text==='slide recorder')return 'video';
+  if(text.startsWith('import '))return 'import';
+  return null;
+}
+export function decorateMenuIcons(root){
+  for(const control of root.querySelectorAll('.row-menu-options button,.row-menu-options a,.teaching-menu nav button,.teaching-menu nav a')){
+    if(control.querySelector(':scope > .class-menu-icon'))continue;
+    const icon=menuIconKey(control.textContent);
+    if(!icon)continue;
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('class','class-menu-icon');svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
+    const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',menuIconPaths[icon]);
+    svg.append(path);control.prepend(svg);
+  }
+}
+
 export function renderBrowserRows(host,results,renderRow){
   host.classList.toggle('student-browser',results.some(match=>!!match.course.student_organization));
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course);row.dataset.browserClass=match.course.id;return row;}));
-  const applyFocus=()=>{
-    const focused=host.dataset.focusClass;
-    for(const row of host.querySelectorAll(':scope > [data-browser-class]'))row.hidden=!!focused&&row.dataset.browserClass!==focused;
-    let back=host.querySelector(':scope > .browser-back');
-    if(focused&&!back){back=button('← Back to results',()=>{delete host.dataset.focusClass;applyFocus();},'browser-back secondary');host.prepend(back);}
-    if(!focused)back?.remove();
-  };
-  for(const row of host.querySelectorAll(':scope > [data-browser-class]')){
-    const action=button('Focus class',()=>{host.dataset.focusClass=row.dataset.browserClass;const toggle=row.querySelector('.accordion-toggle');if(toggle?.getAttribute('aria-expanded')!=='true')toggle.click();else applyFocus();});
-    const options=row.querySelector('.browser-actions .row-menu-options');
-    if(options)options.append(action);else{const controls=row.querySelector('.hierarchy-row-actions');controls?.append(action);}
-  }
-  if(host.dataset.focusClass&&!results.some(m=>m.course.id===host.dataset.focusClass))delete host.dataset.focusClass;
-  applyFocus();
+  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course);return row;}));
+  decorateMenuIcons(host);
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
 }
 // Shared presentation only. Commands retain their existing permission checks,

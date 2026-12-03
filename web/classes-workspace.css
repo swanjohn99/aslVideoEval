@@ -13,7 +13,9 @@
 :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions{display:flex;align-items:center;flex-shrink:0;gap:5px}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata button,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions button,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions summary{min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;border:1px solid #cbd4e0;border-radius:6px;background:#fff;color:#263449;font-weight:500;white-space:nowrap}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .class-row-metadata .scheduled{background:#eff5ff;color:#1d4ed8;border-color:#a9c2f9}
-:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions .primary,:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-add-menu>summary{background:#2563eb;border-color:#2563eb;color:white}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions .primary{background:#2563eb;border-color:#2563eb;color:white}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-add-menu>summary{background:#fff;border:1px solid #cbd4e0;color:#263449;border-radius:6px;padding:6px 10px;font-size:12px;line-height:20px;font-weight:500;min-height:34px;box-sizing:border-box;white-space:nowrap;cursor:pointer;display:flex;align-items:center;justify-content:center}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-add-menu>summary:hover{background:#f4f6f9}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .hierarchy-row-actions summary{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:34px}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu{position:relative;flex:none}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options{position:absolute;right:0;top:calc(100% + 5px);width:234px;min-width:0;padding:5px;z-index:45;border:1px solid #d9e0e8;border-radius:7px;background:#fff;box-shadow:0 8px 25px #192c4622}
@@ -264,6 +266,10 @@
 .class-submission-inline>label{display:flex;align-items:center;gap:8px;flex:0 1 auto}
 .class-submission-inline>select{max-width:100%;width:auto;min-width:0}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions>.browser-actions>summary{min-width:max-content}
+
+/* Keep menu text and familiar monochrome icons aligned, including nested add menus. */
+.class-menu-icon{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options :is(button,a):has(>.class-menu-icon),body.cloud-classes-mode .teaching-menu nav :is(button,a):has(>.class-menu-icon){display:flex;align-items:center;gap:9px;text-align:left;justify-content:flex-start}
 
 /* A real new-tab link in the class menu, styled like its existing commands. */
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options>.class-grant-link{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;box-sizing:border-box;min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;font-weight:500;color:#263449;background:transparent;border:0;border-radius:6px;text-decoration:none;text-align:left}
