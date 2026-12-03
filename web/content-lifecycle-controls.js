@@ -255,7 +255,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
     if(!loaded){status.textContent='Schedule saved, but its updated dates could not be loaded. Click '+parentSaveLabel+' to retry.';return false;}
     setBusy(true);
     try{await onChange?.();needsRefresh=false;status.textContent='';return true;}
-    catch(error){status.textContent='Schedule saved, but refreshing the class failed: '+error.message+'. Click '+parentSaveLabel+' to retry.';return false;}
+    catch(error){status.textContent='Schedule saved, but refreshing the list failed: '+error.message+'. Click '+parentSaveLabel+' to retry.';return false;}
     finally{if(!disposed)setBusy(false);}
   }
   async function submit(){

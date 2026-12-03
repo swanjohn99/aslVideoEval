@@ -238,3 +238,11 @@ test('lesson serialization preserves shared links, unchanged revisions and expli
   assert.equal(serialize(copy).content,undefined);
   assert.equal(serialize({...copy,title_override:'Edited copy'}).content.title,'Edited copy');
 });
+
+
+test('content rename keeps the existing revision and allows independent library copies',()=>{
+  assert.match(portal,/content_revision_id:current\.content_revision_id,content:\{\.\.\.current\.content,title\}/);
+  assert.match(portal,/item\.source\?\.mode\|\|item\.reuse_mode/);
+  assert.match(unit,/expectedRevision!==item\.content_revision_id/);
+  assert.match(html,/id="assignment-edit-error"[^>]*role="alert"/);
+});

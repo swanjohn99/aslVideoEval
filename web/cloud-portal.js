@@ -308,6 +308,8 @@ async function request(path, options = {}) {
   return result;
 }
 function message(text, error = false) {
+  const modalError=$('assignment-edit-error');
+  if(error&&modalError&&$('text-dialog').open&&$('text-dialog').classList.contains('hierarchy-content-modal')){modalError.hidden=false;modalError.textContent=text;modalError.scrollIntoView({block:'nearest'});}
   const box = $('message'); box.hidden = false; box.textContent = text; box.className = error ? 'error' : '';
   clearTimeout(message.timer); message.timer = setTimeout(() => { box.hidden = true; }, 7000);
 }
@@ -552,6 +554,7 @@ function openText(action, parent, title, assignment = false, current = null, inl
   deleteAssignment.title=deleteAssignment.disabled?'Cannot delete an assignment that has student submissions.':'';
   $('assignment-delete-error').hidden=true;
   $('assignment-delete-error').textContent='';
+  $('assignment-edit-error').hidden=true;$('assignment-edit-error').textContent='';
   form.elements.name.value = current?.name ?? current?.value ?? '';
   $('text-title').textContent = title;
   $('text-title').hidden = !!inlineAssignmentHost;
@@ -1040,7 +1043,7 @@ function contentNameControl(unit,item,open){
     title.setAttribute('aria-label','Edit '+item.kind+': '+original);focusKey(title,'content:'+item.id);name.append(title);
     const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.contentNameDrafts.set(key,{value:original,item});renderDashboard();document.querySelector('[data-content-rename-id="'+CSS.escape(key)+'"] input')?.focus();});
     rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+original);
-    rename.disabled=!!(item.library_id||item.source?.mode==='link'||item.replacement_not_allowed);
+    rename.disabled=!!((item.source?.mode||item.reuse_mode||(item.library_id?'link':'copy'))==='link'||item.replacement_not_allowed);
     rename.title=rename.disabled?'This content is linked or protected. Edit the source or use the existing replacement workflow.':'Rename '+original;
     name.append(rename);
   }
@@ -1478,6 +1481,7 @@ $('text-form').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget;
   if (form.dataset.saving === 'true' || form.dataset.deleting === 'true' || assignmentLessonContent.isMediaBusy()) return;
+  $('assignment-edit-error').hidden=true;$('assignment-edit-error').textContent='';
   const identity = form.dataset.localIdentity;
   const isAssignment = form.elements.action.value === 'assignment';
   const wasLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
