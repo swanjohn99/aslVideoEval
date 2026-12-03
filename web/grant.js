@@ -24,7 +24,14 @@ async function load(){
   if(r.status===401){signIn();return;}
   const data=await r.json();
   if(!r.ok)throw Error(data.error||'Unable to load class.');
+  if(!data.class_id||data.class_id!==classId)throw Error('Unable to verify the selected class.');
   document.querySelector('#grant-class-name').textContent=data.class_name;
+  const classIdDisplay=document.querySelector('#grant-class-id');
+  classIdDisplay.textContent='Class ID: '+data.class_id;classIdDisplay.hidden=false;
+  // Future approval submission reads this verified class ID from FormData(form).
+  // The eventual server-side mutation must recheck ownership and publication.
+  const applicationClass=form.elements.class_id;
+  applicationClass.value=data.class_id;applicationClass.disabled=false;
   document.querySelector('#grant-context-note').textContent='This grant application is for this class only.';
   document.querySelector('#application').hidden=false;
  }catch(e){error.textContent=e.message;}
