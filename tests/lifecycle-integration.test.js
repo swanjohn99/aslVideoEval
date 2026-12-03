@@ -561,3 +561,80 @@ test('local schedule fences preserve inherited ancestors, exceptions and guarded
   assert.ok(branchPlan.some(detail=>/SEARCH u .*\(class_id=\?\)/.test(detail)),branchPlan.join('\n'));
   assert.ok(branchPlan.every(detail=>!/^SCAN (a|u|c)( |$)/.test(detail)),branchPlan.join('\n'));
 });
+
+
+test('lifecycle reads only the requested branch and batches pending assignment workflows',async t=>{
+  const {contentLifecycleRoute}=await import('../cloudflare/content-lifecycle.js');
+  const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());
+  const db=app.db,teacher={id:'scope-teacher'},now=Date.now();
+  const run=(q,...args)=>db.prepare(q).bind(...args).run();
+  const first=(q,...args)=>db.prepare(q).bind(...args).first();
+  await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',teacher.id,'scope@example.test','Teacher','s','h',now,now);
+  await run('INSERT INTO workspace_states(user_id) VALUES(?)',teacher.id);
+  await run("UPDATE lifecycle_policy SET active_protocol=2,writes_available=0 WHERE singleton=1");
+  await run("UPDATE lifecycle_rollout SET stage='preview',release_id=?,schema_fingerprint=? WHERE singleton=1",'a'.repeat(64),'b'.repeat(24));
+  await run("UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1");
+  await run('INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)','scope-class','Class',teacher.id,now);
+  for(const id of ['scope-unit','other-unit']){
+    await run('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)',id,'scope-class',id,0);
+    await run('INSERT INTO unit_lessons(id,unit_id,base_title,created_at,updated_at) VALUES(?,?,?,?,?)',id+'-lesson',id,'Lesson',now,now);
+    for(const suffix of ['-a','-b'])await run('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)',id+suffix,id,'Assignment',0);
+  }
+  const queries=[];
+  const env={DB:{prepare(sql){queries.push(sql);return db.prepare(sql);},batch:statements=>db.batch(statements)}};
+  const call=async(kind,id,body,actor=teacher)=>{
+    const path='/api/content/'+kind+'/'+id+'/lifecycle';
+    return (await contentLifecycleRoute(new Request('https://test.example'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})}),env,actor,path)).json();
+  };
+  let sequence=0;
+  const publish=async(kind,id,recursive)=>{
+    const snapshot=await call(kind,id);
+    queries.length=0;
+    return call(kind,id,{action:'publish',recursive,contract_version:1,client_request_id:'scope-'+(++sequence),
+      expected_revision:snapshot.item.lifecycle_revision,expected_hierarchy_revision:snapshot.hierarchy_revision});
+  };
+  const graphReads=()=>queries.filter(q=>q.includes('SELECT * FROM units')||q.includes('JOIN effective_unit_lessons')||q.includes('JOIN effective_assignments'));
+  const pendingReads=()=>queries.filter(q=>q.includes('FROM media_workflows'));
+  queries.length=0;
+  const leaf=await call('assignment','scope-unit-a');
+  assert.equal(leaf.item.id,'scope-unit-a');
+  assert.deepEqual(leaf.subtree_summary,{class:0,unit:0,lesson:0,assignment:1});
+  assert.deepEqual(leaf.descendants,[]);
+  assert.equal(graphReads().length,2);
+  assert.ok(graphReads().some(q=>q.includes('WHERE a.id=? AND a.unit_id=?')));
+  assert.ok(!graphReads().some(q=>q.includes('effective_unit_lessons')));
+  queries.length=0;
+  const lesson=await call('lesson','scope-unit-lesson');
+  assert.equal(lesson.item.title,'Lesson');
+  assert.deepEqual(lesson.descendants,[]);
+  assert.equal(graphReads().length,2);
+  assert.ok(graphReads().some(q=>q.includes('WHERE l.id=? AND l.unit_id=?')));
+  assert.ok(!queries.some(q=>q.includes('FROM assignment_closures')));
+  queries.length=0;
+  const unit=await call('unit','scope-unit');
+  assert.deepEqual(unit.descendants.map(n=>n.id).sort(),['scope-unit-a','scope-unit-b','scope-unit-lesson']);
+  assert.deepEqual(unit.subtree_summary,{class:0,unit:1,lesson:1,assignment:2});
+  assert.ok(graphReads().some(q=>q.includes('WHERE a.unit_id=?')));
+  assert.ok(graphReads().some(q=>q.includes('WHERE l.unit_id=?')));
+  const course=await call('class','scope-class');
+  assert.deepEqual(course.subtree_summary,{class:1,unit:2,lesson:2,assignment:4});
+  await assert.rejects(()=>call('assignment','scope-unit-a',null,{id:'not-owner'}),{code:'FORBIDDEN'});
+  const workflow=(id,assignment,status,expiry)=>run(
+    'INSERT INTO media_workflows(id,owner_id,client_request_id,kind,assignment_id,destination_key,request_json,request_fingerprint,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    id,teacher.id,id,'assignment',assignment,'assignment:'+assignment,'{}','fingerprint',status,expiry,now,now);
+  await workflow('expired','scope-unit-a','ready',now-1000);
+  await workflow('committed','scope-unit-b','committed',now+3600000);
+  await workflow('pending','other-unit-a','uploading',now+3600000);
+  await publish('unit','scope-unit',true);
+  assert.equal(pendingReads().length,1);
+  assert.ok(pendingReads()[0].includes('json_each(?)'));
+  assert.equal((await first("SELECT publication_state FROM assignments WHERE id='scope-unit-b'")).publication_state,'published');
+  await assert.rejects(()=>publish('class','scope-class',true),{code:'MEDIA_PENDING'});
+  assert.equal(pendingReads().length,1);
+  await run("UPDATE media_workflows SET status='discarded' WHERE id='pending'");
+  await publish('class','scope-class',true);
+  assert.equal(pendingReads().length,1);
+  assert.equal((await first("SELECT publication_state FROM assignments WHERE id='other-unit-a'")).publication_state,'published');
+  const plan=(await db.prepare('EXPLAIN QUERY PLAN '+pendingReads()[0]).bind(teacher.id,now,JSON.stringify(['scope-unit-a','other-unit-a'])).all()).results.map(row=>row.detail);
+  assert.ok(plan.some(detail=>detail.includes('media_workflows_pending_assignment')&&detail.includes('assignment_id=?')),plan.join('\n'));
+});
