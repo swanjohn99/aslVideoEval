@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {verifyDeployedRelease} from '../scripts/release-verification.mjs';
 const hash=body=>createHash('sha256').update(body).digest('hex');
-const manifest={release_id:'new',schema_fingerprint:'schema',contracts:{v:2},assets:{'/a.js':hash('new asset'),'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/grant.html':hash('grant')}};
+const manifest={release_id:'new',schema_fingerprint:'schema',contracts:{v:2},assets:{'/a.js':hash('new asset'),'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/grant.html':hash('grant'),'/class-invitation.html':hash('invite')}};
 function fixture(asset,overrides={}){
   let attempts=0;const waits=[],paths=[];
   const fetchImpl=async(url,options)=>{
     const path=new URL(url).pathname;paths.push(path);
     assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
-    if(path==='/api/lifecycle/release'){attempts++;return Response.json({...manifest,protected_assets:{'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/grant.html':hash('grant')},...overrides});}
+    if(path==='/api/lifecycle/release'){attempts++;return Response.json({...manifest,protected_assets:{'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/grant.html':hash('grant'),'/class-invitation.html':hash('invite')},...overrides});}
     if(path==='/lifecycle-release.json')return Response.json(manifest);
     if(path==='/a.js')return new Response(asset(attempts));
     throw Error('Unexpected public fetch '+path);
@@ -23,6 +23,7 @@ test('transient stale asset retries the whole canonical release and verifies has
   assert.equal(f.paths.includes('/library.html'),false);
   assert.equal(f.paths.includes('/welcome.html'),false);
   assert.equal(f.paths.includes('/grant.html'),false);
+  assert.equal(f.paths.includes('/class-invitation.html'),false);
 });
 test('persistent wrong bytes never pass, with actual and expected hash diagnostics',async()=>{
   const f=fixture(()=> 'old asset');
@@ -37,10 +38,19 @@ test('wrong protected asset and wrong release identity fail closed',async()=>{
 });
 
 test('missing or mismatched grant hash fails closed even when all other assets match',async()=>{
-  const protected_assets={'/library.html':hash('protected'),'/welcome.html':hash('welcome')};
+  const protected_assets={'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/class-invitation.html':hash('invite')};
   for(const grantHash of [undefined,hash('wrong grant')]){
     const f=fixture(()=> 'new asset',{protected_assets:{...protected_assets,...(grantHash?{'/grant.html':grantHash}:{})}});
     await assert.rejects(verifyDeployedRelease(f.options),error=>error.message.includes('Maintenance remains enabled')&&error.message.includes('/grant.html'));
     assert.equal(f.paths.includes('/grant.html'),false);
+  }
+});
+
+test('missing or mismatched invitation HTML hash fails closed',async()=>{
+  const protected_assets={'/library.html':hash('protected'),'/welcome.html':hash('welcome'),'/grant.html':hash('grant')};
+  for(const inviteHash of [undefined,hash('wrong invite')]){
+    const f=fixture(()=> 'new asset',{protected_assets:{...protected_assets,...(inviteHash?{'/class-invitation.html':inviteHash}:{})}});
+    await assert.rejects(verifyDeployedRelease(f.options),error=>error.message.includes('/class-invitation.html'));
+    assert.equal(f.paths.includes('/class-invitation.html'),false);
   }
 });
