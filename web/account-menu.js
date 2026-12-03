@@ -114,3 +114,4 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     destroy() {doc.removeEventListener('submission-defaults-changed',updateDefaults);doc.removeEventListener('click', outside); host.replaceChildren(); host.hidden = true;}
   };
 }
+

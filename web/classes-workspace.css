@@ -270,3 +270,8 @@
 /* Keep menu text and familiar monochrome icons aligned, including nested add menus. */
 .class-menu-icon{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options :is(button,a):has(>.class-menu-icon),body.cloud-classes-mode .teaching-menu nav :is(button,a):has(>.class-menu-icon){display:flex;align-items:center;gap:9px;text-align:left;justify-content:flex-start}
+
+/* A real new-tab link in the class menu, styled like its existing commands. */
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options>.class-grant-link{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;box-sizing:border-box;min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;font-weight:500;color:#263449;background:transparent;border:0;border-radius:6px;text-decoration:none;text-align:left}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options>.class-grant-link:hover{background:#f4f6f9}
+.class-grant-icon{width:16px;height:16px;flex:0 0 16px;pointer-events:none}

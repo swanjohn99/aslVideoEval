@@ -1,4 +1,5 @@
 import {handleGrant} from './grant.js';
+import {PROTECTED_RELEASE_ASSETS} from './protected-release-assets.js';
 import {SharedContentError} from './shared-content.js';
 import {submissionDefaults,persistSubmissionDefaults} from './submission-defaults.js';
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
@@ -21,10 +22,10 @@ async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
     if(path==='/api/lifecycle/release'&&req.method==='GET'){
-      // Library HTML requires authentication at its normal URL. Verify the
+      // Protected HTML requires authentication at its normal URL. Verify the
       // actual bound asset without exposing a new unauthenticated HTML route.
       const protected_assets={};
-      for(const path of ['/library.html','/welcome.html']){
+      for(const path of PROTECTED_RELEASE_ASSETS){
       const asset=await env.ASSETS.fetch(new Request(new URL(path,req.url)));
       if(!asset.ok)throw new Error('Release asset unavailable.');
       const digest=await crypto.subtle.digest('SHA-256',await asset.arrayBuffer());
@@ -105,6 +106,12 @@ export default {
       catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/grant','/grant/','/grant.html'].includes(url.pathname)) {
+      if(!env.DB)return json({error:'Database unavailable.'},503);
+      const user=await actorFor(request,env.DB);
+      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/grant'+url.search),url.origin),302);
+      if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
+    }
     if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
       const user=await actorFor(request,env.DB);
       if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
@@ -147,3 +154,4 @@ export default {
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };
+

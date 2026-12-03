@@ -2,6 +2,10 @@
 
 These instructions apply only to this repository and its subdirectories.
 
+## Pull before implementing
+
+- Sync the current branch with its configured upstream by running `git pull --ff-only` before making any local implementation changes.
+
 ## Commit and push completed code changes
 
 - After finishing a requested code change, review the final diff and run the relevant checks. Once the change is complete and checks pass, commit and push it before sending the final response. This is standing authorization; do not ask again unless the user overrides this rule or an actual permission restriction requires approval.

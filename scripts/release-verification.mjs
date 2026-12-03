@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {PROTECTED_RELEASE_ASSETS} from '../cloudflare/protected-release-assets.js';
 import {setTimeout as delay} from 'node:timers/promises';
 
 // A successful Worker deployment does not guarantee every edge immediately
@@ -38,7 +39,7 @@ export async function verifyDeployedRelease({origin,manifest,fetchImpl=fetch,
       for(let index=0;index<entries.length;index+=6){
         // Settle the entire batch before retrying to avoid overlapping requests.
         const results=await Promise.allSettled(entries.slice(index,index+6).map(async([path,expected])=>{
-          const response=['/library.html','/welcome.html'].includes(path)?null:await get(path);
+          const response=PROTECTED_RELEASE_ASSETS.includes(path)?null:await get(path);
           const actual=response?createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'):worker.protected_assets?.[path];
           if(actual!==expected)throw new Error('Deployed asset differs: '+path+' (expected '+expected+', received '+(actual||'missing')+')'+diagnostics(response||workerResponse));
         }));
