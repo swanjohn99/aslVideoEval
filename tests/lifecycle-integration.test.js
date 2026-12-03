@@ -698,6 +698,16 @@ test('verified multipart receipt replay preserves metadata and rejects a stale s
     await app.ok(partPath,{cookie:actor.cookie,method:'PUT',body:bytes,headers:{'Content-Length':'4'}});
     const original=await receipt();
     assert.ok(original.verified_sha256 && original.verified_at);
+    const recoveryPath='/api/uploads/by-request/'+body.client_request_id;
+    const resume=await app.ok(recoveryPath,{cookie:actor.cookie});
+    assert.equal(resume.workflow_generation,wf.generation);
+    assert.equal(resume.upload_id,session.upload_id);
+    assert.deepEqual(resume.verified_parts,[{part_number:1,number:1,size:4,etag:original.etag,sha256:original.verified_sha256}]);
+    const outsider=await app.account('part-replay-outsider');
+    assert.equal(await app.ok(recoveryPath,{cookie:outsider.cookie}),null);
+    await app.db.prepare('UPDATE media_workflow_sessions SET expires_at=? WHERE upload_id=?').bind(Date.now()-1,session.upload_id).run();
+    assert.deepEqual((await app.ok(recoveryPath,{cookie:actor.cookie})).verified_parts,[]);
+    await app.db.prepare('UPDATE media_workflow_sessions SET expires_at=? WHERE upload_id=?').bind(Date.now()+86400000,session.upload_id).run();
     const args={uploadId:session.upload_id,workflowId:wf.id,number:1,etag:original.etag,
       size:original.size,digest:original.verified_sha256};
     // Test the real D1 persistence boundary with the same R2 ETag. The
@@ -726,6 +736,11 @@ test('verified multipart receipt replay preserves metadata and rejects a stale s
     const committedRow=await workflowRow();
     for(let i=0;i<10;i++)assert.deepEqual(await app.ok(commitPath,{cookie:actor.cookie,body:{}}),committed);
     assert.deepEqual(await workflowRow(),committedRow);
+    const recovered=await app.ok(recoveryPath,{cookie:actor.cookie});
+    assert.equal(recovered.status,'committed');
+    assert.equal(recovered.asset_id,committed.asset_id);
+    assert.equal(recovered.workflow_generation,wf.generation);
+    assert.deepEqual(recovered.verified_parts,[]);
   }finally{await app.close();}
 });
 

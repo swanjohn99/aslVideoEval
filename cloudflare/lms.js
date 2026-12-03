@@ -956,7 +956,24 @@ async function protectedWorkflow(env,id) {
 export async function findUploadByClientRequest(env, user, requestId) {
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, text(requestId, 100));
   if (!row) workflowFail('WORKFLOW_NOT_FOUND', 'This media workflow is unavailable.', 404);
-  return {workflow_id: row.id, upload_id: row.current_upload_id || null, status: row.status};
+  // The upload manager uses this read-only lookup after a lost response or
+  // reconnect. Return canonical commitment identity and only receipts from
+  // the still-current, unexpired session (never revive a superseded upload).
+  const verifiedParts=row.status==='uploading'&&row.current_upload_id&&row.protocol_version===2
+    ?await rows(statement(env,`SELECT p.part_number,p.part_number AS number,p.size,p.etag,p.verified_sha256 AS sha256
+      FROM upload_parts p JOIN media_workflows w ON w.current_upload_id=p.upload_id
+      JOIN uploads u ON u.id=p.upload_id JOIN media_workflow_sessions s ON s.upload_id=u.id AND s.workflow_id=w.id
+      LEFT JOIN media_destination_heads h ON h.destination_key=w.destination_key
+      WHERE w.id=? AND w.owner_id=? AND w.generation=? AND w.current_upload_id=? AND w.status='uploading'
+      AND u.state='pending' AND s.expires_at>? AND p.verified_sha256 IS NOT NULL AND p.verified_at IS NOT NULL
+      AND ((h.latest_workflow_id=w.id AND h.generation=w.generation)
+        OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=w.id AND i.workflow_generation=w.generation)
+        OR EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=w.id AND r.workflow_generation=w.generation))
+      ORDER BY p.part_number`,row.id,user.id,row.generation,row.current_upload_id,Date.now())):[];
+  return {workflow_id:row.id,upload_id:row.current_upload_id||null,status:row.status,
+    workflow_generation:row.generation,generation:row.generation,asset_id:row.asset_id||null,
+    destination_key:row.destination_key,part_size:PART_SIZE,verified_parts:verifiedParts,
+    bytes_complete:['ready','committed'].includes(row.status)};
 }
 export async function initializeMultipartUpload(env, user, body) {
   const response = await startUpload(env, user, body);
@@ -1298,7 +1315,13 @@ async function commitMediaWorkflowRequest(env, user, workflowId) {
     if (workflow.kind === 'assignment' && env.sharedContent) {
       const current=await assignmentFor(env,user,workflow.assignment_id,'owner');
       const authored=await prepareAuthoredRevision(env,user,{...current.content,asset_id:upload.asset_id},'assignment');
-      statements.push(assertContentStatement(env,fence,fargs),revisionFence(env,current.id,JSON.parse(workflow.request_json).content_revision_id),assertContentStatement(env,replacementAllowedSQL('?'),['assignment:'+current.id]),...authored.statements,
+      const expectedRevision=JSON.parse(workflow.request_json).content_revision_id;
+      if(typeof expectedRevision!=='string'||!expectedRevision)workflowFail('DESTINATION_LOCKED','Reload this assignment to get its current content revision.',409);
+      // These three assertions formerly wrote three temporary guard rows.
+      // They all inspect the same pre-mutation snapshot and can be checked
+      // by one conjunctive assertion without changing rollback semantics.
+      statements.push(assertContentStatement(env,`(${fence}) AND EXISTS(SELECT 1 FROM effective_assignments WHERE id=? AND content_revision_id=?) AND (${replacementAllowedSQL('?')})`,
+        [...fargs,current.id,expectedRevision,'assignment:'+current.id]),...authored.statements,
         statement(env,'UPDATE assignments SET library_id=NULL,pinned_revision_id=?,reuse_library_id=NULL,reuse_library_type=\'assignment\' WHERE id=?',authored.revision,current.id));
       destinationGuard='EXISTS(SELECT 1 FROM assignments WHERE id=? AND pinned_revision_id=?)';destinationArgs=[current.id,authored.revision];
     } else if (workflow.kind === 'assignment') {
