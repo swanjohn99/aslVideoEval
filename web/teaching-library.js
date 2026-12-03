@@ -213,7 +213,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const updateEditorState = () => {
     assignmentControls.root.hidden=currentType!=='assignment';assignmentControls.root.disabled=saving;
     const match=duplicate(editor.title,editor.id);
-    const isValid=complete(editor) && editor.title.trim().length<=200;
+    const isValid=complete(editor) && editor.title.trim().length<=200 && (currentType!=='assignment'||!assignmentControls.validate());
     const hint=$('teaching-library-title-help');
     hint.hidden=!match;
     $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
@@ -694,6 +694,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     editor.title=$('teaching-library-title').value.trim();
     if(!editorOpen)return;
     const asNew=!selectedId;
+    if(currentType==='assignment'){const error=assignmentControls.validate();if(error){showTitleError(error);return;}}
     if(!editor.title || editor.title.length>200){
       showTitleError('Enter a title of at most 200 characters.');
       $('teaching-library-title').focus();return;
