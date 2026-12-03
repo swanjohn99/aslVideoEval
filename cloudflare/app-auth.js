@@ -17,7 +17,7 @@ export function safeNext(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\u0000-\u001f]/.test(value)) return null;
   try {
     const url = new URL(value, 'https://internal.invalid');
-    return url.origin === 'https://internal.invalid' && (appFromPath(url.pathname) || url.pathname === '/grant' || url.pathname === '/grant/' || url.pathname === '/library' || url.pathname === '/library/' || url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/')) ? url.pathname + url.search + url.hash : null;
+    return url.origin === 'https://internal.invalid' && (appFromPath(url.pathname) || url.pathname === '/invite' || url.pathname === '/grant' || url.pathname === '/grant/' || url.pathname === '/library' || url.pathname === '/library/' || url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/')) ? url.pathname + url.search + url.hash : null;
   } catch { return null; }
 }
 export async function appPermission(db, user, app) {
