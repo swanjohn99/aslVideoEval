@@ -29,7 +29,7 @@ export async function setupLifecycle() {
   const unit=await app.ok('/api/units',{cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}},201);
   const assignment=await app.ok('/api/assignments',{cookie:teacher.cookie,body:{unit_id:unit.id,name:'Response',description:'Record'}},201);
   await app.ok(`/api/assignments/${assignment.id}/release`,{cookie:teacher.cookie,body:{schedule_starts_at:new Date(Date.now()-86400000).toISOString().slice(0,10),closes_at:new Date(Date.now()+86400000).toISOString().slice(0,10),expected_timing_revision:0,expected_video_asset_id:null}});
-  await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+  await app.db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),course.id,student.email,student.id,Date.now()).run();
   await app.db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1').bind(Date.now()).run();
   return {...app,teacher,student,course,unit,assignment};
 }
@@ -72,17 +72,19 @@ test('class setup supports archive, bulk access removal, partial renames, and mi
     assert.equal((await app.db.prepare('SELECT title_override FROM unit_lessons WHERE id=?').bind('ordered-lesson').first()).title_override,'Renamed lesson');
 
     const second=await app.account('lifecycle-student-2');
-    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[second.email]}},201);
+    await app.db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),course.id,second.email,second.id,Date.now()).run();
     const grants=(await app.db.prepare('SELECT id FROM class_memberships WHERE class_id=? ORDER BY email').bind(course.id).all()).results;
     const removal=await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,method:'DELETE',body:{membership_ids:grants.map(row=>row.id)}});
     assert.equal(removal.removed,2);
     assert.equal((await app.db.prepare('SELECT COUNT(*) AS count FROM class_memberships WHERE class_id=?').bind(course.id).first()).count,0);
 
-    await app.ok(`/api/classes/${course.id}/members`,{cookie:teacher.cookie,body:{emails:[student.email]}},201);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS count FROM class_invitation_removals WHERE class_id=?').bind(course.id).first()).count,2);
+    const archiveStudent=await app.account('archive-student');
+    await app.db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),course.id,archiveStudent.email,archiveStudent.id,Date.now()).run();
     await app.ok(`/api/classes/${course.id}`,{cookie:teacher.cookie,method:'PATCH',body:{archived:true}});
     const archived=await app.ok('/api/lms/dashboard',{cookie:teacher.cookie,method:'GET'});
     assert.ok(archived.classes_teaching.find(item=>item.id===course.id).archived_at);
-    const studentDashboard=await app.ok('/api/lms/dashboard',{cookie:student.cookie,method:'GET'});
+    const studentDashboard=await app.ok('/api/lms/dashboard',{cookie:archiveStudent.cookie,method:'GET'});
     assert.ok(studentDashboard.classes_participating.some(item=>item.id===course.id),'archiving does not revoke student access');
     await app.ok(`/api/classes/${course.id}`,{cookie:teacher.cookie,method:'PATCH',body:{archived:false}});
     assert.equal((await app.db.prepare('SELECT archived_at FROM classes WHERE id=?').bind(course.id).first()).archived_at,null);
