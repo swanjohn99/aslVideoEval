@@ -87,6 +87,42 @@ export function renderBrowserRows(host,results,renderRow){
   decorateMenuIcons(host);
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
 }
+// Move existing controls rather than cloning commands or their handlers.
+function browserActionMenu(actions,lifecycle,item){
+  const menu=el('details','row-menu browser-actions');
+  const summary=el('summary','','More ▾');summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+  const options=el('div','row-menu-options');menu.append(summary,options);
+  const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
+  for(const control of candidates){
+    if(control.classList.contains('publication-status-menu')||control.classList.contains('lifecycle-state-indicator')||control.classList.contains('hierarchy-add-menu'))continue;
+    if(control.tagName==='DETAILS'&&control.classList.contains('row-menu')){
+      options.append(...control.querySelector('.row-menu-options').children);control.remove();
+    }else options.append(control);
+  }
+  actions.append(menu);
+  menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.open=false;summary.focus();}});
+  return menu;
+}
+
+// Content rows use the same live status disclosure and action menu as their parents.
+export function decorateTeacherContentRow(row,item,edit){
+  const lifecycle=row.querySelector('.content-lifecycle-controls');
+  if(!lifecycle)return;
+  const date=lifecycle.querySelector('.schedule-date-button');
+  const status=lifecycle.querySelector('.publication-status-menu');
+  const actions=el('div','hierarchy-row-actions');
+  const name=el('div','content-outline-name');
+  name.append(row.querySelector('.content-kind'),edit);
+  const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
+  actions.append(button('Edit',()=>edit.click()));
+  for(const control of [...row.children])if(control.tagName==='BUTTON')actions.append(control);
+  const end=el('div','browser-end-cell');if(date)end.append(date);
+  const statusCell=el('div','browser-status-cell');if(status)statusCell.append(status);
+  browserActionMenu(actions,lifecycle,item);
+  lifecycle.remove();
+  row.classList.add('teacher-content-outline');
+  row.prepend(name,end,statusCell,actions);
+}
 // Shared presentation only. Commands retain their existing permission checks,
 // revision fences and handlers in the teacher/student adapters.
 export function decorateBrowserBranch(card,course){
@@ -101,28 +137,17 @@ export function decorateBrowserBranch(card,course){
     const period=kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
     const student=card.classList.contains('student-class');
     const publicationMenu=lifecycle?.querySelector('.publication-status-menu');
-    let menu=actions?.querySelector(':scope > details.browser-actions');
     if(!student&&actions){
-      menu=document.createElement('details');menu.className='row-menu browser-actions';
-      const summary=document.createElement('summary');summary.textContent=kind==='class'?'More ▾':'⋯';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
-      const options=el('div','row-menu-options');menu.append(summary,options);
-      // Move, never clone, existing commands so their handlers and mutable state survive.
-      const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
-      for(const control of candidates){
-        if(control===publicationMenu||control.classList.contains('lifecycle-state-indicator')||(kind==='class'&&control.classList.contains('hierarchy-add-menu')))continue;
-        if(control.tagName==='DETAILS'&&control.classList.contains('row-menu')&&!control.classList.contains('hierarchy-add-menu')){
-          options.append(...control.querySelector('.row-menu-options').children);control.remove();
-        }else options.append(control);
-      }
-      actions.append(menu);
+      // Keep add controls on the parent row, regardless of expansion state.
+      if(kind==='unit'&&period)period.remove();
+      browserActionMenu(actions,lifecycle,item);
       lifecycle?.remove();
-      menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();menu.open=false;summary.focus();}});
     }
     const end=el('div','browser-end-cell');
     const value=classEndDate({...item,schedule_timezone:course.schedule_timezone});
     const date=value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'No end date';
     if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
-    else if(!student&&period){const target=button(date,()=>period.click(),'browser-text-target');target.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(target);}
+    else if(!student&&period){period.textContent=date;period.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(period);}
     else end.textContent=date;
     const status=el('div','browser-status-cell');
     if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
@@ -130,11 +155,7 @@ export function decorateBrowserBranch(card,course){
     else{status.append(el('span','content-badge',item.publication_state==='published'?'Published':'Draft'));}
     row.insertBefore(end,actions||null);row.insertBefore(status,actions||null);
     if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else{metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());if(!metadata.childElementCount)metadata.remove();}}
-    if(kind!=='class'&&expanded&&actions&&!student){
-      const panel=box.querySelector(':scope > .class-expanded-panel,:scope > .unit-expanded-panel');
-      const add=[...menu.querySelector('.row-menu-options').children].find(n=>n.classList.contains('hierarchy-add-menu'));
-      if(panel&&add){const tools=el('div','browser-branch-tools');tools.append(add);panel.prepend(tools);}
-    }
+
   };
   decorate(card,course,'class');
   for(const box of card.querySelectorAll('.teaching-unit')){

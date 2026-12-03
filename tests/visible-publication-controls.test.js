@@ -50,7 +50,7 @@ test('all four teacher row kinds have visible primary actions and a secondary di
 test('status distinguishes draft, scheduled and elapsed local cutoffs', () => {
   assert.equal(publicationStatus({...item, publication_state:'draft'}, 'class', 100), 'Draft');
   assert.equal(publicationStatus({...item, starts_at:200}, 'unit', 100), 'Published · Scheduled');
-  assert.equal(publicationStatus({...item, schedule_starts_at:10, closes_at:100}, 'assignment', 100), 'Published · Closed for submission');
+  assert.equal(publicationStatus({...item, schedule_starts_at:10, closes_at:100}, 'assignment', 100), 'Closed for submission');
   assert.equal(publicationStatus({...item, starts_at:10}, 'lesson', 100), 'Published');
 });
 
@@ -64,7 +64,7 @@ test('draft, closed and scheduled rows expose status without losing meaningful a
       const endKey = kind === 'assignment' ? 'closes_at' : 'ends_at';
       for (const [variant, state, label, actions] of [
         [{publication_state:'draft'}, 'draft', 'Draft', ['Publish', 'Close for Submission']],
-        [{[endKey]:now-10000}, 'close', 'Closed', ['Move to Draft', 'Publish']],
+        [{[endKey]:now-10000}, 'close', 'Closed for submission', ['Move to Draft', 'Publish']],
         [{[startKey]:now+86400000}, 'publish', 'Published · Scheduled', ['Move to Draft', 'Publish now', 'Close for Submission']]
       ]) {
         const row = contentLifecycleControls({kind, item:{...item,...variant}, course, request:async()=>snapshot(kind), showStatus:false, showSchedule:false});

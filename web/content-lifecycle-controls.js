@@ -24,7 +24,7 @@ export function publicationStatus(item, kind, now = Date.now()) {
   if (item.publication_state !== 'published') return 'Draft';
   const start = kind === 'assignment' ? item.schedule_starts_at ?? item.starts_at : item.starts_at;
   const end = kind === 'assignment' ? item.closes_at : item.ends_at;
-  if (end != null && end <= now) return 'Published · Closed for submission';
+  if (end != null && end <= now) return 'Closed for submission';
   if (start != null && start > now) return 'Published · Scheduled';
   return 'Published';
 }
@@ -40,7 +40,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   // The status always appears in the action row, even when its schedule summary is hidden.
   const currentStatus = publicationStatus(item, kind);
   const currentAction = currentStatus === 'Draft' ? 'draft'
-    : currentStatus === 'Published · Closed for submission' ? 'close' : 'publish';
+    : currentStatus === 'Closed for submission' ? 'close' : 'publish';
   if(showStatus){
     const scheduleSummary = node('span', lifecycleScheduleText({...item, kind}, timezone));
     scheduleSummary.className = 'form-note lifecycle-row-status';
@@ -56,7 +56,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
       if (opening) return;
       opening = true;
       try {
-        if(action==='schedule'&&onSchedule){await onSchedule(control);return;}
+        if(action==='schedule'&&onSchedule){const actualMenu=control.closest?.('.row-menu');if(actualMenu){actualMenu.open=false;actualMenu.querySelector('summary')?.focus();}await onSchedule(control);return;}
         if (!await beforeChange()) return;
         const actualMenu=control.closest?.('.row-menu') || (secondary ? menu : null);
         if(actualMenu){actualMenu.open=false;actualMenu.querySelector?.('summary')?.focus();}
@@ -73,7 +73,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   for (const [action, label, statusLabel] of [
     ['draft', 'Move to Draft', 'Draft'],
     ['publish', 'Publish', currentStatus === 'Published · Scheduled' ? currentStatus : 'Published'],
-    ['close', 'Close for Submission', 'Closed']
+    ['close', 'Close for Submission', 'Closed for submission']
   ]) {
     if (action !== currentAction) {
       primary.append(actionButton(action, label));
@@ -117,7 +117,7 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
     wrap.classList.add('compact-lifecycle');
     const publicationMenu=node('details');
     publicationMenu.className='row-menu publication-status-menu';
-    const target=node('summary',(currentAction==='close'?'Closed':currentStatus)+' ▾');
+    const target=node('summary',currentStatus+' ▾');
     target.className='browser-status-target';
     target.dataset.publicationState=currentAction==='close'?'closed':item.publication_state;
     target.setAttribute('aria-label','Publication options for '+name+', currently '+currentStatus);
