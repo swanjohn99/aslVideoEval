@@ -6,7 +6,7 @@ const clientId = 'test.apps.googleusercontent.com';
 const pair = await crypto.subtle.generateKey({name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'}, true, ['sign', 'verify']);
 const jwk = {...await crypto.subtle.exportKey('jwk', pair.publicKey), kid: 'test-key', alg: 'RS256', use: 'sig'};
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-async function fixture({sharedContent=false}={}) {
+async function fixture({sharedContent=true}={}) {
   const codes = new Map();
   let exchanges = 0;
   const app = await personalCloudflareFixture({sharedContent,bindings: {GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: 'test-client-secret', APP_ORIGIN: 'https://personal.test'},
@@ -53,6 +53,7 @@ test('Google sign-in creates a verified account, links pending classes, and star
   try {
     const teacher = await app.account('teacher');
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Google class'}}, 201);
+    await app.db.prepare("UPDATE classes SET publication_state='published' WHERE id=?").bind(course.id).run();
     await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: ['learner@gmail.com']}}, 201);
     const attempt = await app.begin(), response = await app.finish(attempt);
     assert.equal(response.status, 302, await response.clone().text());
