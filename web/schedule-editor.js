@@ -53,7 +53,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
       const zone=normalizeScheduleTimezone(getTimezone()), deadline=normalizeDeadlineTime(getDeadline());
       const patch=changedPatch(), next=scheduleTimestamp(start.value,timezone);
       const delta=item.starts_at!=null&&next!=null?calendarDayDelta(item.starts_at,next,timezone):0;
-      preview.append(node('p',delta?'Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.':'The server validates parent starts, descendant ends, and protected closures before saving.'));
+      if(delta)preview.append(node('p','Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.'));
       if(item.kind==='assignment'){
         const dueChanged=Object.hasOwn(patch,'due'),graceChanged=Object.hasOwn(patch,'grace_days');
         const due=dueChanged?scheduleTimestamp(patch.due,zone,true,deadline):shiftCalendarDays(item.due_at,delta,timezone);

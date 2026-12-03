@@ -30,7 +30,7 @@ async function fixture(t,lifecycle=true,participating=false){
   const page=await browser.newPage({viewport:{width:1360,height:1000}}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   const user={id:'teacher',display_name:'Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'17:00'};
-  const course=(id,name,extra={})=>({id,name,status:'current',publication_state:'published',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'17:00',submission_settings_configured:true,starts_at:null,ends_at:null,members:[],units:[],...extra});
+  const course=(id,name,extra={})=>({id,name,status:'current',publication_state:'published',created_at:1,schedule_timezone:'UTC',submission_deadline_time:'17:00',submission_settings_configured:true,timing_revision:0,starts_at:null,ends_at:null,members:[],units:[],...extra});
   const courses=[course('current','Current class'),course('draft','Existing draft',{publication_state:'draft'}),course('past','Past class',{status:'past',ends_at:1})];
   let labels=[{id:'label',name:'ASL',revision:0}],memberships=[{label_id:'label',class_id:'current'}];
   let preferences={tab:'current',period:'all',from:'',to:''},revision=0,failNext=false,holdCreate=null,holdPreference=null,dashboardReads=0;
@@ -328,5 +328,51 @@ test('student invitation shows coupon errors, confirms enrollment and links to i
   assert.equal(target.pathname,'/studio');
   assert.equal(target.searchParams.get('view'),'participating');
   assert.equal(target.searchParams.get('class'),'joined-class');
+  assert.deepEqual(errors,[]);
+});
+
+test('class footer saves lifecycle schedule and other settings without separate schedule buttons',async t=>{
+  const {page,courses,errors}=await fixture(t);
+  const course=courses[0], writes=[];
+  let lifecycleRevision=0, failSchedule=true, failConfiguration=true;
+  await page.route('**/api/content/class/current/lifecycle',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{item:{...course,kind:'class',title:course.name,lifecycle_revision:lifecycleRevision},hierarchy_revision:lifecycleRevision,schedule_timezone:course.schedule_timezone,submission_deadline_time:course.submission_deadline_time,descendants:[],subtree_summary:{class:1}}});
+    const body=route.request().postDataJSON();writes.push({kind:'schedule',body});
+    if(failSchedule){failSchedule=false;return route.abort('failed');}
+    course.submission_deadline_time=body.schedule.deadline_time;
+    course.timing_revision++;lifecycleRevision++;
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.route('**/api/classes/current/configuration',async route=>{
+    const body=route.request().postDataJSON();writes.push({kind:'configuration',body});
+    if(failConfiguration){failConfiguration=false;return route.fulfill({status:400,json:{error:'Configuration rejected'}});}
+    course.video_retention_days=body.video_retention_days;
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.getByRole('button',{name:'Edit Current class settings'}).click();
+  const dialog=page.locator('#class-settings-dialog'),schedule=dialog.locator('[data-embedded-schedule]');
+  const deadline=schedule.getByLabel('Submission deadline time');
+  await deadline.waitFor();
+  for(const label of ['Save schedule','Reload schedule'])assert.equal(await dialog.getByRole('button',{name:label,exact:true}).count(),0);
+  assert.equal(await dialog.getByRole('heading',{name:'Submission settings',exact:true}).count(),0);
+  assert.equal(await dialog.getByText('The server validates parent starts, descendant ends, and protected closures before saving.',{exact:true}).count(),0);
+  await deadline.fill('18:00');
+  await dialog.locator('#class-settings-retention').selectOption('180');
+  const save=dialog.getByRole('button',{name:'Save class',exact:true});
+  await save.click();
+  await schedule.getByText(/retry the same schedule request/).waitFor();
+  assert.deepEqual(writes.map(x=>x.kind),['schedule']);
+  assert.equal(await deadline.isDisabled(),true);
+  await save.click();
+  await dialog.getByText(/Schedule saved. Other class settings could not be saved/).waitFor();
+  assert.deepEqual(writes.map(x=>x.kind),['schedule','schedule','configuration']);
+  assert.deepEqual(writes[0].body,writes[1].body);
+  assert.deepEqual(writes[1].body.schedule,{deadline_time:'18:00'});
+  assert.equal(writes[2].body.timing_revision,1);
+  assert.equal(writes[2].body.video_retention_days,180);
+  await save.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(writes.map(x=>x.kind),['schedule','schedule','configuration','configuration']);
+  assert.equal(course.video_retention_days,180);
   assert.deepEqual(errors,[]);
 });
