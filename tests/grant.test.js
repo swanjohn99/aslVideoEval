@@ -23,6 +23,7 @@ test('class context is limited to owned published nondeleted classes and derives
 });
 import worker from '../cloudflare/personal-worker.js';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 const grantEnv=user=>({DB:{prepare:()=>({bind:()=>({first:async()=>user})})},ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname)}});
 const signedGrant=path=>new Request('https://example.com'+path,{headers:{Cookie:'still_session=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'}});
 test('all grant page aliases require the same app session',async()=>{
@@ -77,4 +78,18 @@ test('class-specific menu link opens a separate tab and verified ID is included 
  assert.match(js,/data\.class_id!==classId/);
  assert.match(js,/applicationClass\.value=data\.class_id;applicationClass\.disabled=false/);
  assert.match(js,/classIdDisplay\.textContent='Class ID: '\+data\.class_id/);
+});
+
+test('release endpoint hashes the actual protected grant HTML without exposing it publicly',async()=>{
+  const paths=[];
+  const env=grantEnv(null);
+  env.ASSETS.fetch=async req=>{const path=new URL(req.url).pathname;paths.push(path);return new Response(path);};
+  const response=await worker.fetch(new Request('https://example.com/api/lifecycle/release'),env);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  for(const path of ['/library.html','/welcome.html','/grant.html']){
+    assert.ok(paths.includes(path));
+    assert.equal(result.protected_assets[path],createHash('sha256').update(path).digest('hex'));
+  }
+  assert.equal((await worker.fetch(new Request('https://example.com/grant.html'),env)).status,302);
 });
