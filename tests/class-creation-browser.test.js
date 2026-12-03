@@ -194,15 +194,27 @@ test('legacy class filters reveal new classes and units without enabling the lif
 });
 
 
-test('class rows retain lifecycle and date shortcuts, with complete commands in one menu',async t=>{
+test('class status opens its own lifecycle menu and preserves date shortcuts',async t=>{
   const {page,errors}=await fixture(t);
   const row=page.locator('.class-accordion-row').filter({hasText:'Current class'});
   await row.waitFor();
   assert.equal(await row.locator('.lifecycle-row-status').count(),0);
-  assert.equal(await row.getByRole('button',{name:/Publication options/}).isVisible(),true);
-  await row.locator('.browser-actions > summary').click();
+  const status=row.locator('.publication-status-menu > summary');
+  assert.equal(await status.isVisible(),true);
+  await status.click();
+  assert.equal(await row.locator('.publication-status-menu').evaluate(el=>el.open),true);
+  assert.equal(await row.locator('.browser-actions').evaluate(el=>el.open),false);
   for(const label of ['Move to Draft','Close for Submission'])assert.equal(await row.getByRole('button',{name:new RegExp('^'+label+':')}).isVisible(),true);
-  await row.locator('.browser-actions > summary').click();
+  await page.locator('#class-search').click();
+  assert.equal(await row.locator('.publication-status-menu').evaluate(el=>el.open),false);
+  await status.focus();await status.press('Enter');
+  await row.getByRole('button',{name:/^Move to Draft:/}).click();
+  const lifecycleDialog=page.locator('.lifecycle-dialog');
+  await lifecycleDialog.waitFor();
+  assert.equal(await row.locator('.publication-status-menu').evaluate(el=>el.open),false);
+  await lifecycleDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await status.click();await status.press('Escape');
+  assert.equal(await row.locator('.publication-status-menu').evaluate(el=>el.open),false);
   assert.equal(await row.locator('.library-tag-chip').textContent(),'ASL');
   assert.equal(await page.getByText('Manage private labels',{exact:true}).count(),0);
   await row.getByRole('button',{name:'Edit tags'}).click();
