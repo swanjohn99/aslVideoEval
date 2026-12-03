@@ -1227,10 +1227,19 @@ function renderClassSettingsRoster(course){
   if(!course.members.length){list.append(empty('No students have access yet.'));return;}
   for(const member of course.members){
     const row=document.createElement('div');row.className='class-settings-member';
-    const remove=document.createElement('input');remove.type='checkbox';remove.checked=teachingUI.settingsRemoveIds.has(member.id);remove.setAttribute('aria-label',`Remove access for ${member.email}`);
-    remove.hidden=true;const toggle=actionButton('Remove',()=>{remove.checked=!remove.checked;remove.dispatchEvent(new Event('change',{bubbles:true}));});toggle.className='quiet';toggle.setAttribute('aria-label','Remove access for '+member.email);
-    remove.onchange=()=>{remove.checked?teachingUI.settingsRemoveIds.add(member.id):teachingUI.settingsRemoveIds.delete(member.id);row.classList.toggle('selected-for-removal',remove.checked);toggle.textContent=remove.checked?'Undo':'Remove';toggle.setAttribute('aria-label',(remove.checked?'Keep access for ':'Remove access for ')+member.email);};
-    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Not enrolled':'Has an account';identity.append(email,status);row.append(remove,identity,toggle);if(remove.checked){row.classList.add('selected-for-removal');toggle.textContent='Undo';toggle.setAttribute('aria-label','Keep access for '+member.email);}list.append(row);
+    const toggle=actionButton('Remove',()=>{
+      const selected=teachingUI.settingsRemoveIds.has(member.id);
+      if(selected)teachingUI.settingsRemoveIds.delete(member.id);else teachingUI.settingsRemoveIds.add(member.id);
+      updateRemoval();
+    });
+    toggle.className='quiet';
+    function updateRemoval(){
+      const selected=teachingUI.settingsRemoveIds.has(member.id);
+      row.classList.toggle('selected-for-removal',selected);
+      toggle.textContent=selected?'Undo':'Remove';
+      toggle.setAttribute('aria-label',(selected?'Keep access for ':'Remove access for ')+member.email);
+    }
+    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Not enrolled':'Has an account';identity.append(email,status);row.append(identity,toggle);updateRemoval();list.append(row);
   }
 }
 let classSettingsBaseline='',classEmbeddedSchedule=null,classEmbeddedTags=null,assignmentEmbeddedSchedule=null;
