@@ -1,5 +1,5 @@
 import {selectedTaskDefinition} from './assignment-replacements.js';
-import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,prepareAuthoredRevision,resolveAuthoredRevision} from './shared-content.js';
+import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,prepareAuthoredRevision,resolveAuthoredRevision,resolveLibraryEntries} from './shared-content.js';
 const st=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 const first=(env,sql,...args)=>st(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await st(env,sql,...args).all()).results;
@@ -11,11 +11,18 @@ const ownedUnit=(env,user,unit)=>first(env,'SELECT u.* FROM units u JOIN classes
 export async function sharedPlacementRoute(req,env,user,path){
  if(path==='/api/unit-library'&&req.method==='GET'){
   const entries=await all(env,'SELECT * FROM unit_library_entries WHERE owner_id=? ORDER BY updated_at DESC,id',user.id);
-  for(const entry of entries){
-   entry.tags=JSON.parse(entry.tags_json);const children=await all(env,'SELECT l.*,i.position FROM unit_library_items i JOIN teaching_library_entries l ON l.id=i.child_entry_id WHERE i.unit_entry_id=? AND l.owner_id=? ORDER BY i.position',entry.id,user.id);
-   entry.items=await Promise.all(children.map(async child=>{const resolved=await resolveAuthoredRevision(env,{library_id:child.id},child.library_type==='assignment'?'assignment':'lesson');return {...child,...resolved,title:resolved.content.title,description:resolved.content.description,asset_id:resolved.content.asset_id,assignment:resolved.content.assignment||{},tags:JSON.parse(child.tags_json)};}));
+  // Load children in bounded sets, then resolve all distinct revision/quiz
+  // IDs together, including children reused by more than one composition.
+  const children=[];
+  for(let i=0;i<entries.length;i+=100){
+   children.push(...await all(env,'SELECT l.*,i.position,i.unit_entry_id FROM unit_library_items i JOIN teaching_library_entries l ON l.id=i.child_entry_id WHERE i.unit_entry_id IN (SELECT value FROM json_each(?)) AND l.owner_id=? ORDER BY i.unit_entry_id,i.position',JSON.stringify(entries.slice(i,i+100).map(entry=>entry.id)),user.id));
   }
-  return json({entries});
+  const grouped=new Map();
+  for(const {unit_entry_id,...child} of await resolveLibraryEntries(env,children)){
+   if(!grouped.has(unit_entry_id))grouped.set(unit_entry_id,[]);
+   grouped.get(unit_entry_id).push(child);
+  }
+  return json({entries:entries.map(entry=>({...entry,tags:JSON.parse(entry.tags_json),items:grouped.get(entry.id)||[]}))});
  }
  const lessons=/^\/api\/units\/([^/]+)\/lessons$/.exec(path);
  if(lessons&&req.method==='PUT'){
