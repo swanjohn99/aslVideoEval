@@ -18,7 +18,7 @@ import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
-import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader,decorateMenuIcons} from './class-browser.js';
+import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader,decorateMenuIcons,decorateTeacherContentRow} from './class-browser.js';
 import {createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {contentLifecycleControls,lifecycleScheduleText,mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 
@@ -1057,6 +1057,7 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
       if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';sync.dataset.assignmentUploadId=item.id;row.append(sync);
     }
+    if(data.content_lifecycle_active)decorateTeacherContentRow(row,item,edit);
     group.append(row,host);if(item.replacement_children?.length){const children=renderOrderedTeachingContent(course,{...unit,content_items:item.replacement_children},searchMatch);children.style.marginInlineStart='20px';children.setAttribute('aria-label','Assignment replacements');group.append(children);}list.append(group);
   }
   if(!list.childElementCount)list.append(empty('No lessons or assignments yet. Use the buttons above to add content.'));
