@@ -309,7 +309,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-classes-mode .brand{gap:6px;font:600 1rem/1 system-ui,sans-serif;letter-spacing:-.02em}
 .cloud-classes-mode .brand-mark{width:25px;height:25px}
 .cloud-classes-mode .brand-caption{display:none}
-.cloud-classes-mode #account-actions>.button{display:none}
 .cloud-classes-mode .cloud-main{max-width:1320px;padding:0 1.5rem 4rem}
 .classes-toolbar:not([hidden]){display:flex;flex:1;min-width:0;align-items:center;gap:.65rem}
 .classes-toolbar .class-search{flex:1;min-width:0;max-width:none}
@@ -484,7 +483,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-settings-roster-head{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;margin:.9rem 0 .4rem;font-size:.82rem}.class-settings-roster-head span{color:#52677b;font-size:.75rem}
 .class-settings-roster-list{max-height:220px;overflow:auto;border:1px solid #dbe4ed;border-radius:8px}
 .class-settings-member{display:flex;align-items:center;gap:.65rem;padding:.55rem .7rem;border-bottom:1px solid #e8edf2;cursor:pointer}
-.class-settings-member:last-child{border-bottom:0}.class-settings-member input{width:18px;height:18px;flex:none;accent-color:#a32119}
+.class-settings-member:last-child{border-bottom:0}
 .class-settings-member-identity{display:grid;gap:.12rem;min-width:0}.class-settings-member-identity strong{overflow-wrap:anywhere}.class-settings-member-identity small{color:#647184}
 .class-settings-member.selected-for-removal .class-settings-member-identity{text-decoration:line-through;color:#647184}
 .class-settings-footer{display:flex;justify-content:flex-end;gap:.55rem;padding:.8rem 1.2rem;border-top:1px solid #dbe4ed;background:#f8fafc}

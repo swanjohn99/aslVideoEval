@@ -22,3 +22,7 @@ These instructions apply only to this repository and its subdirectories.
 - Normal staging deployments must finish in `preview` with `writes_available=1`. Use `lifecycle_mode=preview` and verify the final remote state; a successful deployment alone does not establish availability.
 - Do not select or leave staging in maintenance unless the user explicitly requests it or rollout verification fails. Temporary maintenance during migrations is expected; restore preview after successful verification. Never bypass failed verification to enable writes.
 - Legacy code does not need preservation or backward compatibility for this rebuild. Project D1 and R2 resources and their data are disposable; reset or replace them when needed for the requested implementation, without adding preservation gates. Do not delete unrelated resources or reset data without a task-related reason.
+
+## Removed UI and dead code
+
+- When removing a UI feature, remove its obsolete markup, CSS, event listeners, state, functions, imports, and exclusively dependent code rather than permanently hiding the feature with CSS or hardcoded hidden attributes, or leaving commented-out markup. Preserve shared functionality, accessibility, and legitimate conditional visibility. Trace references and update relevant tests; do not delete code solely because a selector hides it in one mode or at one viewport size.
