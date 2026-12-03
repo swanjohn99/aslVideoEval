@@ -5,7 +5,7 @@
 .grant-main h2{font-size:22px;margin:24px 0 12px}
 .grant-main .grant-hero p{max-width:720px}
 .grant-main .note,.grant-main .hint{color:#526477;font-size:14px}
-.grant-main form,.grant-main #confirmation{background:white;border:1px solid #dce3eb;border-radius:14px;padding:24px}
+.grant-main form{background:white;border:1px solid #dce3eb;border-radius:14px;padding:24px}
 .grant-main fieldset{border:0;padding:0;margin:0}
 .grant-main legend{font-weight:600;margin-bottom:10px}
 .grant-main #plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
@@ -23,3 +23,7 @@
 .grant-route .portal-topbar{position:sticky;top:0;z-index:40;min-height:48px;padding:5px 20px}
 .grant-route .account-actions{margin-left:auto}
 
+.grant-main .grant-eligibility{border:1px solid #c6a568;border-radius:10px;background:#fff8e8;color:#513b18;padding:16px;margin:20px 0 0}
+.grant-main .grant-eligibility p{margin:.5rem 0 0;max-width:none}
+.grant-main .grant-context{background:var(--panel);border:1px solid #dbe4ed;border-radius:10px;padding:16px;margin:0 0 20px;overflow-wrap:anywhere}
+.grant-main .grant-context p{margin:.4rem 0 0;color:var(--muted)}
