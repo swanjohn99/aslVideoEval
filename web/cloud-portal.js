@@ -18,7 +18,7 @@ import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
-import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader,decorateMenuIcons,decorateTeacherContentRow} from './class-browser.js';
+import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader,decorateMenuIcons,decorateTeacherContentRow,contentKindIcon} from './class-browser.js';
 import {createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {contentLifecycleControls,lifecycleScheduleText,mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 
@@ -1046,14 +1046,14 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
   for(const item of (data.content_lifecycle_active?organizer.sortItems(unit.content_items||[],'content'):unit.content_items||[])){
     const group=document.createElement('div');group.className='ordered-content-group';
     const row=document.createElement('div');row.className='ordered-content-row';if(item.replaces_assignment_id)row.classList.add('replacement-assignment-row');
-    const type=document.createElement('span');type.className=`content-kind ${item.kind}`;type.textContent=item.kind==='lesson'?'Lesson':item.replaces_assignment_id?'Replacement':item.replacement_children?.length?'Original':'Assignment';
+    const type=contentKindIcon(item.kind);
     const host=document.createElement('div');host.className='inline-assignment-host';host.hidden=true;
-    const edit=actionButton('› '+(item.title||type.textContent),()=>item.kind==='lesson'
+    const edit=actionButton('› '+(item.title||type.title),()=>item.kind==='lesson'
       ? openInlineLesson(unit,host,item.id)
       : openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich,video_asset_id:item.video_asset_id,extra_time_seconds:item.extra_time_seconds,max_attempts:item.max_attempts,continuous_recording_only:item.continuous_recording_only,quiz_question_count:item.quiz_question_count,video_filename:item.video_filename,replacement_not_allowed:item.replacement_not_allowed,has_submissions:item.has_submissions,release_at:item.release_at,closes_at:item.closes_at,timing_revision:item.timing_revision},host));
     edit.classList.add('content-title');edit.setAttribute('aria-label','Expand '+item.kind+': '+item.title+(searchMatch?.items.has(item.id)?' (search match)':''));focusKey(edit,'content:'+item.id);row.append(type,edit,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
     if(item.kind==='assignment'){
-      const badge=document.createElement('span');badge.className='content-badge';badge.textContent=data.content_lifecycle_active?(item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.extra_time_seconds!=null?'Timed':Number(item.quiz_question_count)>0?'Quiz':''):!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';if(badge.textContent)row.append(badge);
+      const badge=document.createElement('span');badge.className='content-badge';badge.textContent=data.content_lifecycle_active?(item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.extra_time_seconds!=null?'Timed':Number(item.quiz_question_count)>0?'Quiz':''):!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';const version=item.replaces_assignment_id?'Replacement':item.replacement_children?.length?'Original':'';if(version)badge.textContent=[version,badge.textContent].filter(Boolean).join(' · ');if(badge.textContent)row.append(badge);
       if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';sync.dataset.assignmentUploadId=item.id;row.append(sync);
     }
