@@ -1,1 +1,29 @@
-*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,sans-serif;color:#172b42;background:#f5f7fa}header{display:flex;justify-content:space-between;padding:18px max(24px,calc((100% - 1040px)/2));background:white;border-bottom:1px solid #dce3eb}a{color:#1755a0}header a:first-child{font-weight:750;text-decoration:none;color:#172b42}main{max-width:1040px;margin:auto;padding:32px 24px 64px}.hero{padding:30px 0}.eyebrow{font-size:12px;letter-spacing:.12em;font-weight:700;color:#1755a0}h1{font-size:clamp(30px,5vw,48px);line-height:1.15;margin:12px 0}h2{font-size:22px;margin:24px 0 12px}.hero p{max-width:720px}.note,.hint{color:#526477;font-size:14px}form,#confirmation{background:white;border:1px solid #dce3eb;border-radius:14px;padding:24px}fieldset{border:0;padding:0;margin:0}legend{font-weight:600;margin-bottom:10px}#plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}.plan{display:flex;flex-direction:column;gap:8px;padding:16px;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer}.plan:has(input:checked){border:2px solid #1755a0;padding:15px;background:#eff6ff}.plan strong{font-size:26px}.plan input{align-self:flex-start}label:not(.plan){display:block;font-weight:600;margin:18px 0 6px}input:not([type=radio]):not([type=checkbox]),textarea{width:100%;padding:12px;border:1px solid #9aaabd;border-radius:7px;font:inherit}textarea{resize:vertical}.check{display:flex!important;gap:10px;align-items:baseline;font-weight:400!important}button{background:#1755a0;color:white;border:0;border-radius:8px;padding:12px 20px;font:inherit;font-weight:650;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}#error{color:#a12222} [hidden]{display:none!important}:focus-visible{outline:3px solid #4285db;outline-offset:3px}
+.grant-route .grant-main{max-width:1040px;margin:auto;padding:32px 24px 64px}
+.grant-main .grant-hero{padding:30px 0}
+.grant-main .eyebrow{font-size:12px;letter-spacing:.12em;font-weight:700;color:#1755a0}
+.grant-main h1{font-size:clamp(30px,5vw,48px);line-height:1.15;margin:12px 0}
+.grant-main h2{font-size:22px;margin:24px 0 12px}
+.grant-main .grant-hero p{max-width:720px}
+.grant-main .note,.grant-main .hint{color:#526477;font-size:14px}
+.grant-main form{background:white;border:1px solid #dce3eb;border-radius:14px;padding:24px}
+.grant-main fieldset{border:0;padding:0;margin:0}
+.grant-main legend{font-weight:600;margin-bottom:10px}
+.grant-main #plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+.grant-main .plan{display:flex;flex-direction:column;gap:8px;padding:16px;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer}
+.grant-main .plan:has(input:checked){border:2px solid #1755a0;padding:15px;background:#eff6ff}
+.grant-main .plan strong{font-size:26px}
+.grant-main .plan input{align-self:flex-start}
+.grant-main label:not(.plan){display:block;font-weight:600;margin:18px 0 6px}
+.grant-main input:not([type=radio]):not([type=checkbox]),.grant-main textarea{width:100%;padding:12px;border:1px solid #9aaabd;border-radius:7px;font:inherit}
+.grant-main textarea{resize:vertical}
+.grant-main .check{display:flex!important;gap:10px;align-items:baseline;font-weight:400!important}
+.grant-main button#submit{padding:12px 20px}
+.grant-main #error{color:#a12222}
+.grant-main :focus-visible{outline:3px solid #4285db;outline-offset:3px}
+.grant-route .portal-topbar{position:sticky;top:0;z-index:40;min-height:48px;padding:5px 20px}
+.grant-route .account-actions{margin-left:auto}
+
+.grant-main .grant-eligibility{border:1px solid #c6a568;border-radius:10px;background:#fff8e8;color:#513b18;padding:16px;margin:20px 0 0}
+.grant-main .grant-eligibility p{margin:.5rem 0 0;max-width:none}
+.grant-main .grant-context{background:var(--panel);border:1px solid #dbe4ed;border-radius:10px;padding:16px;margin:0 0 20px;overflow-wrap:anywhere}
+.grant-main .grant-context p{margin:.4rem 0 0;color:var(--muted)}
