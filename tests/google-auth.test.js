@@ -48,12 +48,13 @@ async function fixture({sharedContent=false}={}) {
 }
 const sessionCookie = response => response.headers.getSetCookie().find(value => value.startsWith('still_session=')).split(';')[0];
 
-test('Google sign-in creates a verified account, links pending classes, and starts a revocable session', async () => {
+test('Google sign-in creates a verified account without granting pending class access and starts a revocable session', async () => {
   const app = await fixture();
   try {
     const teacher = await app.account('teacher');
     const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Google class'}}, 201);
-    await app.ok(`/api/classes/${course.id}/members`, {cookie: teacher.cookie, body: {emails: ['learner@gmail.com']}}, 201);
+    assert.equal((await app.api(`/api/classes/${course.id}/members`, {cookie:teacher.cookie,body:{emails:['learner@gmail.com']}})).status,410);
+    await app.db.prepare('INSERT INTO class_memberships(id,class_id,email,created_at) VALUES(?,?,?,?)').bind('legacy-pending',course.id,'learner@gmail.com',Date.now()).run();
     const attempt = await app.begin(), response = await app.finish(attempt);
     assert.equal(response.status, 302, await response.clone().text());
     assert.equal(new URL(response.headers.get('location')).pathname, '/studio');
@@ -63,7 +64,8 @@ test('Google sign-in creates a verified account, links pending classes, and star
     assert.equal(status.user.email, 'learner@gmail.com');
     assert.equal(status.user.display_name, 'Google Learner');
     const dashboard = await app.ok('/api/lms/dashboard', {cookie});
-    assert.equal(dashboard.classes_participating[0].id, course.id);
+    assert.equal(dashboard.classes_participating.length,0);
+    assert.equal((await app.db.prepare('SELECT user_id FROM class_memberships WHERE id=?').bind('legacy-pending').first()).user_id,null);
     const again = await app.finish(await app.begin());
     assert.equal((await app.ok('/api/auth/status', {cookie: sessionCookie(again)})).user.id, status.user.id);
     assert.equal((await app.finish(attempt)).status, 400, 'a completed callback cannot be replayed');
