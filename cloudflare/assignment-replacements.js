@@ -23,6 +23,9 @@ export async function projectReplacementPolicies(env,assignmentIds,studentId){
  ), group_changes AS MATERIALIZED (
  SELECT g.group_id,(SELECT MIN(n.replacement_effective_at) FROM assignments n WHERE n.replacement_group_id=g.group_id AND n.replacement_effective_at>CAST(strftime('%s','now') AS INTEGER)*1000) AS next_change_at
  FROM requested_groups g
+ ), response_components AS MATERIALIZED (
+ SELECT r.id,p.text_complete,p.video_complete,p.quiz_complete
+ FROM requested r CROSS JOIN assignment_response_components p ON p.assignment_id=r.id AND p.student_id=?
  )
  SELECT a.id,r.group_id,g.revision AS group_revision,t.applicable_assignment_id,
  EXISTS(SELECT 1 FROM media_replacement_locks WHERE destination_key='submission:'||a.id||':'||?) AS evaluation_locked,
@@ -32,7 +35,7 @@ export async function projectReplacementPolicies(env,assignmentIds,studentId){
  LEFT JOIN assignment_groups g ON g.id=a.replacement_group_id
  LEFT JOIN group_targets t ON t.group_id=r.group_id
  LEFT JOIN group_changes ch ON ch.group_id=r.group_id
- LEFT JOIN assignment_response_components p ON p.assignment_id=a.id AND p.student_id=?`,JSON.stringify(assignmentIds),studentId,studentId,studentId).all()).results;
+ LEFT JOIN response_components p ON p.id=a.id`,JSON.stringify(assignmentIds),studentId,studentId,studentId).all()).results;
  const now=Date.now();
  return new Map(rows.map(row=>{
   const available=row.release_at!==null&&Math.max(row.release_at,row.class_start||0,row.unit_start||0)<=now&&(env.contentLifecycle?(row.closes_at??Infinity):Math.min(row.closes_at??Infinity,row.ends_at??Infinity))>now;
