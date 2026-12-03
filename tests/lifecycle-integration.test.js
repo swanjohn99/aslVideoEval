@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
 import {buildContentManifest} from '../web/lifecycle-contracts.js';
+import {persistUploadPart} from '../cloudflare/lms.js';
 import {lifecycleBackfillSql} from '../cloudflare/lifecycle-cutover.js';
 import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
 
@@ -637,4 +638,61 @@ test('lifecycle reads only the requested branch and batches pending assignment w
   assert.equal((await first("SELECT publication_state FROM assignments WHERE id='other-unit-a'")).publication_state,'published');
   const plan=(await db.prepare('EXPLAIN QUERY PLAN '+pendingReads()[0]).bind(teacher.id,now,JSON.stringify(['scope-unit-a','other-unit-a'])).all()).results.map(row=>row.detail);
   assert.ok(plan.some(detail=>detail.includes('media_workflows_pending_assignment')&&detail.includes('assignment_id=?')),plan.join('\n'));
+});
+
+
+test('verified multipart receipt replay preserves metadata and rejects a stale session',async()=>{
+  const app=await personalCloudflareFixture();
+  try {
+    const actor=await app.account('part-replay');
+    await app.db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1').bind(Date.now()).run();
+    const bytes=new Uint8Array([1,2,3,4]);
+    const body={protocol_version:2,client_request_id:'stable-part-replay',kind:'reference',
+      filename:'take.webm',mime:'video/webm',size:bytes.length,metadata:{duration:2,width:160,height:120},
+      manifest:await buildContentManifest(new Blob([bytes]))};
+    const wf=(await app.ok('/api/media/workflows',{cookie:actor.cookie,body},201)).workflow;
+    const workflowRow=()=>app.db.prepare('SELECT * FROM media_workflows WHERE id=?').bind(wf.id).first();
+    const reserved=await workflowRow();
+    for(let i=0;i<10;i++){
+      const replay=await app.ok('/api/media/workflows',{cookie:actor.cookie,body});
+      assert.equal(replay.workflow.id,wf.id);
+    }
+    assert.deepEqual(await workflowRow(),reserved);
+    const conflict=await app.api('/api/media/workflows',{cookie:actor.cookie,body:{...body,filename:'different.webm'}});
+    assert.equal(conflict.status,409);
+    const session=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:actor.cookie,body:{}},201);
+    const partPath=`/api/uploads/${session.upload_id}/parts/1`;
+    const receipt=()=>app.db.prepare('SELECT * FROM upload_parts WHERE upload_id=? AND part_number=1').bind(session.upload_id).first();
+    await app.ok(partPath,{cookie:actor.cookie,method:'PUT',body:bytes,headers:{'Content-Length':'4'}});
+    const original=await receipt();
+    assert.ok(original.verified_sha256 && original.verified_at);
+    const args={uploadId:session.upload_id,workflowId:wf.id,number:1,etag:original.etag,
+      size:original.size,digest:original.verified_sha256};
+    // Test the real D1 persistence boundary with the same R2 ETag. The
+    // provider may return a different ETag on re-upload, which is not a no-op.
+    for(let i=0;i<10;i++){
+      const replay=await persistUploadPart({DB:app.db},args);
+      assert.equal(replay.accepted,true);
+      assert.equal(replay.meta.changes,0);
+      assert.equal(replay.meta.rows_written,0);
+    }
+    assert.deepEqual(await receipt(),original);
+    const bad=await app.api(partPath,{cookie:actor.cookie,method:'PUT',body:new Uint8Array([4,3,2,1]),headers:{'Content-Length':'4'}});
+    assert.equal(bad.status,422);
+    assert.deepEqual(await receipt(),original);
+    const completePath=`/api/uploads/${session.upload_id}/complete`;
+    const complete=await app.ok(completePath,{cookie:actor.cookie,body:{}},201);
+    const ready=await workflowRow();
+    for(let i=0;i<10;i++)assert.deepEqual(await app.ok(completePath,{cookie:actor.cookie,body:{}}),complete);
+    assert.deepEqual(await workflowRow(),ready);
+    const stale=await persistUploadPart({DB:app.db},args);
+    assert.equal(stale.accepted,false,'matching part data cannot bypass a closed session fence');
+    assert.equal(stale.meta.changes,0);
+    assert.deepEqual(await receipt(),original);
+    const commitPath=`/api/media/workflows/${wf.id}/commit`;
+    const committed=await app.ok(commitPath,{cookie:actor.cookie,body:{}});
+    const committedRow=await workflowRow();
+    for(let i=0;i<10;i++)assert.deepEqual(await app.ok(commitPath,{cookie:actor.cookie,body:{}}),committed);
+    assert.deepEqual(await workflowRow(),committedRow);
+  }finally{await app.close();}
 });
