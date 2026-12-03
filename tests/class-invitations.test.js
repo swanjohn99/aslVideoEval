@@ -50,7 +50,9 @@ test('student enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.api(api,{cookie:student.cookie,body:{coupon:'wrong'}})).status,400);
   assert.equal((await first('SELECT count(*) AS n FROM class_memberships WHERE class_id=?','course')).n,0);
   await run('INSERT INTO class_invitation_removals(class_id,user_id) VALUES(?,?)','course',removed.id);
+  await run('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)','removed-stale-membership','course',removed.email,removed.id,now);
   assert.equal((await app.ok(api,{cookie:removed.cookie,body:{coupon:'123'}})).state,'removed');
+  await run("DELETE FROM class_memberships WHERE id='removed-stale-membership'");
   const attempts=await Promise.all(Array.from({length:6},()=>app.ok(api,{cookie:student.cookie,body:{coupon:'123'}})));
   for(const result of attempts)assert.deepEqual(result,{state:'member',class_name:'Invitation class',class_id:'course'});
   assert.equal((await first('SELECT count(*) AS n FROM class_memberships WHERE class_id=?','course')).n,1);

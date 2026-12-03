@@ -9,7 +9,7 @@ const keys = await crypto.subtle.generateKey({name: 'RSASSA-PKCS1-v1_5', modulus
   publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256'}, true, ['sign', 'verify']);
 const jwk = {...await crypto.subtle.exportKey('jwk', keys.publicKey), kid: 'test-key', use: 'sig', alg: 'RS256', issuer: 'https://login.microsoftonline.com/{tenantid}/v2.0'};
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-async function fixture({sharedContent=false}={}) {
+async function fixture({sharedContent=true}={}) {
   const codes = new Map();
   let exchanges = 0;
   const app = await personalCloudflareFixture({sharedContent,bindings: {MICROSOFT_CLIENT_ID: clientId,

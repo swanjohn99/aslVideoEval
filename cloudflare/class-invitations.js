@@ -16,8 +16,8 @@ function state(row,user){
   if(!row)return 'unavailable';
   if(row.publication_state!=='published')return 'draft';
   if(row.owner_id===user.id)return 'owner';
-  if(row.member)return 'member';
   if(row.removed)return 'removed';
+  if(row.member)return 'member';
   return 'enroll';
 }
 function projection(row,user){
