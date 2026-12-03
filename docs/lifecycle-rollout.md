@@ -191,11 +191,13 @@ keeps mutation receipts atomic; code rollback does not undo data changes.
 
 ## Integrated scheduling and publication rules (PRs 185–187)
 
-Classes and Studio expose Draft, Publish, Close for Submission and Schedule on
-teacher rows for classes, units, lessons and assignments. More actions contains
-Delete and class/unit Publish All. Status describes the item's own publication
-state; a published child can still be blocked by a draft or future ancestor.
-Scheduling alone never publishes content.
+Classes exposes publication and scheduling controls on teacher rows for classes,
+units, lessons and assignments. More actions contains Delete and class/unit
+Publish All. Status describes the item's own publication state; a published
+child can still be blocked by a draft or future ancestor. Scheduling alone never
+publishes content. Studio uses the breadcrumb and content sidebar for selection;
+it does not render content administration controls. Review and feedback lifecycle
+controls and server-authoritative availability checks remain in Studio.
 
 Scheduled class creation defaults to 16 positive whole weeks; optional unit
 whole-week creation defaults to 2. A week includes both calendar endpoints:
