@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
+import {FakeIndexedDB} from './helpers/fake-indexeddb.js';
 import {buildContentManifest} from '../web/lifecycle-contracts.js';
+import {createBrowserMediaStore} from '../web/browser-media-store.js';
+import {createCloudflareMediaTransport} from '../web/cloudflare-media-transport.js';
+import {createUploadManager} from '../web/upload-manager.js';
 import {persistUploadPart,teacherState} from '../cloudflare/lms.js';
 import {commitStudentDraftMedia} from '../cloudflare/student-submissions.js';
 import {saveWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
@@ -105,6 +109,24 @@ async function finishWorkflow(app,actor,wf) {
     body:new Uint8Array([1,2,3,4]),headers:{'Content-Length':'4'}});
   await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:actor.cookie,body:{}},201);
   return app.ok(`/api/media/workflows/${wf.id}/commit`,{cookie:actor.cookie,body:{}});
+}
+
+async function setupPublishedUploadAssignment(app, assignmentSettings = {}) {
+  const teacher = await app.account('upload-teacher');
+  const student = await app.account('upload-student');
+  const course = await app.ok('/api/classes', {cookie:teacher.cookie,body:{name:'Upload lifecycle'}}, 201);
+  const unit = await app.ok('/api/units', {cookie:teacher.cookie,body:{class_id:course.id,title:'Unit'}}, 201);
+  const assignment = await app.ok('/api/assignments', {cookie:teacher.cookie,body:{unit_id:unit.id,
+    client_creation_id:'upload-assignment',content:{title:'Upload',description:[],asset_id:null,assignment:assignmentSettings}}}, 201);
+  const now = Date.now();
+  await app.db.batch([
+    app.db.prepare("UPDATE classes SET publication_state='published' WHERE id=?").bind(course.id),
+    app.db.prepare("UPDATE units SET publication_state='published' WHERE id=?").bind(unit.id),
+    app.db.prepare("UPDATE assignments SET publication_state='published',release_at=? WHERE id=?").bind(now - 1000, assignment.id),
+    app.db.prepare('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)')
+      .bind(crypto.randomUUID(), course.id, student.email, student.id, now),
+  ]);
+  return {teacher,student,assignment};
 }
 
 test('shared player lock endpoint authorizes each destination and isolates locks',async()=>{
@@ -273,16 +295,18 @@ test('private assignment uploads attach once while unit video attachments stay a
 });
 
 test('timed retakes keep earlier takes private and final take auto-submits; reset fences old takes',async()=>{
-  const app=await setupLifecycle();
+  const app=await personalCloudflareFixture();
   try {
-    const {teacher,student,assignment}=app;
-    const prompt=await createWorkflow(app,teacher,'assignment','prompt',{assignment_id:assignment.id});
+    const {teacher,student,assignment}=await setupPublishedUploadAssignment(app,{extra_time_seconds:0,max_attempts:2});
+    const prompt=await createWorkflow(app,teacher,'assignment','prompt',{assignment_id:assignment.id,content_revision_id:assignment.content_revision_id});
     await finishWorkflow(app,teacher,prompt);
-    await app.db.prepare('UPDATE assignments SET extra_time_seconds=0,max_attempts=2 WHERE id=?').bind(assignment.id).run();
+    const {content_revision_id}=await app.ok(`/api/assignments/${assignment.id}`,{cookie:teacher.cookie});
     const path=`/api/student/assignments/${assignment.id}`;
-    const first=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'first'}},201);
+    const startAttempt=client_request_id=>app.ok(path+'/attempts',{cookie:student.cookie,
+      body:{protocol_version:2,client_request_id,content_revision_id}},201);
+    const first=await startAttempt('first');
     const firstDetails={
-      assignment_id:assignment.id,evaluation_attempt_id:first.id,timed_take_id:first.take_id,recording_source:'recorded',
+      assignment_id:assignment.id,content_revision_id,evaluation_attempt_id:first.id,timed_take_id:first.take_id,recording_source:'recorded',
       evaluation_manifest:{version:2,format:'separate',teacher_asset_id:first.teacher_asset_id,teacher_start_offset_seconds:0}};
     const firstWf=await createWorkflow(app,student,'submission','first-recording',firstDetails);
     const takeRow=()=>app.db.prepare('SELECT * FROM timed_attempt_takes WHERE id=?').bind(first.take_id).first();
@@ -301,33 +325,37 @@ test('timed retakes keep earlier takes private and final take auto-submits; rese
       if(!injected){injected=true;await app.db.prepare("UPDATE media_workflows SET status='superseded' WHERE id=?").bind(firstWf.id).run();}
       return app.db.batch(statements);
     }};
-    await assert.rejects(()=>commitStudentDraftMedia({DB:raceDB,sharedContent:false},student,{workflow_id:firstWf.id}),e=>e.code==='STALE_DESTINATION');
+    await assert.rejects(()=>commitStudentDraftMedia({DB:raceDB},student,{workflow_id:firstWf.id}),e=>e.code==='STALE_DESTINATION');
     assert.ok(injected);
     assert.deepEqual(await takeRow(),beforeRace,'a failed workflow commitment cannot attach a timed take');
     await app.db.prepare("UPDATE media_workflows SET status='ready' WHERE id=?").bind(firstWf.id).run();
     await app.ok(`/api/media/workflows/${firstWf.id}/commit`,{cookie:student.cookie,body:{}});
     const completedTake=await takeRow(),committedHead=await headRow();
     for(let i=0;i<10;i++){
-      await commitStudentDraftMedia({DB:app.db,sharedContent:false},student,{workflow_id:firstWf.id});
+      await commitStudentDraftMedia({DB:app.db},student,{workflow_id:firstWf.id});
     }
     assert.deepEqual(await takeRow(),completedTake);
     assert.deepEqual(await headRow(),committedHead);
     assert.equal((await createWorkflow(app,student,'submission','first-recording',firstDetails,200)).id,firstWf.id);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
-    const second=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'second'}},201);
+    const second=await startAttempt('second');
     assert.equal(second.attempt_count,2);assert.notEqual(second.take_id,first.take_id);
     const secondDetails={
-      assignment_id:assignment.id,evaluation_attempt_id:second.id,timed_take_id:second.take_id,recording_source:'recorded',
+      assignment_id:assignment.id,content_revision_id,evaluation_attempt_id:second.id,timed_take_id:second.take_id,recording_source:'recorded',
       evaluation_manifest:{version:2,format:'separate',teacher_asset_id:second.teacher_asset_id,teacher_start_offset_seconds:0}};
     const secondWf=await createWorkflow(app,student,'submission','second-recording',secondDetails);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent.workflow_id,secondWf.id);
     for(let i=0;i<10;i++)assert.equal((await createWorkflow(app,student,'submission','second-recording',secondDetails,200)).id,secondWf.id);
-    await finishWorkflow(app,student,secondWf);
+    const committed=await finishWorkflow(app,student,secondWf);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).media_ready,true);
     await app.ok(`/api/teacher/assignments/${assignment.id}/attempts/${second.id}/reset`,{cookie:teacher.cookie,
       body:{protocol_version:2,client_request_id:'reset'}});
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
-    assert.equal((await app.api(`/api/media/workflows/${secondWf.id}/commit`,{cookie:student.cookie,body:{}})).status,409);
+    assert.equal((await app.api(`/api/media/workflows/${firstWf.id}/commit`,{cookie:student.cookie,body:{}})).status,409);
+    // The accepted take remains available to immutable history. Replaying its
+    // receipt cannot restore the submission that the teacher just reset.
+    assert.deepEqual(await app.ok(`/api/media/workflows/${secondWf.id}/commit`,{cookie:student.cookie,body:{}}),committed);
+    assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
   }finally{await app.close();}
 });
 test('activated lifecycle keeps drafts private, verifies bytes and finalizes Submit/Done/Publish',async()=>{
@@ -742,6 +770,95 @@ test('verified multipart receipt replay preserves metadata and rejects a stale s
     assert.equal(recovered.workflow_generation,wf.generation);
     assert.deepEqual(recovered.verified_parts,[]);
   }finally{await app.close();}
+});
+
+test('multipart recovery renews a stale R2 receipt and finishes the original accepted submission', async t => {
+  const app = await personalCloudflareFixture();
+  t.after(() => app.close());
+  const {student,assignment} = await setupPublishedUploadAssignment(app);
+  const first = (sql, ...args) => app.db.prepare(sql).bind(...args).first();
+
+  const requestId = 'stale-r2-receipt';
+  const partRequests = [];
+  const transport = createCloudflareMediaTransport({fetchImpl: async (path, options) => {
+    const headers = new Headers(options.headers);
+    headers.set('Cookie', student.cookie);
+    let body = options.body;
+    if (body instanceof Blob) {
+      headers.set('Content-Length', String(body.size));
+      partRequests.push(path);
+      body = new Uint8Array(await body.arrayBuffer());
+    }
+    return app.mf.dispatchFetch('https://personal.test' + path, {...options,headers,body});
+  }});
+  const store = createBrowserMediaStore({indexedDB:new FakeIndexedDB(),accountId:student.id});
+  const manager = createUploadManager({store,transport,accountId:student.id,protocolVersion:2,autoStart:false});
+  t.after(() => manager.stop());
+  const bytes = new Uint8Array([1,2,3,4]);
+  await manager.enqueue({clientRequestId:requestId,blob:new Blob([bytes],{type:'video/webm'}),
+    destination:{kind:'submission',assignment_id:assignment.id,content_revision_id:assignment.content_revision_id},
+    metadata:{duration:2,width:160,height:120}});
+  const {workflowId,workflowGeneration} = await manager.ensureWorkflow(requestId);
+  const studentPath = `/api/student/assignments/${assignment.id}`;
+  const {submission_contract:contract} = await app.ok(studentPath+'/final', {cookie:student.cookie});
+  const accepted = await app.ok(studentPath+'/submit', {cookie:student.cookie,body:{protocol_version:2,
+    submission_version:1,client_request_id:'accept-original-submission',content_revision_id:contract.content_revision_id,
+    expected_generation:contract.expected_generation,expected_revision:contract.expected_revision,
+    expected_writing_draft_revision:contract.writing_draft_revision,window_generation:contract.window_generation,
+    window_revision:contract.lifecycle_revision,text:null,video:{workflow_id:workflowId,workflow_generation:workflowGeneration}}}, 202);
+  const intent = () => first('SELECT * FROM submission_intents WHERE assignment_id=? AND student_id=?', assignment.id, student.id);
+  const originalIntent = await intent();
+  assert.equal(originalIntent.status, 'pending_media');
+
+  const {upload_id:oldUploadId} = await transport.reserveDeferredUpload({workflowId});
+  const oldPath = `/api/uploads/${oldUploadId}`;
+  const originalPart = await app.ok(oldPath+'/parts/1', {cookie:student.cookie,method:'PUT',
+    body:bytes,headers:{'Content-Length':String(bytes.length)}});
+  const {object_key, multipart_id} = await first('SELECT object_key,multipart_id FROM uploads WHERE id=?', oldUploadId);
+  const bucket = await app.mf.getR2Bucket('VIDEOS');
+  // Overwrite the part in R2 without updating D1. Miniflare gives the same bytes
+  // a new part ETag, reproducing a receipt whose part R2 can no longer assemble.
+  const overwritten = await bucket.resumeMultipartUpload(object_key, multipart_id).uploadPart(1, bytes);
+  assert.notEqual(overwritten.etag, originalPart.etag);
+  const lookup = () => transport.findUploadByClientRequest({clientRequestId:requestId});
+  assert.equal((await lookup()).verified_parts[0].etag, originalPart.etag);
+
+  await manager.pumpQueue();
+  const retry = await store.getJob(requestId);
+  assert.equal(retry.errorCode, 'UPLOAD_EXPIRED');
+  assert.equal(retry.renewUpload, true);
+  assert.deepEqual(partRequests, [], 'the original resume skipped the recorded part');
+  assert.deepEqual((await lookup()).verified_parts, []);
+  assert.deepEqual(await intent(), originalIntent);
+  const oldRetry = await app.api(oldPath+'/complete', {cookie:student.cookie,body:{}});
+  assert.equal(oldRetry.status, 409);
+  assert.equal((await oldRetry.json()).error.code, 'UPLOAD_EXPIRED');
+
+  await manager.pumpQueue();
+  const synced = await store.getJob(requestId);
+  assert.equal(synced.status, 'synced', synced.lastError);
+  const recovered = await lookup();
+  assert.equal(recovered.status, 'committed');
+  assert.equal(recovered.workflow_id, workflowId);
+  assert.equal(recovered.workflow_generation, workflowGeneration);
+  assert.notEqual(recovered.upload_id, oldUploadId);
+  assert.deepEqual(partRequests, [`/api/uploads/${recovered.upload_id}/parts/1`]);
+  assert.equal(synced.outcome.asset_id, recovered.asset_id);
+  const lateRetry = await app.api(oldPath+'/complete', {cookie:student.cookie,body:{}});
+  assert.equal(lateRetry.status, 409);
+  assert.equal((await lateRetry.json()).error.code, 'UPLOAD_EXPIRED');
+  const latePart = await app.api(oldPath+'/parts/1', {cookie:student.cookie,method:'PUT',
+    body:bytes,headers:{'Content-Length':String(bytes.length)}});
+  assert.equal(latePart.status, 409);
+  assert.equal((await latePart.json()).error.code, 'UPLOAD_EXPIRED');
+  assert.deepEqual(await lookup(), recovered);
+  const ready = await intent();
+  assert.equal(ready.id, originalIntent.id);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.selected_asset_id, recovered.asset_id);
+  const revisions = (await app.db.prepare(`SELECT id FROM assignment_submission_revisions
+    WHERE assignment_id=? AND student_id=?`).bind(assignment.id, student.id).all()).results;
+  assert.deepEqual(revisions, [{id:accepted.bundle_id}]);
 });
 
 test('workspace initialization races converge and unchanged metadata preserves revision and write token',async()=>{

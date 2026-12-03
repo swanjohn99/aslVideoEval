@@ -311,6 +311,72 @@ test('expired sessions renew under the original request with acknowledged parts 
   assert.equal((await store.getJob('expiry')).attemptMetadata, null);
 });
 
+test('completion conflict renews a resumed v2 upload under the original request', async () => {
+  const clock = fakeClock();
+  const { store, transport, calls } = setup(clock.now);
+  const requestId = 'recover-invalid-part';
+  const workflowId = 'recover-workflow';
+  const workflowGeneration = 3;
+  transport.beginMediaWorkflow = async args => {
+    calls.push(['register', args.clientRequestId]);
+    return { workflow_id: workflowId, workflow_generation: workflowGeneration };
+  };
+  transport.reserveDeferredUpload = async args => {
+    calls.push(['reserve', args.clientRequestId, args.workflowId]);
+    return { workflow_id: workflowId, upload_id: 'fresh-session', part_size: 10485760 };
+  };
+  transport.uploadPart = async args => {
+    calls.push(['part', args.uploadId, args.partNumber, args.clientRequestId, args.workflowId]);
+    assert.equal(await args.blob.text(), await blob.text());
+    return { etag: 'fresh-etag' };
+  };
+  transport.completeUploadBytes = async args => {
+    calls.push(['complete', args.uploadId]);
+    if (args.uploadId === 'stale-session') {
+      throw Object.assign(new Error('Upload session changed.'), { status: 409, code: 'UPLOAD_EXPIRED' });
+    }
+    return { status: 'committed', asset_id: 'recovered-asset',
+      workflow_id: workflowId, workflow_generation: workflowGeneration };
+  };
+  const queue = createUploadManager({ store, transport, accountId: 'alice',
+    protocolVersion: 2, autoStart: false, now: clock.now, timers: clock.timers });
+  try {
+    await queue.enqueue(job(requestId));
+    const registered = await queue.ensureWorkflow(requestId);
+    // Even a stale lookup on the retry must not restore invalidated receipts.
+    transport.findUploadByClientRequest = async () => ({
+      workflow_id: workflowId, workflow_generation: workflowGeneration,
+      upload_id: 'stale-session', status: 'uploading', part_size: registered.manifest.part_size,
+      verified_parts: [{ part_number: 1, size: blob.size, etag: 'old-etag',
+        sha256: registered.manifest.sha256_parts[0] }],
+    });
+
+    queue.start();
+    await waitFor(() => clock.timerCount() === 1);
+    const queued = await store.getJob(requestId);
+    assert.equal(queued.uploadId, null);
+    assert.equal(queued.renewUpload, true);
+    assert.deepEqual(queued.acknowledgedParts, []);
+    assert.equal(queued.bytesSent, 0);
+    assert.deepEqual(calls, [['register', requestId], ['complete', 'stale-session']]);
+
+    clock.advance(0);
+    await waitFor(async () => (await store.getJob(requestId)).status === 'synced');
+    const recovered = await store.getJob(requestId);
+    assert.equal(recovered.clientRequestId, requestId);
+    assert.equal(recovered.workflowId, workflowId);
+    assert.equal(recovered.workflowGeneration, workflowGeneration);
+    assert.deepEqual(recovered.manifest, registered.manifest);
+    assert.deepEqual(calls.slice(2), [
+      ['reserve', requestId, workflowId],
+      ['part', 'fresh-session', 1, requestId, workflowId],
+      ['complete', 'fresh-session'],
+    ]);
+    assert.equal((await store.listJobs()).length, 1);
+    assert.equal((await store.getAssetAlias('recovered-asset')).mediaId, registered.mediaId);
+  } finally { await queue.stop(); }
+});
+
 test('new jobs enqueued during a controlled upload are rescanned in the same pump', async () => {
   const { store, transport, calls } = setup();
   let unblock, entered;
