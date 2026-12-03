@@ -579,10 +579,16 @@ export async function saveWorkspaceMetadata(env, user, body) {
       entry.asset_id, teacherId);
     if (!valid) reject('MEDIA_UNAVAILABLE', 'Library video unavailable', 403);
   }
+  const library=JSON.stringify(state.library),session=JSON.stringify(state.session ?? {});
   const token = uid(), result = await env.DB.batch([stmt(env,
     'UPDATE workspace_states SET revision=revision+1,library_json=?,session_json=?,write_token=? ' +
-    'WHERE user_id=? AND revision=?',
-    JSON.stringify(state.library), JSON.stringify(state.session ?? {}), token, teacherId, body.revision)]);
-  if (!count(result[0])) reject('STALE_WORKSPACE', 'Workspace revision changed', 409);
+    'WHERE user_id=? AND revision=? AND (library_json IS NOT ? OR session_json IS NOT ?)',
+    library,session,token,teacherId,body.revision,library,session)]);
+  if (!count(result[0])) {
+    // A stale revision is still a conflict, even if the data happens to match.
+    const same=await one(env,'SELECT revision FROM workspace_states WHERE user_id=? AND revision=? AND library_json IS ? AND session_json IS ?',teacherId,body.revision,library,session);
+    if(!same)reject('STALE_WORKSPACE', 'Workspace revision changed', 409);
+    return {revision:same.revision};
+  }
   return {revision: body.revision + 1};
 }

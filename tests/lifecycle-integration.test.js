@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {personalCloudflareFixture} from './helpers/personal-cloudflare.mjs';
 import {buildContentManifest} from '../web/lifecycle-contracts.js';
-import {persistUploadPart} from '../cloudflare/lms.js';
+import {persistUploadPart,teacherState} from '../cloudflare/lms.js';
+import {commitStudentDraftMedia} from '../cloudflare/student-submissions.js';
+import {saveWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
 import {lifecycleBackfillSql} from '../cloudflare/lifecycle-cutover.js';
 import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
 
@@ -91,11 +93,11 @@ test('class setup supports archive, bulk access removal, partial renames, and mi
     assert.equal((await app.db.prepare('SELECT archived_at FROM classes WHERE id=?').bind(course.id).first()).archived_at,null);
   }finally{await app.close();}
 });
-async function createWorkflow(app,actor,kind,id,details={}) {
+async function createWorkflow(app,actor,kind,id,details={},expected=201) {
   const bytes=new Uint8Array([1,2,3,4]);
   return (await app.ok('/api/media/workflows',{cookie:actor.cookie,body:{protocol_version:2,client_request_id:id,
     kind,filename:'take.webm',mime:'video/webm',size:4,metadata:{duration:2,width:160,height:120},
-    manifest:await buildContentManifest(new Blob([bytes])),...details}},201)).workflow;
+    manifest:await buildContentManifest(new Blob([bytes])),...details}},expected)).workflow;
 }
 async function finishWorkflow(app,actor,wf) {
   const session=await app.ok(`/api/media/workflows/${wf.id}/uploads`,{cookie:actor.cookie,body:{}},201);
@@ -279,17 +281,47 @@ test('timed retakes keep earlier takes private and final take auto-submits; rese
     await app.db.prepare('UPDATE assignments SET extra_time_seconds=0,max_attempts=2 WHERE id=?').bind(assignment.id).run();
     const path=`/api/student/assignments/${assignment.id}`;
     const first=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'first'}},201);
-    const firstWf=await createWorkflow(app,student,'submission','first-recording',{
+    const firstDetails={
       assignment_id:assignment.id,evaluation_attempt_id:first.id,timed_take_id:first.take_id,recording_source:'recorded',
-      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:first.teacher_asset_id,teacher_start_offset_seconds:0}});
-    await finishWorkflow(app,student,firstWf);
+      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:first.teacher_asset_id,teacher_start_offset_seconds:0}};
+    const firstWf=await createWorkflow(app,student,'submission','first-recording',firstDetails);
+    const takeRow=()=>app.db.prepare('SELECT * FROM timed_attempt_takes WHERE id=?').bind(first.take_id).first();
+    const headRow=()=>app.db.prepare('SELECT * FROM media_destination_heads WHERE latest_workflow_id=?').bind(firstWf.id).first();
+    const initialTake=await takeRow();
+    for(let i=0;i<10;i++)assert.equal((await createWorkflow(app,student,'submission','first-recording',firstDetails,200)).id,firstWf.id);
+    assert.deepEqual(await takeRow(),initialTake);
+    // Complete bytes without committing, then simulate a superseding mutation
+    // after the initial reads but immediately before the commitment batch.
+    const session=await app.ok(`/api/media/workflows/${firstWf.id}/uploads`,{cookie:student.cookie,body:{}},201);
+    await app.ok(`/api/uploads/${session.upload_id}/parts/1`,{cookie:student.cookie,method:'PUT',body:new Uint8Array([1,2,3,4]),headers:{'Content-Length':'4'}});
+    await app.ok(`/api/uploads/${session.upload_id}/complete`,{cookie:student.cookie,body:{}},201);
+    const beforeRace=await takeRow();
+    let injected=false;
+    const raceDB={prepare:sql=>app.db.prepare(sql),batch:async statements=>{
+      if(!injected){injected=true;await app.db.prepare("UPDATE media_workflows SET status='superseded' WHERE id=?").bind(firstWf.id).run();}
+      return app.db.batch(statements);
+    }};
+    await assert.rejects(()=>commitStudentDraftMedia({DB:raceDB,sharedContent:false},student,{workflow_id:firstWf.id}),e=>e.code==='STALE_DESTINATION');
+    assert.ok(injected);
+    assert.deepEqual(await takeRow(),beforeRace,'a failed workflow commitment cannot attach a timed take');
+    await app.db.prepare("UPDATE media_workflows SET status='ready' WHERE id=?").bind(firstWf.id).run();
+    await app.ok(`/api/media/workflows/${firstWf.id}/commit`,{cookie:student.cookie,body:{}});
+    const completedTake=await takeRow(),committedHead=await headRow();
+    for(let i=0;i<10;i++){
+      await commitStudentDraftMedia({DB:app.db,sharedContent:false},student,{workflow_id:firstWf.id});
+    }
+    assert.deepEqual(await takeRow(),completedTake);
+    assert.deepEqual(await headRow(),committedHead);
+    assert.equal((await createWorkflow(app,student,'submission','first-recording',firstDetails,200)).id,firstWf.id);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent,null);
     const second=await app.ok(path+'/attempts',{cookie:student.cookie,body:{protocol_version:2,client_request_id:'second'}},201);
     assert.equal(second.attempt_count,2);assert.notEqual(second.take_id,first.take_id);
-    const secondWf=await createWorkflow(app,student,'submission','second-recording',{
+    const secondDetails={
       assignment_id:assignment.id,evaluation_attempt_id:second.id,timed_take_id:second.take_id,recording_source:'recorded',
-      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:second.teacher_asset_id,teacher_start_offset_seconds:0}});
+      evaluation_manifest:{version:2,format:'separate',teacher_asset_id:second.teacher_asset_id,teacher_start_offset_seconds:0}};
+    const secondWf=await createWorkflow(app,student,'submission','second-recording',secondDetails);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).final_intent.workflow_id,secondWf.id);
+    for(let i=0;i<10;i++)assert.equal((await createWorkflow(app,student,'submission','second-recording',secondDetails,200)).id,secondWf.id);
     await finishWorkflow(app,student,secondWf);
     assert.equal((await app.ok(path+'/final',{cookie:student.cookie})).media_ready,true);
     await app.ok(`/api/teacher/assignments/${assignment.id}/attempts/${second.id}/reset`,{cookie:teacher.cookie,
@@ -694,5 +726,29 @@ test('verified multipart receipt replay preserves metadata and rejects a stale s
     const committedRow=await workflowRow();
     for(let i=0;i<10;i++)assert.deepEqual(await app.ok(commitPath,{cookie:actor.cookie,body:{}}),committed);
     assert.deepEqual(await workflowRow(),committedRow);
+  }finally{await app.close();}
+});
+
+test('workspace initialization races converge and unchanged metadata preserves revision and write token',async()=>{
+  const app=await personalCloudflareFixture();
+  try {
+    const teacher=await app.account('workspace-race');
+    const env={DB:app.db};
+    const initial=await Promise.all(Array.from({length:10},()=>teacherState(env,teacher.id)));
+    for(const row of initial)assert.deepEqual(row,initial[0]);
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM workspace_states WHERE user_id=?').bind(teacher.id).first()).n,1);
+    const state={library:[],session:{marker:'metadata'}};
+    const saved=await saveWorkspaceMetadata(env,teacher,{revision:initial[0].revision,state});
+    const before=await teacherState(env,teacher.id);
+    let written=0;
+    const measured={DB:{prepare:sql=>app.db.prepare(sql),batch:async statements=>{
+      const results=await app.db.batch(statements);
+      written+=results.reduce((n,r)=>n+(r.meta.rows_written||0),0);
+      return results;
+    }}};
+    for(let i=0;i<10;i++)assert.deepEqual(await saveWorkspaceMetadata(measured,teacher,{revision:saved.revision,state}),saved);
+    assert.equal(written,0);
+    assert.deepEqual(await teacherState(env,teacher.id),before);
+    await assert.rejects(()=>saveWorkspaceMetadata(env,teacher,{revision:initial[0].revision,state}),e=>e.code==='STALE_WORKSPACE');
   }finally{await app.close();}
 });

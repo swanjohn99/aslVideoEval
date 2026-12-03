@@ -357,11 +357,6 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
   env=await sharedContentEnvironment(env,student);
   protocol(body);
   const assignmentId = requireId(body.assignment_id,'assignment_id');
-  const assignment = await assignmentFor(env,student,assignmentId,'student');
-  if(env.sharedContent)env={...env,contentAcceptance:{id:assignmentId,revision:body.content_revision_id||body.request?.content_revision_id}};
-  const priorIntent=await intentFor(env,assignmentId,student.id);
-  if(priorIntent && !await canReplaceRegularIntent(env,assignment,priorIntent))
-    fail('SUBMISSION_LOCKED','The teacher has locked this review or the timed attempt is final.');
   const request = body.request;
   if (!request || typeof request !== 'object' || Array.isArray(request))
     fail('MEDIA_REFERENCE_INVALID','A content-bound video request is required.',400);
@@ -381,6 +376,11 @@ export async function reserveStudentDraftWorkflow(env, student, body) {
       fail('IDEMPOTENCY_KEY_REUSED','This recording request ID belongs to different media.');
     return {workflow:prior,created:false};
   }
+  const assignment = await assignmentFor(env,student,assignmentId,'student');
+  if(env.sharedContent)env={...env,contentAcceptance:{id:assignmentId,revision:body.content_revision_id||body.request?.content_revision_id}};
+  const priorIntent=await intentFor(env,assignmentId,student.id);
+  if(priorIntent && !await canReplaceRegularIntent(env,assignment,priorIntent))
+    fail('SUBMISSION_LOCKED','The teacher has locked this review or the timed attempt is final.');
   ensureAccepting(assignment);
   const attemptId = request.evaluation_attempt_id || null, takeId = request.timed_take_id || null;
   if ((assignment.extra_time_seconds !== null) !== Boolean(attemptId && takeId))
@@ -475,11 +475,12 @@ export async function registerStudentDraftWorkflow(env, student, body) {
     "SELECT * FROM media_workflows WHERE id=? AND owner_id=? AND kind='submission' AND protocol_version=2",
     wfId,student.id);
   if(!wf) fail('STALE_DESTINATION','Recording is unavailable.');
+  const intent=await intentFor(env,wf.assignment_id,student.id);
+  // An accepted final intent is durable even after the deadline or teacher lock.
+  if(intent && intent.workflow_id===wf.id && intent.workflow_generation===wf.generation)
+    return projection(intent);
   const assignment=await assignmentFor(env,student,wf.assignment_id,'student');
-  const intent=await intentFor(env,assignment.id,student.id);
   if(intent) {
-    if(intent.workflow_id===wf.id && intent.workflow_generation===wf.generation)
-      return receipt(env,intent.id);
     if(!await canReplaceRegularIntent(env,assignment,intent))
       fail('SUBMISSION_LOCKED','The teacher has locked this review or the timed attempt is final.');
   }
@@ -493,16 +494,31 @@ export async function registerStudentDraftWorkflow(env, student, body) {
     "SELECT * FROM evaluation_attempts WHERE id=? AND assignment_id=? AND participant_id=? AND status='started'",
     payload.evaluation_attempt_id||'',assignment.id,student.id);
   const take=attempt && await first(env,
-    "SELECT * FROM timed_attempt_takes WHERE id=? AND evaluation_attempt_id=? AND attempt_number=? AND status='recording'",
+    "SELECT * FROM timed_attempt_takes WHERE id=? AND evaluation_attempt_id=? AND attempt_number=? AND status IN ('recording','completed')",
     payload.timed_take_id||'',attempt.id,attempt.attempt_count);
   if(!take) fail('STALE_DESTINATION','The current timed take changed.');
+  // A recording may be registered again after a lost response. Fence both the
+  // claim and the read-only replay against the current attempt and destination.
+  const authority=[
+    "EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.id=timed_attempt_takes.evaluation_attempt_id AND e.attempt_count=timed_attempt_takes.attempt_number AND e.participant_id=? AND e.assignment_id=? AND e.status='started')",
+    "AND EXISTS(SELECT 1 FROM media_workflows w JOIN media_destination_heads h ON h.destination_key=w.destination_key AND h.latest_workflow_id=w.id AND h.generation=w.generation WHERE w.id=? AND w.generation=? AND w.owner_id=? AND w.status IN ('reserved','uploading','ready','committed'))",
+    'AND NOT EXISTS(SELECT 1 FROM submission_intents WHERE assignment_id=? AND student_id=?)'
+  ].join(' ');
+  const authorityArgs=[student.id,assignment.id,wf.id,wf.generation,student.id,assignment.id,student.id];
   const claimed=await run(env,[
     'UPDATE timed_attempt_takes SET workflow_id=?,workflow_generation=?',
     'WHERE id=? AND evaluation_attempt_id=? AND attempt_number=?',
     "AND status='recording' AND (workflow_id IS NULL OR workflow_id=?)",
-    'AND NOT EXISTS(SELECT 1 FROM submission_intents WHERE assignment_id=? AND student_id=?)'
-  ].join(' '),wf.id,wf.generation,take.id,attempt.id,attempt.attempt_count,wf.id,assignment.id,student.id);
-  if(!changes(claimed)) fail('STALE_DESTINATION','A different recording won this timed take.');
+    'AND (workflow_id IS NOT ? OR workflow_generation IS NOT ?) AND '+authority
+  ].join(' '),wf.id,wf.generation,take.id,attempt.id,attempt.attempt_count,wf.id,wf.id,wf.generation,...authorityArgs);
+  if(!changes(claimed)){
+    const same=await first(env,"SELECT 1 FROM timed_attempt_takes WHERE id=? AND workflow_id=? AND workflow_generation=? AND status IN ('recording','completed') AND "+authority,take.id,wf.id,wf.generation,...authorityArgs);
+    if(!same){
+      const accepted=await intentFor(env,assignment.id,student.id);
+      if(accepted?.workflow_id===wf.id && accepted.workflow_generation===wf.generation)return projection(accepted);
+      fail('STALE_DESTINATION','A different recording won this timed take.');
+    }
+  }
   if(Number(attempt.attempt_count)>=(Number(assignment.max_attempts)||1))
     return finalizeStudentSubmission(env,student,{
       protocol_version:2,client_request_id:'auto:'+wf.id,assignment_id:assignment.id,...(env.sharedContent?{content_revision_id:payload.content_revision_id}:{}),
@@ -546,9 +562,9 @@ export async function commitStudentDraftMedia(env, student, body) {
   const list=[
     st(env,[
       "UPDATE media_workflows SET status='committed',updated_at=?",
-      "WHERE id=? AND owner_id=? AND status='ready' AND asset_id=?",
+      "WHERE id=? AND owner_id=? AND status='ready' AND asset_id=? AND generation=? AND current_upload_id=?",
       'AND ('+allowed+') AND '+noOther
-    ].join(' '),stamp,wf.id,student.id,wf.asset_id,...headArgs,...noOtherArgs),
+    ].join(' '),stamp,wf.id,student.id,wf.asset_id,wf.generation,wf.current_upload_id,...headArgs,...noOtherArgs),
     st(env,[
       "UPDATE uploads SET state='attached' WHERE id=? AND state='complete'",
       "AND EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.status='committed'",
@@ -565,8 +581,10 @@ export async function commitStudentDraftMedia(env, student, body) {
       "status=CASE WHEN EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=?",
       ") THEN 'submitted' ELSE 'completed' END",
       "WHERE workflow_id=? AND workflow_generation=? AND status IN ('recording','submitted')",
-      "AND (recording_asset_id IS NOT ? OR completed_at IS NULL OR status IS NOT CASE WHEN EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=?) THEN 'submitted' ELSE 'completed' END)"
-    ].join(' '),wf.asset_id,stamp,wf.id,wf.id,wf.generation,wf.asset_id,wf.id)
+      "AND (recording_asset_id IS NOT ? OR completed_at IS NULL OR status IS NOT CASE WHEN EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=?) THEN 'submitted' ELSE 'completed' END)",
+      "AND EXISTS(SELECT 1 FROM media_workflows WHERE id=? AND owner_id=? AND generation=? AND asset_id=? AND current_upload_id=? AND status='committed' AND ("+allowed+") AND "+noOther+")"
+    ].join(' '),wf.asset_id,stamp,wf.id,wf.id,wf.generation,wf.asset_id,wf.id,
+      wf.id,student.id,wf.generation,wf.asset_id,wf.current_upload_id,...headArgs,...noOtherArgs)
   ];
   if(matchingIntent) list.push(...attachmentStatements(env,intent.id,stamp,wf.id));
   await batch(env,list);

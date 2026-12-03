@@ -208,7 +208,7 @@ function jsonInserts(env, table, records) {
   return batches.map(batch => statement(env, `INSERT INTO ${table}(${columns.join(',')}) SELECT
     ${columns.map(column => `json_extract(value,'$.${column}')`).join(',')} FROM json_each(?)`, JSON.stringify(batch)));
 }
-async function teacherState(env, userId) {
+export async function teacherState(env, userId) {
   const existing = await first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
   if (existing) return existing;
   // Two first-time callers may both miss the row. The unique key and
@@ -1824,7 +1824,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
   if (path === '/api/lms/studio-view' && req.method === 'PUT') {
     const view = (await req.json()).view;
     if (!['teaching', 'participating'].includes(view)) throw new HttpError('Choose a teaching or participating view.');
-    await run(env, 'UPDATE users SET studio_view=?, onboarding_pending=0 WHERE id=?', view, user.id);
+    await run(env, 'UPDATE users SET studio_view=?, onboarding_pending=0 WHERE id=? AND (studio_view IS NOT ? OR onboarding_pending IS NOT 0)', view, user.id,view);
     return json({studio_view: view});
   }
   if (path === '/api/lms/dashboard' && req.method === 'GET') return json(await dashboard(env, user));
@@ -2883,7 +2883,13 @@ export async function scheduledCleanup(env) {
   for (const entry of expiredWorkflows) {
     if(v2 && await protectedWorkflow(env,entry.id)) continue;
     try {
-      const changed = await run(env, "UPDATE media_workflows SET status='expired',updated_at=? WHERE id=? AND status IN ('reserved','uploading','ready','superseded')", now,entry.id);
+      // Recheck the expiry, upload identity and protection in the mutation,
+      // not just the earlier candidate read: another worker may renew or
+      // accept the workflow in the meantime.
+      const protection=v2?` AND NOT EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=media_workflows.id)
+        AND NOT EXISTS(SELECT 1 FROM review_media_bindings b WHERE b.workflow_id=media_workflows.id)
+        AND NOT EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=media_workflows.id)`:'';
+      const changed = await run(env, "UPDATE media_workflows SET status='expired',updated_at=? WHERE id=? AND status IN ('reserved','uploading','ready','superseded') AND expires_at<=? AND current_upload_id IS ? AND generation=?"+protection, now,entry.id,now,entry.current_upload_id,entry.generation);
       if (!changes(changed)) continue;
       const upload = entry.current_upload_id && await first(env, 'SELECT * FROM uploads WHERE id=?', entry.current_upload_id);
       if (upload?.state === 'pending') {
