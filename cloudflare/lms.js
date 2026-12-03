@@ -2534,6 +2534,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     const body=await req.json(),classId=decodeURIComponent(classConfiguration[1]);
     const current=await first(env,'SELECT id,name,owner_id,video_retention_days,archived_at,starts_at,ends_at,timing_revision,schedule_timezone,submission_deadline_time,submission_settings_configured FROM classes WHERE id=? AND owner_id=?',classId,user.id);
     if(!current)throw new HttpError('This class is unavailable.',404);
+    if(Object.hasOwn(body,'add_emails'))throw new HttpError('Students must join using a class invitation.',410);
     if(Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);
     const name=Object.hasOwn(body,'name')?text(body.name,200):current.name;
     let retention=current.video_retention_days||60;
@@ -2544,15 +2545,14 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     const timingRequested=Object.hasOwn(body,'starts_at')||Object.hasOwn(body,'ends_at');
     const startsAt=timingRequested?classDate(Object.hasOwn(body,'starts_at')?body.starts_at:scheduleDate(current.starts_at,current.schedule_timezone),rebase?settings.timezone:current.schedule_timezone):current.starts_at;
     const endsAt=timingRequested?classDate(Object.hasOwn(body,'ends_at')?body.ends_at:scheduleDate(current.ends_at,current.schedule_timezone,true),rebase?settings.timezone:current.schedule_timezone,true,rebase?settings.deadline:current.submission_deadline_time):current.ends_at;
-    if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
-    if(startsAt!=null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
+    if((timingRequested||rebase)&&(startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
+    if((timingRequested||rebase)&&startsAt!=null&&endsAt!=null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
     if((timingRequested||rebase)&& (startsAt!=null||endsAt!=null))requireSubmissionSettings(current.submission_settings_configured||settingsRequested);
     const extraOps=[];
     if(Object.hasOwn(body,'archived')){
       if(typeof body.archived!=='boolean')throw new HttpError('Archived must be true or false.');
       extraOps.push(statement(env,'UPDATE classes SET archived_at=? WHERE id=?',body.archived?(current.archived_at||Date.now()):null,classId));
     }
-    if(Object.hasOwn(body,'add_emails'))throw new HttpError('Students must join using a class invitation.',410);
     if(body.remove_membership_ids!==undefined){
       if(!Array.isArray(body.remove_membership_ids)||body.remove_membership_ids.length>500||body.remove_membership_ids.some(id=>typeof id!=='string'||!id))throw new HttpError('Select up to 500 class members to remove.');
       extraOps.push(...rosterRemovalStatements(env,classId,user.id,[...new Set(body.remove_membership_ids)]));
