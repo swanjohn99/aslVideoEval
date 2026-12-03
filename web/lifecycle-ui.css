@@ -14,8 +14,6 @@
 [data-review-identity] section { margin-block:1rem; }
 [data-review-identity] p { white-space:pre-wrap; overflow-wrap:anywhere; }
 #lifecycle-actions [role=status] { line-height:1.5; }
-#teacher-content-lifecycle { padding:.5rem 1rem; display:flex; flex-wrap:wrap; gap:1rem; }
-#teacher-content-lifecycle[hidden] { display:none; }
 body.cloud-classes-mode .class-row-metadata > .content-lifecycle-controls { grid-column:1/-1; }
 body.cloud-classes-mode .unit-accordion-row > .content-lifecycle-controls { display:flex; flex-wrap:wrap; }
 body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls { display:flex; grid-column:2/-1; grid-row:2; }
@@ -45,10 +43,6 @@ body.cloud-classes-mode .ordered-content-row > .content-lifecycle-controls ~ .as
 .lifecycle-state-close { background:#e5e7eb; color:#374151; border-color:#90959e; }
 .lifecycle-secondary-menu > summary { cursor:pointer; padding:.35rem .6rem; border:1px solid var(--line,#cbd4e0); border-radius:6px; box-sizing:border-box; }
 .lifecycle-primary-actions button:focus-visible, .lifecycle-secondary-menu > summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-#teacher-content-lifecycle > .studio-publication-row { flex:1 1 18rem; min-width:0; max-width:100%; }
-.studio-publication-title { font-size:.9rem; margin:0 0 .3rem; overflow-wrap:anywhere; }
-#teacher-content-lifecycle .lifecycle-secondary-menu > .row-menu-options { display:flex; flex-wrap:wrap; gap:.35rem; padding:.35rem 0; }
-#teacher-content-lifecycle .lifecycle-secondary-menu:not([open]) > .row-menu-options { display:none; }
 /* Override the Classes prototype rule that hides ordinary content schedule controls. */
 body.cloud-classes-mode .class-accordion-row:has(.content-lifecycle-controls),
 body.cloud-classes-mode .unit-accordion-row:has(>.content-lifecycle-controls) { grid-template-columns:32px minmax(0,1fr) auto; }

@@ -33,7 +33,6 @@ import {placeContentPanel, renderVideoTextContent} from './teaching-description.
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
 import {mountMediaAvailability} from './media-availability-ui.js';
-import {contentLifecycleControls} from './content-lifecycle-controls.js';
 import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -2283,29 +2282,8 @@ function syncWrittenReviewPanel(){
   const refresh=button('Refresh written responses',()=>{pane.dataset.assignmentId='';syncWrittenReviewPanel();});pane.append(refresh);
   void mountWrittenReviews(pane,{assignmentId:key,accountId:storage.user.id,request:(...args)=>storage.request(...args)});
 }
-function syncTeacherLifecycleControls(){
-  let root=$('teacher-content-lifecycle');
-  if(!root){root=element('section');root.id='teacher-content-lifecycle';root.setAttribute('aria-label','Content lifecycle');document.querySelector('.topbar')?.after(root);}
-  root.hidden=true;root.replaceChildren();
-  if(!isLmsTeacher||!cloudStorage||!lmsDashboard?.content_lifecycle_active)return;
-  const lesson=studioKind==='lessons'?selectedUnitLesson:null;
-  const context=lesson?null:lmsAssignmentContext(state?.session.assignment_id);
-  const course=context?.course||(lmsClassTree?.classes||[]).find(row=>row.id===lesson?.class_id);
-  const unit=context?.unit||course?.units.find(row=>row.id===lesson?.unit_id);
-  const item=lesson?unit?.lessons?.find(row=>row.id===lesson.id)||lesson:context?.assignment;
-  if(!course||!unit||!item)return;
-  const beforeChange=()=>{
-    if(teacherRecorderActive||teacherFeedbackOpen||teacherFeedbackTransition||savedCount<editCount){notify('Save and close the current feedback before changing publication or schedules.',true);return false;}
-    return true;
-  };
-  root.hidden=false;
-  for(const [kind,entity] of [['class',course],['unit',unit],[lesson?'lesson':'assignment',item]]){
-    const row=element('div','studio-publication-row');row.append(element('h3','studio-publication-title',`${kind}: ${entity.title||entity.name}`),contentLifecycleControls({kind,item:entity,course,request:(...args)=>storage.request(...args),beforeChange,onChange:()=>refreshCloudWorkspace(),onError:text=>notify(text,true)}));root.append(row);
-  }
-}
 function render() {
   storage?.lifecycle?.renderControls({assignmentId:state?.session.assignment_id});
-  syncTeacherLifecycleControls();
   syncWrittenReviewPanel();
   const emptyMode = emptyClassesMode();
   $('studio-empty-content').hidden=true;
