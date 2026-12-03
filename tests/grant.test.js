@@ -3,12 +3,24 @@ import assert from 'node:assert/strict';
 import {handleGrant} from '../cloudflare/grant.js';
 import {grantPlans} from '../web/grant-plans.js';
 const url='https://example.com/api/grant';
-const payload={business_name:'Tutor',website:'',statement:'I teach independent students through online lessons.',plan_id:'starter',agree:true,monthly_price:0};
-const request=(body=payload)=>new Request(url,{method:'POST',headers:{Origin:'https://example.com'},body:JSON.stringify(body)});
 test('grant tiers increase capacity, price and retention',()=>{for(let i=1;i<grantPlans.length;i++)for(const key of ['price','students','gb','days'])assert.ok(grantPlans[i][key]>grantPlans[i-1][key]);});
-test('requires authentication and valid application',async()=>{assert.equal((await handleGrant(request(),null,null)).status,401);assert.equal((await handleGrant(request({...payload,plan_id:'fake'}),null,{id:'u'})).status,400);});
-test('uses server pricing and rejects duplicate submissions',async()=>{let args,changes=1;const db={prepare:()=>({bind:(...a)=>{args=a;return {run:async()=>({meta:{changes}})}}})};const response=await handleGrant(request(),db,{id:'u'});assert.equal(response.status,201);assert.equal(args[5],9);assert.equal((await response.json()).application.status,'pending');changes=0;assert.equal((await handleGrant(request(),db,{id:'u'})).status,409);});
-
+test('grant context requires authentication and a class ID; submissions are deferred',async()=>{
+ assert.equal((await handleGrant(new Request(url),null,null)).status,401);
+ assert.equal((await handleGrant(new Request(url),null,{id:'u'})).status,400);
+ assert.equal((await handleGrant(new Request(url,{method:'POST'}),null,{id:'u'})).status,405);
+});
+test('class context is limited to owned published nondeleted classes and derives account identity from session',async()=>{
+ let sql,args;const db={prepare:s=>{sql=s;return {bind:(...a)=>{args=a;return {first:async()=>({id:'c',name:'Independent ASL'})}}}}};
+ const response=await handleGrant(new Request(url+'?class_id=c&account_id=spoof'),db,{id:'u'});
+ assert.equal(response.status,200);
+ assert.deepEqual(args,['c','u']);
+ assert.match(sql,/owner_id=\?/);
+ assert.match(sql,/publication_state='published'/);
+ assert.match(sql,/deleted_at IS NULL/);
+ assert.deepEqual(await response.json(),{account_id:'u',class_id:'c',class_name:'Independent ASL'});
+ const missing={prepare:()=>({bind:()=>({first:async()=>null})})};
+ assert.equal((await handleGrant(new Request(url+'?class_id=other'),missing,{id:'u'})).status,404);
+});
 import worker from '../cloudflare/personal-worker.js';
 import {readFileSync} from 'node:fs';
 const grantEnv=user=>({DB:{prepare:()=>({bind:()=>({first:async()=>user})})},ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname)}});
@@ -43,4 +55,13 @@ test('grant uses shared portal styling and account controls rather than a second
   assert.match(js,/import \{mountAccountMenu\} from '\.\/account-menu.js'/);
   assert.match(js,/await getAccountStatus\(\)/);
   assert.match(js,/account\.setUser\(user,\{teacher\}\)/);
+});
+test('grant page discloses eligibility and defers submission',()=>{
+ const html=readFileSync(new URL('../web/grant.html',import.meta.url),'utf8');
+ const js=readFileSync(new URL('../web/grant.js',import.meta.url),'utf8');
+ assert.match(html,/Institution-affiliated classes are not eligible/);
+ assert.match(html,/id="grant-class-name"/);
+ assert.match(html,/id="submit"[^>]*disabled/);
+ assert.match(js,/class_id/);
+ assert.doesNotMatch(js,/method:\s*['"]POST/);
 });
