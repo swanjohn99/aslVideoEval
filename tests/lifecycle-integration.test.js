@@ -513,3 +513,51 @@ test('private class tags and favorites are atomic, idempotent, access checked an
     assert.deepEqual(await app.db.prepare('SELECT publication_state,starts_at,ends_at FROM classes WHERE id=?').bind(course.id).first(),before);
   }finally{await app.close();}
 });
+
+test('local schedule fences preserve inherited ancestors, exceptions and guarded atomicity',async t=>{
+  const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());
+  const db=app.db,stmt=(sql,...args)=>db.prepare(sql).bind(...args),run=(sql,...args)=>stmt(sql,...args).run(),first=(sql,...args)=>stmt(sql,...args).first();
+  const day=86400000,base=Date.now()+10*day,at=n=>base+n*day;
+  await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)','local-teacher','local-teacher@example.test','Teacher','s','h',1,1);
+  await run("UPDATE lifecycle_policy SET active_protocol=2,writes_available=0 WHERE singleton=1");
+  await run("UPDATE lifecycle_rollout SET stage='preview',release_id=?,schema_fingerprint=? WHERE singleton=1",'a'.repeat(64),'b'.repeat(24));
+  await run("UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1");
+  const course=(id,start,end)=>run('INSERT INTO classes(id,name,owner_id,created_at,starts_at,ends_at) VALUES(?,?,?,?,?,?)',id,id,'local-teacher',1,start,end);
+  const unit=(id,classId,start,end)=>run('INSERT INTO units(id,class_id,title,starts_at,ends_at) VALUES(?,?,?,?,?)',id,classId,id,start,end);
+  const assignment=(id,unitId,start,end)=>run('INSERT INTO assignments(id,unit_id,title,schedule_starts_at,due_at,grace_days,closes_at,end_origin) VALUES(?,?,?,?,?,0,?,?)',id,unitId,id,start,end,end,'schedule');
+  await course('local-class',at(0),at(40));
+  await unit('local-unit','local-class',null,null);
+  await unit('bounded-unit','local-class',at(2),at(15));
+  await assert.rejects(()=>unit('bad-unit','local-class',at(-1),at(15)),/INVALID_SCHEDULE/);
+  // A NULL unit start must not hide the class lower bound.
+  await assert.rejects(()=>assignment('bad-leaf','local-unit',at(-1),at(5)),/INVALID_SCHEDULE/);
+  await assert.rejects(()=>assignment('bad-parent','bounded-unit',at(1),at(5)),/INVALID_SCHEDULE/);
+  await assignment('local-assignment','local-unit',at(5),at(8));
+  await assignment('bounded-assignment','bounded-unit',at(5),at(20));
+  await run('INSERT INTO unit_lessons(id,unit_id,base_title,starts_at,created_at,updated_at) VALUES(?,?,?,?,?,?)','local-lesson','local-unit','Lesson',at(6),1,1);
+  await assert.rejects(()=>run('UPDATE units SET starts_at=? WHERE id=?',at(7),'bounded-unit'),/INVALID_SCHEDULE/);
+  await assert.rejects(()=>run('UPDATE classes SET starts_at=? WHERE id=?',at(7),'local-class'),/INVALID_SCHEDULE/);
+  // Guard defers checks within a coordinated batch, but rejects an invalid final state.
+  await assert.rejects(()=>db.batch([
+    stmt('INSERT INTO content_schedule_guards(class_id,token) VALUES(?,?)','local-class','local-test'),
+    stmt('UPDATE assignments SET schedule_starts_at=? WHERE id=?',at(-1),'local-assignment'),
+    stmt('DELETE FROM content_schedule_guards WHERE class_id=?','local-class')
+  ]),/INVALID_SCHEDULE/);
+  assert.equal((await first('SELECT schedule_starts_at FROM assignments WHERE id=?','local-assignment')).schedule_starts_at,at(5));
+  assert.equal((await first('SELECT count(*) n FROM content_schedule_guards')).n,0);
+  // Historical child dates survive parent Publish; manual close preserves child cutoffs.
+  await run("UPDATE classes SET starts_at=?,start_origin='publish' WHERE id=?",at(10),'local-class');
+  await run("UPDATE classes SET ends_at=?,end_origin='manual_close' WHERE id=?",at(3),'local-class');
+  assert.equal((await first('SELECT closes_at FROM assignments WHERE id=?','local-assignment')).closes_at,at(8));
+  assert.equal((await first('SELECT count(*) n FROM content_schedule_conflicts')).n,0);
+  // A no-op schedule-column write must not run the old class-wide fence.
+  await run('UPDATE units SET ends_at=ends_at WHERE id=?','local-unit');
+  const plan=(await stmt('EXPLAIN QUERY PLAN SELECT 1 FROM content_schedule_assignment_conflicts WHERE id=?','local-assignment').all()).results.map(row=>row.detail);
+  assert.ok(plan.some(detail=>/SEARCH a .*\(id=\?\)/.test(detail)),plan.join('\n'));
+  assert.ok(plan.every(detail=>!/^SCAN (a|u|c)( |$)/.test(detail)),plan.join('\n'));
+  // The class-level guard must be able to start from the class/unit index,
+  // rather than materializing all schedule nodes before filtering.
+  const branchPlan=(await stmt('EXPLAIN QUERY PLAN SELECT 1 FROM content_schedule_assignment_conflicts WHERE class_id=?','local-class').all()).results.map(row=>row.detail);
+  assert.ok(branchPlan.some(detail=>/SEARCH u .*\(class_id=\?\)/.test(detail)),branchPlan.join('\n'));
+  assert.ok(branchPlan.every(detail=>!/^SCAN (a|u|c)( |$)/.test(detail)),branchPlan.join('\n'));
+});
