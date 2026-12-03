@@ -131,6 +131,8 @@ test('Unit Library and class copies share revisions, documents, questions and me
  await send('POST','/api/unit-library/composition/insert',{unit_id:'unit'});
  const independent=await db.prepare('SELECT * FROM assignments WHERE id<>?').bind(original.id).first();assert.equal(independent.library_id,null);assert.equal(independent.pinned_revision_id,source.content_revision_id);
  const copied=await (await send('POST','/api/classes/class/copy',{client_request_id:'copy',name:'Copied class'})).json();
+ const invitations=(await db.prepare("SELECT class_id,code FROM class_invitations WHERE class_id IN ('class',?)").bind(copied.id).all()).results;
+ assert.equal(invitations.length,2);assert.notEqual(invitations[0].code,invitations[1].code);
  const copies=(await db.prepare('SELECT a.* FROM assignments a JOIN units u ON u.id=a.unit_id WHERE u.class_id=?').bind(copied.id).all()).results;
  assert.equal(copies.length,2);assert.ok(copies.every(a=>a.library_id===null&&a.pinned_revision_id===source.content_revision_id));
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM authored_revisions').first()).n,1);
