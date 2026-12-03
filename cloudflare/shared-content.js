@@ -74,7 +74,14 @@ export async function resolveAuthoredRevisions(env,placements,destination='assig
  });
 }
 export async function resolveAuthoredRevision(env,placement,destination='assignment',student=false){
- return (await resolveAuthoredRevisions(env,[placement],destination,student))[0];
+ const library=placement.library_id?await first(env,'SELECT current_revision_id,library_type FROM teaching_library_entries WHERE id=?',placement.library_id):null;
+ const revisionId=placement.content_revision_id||(library?.current_revision_id||placement.pinned_revision_id);
+ const assignmentContent=destination==='assignment'&&(library?.library_type||placement.reuse_library_type)!=='unit';
+ if(!revisionId)fail('Authored content is unavailable. Reload and try again.',409);
+ const row=await first(env,'SELECT r.*,d.content_json FROM authored_revisions r JOIN rich_text_documents d ON d.id=r.rich_text_document_id WHERE r.id=?',revisionId);
+ if(!row)fail('Authored revision not found.',409);
+ const questions=assignmentContent&&row.quiz_set_id?await all(env,'SELECT * FROM quiz_questions WHERE quiz_set_id=? ORDER BY position,id',row.quiz_set_id):[];
+ return projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions);
 }
 function requiredText(value,max=200){if(typeof value!=='string'||!value.trim()||value.length>max)fail('A required field is missing or too long.');return value.trim();}
 function definition(value){
