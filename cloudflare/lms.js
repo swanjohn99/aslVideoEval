@@ -44,6 +44,21 @@ const statement = (env, sql, ...args) => env.DB.prepare(sql).bind(...args);
 const first = (env, sql, ...args) => statement(env, sql, ...args).first();
 const run = (env, sql, ...args) => statement(env, sql, ...args).run();
 const changes = result => result.meta.changes;
+// Both statements execute in the same D1 batch. The owner predicate scopes
+// every removal, including retries; historical submissions are not touched.
+function rosterRemovalStatements(env,classId,ownerId,ids){
+  const db=env.lifecycleDB||env.contentSystemEnv?.rawContentDB||env.rawContentDB||env.DB;
+  const selected=JSON.stringify(ids);
+  const owned='EXISTS(SELECT 1 FROM classes c WHERE c.id=class_memberships.class_id AND c.owner_id=?)';
+  const condition='class_id=? AND id IN (SELECT value FROM json_each(?)) AND '+owned;
+  return [
+    db.prepare(`INSERT OR IGNORE INTO class_invitation_removals(class_id,user_id)
+      SELECT class_memberships.class_id,users.id FROM class_memberships
+      JOIN users ON users.id=class_memberships.user_id OR (class_memberships.user_id IS NULL AND users.email=class_memberships.email COLLATE NOCASE)
+      WHERE class_memberships.class_id=? AND class_memberships.id IN (SELECT value FROM json_each(?)) AND ${owned}`).bind(classId,selected,ownerId),
+    db.prepare('DELETE FROM class_memberships WHERE '+condition).bind(classId,selected,ownerId)
+  ];
+}
 const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM assignments a WHERE a.video_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM evaluation_attempts e WHERE e.teacher_asset_id=${alias}.id) OR
@@ -2493,9 +2508,10 @@ async function handleLmsRequest(req, env, user, path, ctx) {
   const membership = path.match(/^\/api\/classes\/([^/]+)\/members\/([^/]+)$/);
   if (membership && req.method === 'DELETE') {
     if (!await first(env, 'SELECT 1 FROM classes WHERE id=? AND owner_id=?', membership[1], user.id)) throw new HttpError('This class is unavailable.', 403);
-    const result = await run(env, 'DELETE FROM class_memberships WHERE id=? AND class_id=?', decodeURIComponent(membership[2]), membership[1]);
-    if (!changes(result)) throw new HttpError('This class member is no longer available.', 404);
-    await run(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id);
+    await env.DB.batch([
+      ...rosterRemovalStatements(env,membership[1],user.id,[decodeURIComponent(membership[2])]),
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()>0',user.id)
+    ]);
     return json({ok: true});
   }
   const bulkMemberships = path.match(/^\/api\/classes\/([^/]+)\/members$/);
@@ -2507,10 +2523,10 @@ async function handleLmsRequest(req, env, user, path, ctx) {
       throw new HttpError('Select between 1 and 500 students to remove.');
     const ids = [...new Set(body.membership_ids)];
     const results = await env.DB.batch([
-      statement(env, `DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))`, classId, JSON.stringify(ids)),
-      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)
+      ...rosterRemovalStatements(env,classId,user.id,ids),
+      statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()>0', user.id)
     ]);
-    const count = changes(results[0]);
+    const count = changes(results[1]);
     return json({removed:count});
   }
   const classConfiguration=path.match(/^\/api\/classes\/([^/]+)\/configuration$/);
@@ -2518,6 +2534,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     const body=await req.json(),classId=decodeURIComponent(classConfiguration[1]);
     const current=await first(env,'SELECT id,name,owner_id,video_retention_days,archived_at,starts_at,ends_at,timing_revision,schedule_timezone,submission_deadline_time,submission_settings_configured FROM classes WHERE id=? AND owner_id=?',classId,user.id);
     if(!current)throw new HttpError('This class is unavailable.',404);
+    if(Object.hasOwn(body,'add_emails'))throw new HttpError('Students must join using a class invitation.',410);
     if(Number(body.timing_revision)!==Number(current.timing_revision))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);
     const name=Object.hasOwn(body,'name')?text(body.name,200):current.name;
     let retention=current.video_retention_days||60;
@@ -2528,23 +2545,17 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     const timingRequested=Object.hasOwn(body,'starts_at')||Object.hasOwn(body,'ends_at');
     const startsAt=timingRequested?classDate(Object.hasOwn(body,'starts_at')?body.starts_at:scheduleDate(current.starts_at,current.schedule_timezone),rebase?settings.timezone:current.schedule_timezone):current.starts_at;
     const endsAt=timingRequested?classDate(Object.hasOwn(body,'ends_at')?body.ends_at:scheduleDate(current.ends_at,current.schedule_timezone,true),rebase?settings.timezone:current.schedule_timezone,true,rebase?settings.deadline:current.submission_deadline_time):current.ends_at;
-    if((startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
-    if(startsAt!=null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
+    if((timingRequested||rebase)&&(startsAt===null)!==(endsAt===null))throw new HttpError('Scheduled classes need both a start and end date.');
+    if((timingRequested||rebase)&&startsAt!=null&&endsAt!=null&&endsAt<=startsAt)throw new HttpError('The class end date must be after its start date.');
     if((timingRequested||rebase)&& (startsAt!=null||endsAt!=null))requireSubmissionSettings(current.submission_settings_configured||settingsRequested);
     const extraOps=[];
     if(Object.hasOwn(body,'archived')){
       if(typeof body.archived!=='boolean')throw new HttpError('Archived must be true or false.');
       extraOps.push(statement(env,'UPDATE classes SET archived_at=? WHERE id=?',body.archived?(current.archived_at||Date.now()):null,classId));
     }
-    if(body.add_emails!==undefined){
-      if(!Array.isArray(body.add_emails)||body.add_emails.length>500)throw new HttpError('Add up to 500 email addresses at once.');
-      const emails=[...new Set(body.add_emails.map(value=>{const email=String(value||'').trim().toLowerCase();if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new HttpError('Enter valid email addresses.');return email;}))];
-      if(emails.includes(String(user.email||'').toLowerCase()))throw new HttpError('The class creator cannot be added as a participant.');
-      for(const email of emails){const account=await first(env,'SELECT id FROM users WHERE email=? COLLATE NOCASE',email);extraOps.push(statement(env,'INSERT OR IGNORE INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)',uid(),classId,email,account?.id||null,Date.now()));}
-    }
     if(body.remove_membership_ids!==undefined){
       if(!Array.isArray(body.remove_membership_ids)||body.remove_membership_ids.length>500||body.remove_membership_ids.some(id=>typeof id!=='string'||!id))throw new HttpError('Select up to 500 class members to remove.');
-      extraOps.push(statement(env,'DELETE FROM class_memberships WHERE class_id=? AND id IN (SELECT value FROM json_each(?))',classId,JSON.stringify([...new Set(body.remove_membership_ids)])));
+      if(body.remove_membership_ids.length)extraOps.push(...rosterRemovalStatements(env,classId,user.id,[...new Set(body.remove_membership_ids)]));
     }
     if(rebase||(timingRequested&&startsAt!==current.starts_at)){
       const dateOverrides=timingRequested?{starts_at:startsAt,ends_at:endsAt}:null;
@@ -2553,7 +2564,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     }
     if(timingRequested)await validateDescendantSchedules(env,classId,startsAt,endsAt);
     const operations=[statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=?,ends_at=?,timing_revision=timing_revision+? WHERE id=? AND owner_id=? AND timing_revision=?',name,retention,startsAt,endsAt,Number(timingRequested),classId,user.id,current.timing_revision),...extraOps,
-      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()>=1',user.id)];
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)];
     try{const result=await env.DB.batch(operations);if(!changes(result[0]))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);}catch(error){if(error instanceof HttpError)throw error;if(/CHECK constraint failed/i.test(String(error)))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);throw error;}
     return json({ok:true,timing_revision:Number(current.timing_revision)+Number(timingRequested)});
   }
@@ -2767,28 +2778,8 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id)]);
     return json({id}, 201);
   }
-  const addMembers = path.match(/^\/api\/classes\/([^/]+)\/members$/);
-  if (addMembers) {
-    const course = await first(env, 'SELECT * FROM classes WHERE id=? AND owner_id=?', addMembers[1], user.id);
-    if (!course) throw new HttpError('This class is unavailable.', 403);
-    if (!Array.isArray(body.emails) || !body.emails.length || body.emails.length > 500) throw new HttpError('Add between 1 and 500 email addresses.');
-    const normalize = value => {
-      const email = String(value || '').trim().toLowerCase();
-      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(`Invalid email address: ${String(value || '').slice(0, 100)}`);
-      return email;
-    };
-    const emails = [...new Set(body.emails.map(normalize))];
-    if (emails.includes(user.email.toLowerCase())) throw new HttpError('The class creator cannot be added as a participant.');
-    const records = [];
-    for (const email of emails) {
-      const account = await first(env, 'SELECT id FROM users WHERE email=? COLLATE NOCASE', email);
-      records.push({id: uid(), class_id: course.id, email, user_id: account?.id || null, created_at: Date.now()});
-    }
-    const batch = records.map(record => statement(env, `INSERT OR IGNORE INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)`,
-      record.id, record.class_id, record.email, record.user_id, record.created_at));
-    batch.push(statement(env, 'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?', user.id));
-    const results = await env.DB.batch(batch);
-    return json({added: results.slice(0,-1).reduce((total,result)=>total+changes(result),0)}, 201);
+  if (/^\/api\/classes\/[^/]+\/members$/.test(path)) {
+    throw new HttpError('Students must join using a class invitation.',410);
   }
   if (path === '/api/trim') {
     const original = await first(env, "SELECT * FROM assets WHERE id=? AND owner_id=? AND kind IN ('correction','reference')", body.asset_id, user.id);

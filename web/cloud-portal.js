@@ -747,7 +747,7 @@ function breadcrumbVisibilityButton(kind,item) {
   button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
   return button;
 }
-const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),memberEmailDrafts:new Map()};
+const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
 const studentClassesView=new URLSearchParams(location.search).get('view')==='participating';
@@ -970,8 +970,19 @@ function openScheduleDialog(spec,releasing,anchor){
 }
 
 function unitRenameEditor(unit){const value=teachingUI.unitNameDrafts.get(unit.id)??unit.title;return beginInlineRename('Unit',value,async title=>request(`/api/units/${unit.id}`,{method:'PATCH',body:JSON.stringify({title,revision:unit.lessons_revision||0})}),{baseline:unit.title,onInput:value=>value.trim()===unit.title.trim()?teachingUI.unitNameDrafts.delete(unit.id):teachingUI.unitNameDrafts.set(unit.id,value),onSave:()=>teachingUI.unitNameDrafts.delete(unit.id),onCancel:()=>{teachingUI.unitNameDrafts.delete(unit.id);renderDashboard();}});}
+async function copyClassInvitation(course){
+  let invitation;
+  try{invitation=await request('/api/classes/'+encodeURIComponent(course.id)+'/invitation');}
+  catch(error){message(error.message,true);return;}
+  try{
+    if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(invitation.url);
+    message('Invitation link copied. Share it with your students by email.');
+  }catch{message('Could not copy the invitation link. Allow clipboard access and try again.',true);}
+}
 function classMenuActions(course){
   return [
+    ['Copy invitation link',()=>copyClassInvitation(course)],
     [course.submission_settings_configured?submissionDeadlineLabel(course.submission_deadline_time,course.schedule_timezone):'Set submission deadline',()=>openClassSettings(course,'deadline')],
     ['Copy class',async()=>{const name=`${course.name} copy`;if(!confirmClassName(name,null,'create this copy'))return;try{const result=await request(`/api/classes/${course.id}/copy`,{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID(),name})});teachingUI.periods.add('current');teachingUI.openClassId=result.id;updateClassSearch('');$('class-search').value='';saveClassPeriods();if(data.content_lifecycle_active){organizer.resetToReveal();organizerOpenClasses.add(result.id);}await refresh();message('Class copied as an ongoing class with draft assignments.');}catch(error){message(error.message,true);}}],
     ['Download class outline',()=>{location.assign(`/api/classes/${encodeURIComponent(course.id)}/outline`);}]
@@ -1197,7 +1208,7 @@ function renderClassSettingsRoster(course){
     const remove=document.createElement('input');remove.type='checkbox';remove.checked=teachingUI.settingsRemoveIds.has(member.id);remove.setAttribute('aria-label',`Remove access for ${member.email}`);
     remove.hidden=true;const toggle=actionButton('Remove',()=>{remove.checked=!remove.checked;remove.dispatchEvent(new Event('change',{bubbles:true}));});toggle.className='quiet';toggle.setAttribute('aria-label','Remove access for '+member.email);
     remove.onchange=()=>{remove.checked?teachingUI.settingsRemoveIds.add(member.id):teachingUI.settingsRemoveIds.delete(member.id);row.classList.toggle('selected-for-removal',remove.checked);toggle.textContent=remove.checked?'Undo':'Remove';toggle.setAttribute('aria-label',(remove.checked?'Keep access for ':'Remove access for ')+member.email);};
-    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Pending sign-in':'Has an account';identity.append(email,status);row.append(remove,identity,toggle);if(remove.checked)row.classList.add('selected-for-removal');list.append(row);
+    const identity=document.createElement('span');identity.className='class-settings-member-identity';const email=document.createElement('strong');email.textContent=member.email;const status=document.createElement('small');status.textContent=member.status==='pending'?'Not enrolled':'Has an account';identity.append(email,status);row.append(remove,identity,toggle);if(remove.checked){row.classList.add('selected-for-removal');toggle.textContent='Undo';toggle.setAttribute('aria-label','Keep access for '+member.email);}list.append(row);
   }
 }
 let classSettingsBaseline='',classEmbeddedSchedule=null,classEmbeddedTags=null,assignmentEmbeddedSchedule=null;
@@ -1235,11 +1246,11 @@ function openClassSettings(course,focus='details'){
   refreshPeriodSettings();
   const retention=$('class-settings-retention'),retentionDays=String(course.video_retention_days||60);
   if(![...retention.options].some(option=>option.value===retentionDays)){const option=document.createElement('option');option.value=retentionDays;option.textContent=retentionDays+' days';retention.add(option);}
-  retention.value=retentionDays;$('class-settings-add-emails').value='';$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
+  retention.value=retentionDays;$('class-settings-error').hidden=true;$('class-settings-error').textContent='';$('class-settings-save').disabled=false;
   renderClassSettingsRoster(course);classSettingsBaseline=classSettingsSnapshot();$('class-settings-save').textContent='Save class';$('class-settings-dialog').showModal();
   if(focus==='tags'&&classEmbeddedTags){classEmbeddedTags.focus();return;}
   if((focus==='period'||focus==='deadline')&&classEmbeddedSchedule){classEmbeddedSchedule.focus();return;}
-  const target=focus==='roster'?$('class-settings-add-emails'):focus==='period'?classSettingsSchedule.begin.input:focus==='deadline'?$('class-settings-deadline'):$('class-settings-name');target.focus();
+  const target=focus==='roster'?$('class-settings-roster-heading'):focus==='period'?classSettingsSchedule.begin.input:focus==='deadline'?$('class-settings-deadline'):$('class-settings-name');target.focus();
 }
 async function submitClassSettings(event){
   event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canSaveOther()||classEmbeddedTags&&!classEmbeddedTags.canSaveOther())return;
@@ -1250,12 +1261,12 @@ async function submitClassSettings(event){
   if(!data.content_lifecycle_active&&Boolean(start)!==Boolean(end)){$('class-settings-error').textContent='Enter both class dates, or leave both blank for an ongoing class.';$('class-settings-error').hidden=false;return;}
   if(!data.content_lifecycle_active&&(!classSettingsSchedule.begin.valid()||!classSettingsSchedule.finish.valid())){$('class-settings-error').textContent='Choose valid calendar dates.';$('class-settings-error').hidden=false;return;}
   const timezone=$('class-settings-timezone').value,deadline=$('class-settings-deadline').value;
-  const emails=[...new Set($('class-settings-add-emails').value.split(/[\n,;]+/).map(value=>value.trim().toLowerCase()).filter(Boolean))];
-  const payload={timing_revision:course.timing_revision,name,video_retention_days:Number($('class-settings-retention').value),schedule_timezone:timezone,submission_deadline_time:deadline,add_emails:emails,remove_membership_ids:[...teachingUI.settingsRemoveIds]};
+  const payload={timing_revision:course.timing_revision,name,video_retention_days:Number($('class-settings-retention').value),schedule_timezone:timezone,submission_deadline_time:deadline,remove_membership_ids:[...teachingUI.settingsRemoveIds]};
   if(data.content_lifecycle_active){delete payload.schedule_timezone;delete payload.submission_deadline_time;}
   const oldTimezone=course.schedule_timezone||timezone,oldStart=scheduleDate(course.starts_at,oldTimezone),oldEnd=scheduleDate(course.ends_at,oldTimezone,true);
   if(!data.content_lifecycle_active&&(start!==oldStart||end!==oldEnd)){payload.starts_at=start||null;payload.ends_at=end||null;}
   if(name!==course.name.trim()&&!confirmClassName(name,course.id,'rename this class'))return;
+  if(teachingUI.settingsRemoveIds.size&&!confirm('Remove selected students? They will lose access and cannot rejoin this class using its invitation. Past submissions will be retained.'))return;
   button.disabled=true;button.textContent='Saving…';
   try{await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify(payload)});$('class-settings-dialog').close();teachingUI.settingsClass=null;teachingUI.settingsRemoveIds.clear();await refresh();message('Class settings and roster saved.');}
   catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;button.disabled=false;button.textContent='Save class';}
@@ -1275,7 +1286,7 @@ function renderDashboard() {
     teachingUI.periods=readClassPeriods(saved);
     teachingUI.openClassId=null;teachingUI.openUnits.clear();
     organizerOpenClasses.clear();
-    teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();teachingUI.memberEmailDrafts.clear();
+    teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();
     updateClassSearch('');$('class-search').value='';
   }
   for(const button of document.querySelectorAll('[data-class-period]'))button.setAttribute('aria-pressed',String(teachingUI.periods.has(button.dataset.classPeriod)));

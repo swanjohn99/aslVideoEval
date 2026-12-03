@@ -71,7 +71,6 @@ async function createSession(db, identity) {
       VALUES(?,?,?,'','',?,?,?,'participating',1,1) ON CONFLICT(id) DO UPDATE SET
       email=excluded.email,display_name=excluded.display_name,microsoft_sub=excluded.microsoft_sub,email_verified_at=excluded.email_verified_at`)
       .bind(id, identity.email, identity.name, now, user?.created_at || now, identity.subject),
-    db.prepare('UPDATE class_memberships SET user_id=? WHERE email=? COLLATE NOCASE AND user_id IS NULL').bind(id, identity.email),
     db.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(sessionId, id, now + 7 * 86400000),
   ]);
   return sessionId;

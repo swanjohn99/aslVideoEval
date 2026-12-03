@@ -19,6 +19,11 @@ test('student enrollment through authenticated Worker routes',async t=>{
   await run('INSERT INTO classes(id,name,owner_id,created_at) VALUES(?,?,?,?)','course','Invitation class',teacher.id,now);
   const {code}=await first('SELECT code FROM class_invitations WHERE class_id=?','course');
   const path='/invite?code='+code,api='/api/class-invitations/'+code;
+  const ownerRoute='/api/classes/course/invitation',expectedLink='https://personal.test'+path;
+  assert.equal((await app.api(ownerRoute)).status,401);
+  assert.equal((await app.api(ownerRoute,{cookie:student.cookie})).status,404);
+  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacher.cookie}),{url:expectedLink});
+  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacher.cookie}),{url:expectedLink});
   const redirect=await app.api(path,{redirect:'manual'});
   assert.equal(redirect.status,302);
   assert.equal(new URL(redirect.headers.get('location')).searchParams.get('next'),path);
@@ -45,7 +50,9 @@ test('student enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.api(api,{cookie:student.cookie,body:{coupon:'wrong'}})).status,400);
   assert.equal((await first('SELECT count(*) AS n FROM class_memberships WHERE class_id=?','course')).n,0);
   await run('INSERT INTO class_invitation_removals(class_id,user_id) VALUES(?,?)','course',removed.id);
+  await run('INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)','removed-stale-membership','course',removed.email,removed.id,now);
   assert.equal((await app.ok(api,{cookie:removed.cookie,body:{coupon:'123'}})).state,'removed');
+  await run("DELETE FROM class_memberships WHERE id='removed-stale-membership'");
   const attempts=await Promise.all(Array.from({length:6},()=>app.ok(api,{cookie:student.cookie,body:{coupon:'123'}})));
   for(const result of attempts)assert.deepEqual(result,{state:'member',class_name:'Invitation class',class_id:'course'});
   assert.equal((await first('SELECT count(*) AS n FROM class_memberships WHERE class_id=?','course')).n,1);
@@ -54,13 +61,60 @@ test('student enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.ok(api,{cookie:teacher.cookie})).state,'owner');
   assert.equal((await app.api('/api/class-invitations/'+'0'.repeat(32),{cookie:student.cookie})).status,404);
   assert.equal((await app.api(api,{cookie:removed.cookie,body:{coupon:'123'},headers:{Origin:'https://evil.test'}})).status,403);
-  await run('INSERT INTO class_invitation_removals(class_id,user_id) VALUES(?,?)','course',student.id);
-  await run('DELETE FROM class_memberships WHERE class_id=? AND user_id=?','course',student.id);
+  const member=await first('SELECT id FROM class_memberships WHERE class_id=? AND user_id=?','course',student.id);
+  const memberRoute='/api/classes/course/members/'+member.id;
+  assert.equal((await app.api(memberRoute,{cookie:student.cookie,method:'DELETE'})).status,403);
+  await run("INSERT INTO units(id,class_id,title,position) VALUES('unit','course','Unit',0)");
+  await run("INSERT INTO assignments(id,unit_id,title,position) VALUES('assignment','unit','Assignment',0)");
+  await run("INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,created_at) VALUES('asset',?,'submission','key','take.webm','video/webm',20,?)",student.id,now);
+  await run("INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at) VALUES('submission','assignment',?,'asset','render',?)",student.id,now);
+  const beforeSubmission=await first("SELECT * FROM submissions WHERE id='submission'");
+  const teacherCookie=teacher.cookie;
+  assert.equal((await app.api('/api/classes/course/members',{cookie:teacherCookie,body:{emails:[student.email]}})).status,410);
+  const remove=()=>app.ok(memberRoute,{cookie:teacherCookie,method:'DELETE'});
+  await Promise.all([remove(),remove(),app.ok(api,{cookie:student.cookie,body:{coupon:'123'}})]);
+  assert.deepEqual(await first("SELECT * FROM class_invitation_removals WHERE class_id='course' AND user_id=?",student.id),{class_id:'course',user_id:student.id});
+  assert.deepEqual(await first("SELECT * FROM submissions WHERE id='submission'"),beforeSubmission);
   assert.equal((await app.ok(api,{cookie:student.cookie,body:{coupon:'123'}})).state,'removed');
   assert.equal((await first('SELECT count(*) AS n FROM class_memberships WHERE class_id=?','course')).n,0);
+  const second=await app.account('second'),third=await app.account('third');
+  await run('UPDATE users SET onboarding_pending=0 WHERE id IN (?,?)',second.id,third.id);
+  assert.equal((await app.ok(api,{cookie:second.cookie,body:{coupon:'123'}})).state,'member');
+  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacherCookie}),{url:expectedLink});
+  const secondMember=await first('SELECT id FROM class_memberships WHERE class_id=? AND user_id=?','course',second.id);
+  const bulkOptions={cookie:teacherCookie,method:'DELETE',body:{membership_ids:[secondMember.id]}};
+  assert.equal((await app.ok('/api/classes/course/members',bulkOptions)).removed,1);
+  assert.equal((await app.ok('/api/classes/course/members',bulkOptions)).removed,0);
+  assert.equal((await app.ok(api,{cookie:second.cookie,body:{coupon:'123'}})).state,'removed');
+  assert.equal((await app.ok(api,{cookie:third.cookie,body:{coupon:'123'}})).state,'member');
+  const thirdMember=await first('SELECT id FROM class_memberships WHERE class_id=? AND user_id=?','course',third.id);
+  await run("UPDATE classes SET starts_at=NULL,ends_at=NULL WHERE id='course'");
+  const currentRevision=(await first("SELECT timing_revision FROM classes WHERE id='course'")).timing_revision;
+  assert.equal((await app.api('/api/classes/course/configuration',{cookie:teacherCookie,method:'PUT',body:{timing_revision:currentRevision,add_emails:['blocked@example.test']}})).status,410);
+  await app.ok('/api/classes/course/configuration',{cookie:teacherCookie,method:'PUT',body:{timing_revision:currentRevision,remove_membership_ids:[thirdMember.id]}});
+  assert.equal((await app.ok(api,{cookie:third.cookie,body:{coupon:'123'}})).state,'removed');
   await run('UPDATE lifecycle_policy SET writes_available=0 WHERE singleton=1');
   assert.equal((await app.api(api,{cookie:student.cookie,body:{coupon:'123'}})).status,503);
   await run('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1');
   await run('UPDATE classes SET deleted_at=? WHERE id=?',now,'course');
   assert.equal((await app.api(api,{cookie:student.cookie})).status,404);
+});
+
+
+test('created, copied and imported classes each receive a different stable owner invitation',async t=>{
+  const app=await personalCloudflareFixture({sharedContent:true});
+  t.after(()=>app.close());
+  const owner=await app.account('link-owner');
+  const create=await app.ok('/api/classes',{cookie:owner.cookie,body:{name:'Created class'}},201);
+  const copied=await app.ok('/api/classes/'+create.id+'/copy',{cookie:owner.cookie,body:{client_request_id:crypto.randomUUID(),name:'Copied class'}},201);
+  await app.ok('/api/classes/import',{cookie:owner.cookie,body:{courses:[{name:'Imported class',units:[{title:'Unit',assignments:[{title:'Assignment',instructions:'Record a response'}]}]}]}},201);
+  const imported=await app.db.prepare('SELECT id FROM classes WHERE owner_id=? AND name=?').bind(owner.id,'Imported class').first();
+  const urls=[];
+  for(const id of [create.id,copied.id,imported.id]){
+    const route='/api/classes/'+id+'/invitation';
+    const first=await app.ok(route,{cookie:owner.cookie}),again=await app.ok(route,{cookie:owner.cookie});
+    assert.deepEqual(first,again);assert.match(first.url,/\/invite\?code=[0-9a-f]{32}$/);
+    urls.push(first.url);
+  }
+  assert.equal(new Set(urls).size,3);
 });

@@ -27,6 +27,7 @@ export function browserSortHeader(organizer,level){
 const menuIconPaths={
   edit:'M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z',
   clock:'M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  link:'M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
   copy:'M8 7H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2 M9 2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z',
   download:'M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4',
   publish:'M12 20V4m-6 6 6-6 6 6 M4 20h16',
@@ -48,6 +49,7 @@ function menuIconKey(label){
   const text=label.trim().toLowerCase();
   if(text.startsWith('submission at')||text==='set submission deadline')return 'clock';
   if(text==='edit'||text.startsWith('edit '))return text.includes('tags')?'tag':'edit';
+  if(text==='copy invitation link')return 'link';
   if(text.startsWith('copy '))return 'copy';
   if(text.startsWith('download '))return 'download';
   if(text==='publish all')return 'all';

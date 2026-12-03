@@ -39,6 +39,10 @@ async function fixture(t,lifecycle=true,participating=false){
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
+    if(/^\/api\/classes\/(current|draft)\/invitation$/.test(path)){
+      const code=path.includes('/draft/')?'d'.repeat(32):'c'.repeat(32);
+      return json({url:new URL('/invite?code='+code,request.url()).href});
+    }
     if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:participating?courses.filter(c=>c.publication_state==='published').map(c=>({...c,student_organization:{active:c.id==='current',explicitly_added:false,favorite:false,revision:0}})):[]});}
     if(path==='/api/class-labels')return json({labels,memberships});
     if(path==='/api/class-labels/classes/current/tags'&&method==='PUT'){
@@ -199,20 +203,16 @@ test('class rows retain lifecycle and date shortcuts, with complete commands in 
   await row.locator('.browser-actions > summary').click();
   for(const label of ['Move to Draft','Close for Submission'])assert.equal(await row.getByRole('button',{name:new RegExp('^'+label+':')}).isVisible(),true);
   await row.locator('.browser-actions > summary').click();
-  assert.equal(await row.locator('.accordion-name .library-tag-chip').textContent(),'ASL');
+  assert.equal(await row.locator('.library-tag-chip').textContent(),'ASL');
   assert.equal(await page.getByText('Manage private labels',{exact:true}).count(),0);
   await row.getByRole('button',{name:'Edit tags'}).click();
-  const dialog=page.locator('#class-settings-dialog');
-  assert.equal(await dialog.isVisible(),true);
-  assert.equal(await dialog.locator('#class-settings-tag-new-tag-input').evaluate(el=>el===document.activeElement),true);
-  await dialog.getByText('Save schedule separately from other edits. Scheduling does not publish.',{exact:true}).waitFor();
-  await dialog.locator('#class-settings-tag-new-tag-input').fill('University A');
-  await dialog.locator('#class-settings-tag-add-tag').click();
-  await dialog.locator('#class-settings-tag-save-tags').click();
-  await dialog.getByText('Tags saved.',{exact:true}).waitFor();
-  await dialog.locator('#class-settings-close').click();
-  assert.deepEqual(await row.locator('.accordion-name .library-tag-chip').allTextContents(),['ASL','University A']);
+  await page.locator('#class-tag-new-tag-input').fill('University A');
+  await page.locator('#class-tag-add-tag').click();
+  await page.locator('#class-tag-save-tags').click();
+  await row.locator('.library-tag-chip').filter({hasText:'University A'}).waitFor();
+  assert.deepEqual(await row.locator('.library-tag-chip').allTextContents(),['ASL','University A']);
   await row.getByRole('button',{name:'Edit class period for Current class'}).click();
+  const dialog=page.locator('#class-settings-dialog');
   assert.equal(await dialog.isVisible(),true);
   assert.equal(await dialog.locator('[data-embedded-schedule] h3').evaluate(el=>el===document.activeElement),true);
   await dialog.getByText('Published · Start: No start · End: Infinity',{exact:true}).waitFor();
@@ -231,10 +231,6 @@ test('shared outline exposes columns, compresses expanded headers and supports e
   await card.getByRole('button',{name:'Current class',exact:true}).click();
   assert.equal(await card.locator('.class-accordion-row > .browser-secondary-metadata').isVisible(),false);
   assert.equal(await card.getByRole('button',{name:'Practice unit',exact:true}).isVisible(),true);
-  await card.locator('.class-accordion-row > .hierarchy-row-actions > .browser-actions > summary').click();
-  await card.getByRole('button',{name:'Focus class',exact:true}).click();
-  assert.equal(await page.locator('.teaching-class:visible').count(),1);
-  await page.getByRole('button',{name:'← Back to results',exact:true}).click();
   assert.ok(await page.locator('.teaching-class:visible').count()>1);
   for(const width of [1360,375,320]){
     await page.setViewportSize({width,height:1000});
@@ -282,4 +278,55 @@ test('class add controls are neutral, menu commands have decorative icons and ex
   await page.getByRole('button',{name:'Collapse Current class',exact:true}).waitFor();
   assert.equal(await page.locator('.browser-back').count(),0);
   assert.deepEqual(f.errors,[]);
+});
+
+
+test('invitation copy is present for published and draft classes, with success and clipboard failure feedback',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(()=>{
+    window.copied=[];
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copied.push(value);}}});
+  });
+  for(const [tab,name,code] of [['Published','Current class','c'],['Draft','Existing draft','d']]){
+    await page.getByRole('button',{name:tab,exact:true}).click();
+    const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:name,exact:true})});
+    await card.getByLabel('All actions for '+name,{exact:true}).click();
+    await card.getByRole('button',{name:'Copy invitation link',exact:true}).click();
+    await page.locator('#message').filter({hasText:'Invitation link copied'}).waitFor();
+    const url=await page.evaluate(()=>window.copied.at(-1));
+    assert.equal(new URL(url).pathname,'/invite');
+    assert.equal(new URL(url).searchParams.get('code'),code.repeat(32));
+  }
+  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw new Error('denied');};});
+  const draft=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Existing draft',exact:true})});
+  if(!await draft.locator('.browser-actions').evaluate(el=>el.open))await draft.getByLabel('All actions for Existing draft',{exact:true}).click();
+  await draft.getByRole('button',{name:'Copy invitation link',exact:true}).click();
+  await page.locator('#message.error').filter({hasText:'Could not copy the invitation link'}).waitFor();
+  await draft.getByRole('button',{name:'Edit Existing draft settings'}).click();
+  assert.equal(await page.locator('#class-settings-add-emails').count(),0);
+});
+
+test('student invitation shows coupon errors, confirms enrollment and links to its class',async t=>{
+  const {page,errors}=await fixture(t);
+  const code='a'.repeat(32);
+  await page.route('**/api/class-invitations/'+code,async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{state:'enroll',class_name:'Invited class'}});
+    if(route.request().postDataJSON().coupon!=='123')return route.fulfill({status:400,json:{error:'That coupon code is not valid.'}});
+    return route.fulfill({json:{state:'member',class_name:'Invited class',class_id:'joined-class'}});
+  });
+  await page.goto(new URL('/class-invitation.html?code='+code,page.url()).href);
+  await page.getByRole('heading',{name:'Invited class'}).waitFor();
+  await page.getByText('Coming soon',{exact:true}).waitFor();
+  await page.getByLabel('Coupon code').fill('wrong');
+  await page.getByRole('button',{name:'Join class'}).click();
+  await page.getByRole('status').filter({hasText:'That coupon code is not valid.'}).waitFor();
+  await page.getByLabel('Coupon code').fill('123');
+  await page.getByRole('button',{name:'Join class'}).click();
+  const open=page.getByRole('link',{name:'Open class'});
+  await open.waitFor();
+  const target=new URL(await open.getAttribute('href'),page.url());
+  assert.equal(target.pathname,'/studio');
+  assert.equal(target.searchParams.get('view'),'participating');
+  assert.equal(target.searchParams.get('class'),'joined-class');
+  assert.deepEqual(errors,[]);
 });
