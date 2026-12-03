@@ -2555,7 +2555,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     }
     if(body.remove_membership_ids!==undefined){
       if(!Array.isArray(body.remove_membership_ids)||body.remove_membership_ids.length>500||body.remove_membership_ids.some(id=>typeof id!=='string'||!id))throw new HttpError('Select up to 500 class members to remove.');
-      extraOps.push(...rosterRemovalStatements(env,classId,user.id,[...new Set(body.remove_membership_ids)]));
+      if(body.remove_membership_ids.length)extraOps.push(...rosterRemovalStatements(env,classId,user.id,[...new Set(body.remove_membership_ids)]));
     }
     if(rebase||(timingRequested&&startsAt!==current.starts_at)){
       const dateOverrides=timingRequested?{starts_at:startsAt,ends_at:endsAt}:null;
@@ -2564,7 +2564,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
     }
     if(timingRequested)await validateDescendantSchedules(env,classId,startsAt,endsAt);
     const operations=[statement(env,'UPDATE classes SET name=?,video_retention_days=?,starts_at=?,ends_at=?,timing_revision=timing_revision+? WHERE id=? AND owner_id=? AND timing_revision=?',name,retention,startsAt,endsAt,Number(timingRequested),classId,user.id,current.timing_revision),...extraOps,
-      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=? AND changes()>=1',user.id)];
+      statement(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id)];
     try{const result=await env.DB.batch(operations);if(!changes(result[0]))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);}catch(error){if(error instanceof HttpError)throw error;if(/CHECK constraint failed/i.test(String(error)))throw new HttpError('Class settings changed in another window. Refresh and retry.',409);throw error;}
     return json({ok:true,timing_revision:Number(current.timing_revision)+Number(timingRequested)});
   }
