@@ -4519,6 +4519,10 @@ async function loadLmsContext() {
       storage.setUser(lmsUser);
     }
     const response = await fetch('/api/lms/dashboard');
+    if (!response.ok) {
+      const body=await response.json().catch(()=>null);
+      throw new Error('Could not load class navigation (HTTP '+response.status+'): '+(body?.error?.message||body?.error||'Retry or contact support.'));
+    }
     if (response.ok) {
       lmsDashboard = studioReleaseFilter(await response.json());
       if (cloudStorage) {
@@ -4565,7 +4569,14 @@ async function loadLmsContext() {
     }
     isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
     isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
-  } catch (error) {isLmsTeacher = isLmsStudent = false; console.warn('Could not load LMS navigation:', error);}
+  } catch (error) {
+    isLmsTeacher = isLmsStudent = false;
+    console.warn('Could not load LMS navigation:', error);
+    if(cloudStorage){
+      accountMenu.setUser(lmsUser,{allowModeSwitch:false});
+      throw error;
+    }
+  }
   accountMenu.setUser(lmsUser,{teacher:isLmsTeacher});
   if(sharedResponseLibrary&&sharedResponseAccount!==storage.user?.id){
     sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
@@ -4795,7 +4806,7 @@ async function switchStudioView(next) {
   try {
     if (isLmsTeacher && savedCount < editCount) await saveNow();
     await storage.request('/api/lms/studio-view', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({view: next})});
-    location.assign('/studio');
+    location.assign('/studio?view='+encodeURIComponent(next));
   } catch (error) {
     throw error;
   }

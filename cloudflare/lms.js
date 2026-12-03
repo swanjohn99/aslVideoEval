@@ -6,7 +6,7 @@ import {projectStudentOrganizations,studentClassPreferencesRoute} from './studen
 import {operation as assignmentOperation,statement as assignmentStatement} from './assignment-operations.js';
 import {writtenResponseRoutes} from './written-responses.js';
 import {replacementRoutes,replacementPolicy,projectReplacementPolicies,onAssignmentReplacementReleased,selectedTaskDefinition} from './assignment-replacements.js';
-import {sharedContentEnvironment,sharedContentRoute,resolveAuthoredRevision,revisionFence,contentBatch,prepareAuthoredRevision,assertContentStatement} from './shared-content.js';
+import {sharedContentEnvironment,sharedContentRoute,resolveAuthoredRevision,resolveAuthoredRevisions,revisionFence,contentBatch,prepareAuthoredRevision,assertContentStatement} from './shared-content.js';
 import {isAttachmentId} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
 import {submissionDefaults} from './submission-defaults.js';
@@ -493,8 +493,12 @@ async function classTree(env, user, view) {
   let lessons = await rows(statement(env, `SELECT l.*,COALESCE(l.title_override,l.base_title) AS title FROM unit_lessons l
     WHERE l.archived_at IS NULL AND l.hidden=0 AND l.unit_id IN (SELECT value FROM json_each(?))
     ORDER BY l.position,l.id`, JSON.stringify(units.map(unit => unit.id))));
-  if(env.sharedContent)assignments=await Promise.all(assignments.map(async a=>({...a,...await resolveAuthoredRevision(env,a,'assignment',view==='participating')})));
-  if(env.sharedContent)lessons=await Promise.all(lessons.map(async l=>({...l,...await resolveAuthoredRevision(env,l,'lesson')})));
+  if(env.sharedContent){
+    const authoredAssignments=await resolveAuthoredRevisions(env,assignments,'assignment',view==='participating');
+    const authoredLessons=await resolveAuthoredRevisions(env,lessons,'lesson');
+    assignments=assignments.map((a,i)=>({...a,...authoredAssignments[i]}));
+    lessons=lessons.map((l,i)=>({...l,...authoredLessons[i]}));
+  }
   // Quiz answers are stored separately from video submissions. Expose a
   // teacher-only aggregate so both types share activity-based sidebar sorting.
   const quizStats = view === 'teaching' ? await rows(statement(env,

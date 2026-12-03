@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
 import {handleLms,dashboard,workspace} from '../cloudflare/lms.js';
-import {sharedContentEnvironment,revisionFence,contentBatch} from '../cloudflare/shared-content.js';
+import {sharedContentEnvironment,revisionFence,contentBatch,resolveAuthoredRevision,resolveAuthoredRevisions} from '../cloudflare/shared-content.js';
 import {authorizedAttachment} from '../cloudflare/rich-text-attachments.js';
 import {isInstructionalObject,isLibraryObject} from '../cloudflare/video-retention.js';
 import {startStudentTimedAttempt} from '../cloudflare/student-submissions.js';
@@ -272,4 +272,34 @@ test('unchanged normalized descriptions reuse documents across title, settings a
  const assignment=await create('twelve-choices',null,{content:quiz});
  assert.equal(assignment.content.assignment.questions[0].options.length,12);
  await assert.rejects(create('too-many',null,{content:{...quiz,assignment:{questions:[{...quiz.assignment.questions[0],options:[...options,'extra']}]}}}),{status:400});
+});
+
+test('bulk authored resolution preserves ordering and student redaction with bounded reads',async t=>{
+ const f=await fixture(t);
+ const source=await f.library('bulk-source','assignment',f.content('Bulk quiz',{questions:[{at_seconds:0,question_type:'multiple_choice',prompt:'Choose',options:['A','B'],correct_option:1}]}));
+ const linked={library_id:source.id};
+ const copied={pinned_revision_id:source.content_revision_id};
+ const teacherExpected=await resolveAuthoredRevision(f.env,linked);
+ const studentExpected=await resolveAuthoredRevision(f.env,copied,'assignment',true);
+ let reads=0;
+ const counted={rawContentDB:{prepare(sql){reads++;return f.db.prepare(sql);}}};
+ const placements=Array.from({length:1500},(_,i)=>i%2?copied:linked);
+ const bulk=await resolveAuthoredRevisions(counted,placements);
+ assert.equal(reads,3,'repeated revisions and library IDs must be deduplicated');
+ assert.equal(bulk.length,1500);
+ assert.deepEqual(bulk[0],teacherExpected);
+ assert.deepEqual(bulk[1],await resolveAuthoredRevision(f.env,copied));
+ assert.deepEqual((await resolveAuthoredRevisions(counted,[copied],'assignment',true))[0],studentExpected);
+ assert.equal(Object.hasOwn(studentExpected.content.assignment.questions[0],'correct_option'),false);
+ await assert.rejects(resolveAuthoredRevisions(counted,[{pinned_revision_id:'missing'}]),{status:409});
+ const ids=Array.from({length:750},(_,i)=>'bulk-revision-'+i);
+ const queries=[];
+ const simulated={rawContentDB:{prepare(sql){return {bind(value){return {async all(){
+  const requested=JSON.parse(value);queries.push(requested.length);
+  assert.ok(requested.length<=100);
+  return {results:requested.map(id=>({id,title:id,content_json:'[]',assignment_settings_json:'{}',rich_text_document_id:id,video_asset_id:null,quiz_set_id:null}))};
+ }}}}}}};
+ const many=await resolveAuthoredRevisions(simulated,ids.map(pinned_revision_id=>({pinned_revision_id})),'lesson');
+ assert.equal(queries.length,8);
+ assert.deepEqual(many.map(r=>r.content_revision_id),ids);
 });

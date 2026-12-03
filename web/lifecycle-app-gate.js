@@ -57,7 +57,11 @@ export async function runGuardedLifecycleApp({
   // the visitor to the unguarded login shell before any app controllers boot.
   const authResponse=await fetchImpl('/api/auth/status',requestOptions);
   if(authResponse.status===401)return signIn();
-  if(!authResponse.ok)throw new Error('Authentication state could not be verified.');
+  if(!authResponse.ok){
+    const body=await authResponse.json().catch(()=>null);
+    const message=body?.error?.message||body?.error;
+    throw new Error('Authentication state could not be verified (HTTP '+authResponse.status+').'+(typeof message==='string'?' '+message:''));
+  }
   const identity=(await authResponse.json()).user;
   if(!identity?.id)return signIn();
   const response=await fetchImpl('/api/lifecycle/capabilities',requestOptions);
