@@ -65,3 +65,16 @@ test('grant page discloses eligibility and defers submission',()=>{
  assert.match(js,/class_id/);
  assert.doesNotMatch(js,/method:\s*['"]POST/);
 });
+
+test('class-specific menu link opens a separate tab and verified ID is included in the future application form',()=>{
+ const portal=readFileSync(new URL('../web/cloud-portal.js',import.meta.url),'utf8');
+ const html=readFileSync(new URL('../web/grant.html',import.meta.url),'utf8');
+ const js=readFileSync(new URL('../web/grant.js',import.meta.url),'utf8');
+ assert.match(portal,/grantLink\.href='\/grant\?'\+new URLSearchParams\(\{class_id:course\.id\}\)/);
+ assert.match(portal,/grantLink\.target='_blank'/);
+ assert.match(portal,/grantLink\.rel='noopener noreferrer'/);
+ assert.match(html,/id="grant-application-class-id" type="hidden" name="class_id" disabled/);
+ assert.match(js,/data\.class_id!==classId/);
+ assert.match(js,/applicationClass\.value=data\.class_id;applicationClass\.disabled=false/);
+ assert.match(js,/classIdDisplay\.textContent='Class ID: '\+data\.class_id/);
+});
