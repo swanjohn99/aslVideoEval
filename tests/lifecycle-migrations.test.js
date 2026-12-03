@@ -47,6 +47,77 @@ test('fresh D1 installs lifecycle v2 active, including final 9999 migration',asy
   const users=(await app.db.prepare('PRAGMA table_info(users)').all()).results.map(x=>x.name);
   assert.ok(users.includes('microsoft_sub'));
 });
+
+test('invitation migration backfills existing classes and preserves memberships and submissions',async t=>{
+  const snapshot=async db=>{
+    const results=await Promise.all([
+      db.prepare('SELECT * FROM classes ORDER BY id').all(),
+      db.prepare('SELECT * FROM class_memberships ORDER BY id').all(),
+      db.prepare('SELECT * FROM submissions ORDER BY id').all(),
+    ]);
+    return results.map(result=>result.results);
+  };
+  let before;
+  const app=await lifecycleMiniflareFixture({sharedContent:true,
+    beforeClassInvitations:async db=>{
+      const existingRows=[
+        `INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES
+          ('teacher','teacher@example.test','Teacher','s','h',1,1),('student','student@example.test','Student','s','h',1,1)`,
+        `INSERT INTO classes(id,name,owner_id,created_at) VALUES ('class','Class','teacher',1),('other','Other','teacher',1)`,
+        `INSERT INTO class_memberships(id,class_id,email,user_id,created_at) VALUES
+          ('active','class','student@example.test','student',1),('pending','other','pending@example.test',NULL,2)`,
+        `INSERT INTO units(id,class_id,title,position) VALUES ('unit','class','Unit',0)`,
+        `INSERT INTO assignments(id,unit_id,title,position) VALUES ('assignment','unit','Assignment',0)`,
+        `INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,created_at) VALUES
+          ('asset','student','submission','key','clip.webm','video/webm',20,1)`,
+        `INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at)
+          VALUES ('submission','assignment','student','asset','render',1)`,
+      ];
+      await db.batch(existingRows.map(sql=>db.prepare(sql)));
+      before=await snapshot(db);
+    }});
+  t.after(()=>app.close());
+  const db=app.db;
+  assert.deepEqual(await snapshot(db),before);
+  assert.deepEqual((await db.prepare('SELECT * FROM class_invitation_removals').all()).results,[]);
+
+  const readInvitations=async()=>(await db.prepare('SELECT class_id,code FROM class_invitations ORDER BY class_id').all()).results;
+  const invitations=await readInvitations();
+  assert.deepEqual(invitations.map(row=>row.class_id),['class','other']);
+  for(const {code} of invitations) assert.match(code,/^[0-9a-f]{32}$/);
+  assert.notEqual(invitations[0].code,invitations[1].code);
+  await db.prepare("UPDATE classes SET name='Renamed' WHERE id='class'").run();
+  assert.deepEqual(await readInvitations(),invitations);
+  assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+});
+
+test('fresh D1 generates invitation codes for new classes and constrains removal records',async t=>{
+  const app=await lifecycleMiniflareFixture({sharedContent:true});
+  t.after(()=>app.close());
+  const db=app.db;
+  await db.prepare(`INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES
+    ('owner','owner@example.test','Owner','s','h',1,1),('student','student@example.test','Student','s','h',1,1)`).run();
+  await db.prepare(`INSERT INTO classes(id,name,owner_id,created_at) VALUES
+    ('first','First','owner',1),('second','Second','owner',1)`).run();
+  const invitations=(await db.prepare('SELECT class_id,code FROM class_invitations ORDER BY class_id').all()).results;
+  assert.deepEqual(invitations.map(row=>row.class_id),['first','second']);
+  for(const {code} of invitations) assert.match(code,/^[0-9a-f]{32}$/);
+  await assert.rejects(db.prepare("UPDATE class_invitations SET code=? WHERE class_id='second'").bind(invitations[0].code).run(),/UNIQUE constraint/);
+
+  const recordRemoval=(classId,userId)=>db.prepare('INSERT INTO class_invitation_removals(class_id,user_id) VALUES(?,?)').bind(classId,userId).run();
+  await assert.rejects(recordRemoval('missing','student'),/FOREIGN KEY constraint/);
+  await assert.rejects(recordRemoval('first','missing'),/FOREIGN KEY constraint/);
+  await recordRemoval('first','student');
+  await assert.rejects(recordRemoval('first','student'),/UNIQUE constraint/);
+  await recordRemoval('second','student');
+  await db.prepare("DELETE FROM classes WHERE id='first'").run();
+  assert.equal(await db.prepare("SELECT code FROM class_invitations WHERE class_id='first'").first(),null);
+  assert.equal(await db.prepare("SELECT user_id FROM class_invitation_removals WHERE class_id='first'").first(),null);
+  await db.prepare("DELETE FROM users WHERE id='student'").run();
+  assert.equal(await db.prepare("SELECT user_id FROM class_invitation_removals WHERE class_id='second'").first(),null);
+  assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+});
+
 test('legacy submissions, feedback, locks, publications and timed takes survive migration',async t=>{
   const app=await lifecycleMiniflareFixture({beforeFoundation:seedLegacyLifecycleData});t.after(()=>app.close());
   const db=app.db;
