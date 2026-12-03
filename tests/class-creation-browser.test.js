@@ -163,7 +163,7 @@ test('class and unit creation validate, preserve failed input, prevent duplicate
   assert.deepEqual(writes.at(-1).body,{class_id:'created-2',title:'Unit one'});
   // Reusing the shared dialog must restore the regular assignment interface.
   const unit=page.locator('.teaching-unit').filter({has:page.getByRole('button',{name:'Collapse Unit one',exact:true})});
-  if(!await unit.locator('.browser-branch-tools .hierarchy-add-menu').count())await unit.locator('.browser-actions > summary').click();
+  assert.equal(await unit.locator('.unit-accordion-row > .hierarchy-row-actions > .hierarchy-add-menu').count(),2);
   await unit.getByLabel('Add assignment',{exact:true}).click();
   await unit.getByRole('button',{name:'Create new assignment',exact:true}).click();
   assert.equal(await editor.evaluate(el=>el.matches(':modal')),false);
@@ -185,7 +185,6 @@ test('legacy class filters reveal new classes and units without enabling the lif
   assert.equal(await page.locator('[data-class-period=current]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#class-organizer').isVisible(),false);
   const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Collapse Legacy class',exact:true})});
-  if(!await card.locator('.browser-branch-tools .hierarchy-add-menu').count()&&await card.locator('.browser-actions > summary').count())await card.locator('.browser-actions > summary').click();
   await card.locator('.hierarchy-add-menu > summary').click();
   await card.getByRole('button',{name:'Create new unit',exact:true}).click();
   await page.getByRole('textbox',{name:'Unit name',exact:true}).press('Escape');
@@ -386,5 +385,38 @@ test('class footer saves lifecycle schedule and other settings without separate 
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(writes.map(x=>x.kind),['schedule','schedule','configuration','configuration']);
   assert.equal(course.video_retention_days,180);
+  assert.deepEqual(errors,[]);
+});
+
+test('teacher unit and content rows share class-style actions and closed status',async t=>{
+  const {page,courses,errors}=await fixture(t);
+  const lesson={id:'lesson-one',kind:'lesson',title:'Lesson one',publication_state:'published',starts_at:null,ends_at:null};
+  const assignment={id:'assignment-one',kind:'assignment',title:'Assignment one',publication_state:'published',closes_at:1};
+  courses[0].units=[{id:'unit-one',title:'Practice unit',publication_state:'published',position:1,starts_at:null,ends_at:null,assignments:[assignment],lessons:[lesson],content_items:[lesson,assignment]}];
+  await page.reload();
+  await page.getByRole('button',{name:'Current class',exact:true}).click();
+  const unit=page.locator('.unit-accordion-row').filter({hasText:'Practice unit'});
+  const direct=unit.locator(':scope > .hierarchy-row-actions');
+  assert.equal(await direct.locator(':scope > .hierarchy-add-menu').count(),2);
+  assert.equal(await direct.locator('.browser-actions > summary').innerText(),'More ▾');
+  await page.getByRole('button',{name:'Practice unit',exact:true}).click();
+  assert.equal(await direct.locator(':scope > .hierarchy-add-menu').count(),2);
+  for(const title of ['Lesson one','Assignment one']){
+    const row=page.locator('.teacher-content-outline').filter({hasText:title});
+    const status=row.locator('.publication-status-menu > summary');
+    assert.equal(await status.isVisible(),true);
+    assert.equal(await status.innerText(),title==='Assignment one'?'Closed for submission ▾':'Published ▾');
+    await status.click();
+    assert.equal(await row.getByRole('button',{name:/^Move to Draft:/}).isVisible(),true);
+    await status.press('Escape');
+    await row.locator('.browser-actions > summary').click();
+    assert.equal(await row.getByRole('button',{name:'Edit',exact:true}).isVisible(),true);
+    assert.equal(await row.getByRole('button',{name:/^Delete:/}).isVisible(),true);
+    await row.locator('.browser-actions > summary').press('Escape');
+  }
+  for(const width of [1360,375,320]){
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  }
   assert.deepEqual(errors,[]);
 });
