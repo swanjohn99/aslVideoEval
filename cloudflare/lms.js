@@ -587,13 +587,16 @@ async function classTree(env, user, view) {
       }
     }
   }
+  const replacementPolicies=env.sharedContent&&view==='participating'
+    ?await projectReplacementPolicies(env,classes.flatMap(course=>course.units.flatMap(unit=>unit.assignments.map(a=>a.id))),user.id)
+    :null;
   if(env.sharedContent)for(const course of classes)for(const unit of course.units){
     if(view==='teaching'){
       const heads=await rows(statement(env,"SELECT h.id,COALESCE(h.replacement_group_id,h.id) AS group_id,h.replacement_sequence,COALESCE((SELECT MAX(b.replacement_sequence) FROM assignments b WHERE b.replacement_group_id=h.replacement_group_id AND b.replacement_policy='require_updated' AND b.replacement_sequence<=h.replacement_sequence),0) AS mandatory_floor FROM assignment_active_heads h WHERE h.unit_id=?",unit.id));
       const active=new Set(heads.map(a=>a.id));
       for(const assignment of unit.assignments){assignment.group_revision=assignment.replacement_group_revision||0;const group=assignment.replacement_group_id||assignment.id;const head=heads.find(h=>h.group_id===group);assignment.participation_status=!assignment.release_at?'draft':assignment.replacement_effective_at>Date.now()?'scheduled':head&&assignment.replacement_sequence<head.mandatory_floor?'fully_closed':head&&assignment.replacement_sequence<head.replacement_sequence?'closed_to_new_participants':'open';assignment.can_create_replacement=!!assignment.replacement_not_allowed&&active.has(assignment.id)&&!unit.assignments.some(a=>a.replacement_group_id===group&&(a.release_at===null||a.replacement_effective_at>Date.now()));}
     }
-    if(view==='participating'){const policies=await projectReplacementPolicies(env,unit.assignments.map(a=>a.id),user.id);for(const assignment of unit.assignments){assignment.response_policy=policies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}await projectStudentHistoricalReview(env,unit.assignments,user.id);}
+    if(view==='participating'){for(const assignment of unit.assignments){assignment.response_policy=replacementPolicies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}await projectStudentHistoricalReview(env,unit.assignments,user.id);}
     if(view==='teaching'){
       const children=unit.assignments.filter(a=>a.replaces_assignment_id);
       unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
