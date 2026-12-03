@@ -234,6 +234,10 @@ const studioLessons = () => {
 function studioContext() {
   if(studioEmptyContext){
     const course=(lmsClassTree?.classes||[]).find(row=>row.id===studioEmptyContext.classId);
+    if(isLmsTeacher&&lmsDashboard?.content_lifecycle_active){
+      const available=course||displayStudioClasses()[0];
+      return {classId:available?.id||null,unitId:studioUnits(available).find(u=>u.id===studioEmptyContext.unitId)?.id||studioUnits(available)[0]?.id||null};
+    }
     return {...studioEmptyContext,unitId:studioEmptyContext.unitId || studioUnits(course)[0]?.id || null};
   }
   const current = unitDiscussionContext || lmsAssignmentContext(state?.session.assignment_id);
@@ -290,7 +294,7 @@ function studioApplySelection(target) {
 function studioValidate(target) {
   if(target.kind==='assignments' && target.submissionId) {
     const row=state.submissions.find(item=>item.id===target.submissionId && item.assignment_id===target.itemId);
-    if(row && !lmsAssignmentContext(row.assignment_id) && target.directSubmission) return target;
+    if(row && !lmsAssignmentContext(row.assignment_id) && target.directSubmission && !(isLmsTeacher&&lmsDashboard?.content_lifecycle_active)) return target;
   }
   const ids=studioIds(target.kind,target);
   if(!ids.includes(target.itemId)) return studioResolve(target.kind,target);

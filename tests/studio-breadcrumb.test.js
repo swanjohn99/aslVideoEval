@@ -23,7 +23,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
   const env={element,studioUnits,URLSearchParams,
     $:id=>{if(!nodes.has(id))nodes.set(id,element('div'));return nodes.get(id);},
     document:{querySelector:()=>null},cloudStorage:true,isLmsTeacher:true,isLmsStudent:false,
-    lmsClassTree:{classes},lmsClassId:'c',studioEmptyContext:emptyContext,
+    lmsClassTree:{classes},lmsDashboard:null,lmsClassId:'c',studioEmptyContext:emptyContext,
     studioKind:'assignments',unitDiscussionContext:null,selectedUnitLesson:null,
     state:{session:{assignment_id:null,submission_id:null,feedback_id:null},assignments:[],submissions:[]},
     storage:{view:'teaching'},studioTransition:null,allParticipating:false,teacherFeedbackOpen:false,
