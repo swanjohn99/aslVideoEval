@@ -23,6 +23,21 @@ export function browserSortHeader(organizer,level){
   }
   return row;
 }
+// Shared content-type glyphs for teacher and student hierarchy rows.
+export function contentKindIcon(kind){
+  const lesson=kind==='lesson',label=lesson?'Lesson':'Assignment';
+  const icon=el('span','content-kind '+(lesson?'lesson':'assignment'));
+  icon.title=label;icon.setAttribute('role','img');icon.setAttribute('aria-label',label);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','18');svg.setAttribute('height','18');
+  svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');
+  svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
+  svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
+  const path=document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d',lesson?'M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z':'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01');
+  svg.append(path);icon.append(svg);return icon;
+}
+
 // Decorative line icons preserve the original accessible label and command handler.
 const menuIconPaths={
   edit:'M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z',
@@ -234,7 +249,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
         query.set(item.kind==='lesson'?'unit_lesson':'assignment',item.id);
         link.href='/studio?'+query;
         if(onOpen)link.onclick=event=>{event.preventDefault();onOpen(course,unit,item);};
-        itemRow.append(el('span','content-badge',item.kind==='lesson'?'Lesson':'Assignment'),link);
+        itemRow.append(contentKindIcon(item.kind),link);
         mark(itemRow,unitMatch?.items.has(item.id));
         if(item.response_policy?.history_only)itemRow.append(el('span','form-note','Previous version · Read-only'));
         return itemRow;
