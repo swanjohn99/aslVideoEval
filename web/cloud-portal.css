@@ -384,8 +384,8 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .unit-content-actions{display:flex;flex-wrap:wrap;gap:.45rem;padding:.35rem 0 .55rem}
 .unit-content-actions>button{min-height:36px}
 .ordered-content-row{display:flex;align-items:center;gap:.6rem;min-height:44px;padding:.3rem .25rem;border-bottom:1px solid #e6edf2}
-.ordered-content-row:last-child{border-bottom:0}.content-kind{flex:0 0 76px;color:#52677b;font-size:.74rem;font-weight:650}
-.content-kind.assignment{color:#5751a5}.ordered-content-row .content-title{justify-content:flex-start;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;color:#174d76;text-align:left}
+.ordered-content-row:last-child{border-bottom:0}.content-kind{display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;color:#52677b}
+.ordered-content-row .content-title{justify-content:flex-start;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;color:#174d76;text-align:left}
 .ordered-content-row .content-title:hover{text-decoration:underline;background:transparent}.content-badge{padding:.15rem .42rem;border-radius:99px;background:#edf2fa;color:#43556e;font-size:.68rem;white-space:nowrap}
 .ordered-content-row .assignment-upload-status:empty{display:none}.ordered-content-row .assignment-upload-status{margin-left:auto;font-size:.72rem}
 .inline-edit-trigger{min-height:30px;padding:.25rem .4rem;font-size:.75rem}.inline-rename{display:flex;align-items:center;gap:.35rem;min-width:0}
@@ -404,7 +404,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
  .class-accordion-row .accordion-meta{grid-column:2;grid-row:2;margin-top:-.25rem;font-size:.75rem}.class-accordion-row .row-menu{grid-column:3;grid-row:1}
  .class-expanded-panel{padding:.25rem .6rem .75rem}.access-actions{grid-template-columns:1fr}.access-actions>button{justify-self:start}
  .unit-accordion-row{grid-template-columns:30px minmax(0,1fr) 32px}.unit-accordion-row>.row-menu{grid-column:3;grid-row:1}.unit-content-count{display:none}
- .unit-expanded-panel{padding:0 .4rem .5rem 1.8rem}.unit-content-actions{gap:.35rem}.ordered-content-row{gap:.3rem}.content-kind{flex-basis:60px;font-size:.68rem}
+ .unit-expanded-panel{padding:0 .4rem .5rem 1.8rem}.unit-content-actions{gap:.35rem}.ordered-content-row{gap:.3rem}
 }
 
 /* Expanded names behave like the shared library title field. */
@@ -452,7 +452,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .schedule-controls .schedule-release-button{min-width:84px}
 .schedule-class .schedule-date-button{min-width:181px}
 .schedule-unit .schedule-date-button,.schedule-lesson .schedule-date-button{min-width:154px}
-.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{display:grid;grid-template-columns:76px minmax(100px,1fr) 270px 66px;gap:.5rem;align-items:center}
+.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{display:grid;grid-template-columns:20px minmax(100px,1fr) 270px 66px;gap:.5rem;align-items:center}
 .ordered-content-row .content-kind{min-width:0}
 .ordered-content-row .content-badge{justify-self:end}
 .ordered-content-row .assignment-upload-status:not(:empty){grid-column:2/-1;margin-left:0}
@@ -475,7 +475,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .schedule-calendar-days button:disabled{color:#8d99a5;background:transparent;opacity:.55}
 .schedule-reset{font-size:.72rem;min-height:26px;padding:.15rem .35rem;margin-top:.25rem}
 .schedule-reset[hidden]{display:none!important}
-@media(max-width:850px){.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{grid-template-columns:60px minmax(0,1fr) auto;gap:.35rem}.ordered-content-row .schedule-controls{grid-row:2;grid-column:2/-1;grid-template-columns:minmax(0,178px) 84px}.ordered-content-row .content-badge{grid-column:3;grid-row:1}.shared-schedule-inline{width:100%}.class-accordion-row .schedule-controls{flex-wrap:wrap}}
+@media(max-width:850px){.ordered-content-row,.ordered-content-group:has(>.inline-assignment-host:not([hidden]))>.ordered-content-row{grid-template-columns:20px minmax(0,1fr) auto;gap:.35rem}.ordered-content-row .schedule-controls{grid-row:2;grid-column:2/-1;grid-template-columns:minmax(0,178px) 84px}.ordered-content-row .content-badge{grid-column:3;grid-row:1}.shared-schedule-inline{width:100%}.class-accordion-row .schedule-controls{flex-wrap:wrap}}
 
 .teaching-menu>summary:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
 
