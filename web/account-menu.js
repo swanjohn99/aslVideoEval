@@ -67,10 +67,6 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     }});
   });
   panel.append(defaults);
-  const grant=doc.createElement('button');
-  grant.type='button';grant.hidden=true;grant.textContent='Independent educator grant';
-  grant.addEventListener('click',()=>{close();location.assign('/grant');});
-  panel.append(grant);
   for (const {label, onClick} of actions) {
     const button = doc.createElement('button');
     button.type = 'button';
@@ -107,7 +103,6 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
       mode.hidden=!user||!allowModeSwitch;
       mode.textContent=teacher?'Switch to Student mode':'Switch to Teacher mode';
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
-      grant.hidden=!(user&&teacher);
       defaults.textContent=defaultSubmissionLabel(user);
       host.hidden = !user;
       if (!user) {close(); summary.textContent = identity.textContent = ''; return;}
