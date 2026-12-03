@@ -1253,7 +1253,7 @@ function openClassSettings(course,focus='details'){
   const target=focus==='roster'?$('class-settings-roster-heading'):focus==='period'?classSettingsSchedule.begin.input:focus==='deadline'?$('class-settings-deadline'):$('class-settings-name');target.focus();
 }
 async function submitClassSettings(event){
-  event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled||classEmbeddedSchedule&&!classEmbeddedSchedule.canSaveOther()||classEmbeddedTags&&!classEmbeddedTags.canSaveOther())return;
+  event.preventDefault();const course=teachingUI.settingsClass,button=$('class-settings-save');if(!course||button.disabled||classEmbeddedTags&&!classEmbeddedTags.canSaveOther())return;
   const name=$('class-settings-name').value.trim(),start=classSettingsSchedule.begin.raw();
   let end=null;try{end=classSettingsSchedule.finish.raw();}catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;return;}
   $('class-settings-error').hidden=true;
@@ -1268,8 +1268,15 @@ async function submitClassSettings(event){
   if(name!==course.name.trim()&&!confirmClassName(name,course.id,'rename this class'))return;
   if(teachingUI.settingsRemoveIds.size&&!confirm('Remove selected students? They will lose access and cannot rejoin this class using its invitation. Past submissions will be retained.'))return;
   button.disabled=true;button.textContent='Saving…';
-  try{await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify(payload)});$('class-settings-dialog').close();teachingUI.settingsClass=null;teachingUI.settingsRemoveIds.clear();await refresh();message('Class settings and roster saved.');}
-  catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;button.disabled=false;button.textContent='Save class';}
+  try{
+    if(classEmbeddedSchedule){
+      if(!await classEmbeddedSchedule.saveForParent())return;
+      payload.timing_revision=teachingUI.settingsClass.timing_revision;
+    }
+    await request(`/api/classes/${course.id}/configuration`,{method:'PUT',body:JSON.stringify(payload)});
+    $('class-settings-dialog').close();teachingUI.settingsClass=null;teachingUI.settingsRemoveIds.clear();await refresh();message('Class settings and roster saved.');
+  }catch(error){$('class-settings-error').textContent=(classEmbeddedSchedule?.hasCommitted()?'Schedule saved. Other class settings could not be saved: ':'')+error.message;$('class-settings-error').hidden=false;}
+  finally{button.disabled=false;button.textContent='Save class';}
 }
 function renderDashboard() {
   decorateMenuIcons(document.querySelector('#classes-header-controls'));
