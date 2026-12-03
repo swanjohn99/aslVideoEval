@@ -35,19 +35,46 @@ export async function contentBatch(env,statements){
  try{return await (env.rawContentDB||env.DB).batch([...statements,st(env,'DELETE FROM content_transition_guards')]);}
  catch(error){if(/content_transition_guards|CHECK constraint failed.*valid/i.test(String(error)))fail('Content changed. Reload and try again.',409);throw error;}
 }
-export async function resolveAuthoredRevision(env,placement,destination='assignment',student=false){
- const library=placement.library_id?await first(env,'SELECT current_revision_id,library_type FROM teaching_library_entries WHERE id=?',placement.library_id):null;
- const revisionId=placement.content_revision_id||(library?.current_revision_id||placement.pinned_revision_id);
+function projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions){
  const assignmentContent=destination==='assignment'&&(library?.library_type||placement.reuse_library_type)!=='unit';
- if(!revisionId)fail('Authored content is unavailable. Reload and try again.',409);
- const row=await first(env,'SELECT r.*,d.content_json FROM authored_revisions r JOIN rich_text_documents d ON d.id=r.rich_text_document_id WHERE r.id=?',revisionId);
- if(!row)fail('Authored revision not found.',409);
  const content={title:row.title,description:parse(row.content_json),asset_id:row.video_asset_id};
  if(destination==='assignment'){
-  const questions=assignmentContent&&row.quiz_set_id?await all(env,'SELECT * FROM quiz_questions WHERE quiz_set_id=? ORDER BY position,id',row.quiz_set_id):[];
   content.assignment={...assignmentDefaults(),...(assignmentContent?parse(row.assignment_settings_json):{}),questions:questions.map(q=>({id:q.id,at_seconds:q.at_seconds,question_type:q.question_type,prompt:q.prompt,options:parse(q.options_json),...(student?{}:{correct_option:q.correct_option})}))};
  }
  return {content,content_revision_id:revisionId,reuse_mode:placement.library_id?'link':'copy',library_id:placement.library_id||placement.reuse_library_id||null,source:{mode:placement.library_id?'link':'copy',library_id:placement.library_id||placement.reuse_library_id||null,revision_id:revisionId},rich_text_document_id:row.rich_text_document_id,quiz_set_id:assignmentContent?row.quiz_set_id:null};
+}
+// Bounded set reads instead of one D1 operation per placement. JSON parameters
+// avoid D1's bound-variable limit; chunks bound individual result sizes.
+export async function resolveAuthoredRevisions(env,placements,destination='assignment',student=false){
+ if(!placements.length)return [];
+ const lookup=async(sql,ids)=>{
+  const unique=[...new Set(ids.filter(Boolean))],result=[];
+  for(let i=0;i<unique.length;i+=100)result.push(...await all(env,sql,JSON.stringify(unique.slice(i,i+100))));
+  return result;
+ };
+ const libraries=new Map((await lookup('SELECT id,current_revision_id,library_type FROM teaching_library_entries WHERE id IN (SELECT value FROM json_each(?))',placements.map(p=>p.library_id))).map(r=>[r.id,r]));
+ const selections=placements.map(p=>{
+  const library=libraries.get(p.library_id);
+  const revisionId=p.content_revision_id||(library?.current_revision_id||p.pinned_revision_id);
+  if(!revisionId)fail('Authored content is unavailable. Reload and try again.',409);
+  return {placement:p,library,revisionId};
+ });
+ const revisions=new Map((await lookup('SELECT r.*,d.content_json FROM authored_revisions r JOIN rich_text_documents d ON d.id=r.rich_text_document_id WHERE r.id IN (SELECT value FROM json_each(?))',selections.map(p=>p.revisionId))).map(r=>[r.id,r]));
+ for(const p of selections)if(!revisions.has(p.revisionId))fail('Authored revision not found.',409);
+ const quizIds=destination==='assignment'?selections.filter(p=>(p.library?.library_type||p.placement.reuse_library_type)!=='unit').map(p=>revisions.get(p.revisionId).quiz_set_id):[];
+ const questionsByQuiz=new Map();
+ for(const q of await lookup('SELECT * FROM quiz_questions WHERE quiz_set_id IN (SELECT value FROM json_each(?)) ORDER BY position,id',quizIds)){
+  if(!questionsByQuiz.has(q.quiz_set_id))questionsByQuiz.set(q.quiz_set_id,[]);
+  questionsByQuiz.get(q.quiz_set_id).push(q);
+ }
+ return selections.map(({placement,library,revisionId})=>{
+  const row=revisions.get(revisionId);
+  const questions=destination==='assignment'&&(library?.library_type||placement.reuse_library_type)!=='unit'?(questionsByQuiz.get(row.quiz_set_id)||[]):[];
+  return projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions);
+ });
+}
+export async function resolveAuthoredRevision(env,placement,destination='assignment',student=false){
+ return (await resolveAuthoredRevisions(env,[placement],destination,student))[0];
 }
 function requiredText(value,max=200){if(typeof value!=='string'||!value.trim()||value.length>max)fail('A required field is missing or too long.');return value.trim();}
 function definition(value){
