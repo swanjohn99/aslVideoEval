@@ -9,10 +9,10 @@ const keys = await crypto.subtle.generateKey({name: 'RSASSA-PKCS1-v1_5', modulus
   publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256'}, true, ['sign', 'verify']);
 const jwk = {...await crypto.subtle.exportKey('jwk', keys.publicKey), kid: 'test-key', use: 'sig', alg: 'RS256', issuer: 'https://login.microsoftonline.com/{tenantid}/v2.0'};
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-async function fixture() {
+async function fixture({sharedContent=false}={}) {
   const codes = new Map();
   let exchanges = 0;
-  const app = await personalCloudflareFixture({bindings: {MICROSOFT_CLIENT_ID: clientId,
+  const app = await personalCloudflareFixture({sharedContent,bindings: {MICROSOFT_CLIENT_ID: clientId,
     MICROSOFT_CLIENT_SECRET: 'test-secret', APP_ORIGIN: 'https://personal.test'},
     outboundService: async request => {
       if (request.url === 'https://login.microsoftonline.com/common/discovery/v2.0/keys')
@@ -35,13 +35,13 @@ async function fixture() {
       return Response.json({id_token: message + '.' + (item.badSignature ? Buffer.alloc(256).toString('base64url') : signature)});
     }});
   async function begin(options={}) {
-    const response = await app.api('/api/auth/microsoft/start', {redirect:'manual'});
+    const response = await app.api('/api/auth/microsoft/start'+(options.next?'?'+new URLSearchParams({next:options.next}):''), {redirect:'manual'});
     assert.equal(response.status,302,await response.clone().text());
     const url = new URL(response.headers.get('location'));
     assert.equal(url.origin,'https://login.microsoftonline.com');
     assert.equal(url.searchParams.get('scope'),'openid profile email');
     assert.equal(url.searchParams.get('code_challenge_method'),'S256');
-    const cookie = response.headers.get('set-cookie').split(';')[0];
+    const cookie = response.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
     const code = crypto.randomUUID();
     codes.set(code,{nonce:url.searchParams.get('nonce'),challenge:url.searchParams.get('code_challenge'),...options});
     return {path:`/api/auth/microsoft/callback?state=${url.searchParams.get('state')}&code=${code}`,cookie};
@@ -88,4 +88,23 @@ test('Microsoft rejects replay, forged tokens, invalid identity and email collis
     assert.equal((await app.finish(collision)).status,409);
     assert.equal((await app.db.prepare('SELECT count(*) AS n FROM users').first()).n,1);
   }finally{await app.close();}
+});
+
+test('microsoft invitation survives signup and onboarding',async t=>{
+  const app=await fixture({sharedContent:true});t.after(()=>app.close());
+  const invitation='/invite?code='+'a'.repeat(32);
+  const response=await app.finish(await app.begin({next:invitation}));
+  assert.equal(response.status,302);
+  const returned=new URL(response.headers.get('location'));
+  assert.equal(returned.pathname+returned.search,invitation);
+  const cookie=response.headers.getSetCookie().find(value=>value.startsWith('still_session=')).split(';')[0];
+  const welcome=await app.api(invitation,{cookie,redirect:'manual'});
+  assert.equal(welcome.status,302);
+  const url=new URL(welcome.headers.get('location'));
+  assert.equal(url.pathname,'/welcome');
+  assert.equal(url.searchParams.get('next'),invitation);
+  await app.ok('/api/lms/studio-view',{cookie,method:'PUT',body:{view:'participating'}});
+  const next=await app.api(url.pathname+url.search,{cookie,redirect:'manual'});
+  assert.equal(new URL(next.headers.get('location')).pathname+new URL(next.headers.get('location')).search,invitation);
+  assert.equal((await app.api(invitation,{cookie})).status,200);
 });
