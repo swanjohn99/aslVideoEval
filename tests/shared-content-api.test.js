@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lifecycleMiniflareFixture} from './helpers/lifecycle-miniflare.mjs';
 import {handleLms,dashboard,workspace} from '../cloudflare/lms.js';
-import {sharedContentEnvironment,revisionFence,contentBatch,resolveAuthoredRevision,resolveAuthoredRevisions} from '../cloudflare/shared-content.js';
+import {sharedContentEnvironment,revisionFence,contentBatch,resolveAuthoredRevision,resolveAuthoredRevisions,sharedContentRoute} from '../cloudflare/shared-content.js';
 import {authorizedAttachment} from '../cloudflare/rich-text-attachments.js';
 import {isInstructionalObject,isLibraryObject} from '../cloudflare/video-retention.js';
 import {startStudentTimedAttempt} from '../cloudflare/student-submissions.js';
@@ -302,4 +302,63 @@ test('bulk authored resolution preserves ordering and student redaction with bou
  const many=await resolveAuthoredRevisions(simulated,ids.map(pinned_revision_id=>({pinned_revision_id})),'lesson');
  assert.equal(queries.length,8);
  assert.deepEqual(many.map(r=>r.content_revision_id),ids);
+});
+
+test('library listings batch mixed authored revisions and nested children without changing their projections',async t=>{
+ const f=await fixture(t);
+ const quiz=await f.library('listing-quiz','assignment',f.content('Quiz',{questions:[
+  {at_seconds:1,question_type:'multiple_choice',prompt:'Choose',options:['A','B'],correct_option:1},
+  {at_seconds:2,question_type:'open_ended',prompt:'Explain'}
+ ]}));
+ await f.library('listing-lesson','unit',f.content('Lesson'));
+ await f.library('listing-plain','assignment',f.content('Plain'));
+ await f.run("UPDATE teaching_library_entries SET updated_at=CASE id WHEN 'listing-lesson' THEN 3 WHEN 'listing-quiz' THEN 2 ELSE 1 END, tags_json='[\"practice\"]',favorite=1 WHERE owner_id='teacher'");
+ await f.run("INSERT INTO teaching_library_entries(id,owner_id,library_type,current_revision_id,created_at,updated_at) VALUES('listing-alias','teacher','assignment',?,1,0)",quiz.content_revision_id);
+ for(const [id,owner,stamp] of [['unit-a','teacher',3],['unit-b','teacher',2],['unit-empty','teacher',1],['unit-other','other',4]]){
+  await f.run('INSERT INTO unit_library_entries(id,owner_id,title,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,owner,id,'["unit-tag"]',stamp,stamp);
+ }
+ for(const [parent,child,position] of [['unit-a','listing-lesson',0],['unit-a','listing-quiz',1],['unit-b','listing-quiz',0],['unit-b','listing-alias',1],['unit-b','listing-plain',2]]){
+  await f.run('INSERT INTO unit_library_items(id,unit_entry_id,child_entry_id,position) VALUES(?,?,?,?)',parent+':'+position,parent,child,position);
+ }
+ const queries=[];
+ const env={sharedContent:true,rawContentDB:{prepare(sql){queries.push(sql);return f.db.prepare(sql);}}};
+ const get=async path=>(await sharedContentRoute(new Request('https://test.example'+path),env,f.teacher,path)).json();
+ const listed=await get('/api/teaching-library');
+ assert.equal(queries.length,3,'one listing, one revision batch and one quiz batch');
+ assert.deepEqual(listed.entries.map(e=>e.id),['listing-lesson','listing-quiz','listing-plain','listing-alias']);
+ for(const entry of listed.entries){
+  const expected=await resolveAuthoredRevision(f.env,{library_id:entry.id},entry.library_type==='assignment'?'assignment':'lesson');
+  assert.deepEqual(entry.content,expected.content);
+  assert.deepEqual(entry.source,expected.source);
+  assert.equal(entry.revision,expected.content_revision_id);
+  assert.equal(typeof entry.favorite,'boolean');
+ }
+ assert.equal(listed.entries[0].content.assignment,undefined);
+ assert.deepEqual(listed.entries[0].assignment,{});
+ assert.deepEqual(listed.entries[1].assignment.questions.map(q=>q.prompt),['Choose','Explain']);
+ assert.equal(listed.entries[1].assignment.questions[0].correct_option,1);
+ assert.deepEqual(listed.entries[1].tags,['practice']);
+ queries.length=0;
+ const nested=await get('/api/unit-library');
+ assert.equal(queries.length,4,'one parent listing, one child batch, one revision batch and one quiz batch');
+ assert.deepEqual(nested.entries.map(e=>e.id),['unit-a','unit-b','unit-empty']);
+ assert.deepEqual(nested.entries.map(e=>e.items.map(c=>c.id)),[['listing-lesson','listing-quiz'],['listing-quiz','listing-alias','listing-plain'],[]]);
+ for(const parent of nested.entries){
+  assert.deepEqual(parent.tags,['unit-tag']);
+  for(const child of parent.items){
+   const expected=listed.entries.find(e=>e.id===child.id);
+   assert.deepEqual(child.content,expected.content);
+   assert.deepEqual(child.tags,expected.tags);
+   assert.equal(typeof child.favorite,'number');
+   assert.equal(Object.hasOwn(child,'unit_entry_id'),false);
+   assert.equal(Object.hasOwn(child,'revision'),false);
+  }
+ }
+ queries.length=0;
+ assert.deepEqual(await get('/api/teaching-library/listing-quiz'),listed.entries[1]);
+ assert.equal(queries.length,3);
+ queries.length=0;
+ const empty=await sharedContentRoute(new Request('https://test.example/api/teaching-library'),env,{id:'other'},'/api/teaching-library');
+ assert.deepEqual(await empty.json(),{entries:[]});
+ assert.equal(queries.length,1);
 });

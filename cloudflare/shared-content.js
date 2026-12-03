@@ -45,32 +45,42 @@ function projectAuthoredRevision(placement,destination,student,library,revisionI
 }
 // Bounded set reads instead of one D1 operation per placement. JSON parameters
 // avoid D1's bound-variable limit; chunks bound individual result sizes.
-export async function resolveAuthoredRevisions(env,placements,destination='assignment',student=false){
+export async function resolveAuthoredRevisions(env,placements,destination='assignment',student=false,{libraryRows=null}={}){
  if(!placements.length)return [];
  const lookup=async(sql,ids)=>{
   const unique=[...new Set(ids.filter(Boolean))],result=[];
   for(let i=0;i<unique.length;i+=100)result.push(...await all(env,sql,JSON.stringify(unique.slice(i,i+100))));
   return result;
  };
- const libraries=new Map((await lookup('SELECT id,current_revision_id,library_type FROM teaching_library_entries WHERE id IN (SELECT value FROM json_each(?))',placements.map(p=>p.library_id))).map(r=>[r.id,r]));
+ const libraries=new Map((libraryRows??await lookup('SELECT id,current_revision_id,library_type FROM teaching_library_entries WHERE id IN (SELECT value FROM json_each(?))',placements.map(p=>p.library_id))).map(r=>[r.id,r]));
  const selections=placements.map(p=>{
   const library=libraries.get(p.library_id);
   const revisionId=p.content_revision_id||(library?.current_revision_id||p.pinned_revision_id);
   if(!revisionId)fail('Authored content is unavailable. Reload and try again.',409);
-  return {placement:p,library,revisionId};
+  return {placement:p,library,revisionId,destination:typeof destination==='function'?destination(p):destination};
  });
  const revisions=new Map((await lookup('SELECT r.*,d.content_json FROM authored_revisions r JOIN rich_text_documents d ON d.id=r.rich_text_document_id WHERE r.id IN (SELECT value FROM json_each(?))',selections.map(p=>p.revisionId))).map(r=>[r.id,r]));
  for(const p of selections)if(!revisions.has(p.revisionId))fail('Authored revision not found.',409);
- const quizIds=destination==='assignment'?selections.filter(p=>(p.library?.library_type||p.placement.reuse_library_type)!=='unit').map(p=>revisions.get(p.revisionId).quiz_set_id):[];
+ const quizIds=selections.filter(p=>p.destination==='assignment'&&(p.library?.library_type||p.placement.reuse_library_type)!=='unit').map(p=>revisions.get(p.revisionId).quiz_set_id);
  const questionsByQuiz=new Map();
  for(const q of await lookup('SELECT * FROM quiz_questions WHERE quiz_set_id IN (SELECT value FROM json_each(?)) ORDER BY position,id',quizIds)){
   if(!questionsByQuiz.has(q.quiz_set_id))questionsByQuiz.set(q.quiz_set_id,[]);
   questionsByQuiz.get(q.quiz_set_id).push(q);
  }
- return selections.map(({placement,library,revisionId})=>{
+ return selections.map(({placement,library,revisionId,destination})=>{
   const row=revisions.get(revisionId);
   const questions=destination==='assignment'&&(library?.library_type||placement.reuse_library_type)!=='unit'?(questionsByQuiz.get(row.quiz_set_id)||[]):[];
   return projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions);
+ });
+}
+// Listing callers already have the owner-scoped library heads. Reuse those
+// rows and resolve mixed lesson/assignment destinations in a single bulk pass.
+export async function resolveLibraryEntries(env,entries){
+ const placements=entries.map(entry=>({library_id:entry.id,library_type:entry.library_type}));
+ const resolved=await resolveAuthoredRevisions(env,placements,p=>p.library_type==='assignment'?'assignment':'lesson',false,{libraryRows:entries});
+ return entries.map((entry,i)=>{
+  const result=resolved[i];
+  return {...entry,...result,title:result.content.title,description:result.content.description,asset_id:result.content.asset_id,assignment:result.content.assignment||{},tags:parse(entry.tags_json)};
  });
 }
 export async function resolveAuthoredRevision(env,placement,destination='assignment',student=false){
@@ -161,7 +171,7 @@ export async function sharedContentRoute(req,env,user,path){
   if(libraryRoute[2]==='impact'&&req.method==='GET')return json(await impact());
   if(req.method==='GET'){
    const entries=entryId?[current]:await all(env,'SELECT * FROM teaching_library_entries WHERE owner_id=? ORDER BY updated_at DESC,id',user.id);
-   const resolved=await Promise.all(entries.map(async entry=>{const result=await resolveAuthoredRevision(env,{library_id:entry.id},entry.library_type==='assignment'?'assignment':'lesson');return {...entry,...result,title:result.content.title,description:result.content.description,asset_id:result.content.asset_id,assignment:result.content.assignment||{},revision:result.content_revision_id,tags:parse(entry.tags_json),favorite:!!entry.favorite};}));
+   const resolved=(await resolveLibraryEntries(env,entries)).map(entry=>({...entry,revision:entry.content_revision_id,favorite:!!entry.favorite}));
    return json(entryId?resolved[0]:{entries:resolved});
   }
   if(req.method==='DELETE'){
