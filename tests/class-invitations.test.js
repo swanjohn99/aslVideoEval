@@ -97,3 +97,22 @@ test('student enrollment through authenticated Worker routes',async t=>{
   await run('UPDATE classes SET deleted_at=? WHERE id=?',now,'course');
   assert.equal((await app.api(api,{cookie:student.cookie})).status,404);
 });
+
+
+test('created, copied and imported classes each receive a different stable owner invitation',async t=>{
+  const app=await personalCloudflareFixture({sharedContent:true});
+  t.after(()=>app.close());
+  const owner=await app.account('link-owner');
+  const create=await app.ok('/api/classes',{cookie:owner.cookie,body:{name:'Created class'}},201);
+  const copied=await app.ok('/api/classes/'+create.id+'/copy',{cookie:owner.cookie,body:{client_request_id:crypto.randomUUID(),name:'Copied class'}},201);
+  await app.ok('/api/classes/import',{cookie:owner.cookie,body:{courses:[{name:'Imported class',units:[{title:'Unit',assignments:[{title:'Assignment',instructions:'Record a response'}]}]}]}},201);
+  const imported=await app.db.prepare('SELECT id FROM classes WHERE owner_id=? AND name=?').bind(owner.id,'Imported class').first();
+  const urls=[];
+  for(const id of [create.id,copied.id,imported.id]){
+    const route='/api/classes/'+id+'/invitation';
+    const first=await app.ok(route,{cookie:owner.cookie}),again=await app.ok(route,{cookie:owner.cookie});
+    assert.deepEqual(first,again);assert.match(first.url,/\/invite\?code=[0-9a-f]{32}$/);
+    urls.push(first.url);
+  }
+  assert.equal(new Set(urls).size,3);
+});
