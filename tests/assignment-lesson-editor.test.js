@@ -190,7 +190,9 @@ test('classes header exposes compact back and account controls',()=>{
 test('class and unit names use explicit rename controls',()=>{
   assert.match(portal,/if\(teachingUI\.classNameDrafts\.has\(course\.id\)\)\{const value=teachingUI\.classNameDrafts/);
   assert.match(portal,/if\(teachingUI\.unitNameDrafts\.has\(unit\.id\)\)unitTitle\.append\(unitRenameEditor\(unit\)\)/);
-  assert.match(portal,/openInlineLesson\(unit,host,item\.id\)/);
+  assert.match(portal,/openLessonSettings\(unit,item\)/);
+  assert.match(portal,/function contentNameControl\(/);
+  assert.match(portal,/function renameAssignment\(/);
   assert.match(unit,/onTitle:value=>/);
   assert.doesNotMatch(portal,/actionButton\('Edit name'|add\('Edit unit name'/);
   assert.match(portal,/submit\.hidden=!changed;cancel\.hidden=false/);
@@ -198,12 +200,15 @@ test('class and unit names use explicit rename controls',()=>{
   assert.match(unit,/item\.title_override=title/);
   assert.match(unit,/revision:result\.unit\.revision\|\|0,title:result\.unit\.title,lessons:items\.map\(serialize\)/);
 });
-test('assignment editor is reused non-modally in an inline host',()=>{
+test('creation retains inline hosting; existing content uses modal editing and parent schedule save',()=>{
   assert.match(shared,/host\.append\(dialog\)/);
   assert.match(shared,/show\(\)\{dialog\.show\(\)/);
   assert.match(shared,/home\.replaceWith\(dialog\)/);
   assert.match(portal,/inlineAssignmentMount = mountInlineLessonEditor\(dialog,inlineHost\)/);
   assert.match(unit,/inlineMount=mountInlineLessonEditor\(dialog,inlineHost\)/);
+  assert.match(portal,/function openAssignmentSettings\(unit,item\)\{\s*openText\('assignment',unit.id,'Edit assignment',true,/);
+  assert.match(portal,/assignmentEmbeddedSchedule\.saveForParent\(\)/);
+  assert.match(portal,/function dismissAssignmentModal\(/);
   assert.match(portal,/if\(inlineAssignmentHost\|\|unitLessonEditor\.isInline\(\)\)\{refreshVisibleScheduleControls\(\);return;\}[\s\S]{0,1200}const courses=/);
   assert.match(portal,/if \(selecting && \$\('text-dialog'\)\.open && !inlineAssignmentHost\)/);
   assert.match(portal,/if \(selecting && \$\('unit-lessons-dialog'\)\.open && !unitLessonEditor\.isInline\(\)\)/);
@@ -232,4 +237,12 @@ test('lesson serialization preserves shared links, unchanged revisions and expli
   assert.equal(serialize(copy).source,undefined);
   assert.equal(serialize(copy).content,undefined);
   assert.equal(serialize({...copy,title_override:'Edited copy'}).content.title,'Edited copy');
+});
+
+
+test('content rename keeps the existing revision and allows independent library copies',()=>{
+  assert.match(portal,/content_revision_id:current\.content_revision_id,content:\{\.\.\.current\.content,title\}/);
+  assert.match(portal,/item\.source\?\.mode\|\|item\.reuse_mode/);
+  assert.match(unit,/expectedRevision!==item\.content_revision_id/);
+  assert.match(html,/id="assignment-edit-error"[^>]*role="alert"/);
 });

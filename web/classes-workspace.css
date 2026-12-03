@@ -308,3 +308,11 @@ body.cloud-classes-mode .teacher-content-outline>.assignment-upload-status{grid-
  body.cloud-classes-mode .teacher-content-outline>.assignment-upload-status{grid-row:4}
  body.cloud-classes-mode .teaching-class:not(.student-class) .browser-sort-header{grid-template-columns:minmax(0,1fr) auto auto;padding-left:8px}
 }
+
+body.cloud-classes-mode .content-outline-name{display:flex;align-items:center;gap:4px;min-width:0;flex:1}
+body.cloud-classes-mode .teacher-content-outline .content-outline-name>.content-title{flex:0 1 auto;min-width:0;padding-inline:2px}
+body.cloud-classes-mode .teacher-content-outline .content-outline-name>.rename-trigger{flex:none}
+body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.content-outline-name{grid-column:1/-1}
+body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>:is(.browser-end-cell,.browser-status-cell,.hierarchy-row-actions){grid-row:2}
+body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.assignment-upload-status{grid-row:3}
+@media(max-width:760px){body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.hierarchy-row-actions{grid-row:3}body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.assignment-upload-status{grid-row:4}}

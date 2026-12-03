@@ -94,7 +94,7 @@
   </main>
   <dialog id="unit-lessons-dialog" class="unit-lessons-dialog" aria-labelledby="unit-lessons-heading">
     <div class="unit-lessons-heading">
-      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit lessons</h2></div>
+      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit lessons</h2></div><button type="button" id="lesson-dialog-close" class="quiet" aria-label="Close lesson editor" hidden>×</button>
     </div>
     <input id="unit-lessons-unit-title" type="hidden">
     <section id="unit-lesson-preview" class="unit-lesson-preview" aria-label="Selected lesson preview and editor">
@@ -152,7 +152,7 @@
     <form id="text-form">
       <div class="text-editor-header">
         <button type="button" id="creation-collapse" class="secondary library-chevron" aria-label="Cancel creation" aria-expanded="true" aria-controls="text-form" hidden>⌄</button>
-        <h2 id="text-title"></h2>
+        <h2 id="text-title"></h2><button type="button" id="assignment-dialog-close" class="quiet" data-close aria-label="Close assignment editor" hidden>×</button>
         <label id="name-label"><span id="text-name-label">Name</span><input name="name" required maxlength="200" autocomplete="off"></label>
       </div>
       <input type="hidden" name="action"><input type="hidden" name="parent">
@@ -174,7 +174,6 @@
       </fieldset>
       </details>
       <div id="unit-creation-dates" hidden></div>
-      <section id="assignment-edit-schedule" hidden></section>
       <p id="creation-status" class="form-note" role="status" hidden></p>
       <p id="creation-error" class="teaching-library-error" role="alert" hidden></p>
       <div id="assignment-video-actions" hidden>
@@ -182,6 +181,7 @@
         <!-- The same Lesson Content markup used by the Unit editor is cloned here.
              No second authoring component, preview, or rich text renderer. -->
         <div id="assignment-lesson-host"></div>
+        <section id="assignment-edit-schedule" hidden></section>
         <section id="assignment-extras" class="assignment-extras" hidden>
           <h3>Assignment options</h3>
           <fieldset id="assignment-response-requirements" class="assignment-mode">
@@ -218,6 +218,7 @@
           </div>
         </section>
       </div>
+      <p id="assignment-edit-error" class="teaching-library-error" role="alert" hidden></p>
       <p id="assignment-delete-error" class="teaching-library-error" role="alert" hidden></p>
       <div class="actions"><button type="button" id="assignment-delete" class="quiet danger" hidden>Delete</button><button type="button" data-close>Cancel</button><button>Save</button></div>
     </form>
@@ -250,5 +251,5 @@
       <footer class="class-settings-footer"><button type="button" id="class-settings-cancel" class="secondary">Cancel</button><button type="submit" id="class-settings-save" class="primary">Save class</button></footer>
     </form>
   </dialog>
-  <script type="module" src="/cloud-portal.js?v=20261201-schedule-forms"></script>
+  <script type="module" src="/cloud-portal.js?v=20261202-content-modals"></script>
 </body></html>
