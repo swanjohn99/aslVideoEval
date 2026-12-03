@@ -18,7 +18,7 @@ import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createClassOrganizer} from './class-organizer-ui.js';
-import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader} from './class-browser.js';
+import {browserResults,renderBrowserRows,studentClassRow,jumpToClassYear,browserSortHeader,decorateMenuIcons} from './class-browser.js';
 import {createStudentPreferenceClient,nextOrganizationChange} from './student-class-preferences.js';
 import {contentLifecycleControls,lifecycleScheduleText,mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 
@@ -1249,6 +1249,7 @@ async function submitClassSettings(event){
   catch(error){$('class-settings-error').textContent=error.message;$('class-settings-error').hidden=false;button.disabled=false;button.textContent='Save class';}
 }
 function renderDashboard() {
+  decorateMenuIcons(document.querySelector('#classes-header-controls'));
   $('auth').hidden = true; $('dashboard').hidden = !$('teaching-library-page').hidden; $('account-actions').hidden = false;
   document.body.classList.remove('landing-mode'); document.body.classList.add('cloud-classes-mode'); $('landing-nav').hidden = true;
   $('classes-header-controls').hidden = $('dashboard').hidden;
