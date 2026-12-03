@@ -245,3 +245,21 @@ test('content rename keeps the existing revision and allows independent library 
   assert.match(unit,/expectedRevision!==item\.content_revision_id/);
   assert.match(html,/id="assignment-edit-error"[^>]*role="alert"/);
 });
+
+test('removed UI has no retained R2 upload controls, handlers or hidden roster proxy',()=>{
+  const html=read('web/index.html'),app=read('web/app.js'),video=read('web/video-interface.js');
+  const portal=read('web/cloud-portal.js'),portalHtml=read('web/cloud-portal.html');
+  const css=read('web/cloud-portal.css'),workspaceCss=read('web/classes-workspace.css');
+  for(const source of [html,app,video])assert.doesNotMatch(source,/upload-r2|r2-dialog|r2-form|r2SubmissionId|r2UsesLMS|r2Uploads/);
+  assert.match(app,/async function submitEvaluated\(/);
+  assert.match(app,/async function publishCloudReview\(/);
+  assert.doesNotMatch(portal,/const unitCount=/);
+  assert.doesNotMatch(portalHtml,/<a class="button secondary" href="\/studio">Review<\/a>/);
+  assert.doesNotMatch(css,/#account-actions>\.button\{display:none\}/);
+  assert.match(portalHtml,/id="classes-back"/);
+  assert.doesNotMatch(portal,/remove\.hidden=true|remove\.dispatchEvent/);
+  assert.doesNotMatch(workspaceCss,/\.class-settings-member input\[hidden\]/);
+  assert.match(portal,/settingsRemoveIds\.delete\(member\.id\)/);
+  assert.match(portal,/settingsRemoveIds\.add\(member\.id\)/);
+  assert.match(portal,/remove_membership_ids:\[\.\.\.teachingUI\.settingsRemoveIds\]/);
+});
