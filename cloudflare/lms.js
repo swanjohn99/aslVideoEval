@@ -209,6 +209,10 @@ function jsonInserts(env, table, records) {
     ${columns.map(column => `json_extract(value,'$.${column}')`).join(',')} FROM json_each(?)`, JSON.stringify(batch)));
 }
 async function teacherState(env, userId) {
+  const existing = await first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
+  if (existing) return existing;
+  // Two first-time callers may both miss the row. The unique key and
+  // INSERT OR IGNORE preserve the winner's state; re-read the canonical row.
   await run(env, 'INSERT OR IGNORE INTO workspace_states(user_id) VALUES(?)', userId);
   return first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
 }
@@ -1496,6 +1500,37 @@ async function attachPrivateMedia(env, user, body) {
   throw new HttpError('This video destination is unavailable.', 400);
 }
 
+// Only identical *verified* receipts are no-ops. R2 has already acknowledged
+// this exact upload and the caller has checked the bytes against the manifest.
+// Keep the original destination/session fence for both the write and a no-op
+// acknowledgement: zero changes can also mean that a newer workflow won.
+export async function persistUploadPart(env,{uploadId,workflowId,number,etag,size,digest}) {
+  const authority = `? IS NULL OR EXISTS(SELECT 1 FROM media_workflows w
+    LEFT JOIN media_destination_heads h ON h.destination_key=w.destination_key
+    WHERE w.id=? AND w.current_upload_id=? AND w.status='uploading'
+    AND ((h.latest_workflow_id=w.id AND h.generation=w.generation)
+      OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=w.id AND i.workflow_generation=w.generation)
+      OR EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=w.id AND r.workflow_generation=w.generation)))`;
+  const authorityArgs=[digest,workflowId,uploadId];
+  const stored=await run(env,`INSERT INTO upload_parts(upload_id,part_number,etag,size,verified_sha256,verified_at)
+    SELECT ?,?,?,?,?,? WHERE ${authority}
+    ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size,
+      verified_sha256=excluded.verified_sha256,verified_at=excluded.verified_at
+    WHERE excluded.verified_sha256 IS NULL OR upload_parts.verified_at IS NULL
+      OR upload_parts.etag IS NOT excluded.etag OR upload_parts.size IS NOT excluded.size
+      OR upload_parts.verified_sha256 IS NOT excluded.verified_sha256`,
+    uploadId,number,etag,size,digest,digest?Date.now():null,...authorityArgs);
+  if(changes(stored)) return {accepted:true,meta:stored.meta};
+  // A read-only acknowledgement is permitted only while the exact verified
+  // receipt and the same authority fence still hold. Never turn a rejected
+  // conditional write into a success merely because a part number exists.
+  const equivalent=digest && await first(env,`SELECT 1 FROM upload_parts
+    WHERE upload_id=? AND part_number=? AND etag=? AND size=?
+      AND verified_sha256=? AND verified_at IS NOT NULL AND (${authority})`,
+    uploadId,number,etag,size,digest,...authorityArgs);
+  return {accepted:Boolean(equivalent),meta:stored.meta};
+}
+
 async function uploadRoute(req, env, user, path) {
   if (path === '/api/uploads' && req.method === 'POST') {
     const body = await req.json();
@@ -1544,15 +1579,9 @@ async function uploadRoute(req, env, user, path) {
     }
     if (upload.kind === 'evaluated' && number === 1 && new TextDecoder().decode(bytes.slice(4, 8)) !== 'ftyp') throw new HttpError('Publish requires an exported MP4.');
     const part = await multipart.uploadPart(number, bytes);
-    const stored=await run(env, `INSERT INTO upload_parts(upload_id,part_number,etag,size,verified_sha256,verified_at)
-      SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM media_workflows w
-        LEFT JOIN media_destination_heads h ON h.destination_key=w.destination_key
-        WHERE w.id=? AND w.current_upload_id=? AND w.status='uploading'
-        AND ((h.latest_workflow_id=w.id AND h.generation=w.generation) OR EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=w.id AND i.workflow_generation=w.generation) OR EXISTS(SELECT 1 FROM assignment_submission_revisions r WHERE r.workflow_id=w.id AND r.workflow_generation=w.generation)))
-      ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size,
-        verified_sha256=excluded.verified_sha256,verified_at=excluded.verified_at`,
-      upload.id,number,part.etag,expected,digest,digest?Date.now():null,digest,workflow?.id||null,upload.id);
-    if(!changes(stored)) return json({error:{code:'UPLOAD_EXPIRED',message:'Upload session changed.'}},409);
+    const stored=await persistUploadPart(env,{uploadId:upload.id,workflowId:workflow?.id||null,
+      number,etag:part.etag,size:expected,digest});
+    if(!stored.accepted) return json({error:{code:'UPLOAD_EXPIRED',message:'Upload session changed.'}},409);
     return json({...part,number,size:expected,...(digest?{sha256:digest}:{})});
   }
   if (match[2] === 'complete' && req.method === 'POST') {
