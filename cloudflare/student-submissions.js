@@ -557,14 +557,16 @@ export async function commitStudentDraftMedia(env, student, body) {
     st(env,[
       'UPDATE media_destination_heads SET committed_workflow_id=?,committed_asset_id=?,updated_at=?',
       'WHERE destination_key=? AND latest_workflow_id=? AND generation=?',
-      "AND EXISTS(SELECT 1 FROM media_workflows WHERE id=? AND status='committed')"
-    ].join(' '),wf.id,wf.asset_id,stamp,...headArgs,wf.id),
+      "AND EXISTS(SELECT 1 FROM media_workflows WHERE id=? AND status='committed')",
+      'AND (committed_workflow_id IS NOT ? OR committed_asset_id IS NOT ?)'
+    ].join(' '),wf.id,wf.asset_id,stamp,...headArgs,wf.id,wf.id,wf.asset_id),
     st(env,[
       "UPDATE timed_attempt_takes SET recording_asset_id=?,completed_at=?,",
       "status=CASE WHEN EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=?",
       ") THEN 'submitted' ELSE 'completed' END",
-      "WHERE workflow_id=? AND workflow_generation=? AND status IN ('recording','submitted')"
-    ].join(' '),wf.asset_id,stamp,wf.id,wf.id,wf.generation)
+      "WHERE workflow_id=? AND workflow_generation=? AND status IN ('recording','submitted')",
+      "AND (recording_asset_id IS NOT ? OR completed_at IS NULL OR status IS NOT CASE WHEN EXISTS(SELECT 1 FROM submission_intents i WHERE i.workflow_id=?) THEN 'submitted' ELSE 'completed' END)"
+    ].join(' '),wf.asset_id,stamp,wf.id,wf.id,wf.generation,wf.asset_id,wf.id)
   ];
   if(matchingIntent) list.push(...attachmentStatements(env,intent.id,stamp,wf.id));
   await batch(env,list);
