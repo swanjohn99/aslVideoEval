@@ -275,3 +275,9 @@
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options>.class-grant-link{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;box-sizing:border-box;min-height:34px;padding:6px 10px;font-size:12px;line-height:20px;font-weight:500;color:#263449;background:transparent;border:0;border-radius:6px;text-decoration:none;text-align:left}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .row-menu-options>.class-grant-link:hover{background:#f4f6f9}
 .class-grant-icon{width:16px;height:16px;flex:0 0 16px;pointer-events:none}
+
+/* Publication actions are a native disclosure anchored to the status itself. */
+:is(body.cloud-classes-mode,.student-workspace-dialog) .publication-status-menu{width:fit-content;max-width:100%}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .publication-status-menu>summary.browser-status-target{display:inline-flex;min-width:0;min-height:28px;box-sizing:border-box;font-weight:600;white-space:normal}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .publication-status-menu>.row-menu-options{left:0;right:auto;width:min(234px,70vw)}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-status-target[data-publication-state=closed]{background:#f1f2f4;color:#52647b}
