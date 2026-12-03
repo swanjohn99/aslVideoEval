@@ -58,7 +58,8 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
       try {
         if(action==='schedule'&&onSchedule){await onSchedule(control);return;}
         if (!await beforeChange()) return;
-        if (secondary) { menu.open = false; summary.focus(); }
+        const actualMenu=control.closest?.('.row-menu') || (secondary ? menu : null);
+        if(actualMenu){actualMenu.open=false;actualMenu.querySelector?.('summary')?.focus();}
         const path = `/api/content/${kind}/${encodeURIComponent(item.id)}/lifecycle`;
         const snapshot = await request(path);
         openLifecycleDialog({snapshot, path, action, label, recursive, timezone, request, onChange});
@@ -94,16 +95,19 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   if(showSchedule){const schedule=actionButton('schedule','Schedule');schedule.classList.add('schedule-date-button');primary.append(schedule);}
   choices.append(actionButton('delete', 'Delete', false, true));
   for (const [label, run] of additionalSecondaryActions) {
-    choices.append(button(label, async () => {
+    const control=button(label, async () => {
       if (opening) return;
       opening = true;
       try {
         if (!await beforeChange()) return;
-        menu.open = false; summary.focus();
+        const actualMenu=control.closest?.('.row-menu') || menu;
+        actualMenu.open=false;
+        (actualMenu.querySelector?.('summary') || summary).focus();
         await run();
       } catch (error) { onError?.(error.message); }
       finally { opening = false; }
-    }));
+    });
+    choices.append(control);
   }
   if (['class', 'unit'].includes(kind)) choices.append(actionButton('publish', 'Publish All', true, true));
   menu.addEventListener('keydown', event => {
@@ -111,12 +115,22 @@ export function contentLifecycleControls({kind, item, course, request, beforeCha
   });
   if(compact){
     wrap.classList.add('compact-lifecycle');
+    const publicationMenu=node('details');
+    publicationMenu.className='row-menu publication-status-menu';
+    const target=node('summary',(currentAction==='close'?'Closed':currentStatus)+' ▾');
+    target.className='browser-status-target';
+    target.dataset.publicationState=currentAction==='close'?'closed':item.publication_state;
+    target.setAttribute('aria-label','Publication options for '+name+', currently '+currentStatus);
+    const publicationChoices=node('div');publicationChoices.className='row-menu-options';
+    publicationMenu.append(target,publicationChoices);
     for(const control of [...primary.children]){
-      if(control.classList.contains('lifecycle-state-indicator')){
-        const target=button(currentStatus+' ▾',()=>{menu.open=true;choices.querySelector('button')?.focus();});
-        target.className='lifecycle-state-indicator browser-status-target';control.replaceWith(target);
-      }else choices.prepend(control);
+      if(control.classList.contains('lifecycle-state-indicator'))control.replaceWith(publicationMenu);
+      else if(control.classList.contains('schedule-date-button'))choices.prepend(control);
+      else publicationChoices.append(control);
     }
+    publicationMenu.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&publicationMenu.open){event.preventDefault();event.stopPropagation();publicationMenu.open=false;target.focus();}
+    });
     if(showSchedule){const label=kind==='assignment'?'Due: '+lifecycleDate(item.due_at,timezone,'No due date'):lifecycleDate(item.ends_at,timezone,'No end date');const date=actionButton('schedule',label);date.className='schedule-date-button browser-text-target';primary.prepend(date);}
     summary.textContent='⋯';summary.setAttribute('aria-label','All actions for '+name);
     wrap.querySelector('.lifecycle-row-status')?.remove();
