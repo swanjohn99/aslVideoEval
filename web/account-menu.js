@@ -16,10 +16,10 @@ export async function signOutAccount() {
   location.assign('/login');
 }
 
-export async function persistAccountMode(view) {
+export async function persistAccountMode(view,{destination='/studio'}={}) {
   const response=await fetch('/api/lms/studio-view',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({view})});
   if(!response.ok)throw new Error('Could not save your mode. Please try again.');
-  location.assign('/studio');
+  location.assign(destination);
 }
 
 export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = [], onSwitchMode = persistAccountMode} = {}) {

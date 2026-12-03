@@ -1,4 +1,5 @@
 import {handleGrant} from './grant.js';
+import {classInvitationRoute} from './class-invitations.js';
 import {PROTECTED_RELEASE_ASSETS} from './protected-release-assets.js';
 import {SharedContentError} from './shared-content.js';
 import {submissionDefaults,persistSubmissionDefaults} from './submission-defaults.js';
@@ -11,7 +12,7 @@ import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 
 const routes = {
-  '/grant': '/grant.html',
+  '/grant': '/grant.html', '/invite': '/class-invitation.html',
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
   '/welcome': '/welcome.html', '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
@@ -60,6 +61,8 @@ async function handleApi(req, env, path) {
     }
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
+    const invitation=await classInvitationRoute(req,env,user,path);
+    if(invitation)return invitation;
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
     return await handleLms(req, env, user, path);
   } catch (error) {
@@ -106,6 +109,15 @@ export default {
       catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+    if (['/invite','/invite/','/class-invitation.html'].includes(url.pathname)) {
+      if(!env.DB)return json({error:'Database unavailable.'},503);
+      if(!['GET','HEAD'].includes(request.method))return json({error:'Method not allowed.'},405);
+      const destination='/invite?'+new URLSearchParams({code:url.searchParams.get('code')||''});
+      const user=await actorFor(request,env.DB);
+      if(!user)return Response.redirect(new URL('/login?'+new URLSearchParams({next:destination}),url.origin),302);
+      if(user.onboarding_pending)return Response.redirect(new URL('/welcome?'+new URLSearchParams({next:destination}),url.origin),302);
+      if(url.pathname!=='/invite')return Response.redirect(new URL(destination,url.origin),302);
+    }
     if (['/grant','/grant/','/grant.html'].includes(url.pathname)) {
       if(!env.DB)return json({error:'Database unavailable.'},503);
       const user=await actorFor(request,env.DB);
@@ -124,20 +136,23 @@ export default {
     if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
       const user = await actorFor(request,env.DB);
       const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
-      if (welcome && !user) return Response.redirect(new URL('/login',url.origin),302);
+      const next=safeNext(url.searchParams.get('next'));
+      const invitationNext=next&&new URL(next,url.origin).pathname==='/invite'?next:null;
+      if (welcome && !user) return Response.redirect(new URL(invitationNext?'/login?'+new URLSearchParams({next:invitationNext}):'/login',url.origin),302);
       if (user?.onboarding_pending && !welcome) return Response.redirect(new URL('/welcome',url.origin),302);
-      if (welcome && user && !user.onboarding_pending) return Response.redirect(new URL('/studio',url.origin),302);
+      if (welcome && user && !user.onboarding_pending) return Response.redirect(new URL(invitationNext||'/studio',url.origin),302);
     }
     const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
     const assetUrl = new URL(request.url); assetUrl.pathname = path;
     const assetResponse = await env.ASSETS.fetch(new Request(assetUrl, request));
     // Preserve a validated app destination across the Google OAuth round trip.
-    if (url.pathname === '/login' && !request.headers.get('Cookie')?.includes('still_session=')) {
+    if (['/login','/signup'].includes(url.pathname)) {
       const next = safeNext(url.searchParams.get('next'));
       if (next) {
         const response = new Response(assetResponse.body, assetResponse);
         response.headers.append('Set-Cookie', '__Host-still_login_next=' + encodeURIComponent(next) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
         response.headers.set('Cache-Control', 'no-store');
+        response.headers.set('Referrer-Policy','no-referrer');
         return response;
       }
     }

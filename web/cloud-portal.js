@@ -454,6 +454,13 @@ function showAuth() {
   $('classes-header-controls').hidden = true;
   accountMenu.setUser(null);
   document.body.classList.add('landing-mode'); $('landing-nav').hidden = false;
+  // Explicitly pass the requested destination to both providers; safeNext
+  // validates it server-side, in addition to the existing login-next cookie.
+  const next=new URLSearchParams(location.search).get('next');
+  for(const provider of ['google','microsoft']){
+    const target='/api/auth/'+provider+'/start';
+    $(provider+'-sign-in').href=next?target+'?'+new URLSearchParams({next}):target;
+  }
   $('google-sign-in').hidden = !status?.google_configured;
   $('microsoft-sign-in').hidden = !status?.microsoft_configured;
   if (!status?.google_configured && !status?.microsoft_configured) authMessage('Sign-in is not configured yet. Please check back soon.');

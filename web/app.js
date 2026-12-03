@@ -4539,7 +4539,7 @@ async function loadLmsContext() {
         const preferredView = lmsDashboard.studio_view === 'participating' ? 'participating' : 'teaching';
         const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
         const resolvedView = explicitView || preferredView;
-        // The participant list is never filtered by URL class or assignment.
+        // Keep the participant list, but preserve the explicit class navigation context.
         allParticipating = resolvedView === 'participating';
         const classes = [...lmsDashboard.classes_teaching, ...lmsDashboard.classes_participating];
         const byAssignment = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === requestedAssignment)));
@@ -4558,7 +4558,7 @@ async function loadLmsContext() {
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
         lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-        if (allParticipating && (requestedUnitLessonId || requestedUnitId || requestedAssignment || params.get('tab'))) {
+        if (allParticipating && (requestedClass || requestedUnitLessonId || requestedUnitId || requestedAssignment || params.get('tab'))) {
           const next = new URLSearchParams({view: storage.view, class: requestedClass || '', unit: requestedUnitId || ''});
           if (requestedUnitLessonId) next.set('unit_lesson',requestedUnitLessonId);
           if(requestedAssignment)next.set('assignment',requestedAssignment);
@@ -4755,8 +4755,8 @@ async function boot() {
       const requestedUnit=requestedCourse?.units.find(row=>row.id===params.get('unit'));
       if(explicitLesson){studioKind='lessons';selectedUnitLesson=explicitLesson;lmsClassId=explicitLesson.class_id;unitDiscussionContext=studioUnit({classId:explicitLesson.class_id,unitId:explicitLesson.unit_id});state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;}
       else if(explicitAssignment&&state.assignments.some(row=>row.id===explicitAssignment.assignment.id)){studioKind='assignments';selectedUnitLesson=unitDiscussionContext=null;lmsClassId=explicitAssignment.course.id;state.session.assignment_id=explicitAssignment.assignment.id;state.session.submission_id=state.submissions.find(row=>row.assignment_id===explicitAssignment.assignment.id)?.id||null;state.session.feedback_id=null;}
-      else if(typed || requestedUnit){
-        const kind=typed||'lessons',context=requestedCourse?{classId:requestedCourse.id,unitId:requestedUnit?.id||visibleBreadcrumbUnits(requestedCourse)[0]?.id||null}:studioContext();
+      else if(typed || requestedUnit || (isLmsStudent&&requestedCourse)){
+        const kind=typed||(requestedUnit?'lessons':'assignments'),context=requestedCourse?{classId:requestedCourse.id,unitId:requestedUnit?.id||visibleBreadcrumbUnits(requestedCourse)[0]?.id||null}:studioContext();
         studioKind=kind;const target=studioResolve(kind,context,false);
         if(!target.itemId)setStudioEmpty(kind,context);
         else if(kind==='lessons'){selectedUnitLesson=studioLessons().find(row=>row.item.id===target.itemId)?.item;unitDiscussionContext=studioUnit(context);state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;}
