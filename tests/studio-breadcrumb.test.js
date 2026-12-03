@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {visibleBreadcrumbClasses,visibleBreadcrumbUnits} from '../web/breadcrumb-visibility.js';
+import {studioReleaseFilter,studioUnits} from '../web/studio-publication.js';
 import {createStudioNavigation} from '../web/studio-navigation.js';
 
 const source=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
@@ -20,10 +20,10 @@ const course=(units)=>({id:'c',name:'ASL',relationship:'teaching',units});
 // Exercise the actual app functions with a small DOM and navigation environment.
 function fixture(classes,{tabbed=true,emptyContext=null}={}){
   const nodes=new Map();
-  const env={element,visibleBreadcrumbClasses,visibleBreadcrumbUnits,URLSearchParams,
+  const env={element,studioUnits,URLSearchParams,
     $:id=>{if(!nodes.has(id))nodes.set(id,element('div'));return nodes.get(id);},
     document:{querySelector:()=>null},cloudStorage:true,isLmsTeacher:true,isLmsStudent:false,
-    lmsClassTree:{classes},lmsClassId:'c',studioEmptyContext:emptyContext,
+    lmsClassTree:{classes},lmsDashboard:null,lmsClassId:'c',studioEmptyContext:emptyContext,
     studioKind:'assignments',unitDiscussionContext:null,selectedUnitLesson:null,
     state:{session:{assignment_id:null,submission_id:null,feedback_id:null},assignments:[],submissions:[]},
     storage:{view:'teaching'},studioTransition:null,allParticipating:false,teacherFeedbackOpen:false,
@@ -34,7 +34,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     renderStudentWorkspaceActions(){},
     updateTeacherUploadVisibility(){},cacheCurrentTeacherAssignment(){},
     feedbackHandoff:{cancel(){}},render(){},historyReplace:url=>{env.url=url;},
-    studioReleaseFilter:dashboard=>dashboard,
+    studioReleaseFilter,
     fetch:async()=>({ok:true,json:async()=>env.dashboard}),
     selectUnitContext:(c,u)=>{env.selection={classId:c.id,unitId:u.id};},
     applyAssignmentSelection:id=>{env.state.session.assignment_id=id;},
@@ -72,7 +72,7 @@ test('navigation refresh adopts the first visible unit in a previously empty cla
   const app=fixture([course([])],{emptyContext:{classId:'c',unitId:null}});
   assert.equal(app.controls().Unit.disabled,true);
   app.dashboard={classes_teaching:[course([
-    {...emptyUnit('hidden'),breadcrumb_hidden:1},emptyUnit('new')])],classes_participating:[]};
+    {...emptyUnit('hidden'),publication_state:'draft'},emptyUnit('new')])],classes_participating:[],content_lifecycle_active:true};
   await app.refresh();
   assert.equal(app.controls().Unit.value,'new');
   assert.equal(app.studioEmptyContext.unitId,'new');
@@ -104,7 +104,8 @@ test('refresh preserves an explicit unit selection and does not adopt hidden uni
   await app.refresh();
   assert.equal(app.controls().Unit.value,'chosen');
   app.studioEmptyContext={classId:'c',unitId:null};
-  app.dashboard.classes_teaching=[course([{...emptyUnit(),breadcrumb_hidden:1}])];
+  app.dashboard.content_lifecycle_active=true;
+  app.dashboard.classes_teaching=[course([{...emptyUnit(),publication_state:'draft'}])];
   await app.refresh();
   assert.equal(app.controls().Unit.disabled,true);
   assert.equal(app.context().unitId,null);

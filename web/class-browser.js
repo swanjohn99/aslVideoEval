@@ -76,10 +76,7 @@ function menuIconKey(label){
   if(text.startsWith('delete'))return 'delete';
   if(text==='schedule')return 'calendar';
   if(text.startsWith('create new'))return 'plus';
-  if(text==='manage lessons')return 'lessons';
   if(text.includes('library'))return 'library';
-  if(text==='hide')return 'hide';
-  if(text==='unhide')return 'eye';
   if(text==='slide recorder')return 'video';
   if(text.startsWith('import '))return 'import';
   return null;
