@@ -33,6 +33,18 @@ const eligibility=`c.deleted_at IS NULL AND c.publication_state='published'
   AND EXISTS(SELECT 1 FROM lifecycle_policy WHERE singleton=1 AND active_protocol=2 AND writes_available=1)
   AND NOT EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`;
 export async function classInvitationRoute(req,env,user,path){
+  const ownerMatch=/^\/api\/classes\/([^/]+)\/invitation$/.exec(path);
+  if(ownerMatch){
+    if(req.method!=='GET')return error('Method not allowed.',405);
+    if(!user)return error('Sign in is required.',401);
+    const db=env.lifecycleDB||env.contentSystemEnv?.rawContentDB||env.DB;
+    const row=await first(db,`SELECT i.code FROM class_invitations i JOIN classes c ON c.id=i.class_id
+      WHERE c.id=? AND c.owner_id=? AND c.deleted_at IS NULL`,decodeURIComponent(ownerMatch[1]),user.id);
+    if(!row)return error('This class invitation is unavailable.',404);
+    const url=new URL('/invite',req.url);
+    url.searchParams.set('code',row.code);
+    return respond({url:url.href});
+  }
   const match=/^\/api\/class-invitations\/([^/]+)$/.exec(path);
   if(!match)return null;
   if(!['GET','POST'].includes(req.method))return error('Method not allowed.',405);
