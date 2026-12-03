@@ -39,6 +39,10 @@ async function fixture(t,lifecycle=true,participating=false){
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     const json=value=>route.fulfill({json:value});
     if(path==='/api/auth/status')return json({user});
+    if(/^\/api\/classes\/(current|draft)\/invitation$/.test(path)){
+      const code=path.includes('/draft/')?'d'.repeat(32):'c'.repeat(32);
+      return json({url:new URL('/invite?code='+code,request.url()).href});
+    }
     if(path==='/api/lms/dashboard'){dashboardReads++;return json({user,content_lifecycle_active:lifecycle,classes_teaching:courses,classes_participating:participating?courses.filter(c=>c.publication_state==='published').map(c=>({...c,student_organization:{active:c.id==='current',explicitly_added:false,favorite:false,revision:0}})):[]});}
     if(path==='/api/class-labels')return json({labels,memberships});
     if(path==='/api/class-labels/classes/current/tags'&&method==='PUT'){
@@ -282,4 +286,30 @@ test('class add controls are neutral, menu commands have decorative icons and ex
   await page.getByRole('button',{name:'Collapse Current class',exact:true}).waitFor();
   assert.equal(await page.locator('.browser-back').count(),0);
   assert.deepEqual(f.errors,[]);
+});
+
+
+test('invitation copy is present for published and draft classes, with success and clipboard failure feedback',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(()=>{
+    window.copied=[];
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copied.push(value);}}});
+  });
+  for(const [tab,name,code] of [['Published','Current class','c'],['Draft','Existing draft','d']]){
+    await page.getByRole('button',{name:tab,exact:true}).click();
+    const card=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:name,exact:true})});
+    await card.getByLabel('All actions for '+name,{exact:true}).click();
+    await card.getByRole('button',{name:'Copy invitation link',exact:true}).click();
+    await page.locator('#message').filter({hasText:'Invitation link copied'}).waitFor();
+    const url=await page.evaluate(()=>window.copied.at(-1));
+    assert.equal(new URL(url).pathname,'/invite');
+    assert.equal(new URL(url).searchParams.get('code'),code.repeat(32));
+  }
+  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw new Error('denied');};});
+  const draft=page.locator('.teaching-class').filter({has:page.getByRole('button',{name:'Existing draft',exact:true})});
+  await draft.getByLabel('All actions for Existing draft',{exact:true}).click();
+  await draft.getByRole('button',{name:'Copy invitation link',exact:true}).click();
+  await page.locator('#message.error').filter({hasText:'Could not copy the invitation link'}).waitFor();
+  await draft.getByRole('button',{name:'Edit Existing draft settings'}).click();
+  assert.equal(await page.locator('#class-settings-add-emails').count(),0);
 });
