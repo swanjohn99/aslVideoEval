@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {organizerSelection,organizedClasses,classFilterStatus,classEndDate,recentClassYears,nearestClassYear,orderClassesByEnd} from '../web/class-organization.js';
+import {organizerSelection,organizedClasses,classFilterStatus,classEndDate,relevantClassYears,nearestClassYear,orderClassesByEnd} from '../web/class-organization.js';
 import {matchesTagsAndFavorite,addTagValues} from '../web/collection-tag-model.js';
 
 const now=Date.parse('2026-12-01T17:00:00Z');
@@ -33,7 +33,10 @@ test('end-date ordering ignores creation, treats unscheduled ends as infinity, a
   const values=[course('a',{ends_at:100,created_at:999}),course('b',{ends_at:200,created_at:1}),course('open')];
   assert.deepEqual(orderClassesByEnd(values).map(c=>c.id),['open','b','a']);
   assert.deepEqual(orderClassesByEnd(values,'asc').map(c=>c.id),['a','b','open']);
-  assert.deepEqual(recentClassYears(new Date(2026,11,1)),['2026','2025','2024','2023','2022']);
+  assert.deepEqual(relevantClassYears(courses,now),['2026','2024']);
+  assert.deepEqual(relevantClassYears([courses[3]],now),[]);
+  assert.deepEqual(relevantClassYears([],now),[]);
+  assert.deepEqual(relevantClassYears(Array.from({length:7},(_,i)=>course('y'+i,{ends_at:Date.parse(`${2026-i}-06-01T17:00:00Z`)})),now),['2026','2025','2024','2023','2022']);
   assert.equal(nearestClassYear('2024',['2026','2022','2023']),'2023');
   assert.equal(nearestClassYear('2024',['','2024','2023']),'2024');
   assert.equal(nearestClassYear('2024',['']),null);

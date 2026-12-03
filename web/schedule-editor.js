@@ -28,8 +28,16 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
     element.append(period.group);
   }else field('end','End date (blank = no end)',scheduleDate(item.ends_at,timezone,true));
   if(item.kind==='class'){
-    field('timezone','Class timezone',timezone,'text');
-    field('deadline_time','Submission deadline time',deadlineTime,'time');
+    const group=node('div');group.className='class-submission-inline';
+    const time=field('deadline_time','Submission at',deadlineTime,'time',false);
+    time.setAttribute('aria-label','Submission deadline time');
+    const zone=node('select');zone.setAttribute('aria-label','Submission timezone');
+    const common=[['America/New_York','Eastern (EST/EDT)'],['America/Chicago','Central'],['America/Denver','Mountain'],['America/Los_Angeles','Pacific'],['Europe/London','United Kingdom'],['Asia/Kolkata','India Standard Time'],['UTC','UTC']];
+    const choices=new Map(common);
+    for(const value of [timezone,...(Intl.supportedValuesOf?.('timeZone')||[])])if(!choices.has(value))choices.set(value,value);
+    for(const [value,label] of choices){const option=node('option',label);option.value=value;zone.append(option);}
+    zone.value=timezone;fields.set('timezone',zone);original.set('timezone',zone.value);
+    const label=node('label','Submission at');label.append(time);group.append(label,zone);element.append(group);
   }
   function changedPatch(currentItem=item){
     const patch={};

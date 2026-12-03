@@ -207,7 +207,7 @@
 
 /* Shared outline presentation: these rules deliberately replace the old card/action grids. */
 :is(body.cloud-classes-mode,.student-workspace-dialog) .cloud-class{border:0;border-bottom:1px solid #d9e0e8;border-radius:0;box-shadow:none;margin:0;background:#fff}
-:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row{display:grid;grid-template-columns:32px minmax(180px,1fr) var(--browser-date-width,145px) var(--browser-status-width,155px) var(--browser-action-width,60px);gap:10px;align-items:center;padding:15px 8px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row{display:grid;grid-template-columns:32px minmax(180px,1fr) var(--browser-date-width,230px) var(--browser-status-width,155px) var(--browser-action-width,150px);gap:10px;align-items:center;padding:15px 8px}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.accordion-name{grid-column:2;grid-row:1;flex-wrap:wrap;min-width:0}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.accordion-toggle{grid-column:1;grid-row:1}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-end-cell{grid-column:3;grid-row:1;font-size:12px}
@@ -219,13 +219,13 @@
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-status-target[data-publication-state=draft]{background:#eef1f5;color:#52647b}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row>.browser-secondary-metadata,:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row>.browser-end-cell,:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-expanded-row .rename-trigger{display:none}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.browser-secondary-metadata .content-lifecycle-controls{display:none}
-:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-actions>summary{background:transparent!important;border:0!important;color:#52647b!important}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-actions>summary{background:transparent!important;border:1px solid #cbd4e0!important;color:#52647b!important;white-space:nowrap;padding:5px 9px;border-radius:6px;font-size:12px}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .teaching-unit{border:0;border-top:1px solid #e3e9f0;border-radius:0}
-:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header{display:grid;grid-template-columns:minmax(180px,1fr) var(--browser-date-width,145px) var(--browser-status-width,155px) var(--browser-action-width,60px);gap:10px;padding:8px 8px 8px 50px;border-bottom:1px solid #d9e0e8}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header{display:grid;grid-template-columns:minmax(180px,1fr) var(--browser-date-width,230px) var(--browser-status-width,155px) var(--browser-action-width,150px);gap:10px;padding:8px 8px 8px 50px;border-bottom:1px solid #d9e0e8}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header button{text-align:left;border:0;background:transparent;color:#52647b;font-size:12px}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .compact-lifecycle .lifecycle-primary-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-branch-tools{display:flex;justify-content:flex-end;padding:8px}
-:is(body.cloud-classes-mode,.student-workspace-dialog) .student-browser{--browser-date-width:120px;--browser-status-width:90px;--browser-action-width:200px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .student-browser{--browser-date-width:230px;--browser-status-width:90px;--browser-action-width:200px}
 @media(max-width:700px){
  :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row,:is(body.cloud-classes-mode,.student-workspace-dialog) .student-class .browser-outline-row{grid-template-columns:32px minmax(0,1fr) 48px}
  :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions{grid-column:3;grid-row:1;flex-wrap:wrap}
@@ -255,3 +255,12 @@
 .organizer-date-fields input{box-sizing:border-box;width:100%;min-width:0}
 .organizer-active-date{display:flex;flex-wrap:wrap;margin-top:.4rem}
 .organizer-active-date button{font-size:.82rem;padding:.3rem .55rem;min-height:30px}
+
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row .browser-secondary-metadata .class-label-associations{padding:0;max-width:100%;flex-wrap:wrap}
+.class-label-associations button.library-tag-chip{border:0;min-height:24px;cursor:pointer;font-weight:400}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .class-accordion-row.browser-outline-row>.hierarchy-row-actions{gap:6px;flex-wrap:wrap;align-items:center}
+
+.class-submission-inline{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.class-submission-inline>label{display:flex;align-items:center;gap:8px;flex:0 1 auto}
+.class-submission-inline>select{max-width:100%;width:auto;min-width:0}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-outline-row>.hierarchy-row-actions>.browser-actions>summary{min-width:max-content}

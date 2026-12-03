@@ -565,8 +565,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .organizer-tag-overflow{position:static;flex:0 0 auto}
 .organizer-tag-overflow>summary{cursor:pointer;border:1px solid #cbd4e0;border-radius:6px;padding:.35rem .6rem;font-size:.86rem;white-space:nowrap}
 .organizer-tag-overflow-panel{position:absolute;top:calc(100% + .25rem);right:0;z-index:20;box-sizing:border-box;width:min(360px,100%);padding:.65rem;background:white;border:1px solid #cbd4e0;border-radius:8px;box-shadow:0 6px 22px #17324d25}
-body.cloud-classes-mode .class-accordion-row .accordion-name>.class-label-associations{flex:0 1 auto;min-width:0;max-width:45%;align-items:center}
-body.cloud-classes-mode .class-accordion-row .accordion-name>.class-label-associations .library-edit-tags{padding:.2rem .3rem;min-height:28px;white-space:nowrap}
 #class-settings-tags .library-tag-inline{display:grid;gap:.5rem}
 #class-settings-tags .library-tag-popover-heading,#class-settings-tags .library-tag-popover-footer{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
-@media(max-width:600px){body.cloud-classes-mode .class-accordion-row .accordion-name{flex-wrap:wrap}body.cloud-classes-mode .class-accordion-row .accordion-name>.class-label-associations{max-width:100%}}
+@media(max-width:600px){body.cloud-classes-mode .class-accordion-row .accordion-name{flex-wrap:wrap}}
