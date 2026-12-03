@@ -25,16 +25,18 @@ export function browserSortHeader(organizer,level){
 }
 // Shared content-type glyphs for teacher and student hierarchy rows.
 export function contentKindIcon(kind){
-  const lesson=kind==='lesson',label=lesson?'Lesson':'Assignment';
-  const icon=el('span','content-kind '+(lesson?'lesson':'assignment'));
+  const hierarchy=kind==='class'||kind==='unit';
+  const type=hierarchy||kind==='lesson'?kind:'assignment';
+  const label=type[0].toUpperCase()+type.slice(1);
+  const icon=el('span','content-kind '+type);
   icon.title=label;icon.setAttribute('role','img');icon.setAttribute('aria-label',label);
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','18');svg.setAttribute('height','18');
-  svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',hierarchy?'16':'18');svg.setAttribute('height',hierarchy?'16':'18');
+  svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width',hierarchy?'2':'1.8');
   svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
   svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
   const path=document.createElementNS(svg.namespaceURI,'path');
-  path.setAttribute('d',lesson?'M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z':'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01');
+  path.setAttribute('d',type==='class'?'M22 10 12 5 2 10l10 5 10-5v6 M6 12v5c3.5 3 8.5 3 12 0v-5':type==='unit'?'m12 2 10 5-10 5L2 7l10-5Z m-10 10 10 5 10-5 M2 17l10 5 10-5':type==='lesson'?'M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z':'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01');
   svg.append(path);icon.append(svg);return icon;
 }
 
@@ -209,7 +211,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
   const row=el('div','accordion-row class-accordion-row');
   const title=el('div','accordion-name');
   const name=button(course.name,onClassToggle,'accordion-name-button');name.setAttribute('aria-expanded',String(expanded));
-  title.append(name);if(!expanded)title.append(organizer.favorite(course),organizer.associations(course));
+  title.append(contentKindIcon('class'),name);if(!expanded)title.append(organizer.favorite(course),organizer.associations(course));
   const metadata=el('div','class-row-metadata');
   const status=el('span','content-badge',org?.active?'Active':course.status==='future'?'Future':'Inactive');
   metadata.append(status);
@@ -236,7 +238,7 @@ export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassTo
     const unitMatch=match.units.get(unit.id),open=unitExpanded(unit,unitMatch);
     const section=el('section','teaching-unit'),unitRow=el('div','accordion-row unit-accordion-row'),unitName=el('div','accordion-name');
     const toggle=()=>onUnitToggle(unit,!open);
-    const title=button(unit.title,toggle,'accordion-name-button');title.setAttribute('aria-expanded',String(open));unitName.append(title);
+    const title=button(unit.title,toggle,'accordion-name-button');title.setAttribute('aria-expanded',String(open));unitName.append(contentKindIcon('unit'),title);
     unitRow.append(expander(unit.title,open,toggle,'unit:'+unit.id),unitName,el('span','form-note',open?'':classEndDate({...unit,schedule_timezone:course.schedule_timezone})||'No end date'),el('span','unit-content-count',open?'':itemsFor(unit).length+' items'));
     mark(unitRow,unitMatch?.title);section.append(unitRow);
     if(open){
