@@ -309,7 +309,6 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-classes-mode .brand{gap:6px;font:600 1rem/1 system-ui,sans-serif;letter-spacing:-.02em}
 .cloud-classes-mode .brand-mark{width:25px;height:25px}
 .cloud-classes-mode .brand-caption{display:none}
-.cloud-classes-mode #account-actions>.button{display:none}
 .cloud-classes-mode .cloud-main{max-width:1320px;padding:0 1.5rem 4rem}
 .classes-toolbar:not([hidden]){display:flex;flex:1;min-width:0;align-items:center;gap:.65rem}
 .classes-toolbar .class-search{flex:1;min-width:0;max-width:none}
