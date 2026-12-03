@@ -314,7 +314,7 @@ function message(text, error = false) {
 const classesPageTitle = document.title;
 let returnToLibraryEditor = false, skipNextEditorClose = false;
 let inlineAssignmentHost = null, inlineAssignmentMount = null;
-let inlineAssignmentBaseline = null;
+let inlineAssignmentBaseline = null, modalAssignmentBaseline = null;
 let inlineCreationHost = null, inlineCreationMount = null, inlineCreationBaseline = null;
 function creationDraftSnapshot(){
   const form=$('text-form');
@@ -555,13 +555,15 @@ function openText(action, parent, title, assignment = false, current = null, inl
   form.elements.name.value = current?.name ?? current?.value ?? '';
   $('text-title').textContent = title;
   $('text-title').hidden = !!inlineAssignmentHost;
+  dialog.classList.toggle('hierarchy-content-modal',!!(assignment&&current?.id&&!inlineAssignmentHost));
+  $('assignment-dialog-close').hidden=!(assignment&&current?.id&&!inlineAssignmentHost);
   dialog.classList.toggle('hierarchy-creation-editor',!!inlineCreationHost);
   dialog.setAttribute('aria-labelledby','text-title');
   $('creation-collapse').hidden=!inlineCreationHost;
   $('text-name-label').textContent=action==='class'?'Class name':unit?'Unit name':'Name';
   form.elements.name.placeholder=inlineCreationHost?`Enter a ${action} name`:'';
   const submit=form.querySelector('.actions button:last-child');
-  submit.textContent=inlineCreationHost?`Create ${action}`:'Save';
+  submit.textContent=inlineCreationHost?`Create ${action}`:assignment&&current?.id?'Save changes':'Save';
   submit.disabled=!!inlineCreationHost;
   $('creation-status').hidden=!inlineCreationHost;
   $('creation-status').textContent=`New ${action} · Nothing saved`;
@@ -645,6 +647,7 @@ function openText(action, parent, title, assignment = false, current = null, inl
     if(course){scheduleHost.hidden=false;assignmentEmbeddedSchedule=mountEmbeddedSchedule({host:scheduleHost,kind:'assignment',id:current.id,course,request,onChange:()=>refresh()});}
   }
   inlineAssignmentBaseline=inlineAssignmentHost?assignmentDraftSnapshot():null;
+  modalAssignmentBaseline=assignment&&current?.id&&!inlineAssignmentHost?assignmentDraftSnapshot():null;
   inlineCreationBaseline=inlineCreationHost?creationDraftSnapshot():null;
   if(inlineCreationHost)form.elements.name.focus({preventScroll:true});
   if (assignment && !current?.id)
@@ -747,7 +750,7 @@ function breadcrumbVisibilityButton(kind,item) {
   button.setAttribute('aria-label', (hidden ? 'Unhide ' : 'Hide ') + (item.name || item.title) + ' in breadcrumb');
   return button;
 }
-const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map()};
+const teachingUI={openClassId:null,openUnits:new Set(),searchClassId:undefined,searchUnits:new Map(),query:'',periods:readClassPeriods(null),periodsLoadedFor:null,settingsClass:null,settingsRemoveIds:new Set(),classNameDrafts:new Map(),unitNameDrafts:new Map(),contentNameDrafts:new Map()};
 const searchingClasses=()=>Boolean(teachingUI.query.trim());
 const organizerOpenClasses=new Set();
 const studentClassesView=new URLSearchParams(location.search).get('view')==='participating';
@@ -801,8 +804,8 @@ function scheduleControls(kind,course,unit=null,item=null,classRow=false){
   if(data?.content_lifecycle_active)return contentLifecycleControls({kind,item:kind==='class'?course:kind==='unit'?unit:item,course,
     compact:true,request,beforeChange:()=>dismissInlineEditor(false),onChange:()=>refresh(),onError:text=>message(text,true),showSchedule:kind!=='class',showStatus:kind!=='class',additionalSecondaryActions:classRow&&kind==='class'?classMenuActions(course):[],
     onSchedule:kind==='unit'?()=>openUnitSettings(course,unit,'schedule'):kind==='assignment'?control=>{
-      if($('text-form').dataset.editId!==item.id||!assignmentEmbeddedSchedule)control.closest('.ordered-content-row')?.querySelector('.content-title')?.click();
-      if($('text-form').dataset.editId===item.id)assignmentEmbeddedSchedule?.focus();
+      if(!$('text-dialog').open)openAssignmentSettings(unit,item);
+      if($('text-dialog').open&&$('text-form').dataset.editId===item.id)assignmentEmbeddedSchedule?.focus();
     }:null});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
@@ -1003,9 +1006,45 @@ function teachingMenu(course,unit=null){
   }
   menu.append(choices);return menu;
 }
-function openInlineLesson(unit,host,lessonId=null){
+function openInlineLesson(unit,host){
   if(!dismissInlineEditor(false))return;
-  void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId,addNew:!lessonId,inlineHost:host});
+  void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true,inlineHost:host});
+}
+function openAssignmentSettings(unit,item){
+  openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich});
+}
+function openLessonSettings(unit,item){
+  if(!dismissInlineEditor(false))return;
+  void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId:item.id});
+}
+async function renameAssignment(item,title){
+  const path='/api/assignments/'+encodeURIComponent(item.id);
+  const current=await request(path);
+  if(current.source?.mode==='link')throw new Error('Edit the original in Assignment Library.');
+  if(item.content_revision_id&&current.content_revision_id!==item.content_revision_id)throw new Error('Assignment changed. Refresh before renaming.');
+  if(!current.content||!current.content_revision_id)throw new Error('Assignment content is unavailable.');
+  return request(path,{method:'PATCH',body:JSON.stringify({content_revision_id:current.content_revision_id,content:{...current.content,title}})});
+}
+function contentNameControl(unit,item,open){
+  const name=document.createElement('div');name.className='content-outline-name';
+  const key=item.kind+':'+item.id,original=item.title||'';
+  name.append(contentKindIcon(item.kind));
+  if(teachingUI.contentNameDrafts.has(key)){
+    const entry=teachingUI.contentNameDrafts.get(key);
+    name.append(beginInlineRename(item.kind==='assignment'?'Assignment':'Lesson',entry.value,
+      title=>item.kind==='assignment'?renameAssignment(entry.item,title):unitLessonEditor.renameLesson(unit.id,item.id,title,entry.item.content_revision_id),
+      {baseline:entry.item.title||'',onInput:value=>{entry.value=value;},onSave:()=>teachingUI.contentNameDrafts.delete(key),
+        onCancel:()=>{teachingUI.contentNameDrafts.delete(key);renderDashboard();restoreClassFocus('content:'+item.id);}}));
+  }else{
+    const title=actionButton(original||item.kind,open);title.className='content-title';
+    title.setAttribute('aria-label','Edit '+item.kind+': '+original);focusKey(title,'content:'+item.id);name.append(title);
+    const rename=actionButton('✎',()=>{if(!dismissInlineEditor(false))return;teachingUI.contentNameDrafts.set(key,{value:original,item});renderDashboard();document.querySelector('[data-content-rename-id="'+CSS.escape(key)+'"] input')?.focus();});
+    rename.className='rename-trigger';rename.setAttribute('aria-label','Rename '+original);
+    rename.disabled=!!(item.library_id||item.source?.mode==='link'||item.replacement_not_allowed);
+    rename.title=rename.disabled?'This content is linked or protected. Edit the source or use the existing replacement workflow.':'Rename '+original;
+    name.append(rename);
+  }
+  name.dataset.contentRenameId=key;return name;
 }
 function creationHost(unit){
   const findHost=()=>[...document.querySelectorAll('.teaching-unit')]
@@ -1046,19 +1085,17 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
   for(const item of (data.content_lifecycle_active?organizer.sortItems(unit.content_items||[],'content'):unit.content_items||[])){
     const group=document.createElement('div');group.className='ordered-content-group';
     const row=document.createElement('div');row.className='ordered-content-row';if(item.replaces_assignment_id)row.classList.add('replacement-assignment-row');
-    const type=contentKindIcon(item.kind);
-    const host=document.createElement('div');host.className='inline-assignment-host';host.hidden=true;
-    const edit=actionButton('› '+(item.title||type.title),()=>item.kind==='lesson'
-      ? openInlineLesson(unit,host,item.id)
-      : openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich,video_asset_id:item.video_asset_id,extra_time_seconds:item.extra_time_seconds,max_attempts:item.max_attempts,continuous_recording_only:item.continuous_recording_only,quiz_question_count:item.quiz_question_count,video_filename:item.video_filename,replacement_not_allowed:item.replacement_not_allowed,has_submissions:item.has_submissions,release_at:item.release_at,closes_at:item.closes_at,timing_revision:item.timing_revision},host));
-    edit.classList.add('content-title');edit.setAttribute('aria-label','Expand '+item.kind+': '+item.title+(searchMatch?.items.has(item.id)?' (search match)':''));focusKey(edit,'content:'+item.id);row.append(type,edit,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
+    const open=()=>item.kind==='lesson'?openLessonSettings(unit,item):openAssignmentSettings(unit,item);
+    const name=contentNameControl(unit,item,open);
+    row.append(name,scheduleControls(item.kind,course,unit,item));markSearchMatch(row,searchMatch?.items.has(item.id));
     if(item.kind==='assignment'){
       const badge=document.createElement('span');badge.className='content-badge';badge.textContent=data.content_lifecycle_active?(item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.extra_time_seconds!=null?'Timed':Number(item.quiz_question_count)>0?'Quiz':''):!item.release_at?'Draft · hidden from students':item.scheduled?'Scheduled':item.participation_status==='fully_closed'?'Historical':item.participation_status==='closed_to_new_participants'?'Existing participants only':item.closed?'Closed':item.extra_time_seconds!==null?'Timed':Number(item.quiz_question_count)>0?'Quiz':'Available';const version=item.replaces_assignment_id?'Replacement':item.replacement_children?.length?'Original':'';if(version)badge.textContent=[version,badge.textContent].filter(Boolean).join(' · ');if(badge.textContent)row.append(badge);
       if(!item.library_id&&(item.can_create_replacement??(item.replacement_not_allowed&&!item.replacement_children?.some(child=>!child.release_at)))){row.append(actionButton('Create replacement',async()=>{try{await request('/api/assignments/'+encodeURIComponent(item.id)+'/replacements',{method:'POST',body:JSON.stringify({client_request_id:crypto.randomUUID()})});await refresh();}catch(error){message(error.message,true);}}));}
       const sync=document.createElement('span');sync.className='form-note assignment-upload-status';sync.dataset.assignmentUploadId=item.id;row.append(sync);
     }
-    if(data.content_lifecycle_active)decorateTeacherContentRow(row,item,edit);
-    group.append(row,host);if(item.replacement_children?.length){const children=renderOrderedTeachingContent(course,{...unit,content_items:item.replacement_children},searchMatch);children.style.marginInlineStart='20px';children.setAttribute('aria-label','Assignment replacements');group.append(children);}list.append(group);
+    if(data.content_lifecycle_active)decorateTeacherContentRow(row,item,name,open);
+    else {const edit=actionButton('Edit',open);edit.className='primary';row.append(edit);}
+    group.append(row);if(item.replacement_children?.length){const children=renderOrderedTeachingContent(course,{...unit,content_items:item.replacement_children},searchMatch);children.style.marginInlineStart='20px';children.setAttribute('aria-label','Assignment replacements');group.append(children);}list.append(group);
   }
   if(!list.childElementCount)list.append(empty('No lessons or assignments yet. Use the buttons above to add content.'));
   return list;
@@ -1296,7 +1333,7 @@ function renderDashboard() {
     teachingUI.periods=readClassPeriods(saved);
     teachingUI.openClassId=null;teachingUI.openUnits.clear();
     organizerOpenClasses.clear();
-    teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();
+    teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();teachingUI.contentNameDrafts.clear();
     updateClassSearch('');$('class-search').value='';
   }
   for(const button of document.querySelectorAll('[data-class-period]'))button.setAttribute('aria-pressed',String(teachingUI.periods.has(button.dataset.classPeriod)));
@@ -1428,7 +1465,7 @@ function setClassSchedule(scheduled){
 }
 $('class-creation-timezone').onclick=()=>openSubmissionSettings(null,updateCreationDeadlineSettings);
 $('class-ongoing').onclick=()=>setClassSchedule(false);$('class-scheduled').onclick=()=>setClassSchedule(true);
-$('text-dialog').addEventListener('cancel',event=>{if($('text-form').dataset.deleting==='true'||$('text-form').dataset.saving==='true')event.preventDefault();else if(inlineAssignmentHost||inlineCreationHost){event.preventDefault();dismissInlineEditor();}else if(assignmentEmbeddedSchedule&&!assignmentEmbeddedSchedule.canLeave())event.preventDefault();});
+$('text-dialog').addEventListener('cancel',event=>{if($('text-form').dataset.deleting==='true'||$('text-form').dataset.saving==='true')event.preventDefault();else if(inlineAssignmentHost||inlineCreationHost){event.preventDefault();dismissInlineEditor();}else if(modalAssignmentBaseline!==null){event.preventDefault();dismissAssignmentModal();}});
 $('creation-collapse').onclick=()=>dismissInlineEditor();
 $('text-dialog').addEventListener('keydown',event=>{
   if(event.key==='Escape'&&inlineCreationHost&&!event.defaultPrevented){event.preventDefault();dismissInlineEditor();}
@@ -1440,10 +1477,19 @@ $('text-form').elements.name.addEventListener('input',()=>{
 $('text-form').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget;
-  if (form.dataset.saving === 'true' || form.dataset.deleting === 'true' || assignmentLessonContent.isMediaBusy() || assignmentEmbeddedSchedule&&!assignmentEmbeddedSchedule.canSaveOther()) return;
+  if (form.dataset.saving === 'true' || form.dataset.deleting === 'true' || assignmentLessonContent.isMediaBusy()) return;
   const identity = form.dataset.localIdentity;
   const isAssignment = form.elements.action.value === 'assignment';
   const wasLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
+  if(isAssignment&&modalAssignmentBaseline!==null){
+    assignmentLessonContent.flush();
+    if(assignmentDraftSnapshot()===modalAssignmentBaseline){
+      form.dataset.saving='true';const save=form.querySelector('.actions button:last-child');save.disabled=true;
+      try{if(assignmentEmbeddedSchedule&&!await assignmentEmbeddedSchedule.saveForParent())return;closeTextEditor();message('Assignment saved.');await refresh();}
+      catch(error){message(error.message,true);}finally{delete form.dataset.saving;save.disabled=false;}
+      return;
+    }
+  }
   if (isAssignment && form.dataset.editId && !wasLocked) {
     form.dataset.saving = 'true';
     try { if (await refreshAssignmentVideoLock()) {quizRedirectPending=false;return;} }
@@ -1523,6 +1569,7 @@ $('text-form').onsubmit = async event => {
       const source=assignmentSource?.mode==='link'?assignmentSource:null;
       const body={unit_id:values.parent,client_creation_id:form.dataset.localIdentity,content_revision_id:assignmentRevision,...(source?{source}:{content})};
       const wasReleased=!!data?.classes_teaching?.some(course=>course.units.some(unit=>unit.assignments.some(assignment=>assignment.id===form.dataset.editId&&assignment.released)));
+      if(assignmentEmbeddedSchedule&&!await assignmentEmbeddedSchedule.saveForParent())return;
       const result=await request('/api/assignments'+(form.dataset.editId?'/'+encodeURIComponent(form.dataset.editId):''),{method:form.dataset.editId?'PATCH':'POST',body:JSON.stringify(body)});
       form.dataset.editId=result.id;assignmentRevision=result.content_revision_id;
       if(assignmentVideoFile)await queueAssignmentVideo(assignmentVideoFile,result.id);
@@ -1530,7 +1577,7 @@ $('text-form').onsubmit = async event => {
       closeTextEditor();message(wasReleased?'Assignment saved.':'Assignment saved as a draft. Select Release to make it available to students.');void refresh().catch(error=>message(error.message,true));
     }catch(error){
       if(error.status===409&&form.dataset.editId){try{const lock=await request('/api/media/replacement-lock?kind=assignment&resource_id='+encodeURIComponent(form.dataset.editId));if(lock.replacement_not_allowed){form.dataset.replacementNotAllowed='true';setAssignmentVideoLock(true);}}catch{}}
-      message(error.message,true);
+      message((assignmentEmbeddedSchedule?.hasCommitted()?'Schedule saved; other assignment changes could not be saved: ':'')+error.message,true);
     }finally{delete form.dataset.saving;}
     return;
   }
@@ -1687,6 +1734,8 @@ $('assignment-text-required').onchange=updateTimedControls;
 $('assignment-video-required').onchange=updateTimedControls;
 $('create-quiz').onclick=()=>{assignmentDraftControls.root.hidden=false;assignmentDraftControls.render();assignmentDraftControls.root.scrollIntoView({block:'nearest'});};
 function resetTextEditor(){
+  modalAssignmentBaseline=null;
+  $('text-dialog').classList.remove('hierarchy-content-modal');
   assignmentEmbeddedSchedule?.dispose();assignmentEmbeddedSchedule=null;
   assignmentValidationToken++;
   assignmentVideoValidated = false;
@@ -1713,6 +1762,13 @@ function closeTextEditor(redraw=true){
   resetTextEditor();
   if(redraw)renderDashboard();
 }
+function dismissAssignmentModal(){
+  const form=$('text-form');
+  if(form.dataset.saving==='true'||form.dataset.deleting==='true'||assignmentLessonContent.isMediaBusy()||assignmentEmbeddedSchedule&&!assignmentEmbeddedSchedule.canLeave())return false;
+  assignmentLessonContent.flush();
+  if(modalAssignmentBaseline!==null&&assignmentDraftSnapshot()!==modalAssignmentBaseline&&!confirm('Discard unsaved assignment changes?'))return false;
+  closeTextEditor();return true;
+}
 function dismissInlineEditor(redraw=true){
   if(inlineCreationHost){
     if($('text-form').dataset.saving==='true')return false;
@@ -1720,7 +1776,8 @@ function dismissInlineEditor(redraw=true){
     closeTextEditor(redraw);
   }
   const hasPendingNameEdit=[...teachingUI.classNameDrafts].some(([id,value])=>value.trim()!==data.classes_teaching.find(c=>c.id===id)?.name?.trim())||[...teachingUI.unitNameDrafts].some(([id,value])=>value.trim()!==data.classes_teaching.flatMap(c=>c.units).find(u=>u.id===id)?.title?.trim());
-  if(hasPendingNameEdit&&!confirm('You have unsaved class or unit name changes. Discard them and continue?'))return false;
+  const hasContentNameEdit=[...teachingUI.contentNameDrafts.values()].some(entry=>entry.value.trim()!==(entry.item.title||'').trim());
+  if((hasPendingNameEdit||hasContentNameEdit)&&!confirm('You have unsaved name changes. Discard them and continue?'))return false;
   if(unitLessonEditor.isInline()&&!unitLessonEditor.dismissInline({redraw}))return false;
   if(inlineAssignmentHost){
     const form=$('text-form');
@@ -1731,6 +1788,7 @@ function dismissInlineEditor(redraw=true){
     closeTextEditor(redraw);
   }
   if(hasPendingNameEdit){teachingUI.classNameDrafts.clear();teachingUI.unitNameDrafts.clear();}
+  teachingUI.contentNameDrafts.clear();
   return true;
 }
 $('text-dialog').addEventListener('close',()=>{
@@ -1742,6 +1800,7 @@ document.querySelectorAll('[data-close]').forEach(button => { button.onclick = (
   if(button.closest('dialog')===$('text-dialog')){
     if($('text-form').dataset.saving==='true'||$('text-form').dataset.deleting==='true'||assignmentLessonContent.isMediaBusy())return;
     if(inlineAssignmentHost||inlineCreationHost)dismissInlineEditor();
+    else if(modalAssignmentBaseline!==null)dismissAssignmentModal();
     else if(!assignmentEmbeddedSchedule||assignmentEmbeddedSchedule.canLeave())closeTextEditor();
   }else button.closest('dialog').close();
 }; });

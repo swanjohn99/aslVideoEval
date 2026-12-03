@@ -275,11 +275,13 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       lessons:single?lessons.filter(item=>item.id===selectedId).map(serialize):lessons.map(serialize)});
   }
   // Use the same revision-checked serializer as the full lesson editor.
-  async function renameLesson(id,lessonId,title){
+  async function renameLesson(id,lessonId,title,expectedRevision=null){
     const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons');
     const items=result.lessons||[];
     const item=items.find(value=>value.id===lessonId);
     if(!item)throw new Error('This lesson is no longer available.');
+    if(item.source?.mode==='link')throw new Error('Edit this linked lesson in Lesson Library.');
+    if(expectedRevision&&expectedRevision!==item.content_revision_id)throw new Error('Lesson changed. Refresh before renaming.');
     item.title_override=title;
     for(const row of items)row.original_pending_job_id=row.pending_job_id||null;
     return request('/api/units/'+encodeURIComponent(id)+'/lessons',{
@@ -296,10 +298,10 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     if(mounted&&redraw)onInlineClose?.();
   }
   function dismissInline({redraw=true}={}){
-    if(!inlineMount)return true;
+    if(!dialog.open)return true;
     if(saving||lessonContent.isMediaBusy())return false;
     flush();
-    if(draftSnapshot()!==baseline && !confirm('Discard unsaved lesson changes?'))return false;
+    if(loaded&&baseline!==null&&draftSnapshot()!==baseline && !confirm('Discard unsaved lesson changes?'))return false;
     close({redraw});return true;
   }
   async function open({id,title,lessonId=null,addNew=false,inlineHost=null}){
@@ -309,9 +311,11 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     single=!!(addNew||lessonId);creating=addNew;
     lessonContent.setLibraryImportVisible(!addNew);
     dialog.classList.toggle('single-lesson-editor',single);
+    dialog.classList.toggle('hierarchy-content-modal',!!lessonId&&!inlineMount);
+    $('lesson-dialog-close').hidden=!(lessonId&&!inlineMount);
     $('unit-lesson-management').hidden=single;
     $('unit-lessons-heading').textContent=addNew?'Add lesson':lessonId?'Edit lesson':'Manage lessons';
-    $('unit-lessons-save').textContent=single?'Save':'Save lessons';
+    $('unit-lessons-save').textContent=lessonId?'Save changes':single?'Save':'Save lessons';
     $('unit-lessons-save').disabled=true;
     $('unit-lesson-delete').hidden=!lessonId;
     $('unit-lesson-delete').disabled=true;
@@ -446,15 +450,16 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   $('unit-lesson-add').onclick=add;
   $('unit-lessons-cancel').onclick=()=>{
     if(saving||lessonContent.isMediaBusy())return;
-    if(inlineMount)dismissInline();else close();
+    dismissInline();
   };
+  $('lesson-dialog-close').onclick=()=>dismissInline();
   $('unit-lessons-save').onclick=()=>void save();
   $('unit-lesson-delete').onclick=()=>{
     if(saving||!loaded||!single||creating||!current())return;
     if(confirm('Delete this lesson from the unit? Library entries will be kept.'))void save({deleteSelected:true});
   };
   // Cancel via Escape must also invalidate outstanding preview/load callbacks.
-  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!saving&&!lessonContent.isMediaBusy()){if(inlineMount)dismissInline();else close();}});
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!saving&&!lessonContent.isMediaBusy()){dismissInline();}});
   window.addEventListener('online',resume);
   window.addEventListener('still-media-synced',resume);
   return {open,close,renameLesson,importLibraryEntry,resume,dismissInline,isInline:()=>!!inlineMount,isOpen:()=>dialog.open};

@@ -218,7 +218,8 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   const owner=node('form');owner.id='embedded-schedule-'+crypto.randomUUID();owner.hidden=true;document.body.append(owner);
   const heading=node('h3','Schedule'),detail=node('p'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
   heading.tabIndex=-1;detail.className='form-note';if(kind==='class')detail.textContent=publicationStatus(course,kind)+' · '+lifecycleScheduleText({...course,kind},course.schedule_timezone||'UTC');status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
-  const parentSave=kind==='class';
+  const parentSave=kind==='class'||kind==='assignment';
+  const parentSaveLabel=kind==='class'?'Save class':'Save changes';
   const save=parentSave?null:button('Save schedule',()=>void submit()),reset=parentSave?null:button('Reload schedule',()=>void load(true)),revise=parentSave?null:button('Refresh revisions; retain edits',()=>void revisions());
   if(!parentSave){save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);}
   host.replaceChildren(heading,...(parentSave?[detail]:[]),fields,status,...(parentSave?[]:[actions]));
@@ -244,24 +245,24 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   }
   async function revisions(){
     if(busy||command||disposed)return;setBusy(true);
-    try{snapshot=await request(path);needsRevisions=false;status.textContent=parentSave?'Revisions refreshed. Review your retained schedule edits, then click Save class again.':'Revisions refreshed. Review retained edits before saving.';if(revise)revise.hidden=true;}
+    try{snapshot=await request(path);needsRevisions=false;status.textContent=parentSave?'Revisions refreshed. Review your retained schedule edits, then click '+parentSaveLabel+' again.':'Revisions refreshed. Review retained edits before saving.';if(revise)revise.hidden=true;}
     catch(error){status.textContent=error.message;}
     finally{if(!disposed)setBusy(false);}
   }
   async function refreshCommittedSchedule(){
     const loaded=await load();
     if(disposed)return false;
-    if(!loaded){status.textContent='Schedule saved, but its updated dates could not be loaded. Click Save class to retry.';return false;}
+    if(!loaded){status.textContent='Schedule saved, but its updated dates could not be loaded. Click '+parentSaveLabel+' to retry.';return false;}
     setBusy(true);
     try{await onChange?.();needsRefresh=false;status.textContent='';return true;}
-    catch(error){status.textContent='Schedule saved, but refreshing the class failed: '+error.message+'. Click Save class to retry.';return false;}
+    catch(error){status.textContent='Schedule saved, but refreshing the class failed: '+error.message+'. Click '+parentSaveLabel+' to retry.';return false;}
     finally{if(!disposed)setBusy(false);}
   }
   async function submit(){
     if(disposed||busy)return false;
     if(parentSave&&needsRefresh)return refreshCommittedSchedule();
     if(parentSave&&needsRevisions){await revisions();return false;}
-    if(!editor){if(parentSave){await load();status.textContent=editor?'Review the loaded schedule, then click Save class again.':status.textContent;}return false;}
+    if(!editor){if(parentSave){await load();status.textContent=editor?'Review the loaded schedule, then click '+parentSaveLabel+' again.':status.textContent;}return false;}
     if(!command&&!editor.validate()){status.textContent='Choose valid schedule dates and submission settings.';return false;}
     if(!command){
       const patch=editor.changedPatch(snapshot.item);
@@ -274,8 +275,8 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
       if(disposed)return;
       const names=(error.conflicting_ids||[]).map(id=>[snapshot.item,...(snapshot.descendants||[])].find(row=>row.id===id)?.title||id);
       status.textContent=error.message+(names.length?' Conflicting items: '+names.join(', ')+'.':'')+' Your edits are retained.';
-      if(error.status){command=null;if(parentSave){needsRevisions=true;status.textContent+=' Click Save class to refresh revisions and review before retrying.';}else{save.textContent='Save schedule';revise.hidden=false;}}
-      else if(parentSave)status.textContent+=' Click Save class to retry the same schedule request.';
+      if(error.status){command=null;if(parentSave){needsRevisions=true;status.textContent+=' Click '+parentSaveLabel+' to refresh revisions and review before retrying.';}else{save.textContent='Save schedule';revise.hidden=false;}}
+      else if(parentSave)status.textContent+=' Click '+parentSaveLabel+' to retry the same schedule request.';
       else save.textContent='Retry same command';
       setBusy(false);return false;
     }

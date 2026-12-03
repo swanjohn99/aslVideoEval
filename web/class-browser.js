@@ -120,16 +120,14 @@ function browserActionMenu(actions,lifecycle,item){
 }
 
 // Content rows use the same live status disclosure and action menu as their parents.
-export function decorateTeacherContentRow(row,item,edit){
+export function decorateTeacherContentRow(row,item,name,open){
   const lifecycle=row.querySelector('.content-lifecycle-controls');
   if(!lifecycle)return;
   const date=lifecycle.querySelector('.schedule-date-button');
   const status=lifecycle.querySelector('.publication-status-menu');
   const actions=el('div','hierarchy-row-actions');
-  const name=el('div','content-outline-name');
-  name.append(row.querySelector('.content-kind'),edit);
   const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
-  actions.append(button('Edit',()=>edit.click()));
+  const edit=button('Edit',open);edit.classList.add('primary');actions.append(edit);
   for(const control of [...row.children])if(control.tagName==='BUTTON')actions.append(control);
   const end=el('div','browser-end-cell');if(date)end.append(date);
   const statusCell=el('div','browser-status-cell');if(status)statusCell.append(status);
