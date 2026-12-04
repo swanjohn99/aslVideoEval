@@ -4,7 +4,7 @@ import {
   PROTOCOL_VERSION,fail,id,integer,canonicalJson,hashJson,validateActor,validateAction,
   validateTeacherHead,validateRootDescriptor,validateReceipt,validateActivityCommand,
   validateMembershipCommand,validatePreferenceCommand,verifyCommitRequest,
-  validateDocumentDescriptor,assertPorts,logicalDescriptor
+  validateDocumentDescriptor,assertPorts,logicalDescriptor,validateFences,validateSealExpectation,validateCommitPlan,validateCatalogContinuation,validateViewIdentity
 } from '../../shared/classes-data/contracts.js';
 import {encodeDocument,decodeDocument,verifyChunk,splitDescriptor} from '../../shared/classes-data/codec.js';
 import {fixtureId,definitionRevision,classRecords,materializeClass,isPublished,canParticipate,validateWorkspace} from '../../shared/classes-data/model.js';
@@ -52,6 +52,7 @@ function publicDescription(node){
 }
 const pick=(o,ks)=>Object.fromEntries(ks.filter(k=>Object.hasOwn(o,k)).map(k=>[k,clone(o[k])]));
 const schedule=['id','title','publication_state','starts_at','ends_at'];
+const policyShape=c=>({publication_state:c.publication_state,starts_at:c.starts_at,ends_at:c.ends_at,units:c.units.map(u=>({id:u.id,publication_state:u.publication_state,starts_at:u.starts_at,ends_at:u.ends_at,items:u.items.map(i=>pick(i,['id','publication_state','starts_at','ends_at','closes_at','submission_student_ids','definition_revision','version']))}))});
 export function publicFixtureClass(course,policy={}){
   if(!isPublished(course))return null;
   return {...pick(course,[...schedule,'revision','timezone','deadline_time']),units:course.units.filter(u=>isPublished(u)).map(unit=>({
@@ -146,7 +147,7 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
     },
     async stageCandidate(a,save_id,records){
       authorizeTeacher(a);id(save_id);
-      await verifyCommitRequest(records.request);
+      await verifyCommitRequest(records.request);validateFences(records.fences);
       if(records.request.save_id!==save_id)fail('Save ID mismatch');
       const s=saves.get(save_id)??{};
       if(s.request_hash&&s.request_hash!==records.request.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
@@ -157,11 +158,13 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       const archive=clone(records.archived??archived);
       const generation=fixtureId('generation',save_id);
       const bundle=await prepare(ws,archive,generation);
+      if(candidates.has(candidate_id))changed();
+      if(saves.get(save_id)?.request_hash&&saves.get(save_id).request_hash!==records.request.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
       candidates.set(candidate_id,{save_id,records:clone(records),workspace:ws,archive,bundle,state:'staging'});
       saves.set(save_id,{request_hash:records.request.request_hash});return candidate_id;
     },
     async sealCandidate(a,candidate_id,expected){
-      authorizeTeacher(a);const c=candidates.get(candidate_id);if(!c||c.state!=='staging')changed();
+      authorizeTeacher(a);validateSealExpectation(expected);const c=candidates.get(candidate_id);if(!c||c.state!=='staging')changed();
       if(!jsonEqual(c.records.fences,expected.fences)||expected.root_hash!==c.bundle.root.raw_sha256||
         expected.document_count!==c.bundle.entries.length)fail('Candidate seal mismatch');
       c.state='sealed';return {candidate_id,root:clone(c.bundle.root),fences:clone(expected.fences)};
@@ -177,7 +180,7 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
         activity:[...activity.values()].filter(e=>affected_ids.includes(e.command.class_id)).map(clone)};
     },
     async commitPlan(a,plan){
-      authorizeTeacher(a);const s=saves.get(plan.save_id);
+      authorizeTeacher(a);validateCommitPlan(plan);const s=saves.get(plan.save_id);
       if(s?.request_hash&&s.request_hash!==plan.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
       if(s?.receipt)return clone(s.receipt);
       const conflict=()=>({code:'WORKSPACE_CHANGED',current_revision:head.revision,comparison:clone(roots.get(head.generation_id))});
@@ -196,7 +199,15 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       const receipt=validateReceipt({save_id:plan.save_id,request_hash:plan.request_hash,committed_revision:nextRevision,
         generation_id:root.generation_id,snapshot_root:clone(root),reconciliations:clone(plan.reconciliations??[]),accepted_at:now});
       // No await between guards and publication: simulates one atomic transition.
-      if(!noChange){workspace=c.workspace;archived=c.archive;catalog=c.bundle.catalog;install(c.bundle);
+      if(!noChange){
+        const previousClasses=new Map(allClasses().map(x=>[x.id,x]));
+        for(const next of [...c.workspace.classes,...c.archive]){
+          const prev=previousClasses.get(next.id);
+          if(!prev||!jsonEqual(policyShape(prev),policyShape(next)))policy.set(next.id,revision(next.id)+1);
+          previousClasses.delete(next.id);
+        }
+        for(const [class_id] of previousClasses)policy.set(class_id,revision(class_id)+1);
+        workspace=c.workspace;archived=c.archive;catalog=c.bundle.catalog;install(c.bundle);
         head={...head,revision:nextRevision,generation_id:root.generation_id,manifest_root_id:root.doc_id,
           archive_catalog_revision:workspace.archive_catalog_revision,policy_epoch:head.policy_epoch+1};}
       c.state='committed';saves.set(plan.save_id,{request_hash:plan.request_hash,receipt});return clone(receipt);
@@ -232,7 +243,7 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       membershipOps.set(command.client_operation_id,{command:clone(command),receipt});return clone(receipt);
     },
     async readAuthorizedViewState(a,identity,generation_token=null){
-      authorizeStudent(a);
+      authorizeStudent(a);validateViewIdentity(identity);
       if(generation_token!==null&&generation_token!==head.generation_id)changed();
       if(identity.assignment_id){
         const artifacts=personal(a).filter(x=>x.assignment_id===identity.assignment_id&&x.version===identity.version);
@@ -250,8 +261,9 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       const d=docs.get(generation_id+':catalog');
       const records=JSON.parse(new TextDecoder().decode(await readAll(decodeDocument(d.descriptor,c=>d.gzip.get(c.chunk_id)))));
       const offset=page_descriptor?.offset??0;integer(offset);
-      if(page_descriptor&&(page_descriptor.generation_id!==generation_id||page_descriptor.raw_sha256!==d.descriptor.raw_sha256))changed();
-      return {records:records.slice(offset,offset+256),next:offset+256<records.length?{offset:offset+256,generation_id,raw_sha256:d.descriptor.raw_sha256}:null};
+      if(page_descriptor)validateCatalogContinuation(page_descriptor);
+      if(page_descriptor&&(page_descriptor.generation_id!==generation_id||page_descriptor.raw_sha256!==d.descriptor.raw_sha256||page_descriptor.access_revision!==head.policy_epoch))changed();
+      return {records:records.slice(offset,offset+256),next:offset+256<records.length?{offset:offset+256,generation_id,raw_sha256:d.descriptor.raw_sha256,access_revision:head.policy_epoch}:null};
     },
     async commitStudentPreferences(a,command){
       authorizeStudent(a);validatePreferenceCommand(command);
