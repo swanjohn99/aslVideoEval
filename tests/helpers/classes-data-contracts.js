@@ -4,7 +4,7 @@ import {
   PROTOCOL_VERSION,fail,id,integer,canonicalJson,hashJson,validateActor,validateAction,
   validateTeacherHead,validateRootDescriptor,validateReceipt,validateActivityCommand,
   validateMembershipCommand,validatePreferenceCommand,verifyCommitRequest,
-  validateDocumentDescriptor,assertPorts,logicalDescriptor,validateFences,validateSealExpectation,validateCommitPlan,validateCatalogContinuation,validateViewIdentity
+  validateDocumentDescriptor,assertPorts,logicalDescriptor,validateFences,validateSealExpectation,validateCommitPlan,validateCatalogContinuation,validateViewIdentity,validateCandidateRecords
 } from '../../shared/classes-data/contracts.js';
 import {encodeDocument,decodeDocument,verifyChunk,splitDescriptor} from '../../shared/classes-data/codec.js';
 import {fixtureId,definitionRevision,classRecords,materializeClass,isPublished,canParticipate,validateWorkspace} from '../../shared/classes-data/model.js';
@@ -146,7 +146,7 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       return {...clone(chunks.get(d.chunk_id).descriptor),ordinal:d.ordinal};
     },
     async stageCandidate(a,save_id,records){
-      authorizeTeacher(a);id(save_id);
+      authorizeTeacher(a);id(save_id);validateCandidateRecords(records);
       await verifyCommitRequest(records.request);validateFences(records.fences);
       if(records.request.save_id!==save_id)fail('Save ID mismatch');
       const s=saves.get(save_id)??{};
@@ -200,16 +200,17 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
         generation_id:root.generation_id,snapshot_root:clone(root),reconciliations:clone(plan.reconciliations??[]),accepted_at:now});
       // No await between guards and publication: simulates one atomic transition.
       if(!noChange){
+        let policyChanged=false;
         const previousClasses=new Map(allClasses().map(x=>[x.id,x]));
         for(const next of [...c.workspace.classes,...c.archive]){
           const prev=previousClasses.get(next.id);
-          if(!prev||!jsonEqual(policyShape(prev),policyShape(next)))policy.set(next.id,revision(next.id)+1);
+          if(!prev||!jsonEqual(policyShape(prev),policyShape(next))){policy.set(next.id,revision(next.id)+1);policyChanged=true;}
           previousClasses.delete(next.id);
         }
-        for(const [class_id] of previousClasses)policy.set(class_id,revision(class_id)+1);
+        for(const [class_id] of previousClasses){policy.set(class_id,revision(class_id)+1);policyChanged=true;}
         workspace=c.workspace;archived=c.archive;catalog=c.bundle.catalog;install(c.bundle);
         head={...head,revision:nextRevision,generation_id:root.generation_id,manifest_root_id:root.doc_id,
-          archive_catalog_revision:workspace.archive_catalog_revision,policy_epoch:head.policy_epoch+1};}
+          archive_catalog_revision:workspace.archive_catalog_revision,policy_epoch:head.policy_epoch+(policyChanged?1:0)};}
       c.state='committed';saves.set(plan.save_id,{request_hash:plan.request_hash,receipt});return clone(receipt);
     },
     async acceptActivity(a,command){
@@ -262,8 +263,8 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       const records=JSON.parse(new TextDecoder().decode(await readAll(decodeDocument(d.descriptor,c=>d.gzip.get(c.chunk_id)))));
       const offset=page_descriptor?.offset??0;integer(offset);
       if(page_descriptor)validateCatalogContinuation(page_descriptor);
-      if(page_descriptor&&(page_descriptor.generation_id!==generation_id||page_descriptor.raw_sha256!==d.descriptor.raw_sha256||page_descriptor.access_revision!==head.policy_epoch))changed();
-      return {records:records.slice(offset,offset+256),next:offset+256<records.length?{offset:offset+256,generation_id,raw_sha256:d.descriptor.raw_sha256,access_revision:head.policy_epoch}:null};
+      if(page_descriptor&&(page_descriptor.generation_id!==generation_id||page_descriptor.raw_sha256!==d.descriptor.raw_sha256||page_descriptor.access_revision!==0))changed();
+      return {records:records.slice(offset,offset+256),next:offset+256<records.length?{offset:offset+256,generation_id,raw_sha256:d.descriptor.raw_sha256,access_revision:0}:null};
     },
     async commitStudentPreferences(a,command){
       authorizeStudent(a);validatePreferenceCommand(command);
