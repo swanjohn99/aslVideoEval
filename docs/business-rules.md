@@ -25,6 +25,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 - An ended class stays available to authorized readers and becomes read-only for teacher edits. A previously scheduled assignment can open for participation after the class ends. Eligible students can work through that assignment's own cutoff.
 - Teachers can find archived classes by title before opening their contents.
+- Archive search follows the existing Classes search behavior and presentation, consistent with the similar search in Library.
 - Keep accepted student work attached to the original assignment version, including when the teacher later publishes a replacement. Let eligible students reopen the instructions for that version.
 - Students can view previously downloaded class material offline until they reconnect. Recheck access on reconnect. When enrollment is removed, students keep access to their own submissions and returned feedback. Class material requires current access.
 
