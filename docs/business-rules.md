@@ -34,5 +34,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 ## Teacher saves
 
 - Manual and automatic refresh check for newer saved work and applicable access changes. Apply updates to a clean workspace and preserve unsaved drafts.
-- If saving an older draft would replace newer saved work, ask first. This applies to another tab in the same browser and to another browser or device. **Go back** keeps the draft. **Save anyway** applies to the saved version shown in the warning. Ask again if another save lands before the replacement commits.
+- Allow workspace editing in only one tab per browser profile. Other tabs, including comparison views, are read-only.
+- Across browsers or devices, compare the draft's saved version with the current saved version when saving. If they match, save normally. On a mismatch, preserve the local draft and let the teacher open the newer saved workspace in a read-only tab, manually merge the desired changes into the draft, and choose **Save anyway**.
+- **Save anyway** applies to the saved version the teacher reviewed. Save the merged workspace as the next version. If another save lands before replacement commits, show the newer conflict and preserve the draft.
 - Preserve accepted student work and protected assignment versions when saving teacher changes. Retrying an already accepted save returns its original result and preserves any later save.
