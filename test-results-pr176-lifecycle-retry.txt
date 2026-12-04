@@ -1,0 +1,59 @@
+
+> still-asl-review@1.0.0 test:lifecycle
+> node --test tests/class-availability-api.test.js tests/class-video-retention.test.js tests/class-video-retention-integration.test.js tests/lifecycle-contracts.test.js tests/lifecycle-migrations.test.js tests/lifecycle-services.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js tests/unit-lessons.test.js tests/unit-content-reset.test.js
+
+✔ release, projection, outline and class copy preserve availability rules (29771.545ms)
+✔ new units inherit current, ongoing and future class availability without an explicit override (11097.9726ms)
+✔ normal class videos expire at 60 days, longer class policies protect them (6.2046ms)
+✔ Library R2 assets never expire under class retention policy (0.725ms)
+✔ assignment and lesson instructional videos are permanent (8.0014ms)
+✔ cleanup deletes bytes, not the video asset or the text feedback (4.8629ms)
+✔ class video retention is 60 days by default and validates overrides (4.3622ms)
+✔ retention is based on last media update, never view/play activity (0.7038ms)
+✔ a D1 retention lookup error does not break playback or permit cleanup to delete R2 bytes (2.5813ms)
+✔ application paths reject protocol one and missing capability endpoints (11.0792ms)
+✔ v2 blocks duplicate Studio across teacher/student routes and Retry transfers ownership (16.3089ms)
+✔ v2 without Web Locks fails closed and never starts controllers (1.1806ms)
+✔ maintenance does not boot or acquire a lock (6.508ms)
+✔ Classes ownership is exclusive while Studio and Library remain independent (4.4615ms)
+✔ Classes fails closed without Web Locks; maintenance still precedes ownership (1.2684ms)
+✔ library URLs are independently bookmarkable and map to the existing library types (0.9798ms)
+✔ missing or expired session redirects to login before checking protected policy (7.5334ms)
+✔ session revoked during startup redirects instead of showing a lifecycle error (1.0041ms)
+✔ real policy failures remain blocking for authenticated users (1.5942ms)
+✔ mutations demand protocol 2, a stable key and an explicit edit revision (5.7632ms)
+✔ one 10 MiB part at a time, with verified immutable SHA-256 (118.2062ms)
+✔ canonical fingerprint includes manifest bytes independent of key insertion order (5.0804ms)
+✔ durable media references reject local browser jobs and missing attachment tokens (1.9843ms)
+✔ accepted pending final Submit is non-playable (0.8699ms)
+✔ schedule migration resets active content while preserving archived schedules and guards (13276.2355ms)
+✔ fresh D1 installs lifecycle v2 active, including final 9999 migration (10344.5928ms)
+✔ legacy submissions, feedback, locks, publications and timed takes survive migration (7742.3535ms)
+✔ pending final intents do not create invalid submissions; waiting publications are unique (6940.0263ms)
+✔ v2 bytes, part receipts and protocol activation cannot silently change (5771.0032ms)
+✔ universal video replacement locks are durable, idempotent and irreversible (5553.2223ms)
+✔ capabilities use v2 on a fresh database and obsolete writes are rejected (10518.7775ms)
+✔ future v2 activation fences every obsolete mutation path, not only known review endpoints (12197.5868ms)
+✔ activated teacher review reads retain owner authorization and canonical revision (8508.7053ms)
+✔ teacher tile GET reports D1 last-updated timestamp and Save replaces the review (7453.6254ms)
+✔ injected authorization, asset lookup, revision fingerprint and D1 are testable (11395.7924ms)
+✔ missing injected dependencies are rejected (81.6366ms)
+✔ reset archives existing children and preserves submissions and class structure (14948.722ms)
+✔ unit lessons reject direct Library links until linking is introduced (11634.0946ms)
+✔ unit lessons reject assignment Library links (11402.7692ms)
+✔ pending local-first media attaches after upload without changing the source object (7997.486ms)
+✔ legacy unit videos appear in the new editor and can be removed without deleting media (6749.9924ms)
+✔ rich descriptions reject scriptable or external image content (3.6259ms)
+✔ enrolled students cannot see library-linked lessons before linking is enabled (4914.1094ms)
+✔ hidden legacy posts remain hidden from students while preserving original media (4558.6759ms)
+✔ Studio rejects inherited library asset references before linking is enabled (4340.6961ms)
+✔ a concurrent Unit Save cannot overwrite newer lessons after its initial read (4134.8933ms)
+✔ a locally queued lesson video binds only to its job and accepts exact retries (4924.671ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 65946.0381

@@ -1,0 +1,13 @@
+✔ mandatory floor survives a subsequent accept-existing replacement (22280.1598ms)
+✔ written draft CAS, retry receipts, submitted snapshots and private feedback (39915.7957ms)
+✔ replacement release preserves started writing, mandatory moves everyone and copies remain singular (53141.5942ms)
+✔ scheduled replacement stays inactive, source races have one winner and membership rejoin retains eligibility (25358.9677ms)
+✔ deadline-closed writing remains reviewable and the lock survives reopening (25419.0232ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 154468.7651

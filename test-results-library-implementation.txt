@@ -1,0 +1,52 @@
+
+> still-asl-review@1.0.0 test:library:browser
+> node --test tests/teaching-library-browser.test.js
+
+✖ shared library controls save stars, filter, export and import formatted lessons and queued videos (56273.5851ms)
+✖ Classes inline lesson and assignment editors wire record, upload, import and Library save (13947.7223ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 77429.8307
+
+✖ failing tests:
+
+test at tests\teaching-library-browser.test.js:66:1
+✖ shared library controls save stars, filter, export and import formatted lessons and queued videos (56273.5851ms)
+  locator.waitFor: Timeout 30000ms exceeded.
+  Call log:
+  [2m  - waiting for locator('[data-entry-id="unit"]').getByRole('button', { name: 'Renamed unit', exact: true }) to be visible[22m
+  
+      at TestContext.<anonymous> (C:\Users\borai\work\aslVideoEval\tests\teaching-library-browser.test.js:119:69) {
+    name: 'TimeoutError',
+    log: [ `  - waiting for locator('[data-entry-id="unit"]').getByRole('button', { name: 'Renamed unit', exact: true }) to be visible` ]
+  }
+
+test at tests\teaching-library-browser.test.js:322:1
+✖ Classes inline lesson and assignment editors wire record, upload, import and Library save (13947.7223ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   'Use as is',
+  +   'Create a copy',
+  -   'Select',
+      'Record video',
+      'Upload video',
+      'Edit'
+    ]
+  
+      at TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/teaching-library-browser.test.js:451:14)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'Use as is', 'Create a copy', 'Record video', 'Upload video', 'Edit' ],
+    expected: [ 'Select', 'Record video', 'Upload video', 'Edit' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,346 @@
+
+> still-asl-review@1.0.0 test:lifecycle
+> node --test tests/class-availability-api.test.js tests/class-video-retention.test.js tests/class-video-retention-integration.test.js tests/lifecycle-contracts.test.js tests/lifecycle-migrations.test.js tests/lifecycle-services.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js tests/unit-lessons.test.js tests/unit-content-reset.test.js
+
+✖ release, projection, outline and class copy preserve availability rules (15410.0902ms)
+✔ normal class videos expire at 60 days, longer class policies protect them (3.7691ms)
+✔ Library R2 assets never expire under class retention policy (0.6177ms)
+✔ assignment and lesson instructional videos are permanent (0.9902ms)
+✔ cleanup deletes bytes, not the video asset or the text feedback (3.1274ms)
+✔ class video retention is 60 days by default and validates overrides (3.027ms)
+✔ retention is based on last media update, never view/play activity (0.5172ms)
+✔ a D1 retention lookup error does not break playback or permit cleanup to delete R2 bytes (4.0912ms)
+✔ application paths reject protocol one and missing capability endpoints (9.3684ms)
+✔ v2 blocks duplicate Studio across teacher/student routes and Retry transfers ownership (122.3922ms)
+✔ v2 without Web Locks fails closed and never starts controllers (1.6756ms)
+✔ maintenance does not boot or acquire a lock (1.4985ms)
+✔ Classes ownership is exclusive while Studio and Library remain independent (4.7555ms)
+✔ Classes fails closed without Web Locks; maintenance still precedes ownership (0.9484ms)
+✔ library URLs are independently bookmarkable and map to the existing library types (0.8446ms)
+✔ missing or expired session redirects to login before checking protected policy (3.3845ms)
+✔ session revoked during startup redirects instead of showing a lifecycle error (0.6874ms)
+✔ real policy failures remain blocking for authenticated users (1.0623ms)
+✔ mutations demand protocol 2, a stable key and an explicit edit revision (4.1704ms)
+✔ one 10 MiB part at a time, with verified immutable SHA-256 (430.4965ms)
+✔ canonical fingerprint includes manifest bytes independent of key insertion order (9.872ms)
+✔ durable media references reject local browser jobs and missing attachment tokens (1.729ms)
+✔ accepted pending final Submit is non-playable (0.6533ms)
+✖ schedule migration resets active content while preserving archived schedules and guards (14939.1063ms)
+✖ fresh D1 installs lifecycle v2 active, including final 9999 migration (5892.1722ms)
+✖ legacy submissions, feedback, locks, publications and timed takes survive migration (4909.0256ms)
+✖ pending final intents do not create invalid submissions; waiting publications are unique (5232.9424ms)
+✖ v2 bytes, part receipts and protocol activation cannot silently change (3423.3062ms)
+✖ universal video replacement locks are durable, idempotent and irreversible (3216.0308ms)
+✖ capabilities use v2 on a fresh database and obsolete writes are rejected (15386.1291ms)
+✖ future v2 activation fences every obsolete mutation path, not only known review endpoints (5800.807ms)
+✖ activated teacher review reads retain owner authorization and canonical revision (4960.7171ms)
+✖ teacher tile GET reports D1 last-updated timestamp and Save replaces the review (5411.1406ms)
+✖ injected authorization, asset lookup, revision fingerprint and D1 are testable (15131.6865ms)
+✔ missing injected dependencies are rejected (8.4229ms)
+✖ reset archives existing children and preserves submissions and class structure (14403.8921ms)
+✖ unit lessons reject direct Library links until linking is introduced (15486.9445ms)
+✖ unit lessons reject assignment Library links (5738.1176ms)
+✖ pending local-first media attaches after upload without changing the source object (4950.9199ms)
+✖ legacy unit videos appear in the new editor and can be removed without deleting media (5299.4002ms)
+✔ rich descriptions reject scriptable or external image content (7.3425ms)
+✖ enrolled students cannot see library-linked lessons before linking is enabled (3266.9749ms)
+✖ hidden legacy posts remain hidden from students while preserving original media (3177.283ms)
+✖ Studio rejects inherited library asset references before linking is enabled (2656.763ms)
+✖ a concurrent Unit Save cannot overwrite newer lessons after its initial read (2637.7577ms)
+✖ a locally queued lesson video binds only to its job and accepts exact retries (2648.4681ms)
+ℹ tests 46
+ℹ suites 0
+ℹ pass 24
+ℹ fail 22
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 60295.4382
+
+✖ failing tests:
+
+test at tests\class-availability-api.test.js:7:1
+✖ release, projection, outline and class copy preserve availability rules (15410.0902ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64242
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:7:1
+✖ schedule migration resets active content while preserving archived schedules and guards (14939.1063ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64241
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:39:1
+✖ fresh D1 installs lifecycle v2 active, including final 9999 migration (5892.1722ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64265
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:50:1
+✖ legacy submissions, feedback, locks, publications and timed takes survive migration (4909.0256ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64281
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:88:1
+✖ pending final intents do not create invalid submissions; waiting publications are unique (5232.9424ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64292
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:105:1
+✖ v2 bytes, part receipts and protocol activation cannot silently change (3423.3062ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64303
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-migrations.test.js:120:1
+✖ universal video replacement locks are durable, idempotent and irreversible (3216.0308ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64312
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-routes.test.js:10:1
+✖ capabilities use v2 on a fresh database and obsolete writes are rejected (15386.1291ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64245
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-routes.test.js:24:1
+✖ future v2 activation fences every obsolete mutation path, not only known review endpoints (5800.807ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64267
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-routes.test.js:41:1
+✖ activated teacher review reads retain owner authorization and canonical revision (4960.7171ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64284
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-routes.test.js:62:1
+✖ teacher tile GET reports D1 last-updated timestamp and Save replaces the review (5411.1406ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64295
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\lifecycle-services.test.js:5:1
+✖ injected authorization, asset lookup, revision fingerprint and D1 are testable (15131.6865ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64237
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-content-reset.test.js:11:1
+✖ reset archives existing children and preserves submissions and class structure (14403.8921ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64238
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:30:1
+✖ unit lessons reject direct Library links until linking is introduced (15486.9445ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64246
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:45:1
+✖ unit lessons reject assignment Library links (5738.1176ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64268
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:60:1
+✖ pending local-first media attaches after upload without changing the source object (4950.9199ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64285
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:84:1
+✖ legacy unit videos appear in the new editor and can be removed without deleting media (5299.4002ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64297
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:105:1
+✖ enrolled students cannot see library-linked lessons before linking is enabled (3266.9749ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64307
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:127:1
+✖ hidden legacy posts remain hidden from students while preserving original media (3177.283ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64316
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:142:1
+✖ Studio rejects inherited library asset references before linking is enabled (2656.763ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64324
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:161:1
+✖ a concurrent Unit Save cannot overwrite newer lessons after its initial read (2637.7577ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64329
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\unit-lessons.test.js:187:1
+✖ a locally queued lesson video binds only to its job and accepts exact retries (2648.4681ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64336
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }

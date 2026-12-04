@@ -1,0 +1,196 @@
+
+> still-asl-review@1.0.0 test:shared-content
+> node --test tests/shared-content-migrations.test.js tests/shared-content-api.test.js
+
+✖ effective revisions, cross-type contracts, atomic creation retries and destination ownership (15293.7316ms)
+✖ quiz response fences roll back failures, accepted answers lock links, Save pins only locked assignments (5915.0664ms)
+✖ Library deletion pins locked placements, deletes linked lessons and discussions, and returns actual counts (5305.474ms)
+✖ Unit Library and class copies share revisions, documents, questions and media with independent placements (5536.6675ms)
+✖ timed start rejects stale revisions without a lock or attempt and locks successful acceptance (3252.4039ms)
+✖ resolved dashboard, Studio, attachment authorization and retention follow heads and preserve copies (2848.3473ms)
+✖ simultaneous creation retries make one placement and response versus Library Save has one revision winner (2711.4195ms)
+✖ direct assignment content saves quiz settings atomically and media attachments advance revision under the lock fence (2671.0734ms)
+✖ teacher-imported response insertion locks only a successful revision-fenced acceptance (2622.9ms)
+✖ new lessons save authored content, unchanged placements and privacy, and pending media attaches to a revision (3568.3647ms)
+✖ unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices (6055.3656ms)
+✖ reset migration is last and refuses populated targets before changing schema (15467.0642ms)
+✖ fresh schema shares immutable authored content with owner-scoped live and pinned placements (6081.8025ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 0
+ℹ fail 13
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70239.5179
+
+✖ failing tests:
+
+test at tests\shared-content-api.test.js:24:1
+✖ effective revisions, cross-type contracts, atomic creation retries and destination ownership (15293.7316ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64239
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:60:1
+✖ quiz response fences roll back failures, accepted answers lock links, Save pins only locked assignments (5915.0664ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64269
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:85:1
+✖ Library deletion pins locked placements, deletes linked lessons and discussions, and returns actual counts (5305.474ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64286
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:102:1
+✖ Unit Library and class copies share revisions, documents, questions and media with independent placements (5536.6675ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64298
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:116:1
+✖ timed start rejects stale revisions without a lock or attempt and locks successful acceptance (3252.4039ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64309
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:128:1
+✖ resolved dashboard, Studio, attachment authorization and retention follow heads and preserve copies (2848.3473ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64318
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:145:1
+✖ simultaneous creation retries make one placement and response versus Library Save has one revision winner (2711.4195ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64325
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:165:1
+✖ direct assignment content saves quiz settings atomically and media attachments advance revision under the lock fence (2671.0734ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64331
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:180:1
+✖ teacher-imported response insertion locks only a successful revision-fenced acceptance (2622.9ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64338
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:194:1
+✖ new lessons save authored content, unchanged placements and privacy, and pending media attaches to a revision (3568.3647ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64343
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-api.test.js:235:1
+✖ unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices (6055.3656ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64348
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-migrations.test.js:8:1
+✖ reset migration is last and refuses populated targets before changing schema (15467.0642ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64244
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
+
+test at tests\shared-content-migrations.test.js:18:1
+✖ fresh schema shares immutable authored content with owner-scoped live and pinned placements (6081.8025ms)
+  TypeError: fetch failed
+      at Object.processResponse (C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:237:16)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\lib\web\fetch\index.js:1081:19
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at C:\Users\borai\work\aslVideoEval\node_modules\undici\index.js:157:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async MessagePort.<anonymous> ([worker eval]:35:22) {
+    [cause]: Error: connect EACCES 127.0.0.1:64270
+        at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2017:16)
+  }
