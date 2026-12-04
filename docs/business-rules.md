@@ -2,6 +2,12 @@
 
 This file records agreed product behavior across ClipResponse. It applies wherever the app offers the related workflow. Implementation specifications describe how that behavior is delivered.
 
+## Conflicting edits and recovery
+
+- Explain the expected editing workflow clearly, including saving before switching devices and avoiding overlapping unsaved edits.
+- When conflicting edits occur, explain what happened, preserve the local draft, and provide the information needed for the user to compare and fix the work manually. The user may need to repeat edits as part of recovery.
+- Prefer straightforward conflict detection and manual recovery. Automatic merging and repair of overlapping edits are outside the current scope. Continue to enforce access rules and protect accepted student work.
+
 ## Student visibility and participation
 
 - **Publication controls visibility.** A student with class access can see published material when all its parents are published. A draft item and the material under it stay hidden. Published material stays visible before its participation window opens and after it closes.
