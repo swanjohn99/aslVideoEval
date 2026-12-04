@@ -2,6 +2,12 @@
 
 These instructions apply only to this repository and its subdirectories.
 
+## Application business rules
+
+- Review [docs/business-rules.md](docs/business-rules.md) when discussing, planning, or changing product behavior.
+- Identify app-wide rules from confirmed decisions about user-visible behavior, permissions, or policy that hold regardless of implementation. When a discussion settles or changes such a rule, update that file as part of the same task. Replace any superseded rule and honor any narrower scope the user specifies.
+- Keep open proposals and technical choices in the relevant plan or design document. Recording the decision is a documentation change. Implement the behavior when the user requests implementation.
+
 ## Pull before implementing
 
 - Sync the current branch with its configured upstream by running `git pull --ff-only` before making any local implementation changes.

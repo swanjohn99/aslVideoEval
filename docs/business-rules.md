@@ -1,0 +1,24 @@
+# Application business rules
+
+This file records agreed product behavior across ClipResponse. It applies wherever the app offers the related workflow. Implementation specifications describe how that behavior is delivered.
+
+## Student visibility and participation
+
+- **Publication controls visibility.** A student with class access can see published material when all its parents are published. A draft item and the material under it stay hidden. Published material stays visible before its participation window opens and after it closes.
+- **Timing controls participation.** Use the assignment's effective schedule and the student's eligibility to decide when they can start an attempt or submit. Participation opens on schedule. New participation closes at the effective cutoff, including applicable grace or an individual extension. An upload for a submission already accepted can finish afterward.
+- Interpret schedule dates and times in the class's time zone. Preserve deliberate manual closures when other schedule details change.
+- Keep teacher notes and answer keys private. Check access to protected attachments separately.
+- Check current access when a student requests class material online. A class hide or enrollment removal takes effect on that check.
+
+## Class archives and student history
+
+- An ended class stays available to authorized readers and becomes read-only for teacher edits. A previously scheduled assignment can open for participation after the class ends. Eligible students can work through that assignment's own cutoff.
+- Teachers can find archived classes by title before opening their contents.
+- Keep accepted student work attached to the original assignment version, including when the teacher later publishes a replacement. Let eligible students reopen the instructions for that version.
+- Students can view previously downloaded class material offline until they reconnect. Recheck access on reconnect. When enrollment is removed, students keep access to their own submissions and returned feedback. Class material requires current access.
+
+## Teacher saves
+
+- Manual and automatic refresh check for newer saved work and applicable access changes. Apply updates to a clean workspace and preserve unsaved drafts.
+- If saving an older draft would replace newer saved work, ask first. This applies to another tab in the same browser and to another browser or device. **Go back** keeps the draft. **Save anyway** applies to the saved version shown in the warning. Ask again if another save lands before the replacement commits.
+- Preserve accepted student work and protected assignment versions when saving teacher changes. Retrying an already accepted save returns its original result and preserves any later save.
