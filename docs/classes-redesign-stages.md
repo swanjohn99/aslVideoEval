@@ -6,6 +6,8 @@ The current Classes data-structure rebuild preserves the existing UI and workflo
 
 Validate the database approach first. Defer assignment-type details, including quiz behavior and timed-assignment rules, until the database results are accepted. Use a basic assignment model and synthetic student activity to evaluate storage, reads, saves, and preservation of accepted work. Record those limits when interpreting the results. Database acceptance is a separate milestone before full assignment behavior is implemented.
 
+The owner will evaluate the existing interface backed by the new data structures and inspect database behavior before setting performance targets. Collect measurements for that evaluation. Split workspace and archive documents when they outgrow their storage limits, preserving access to their contents.
+
 ## PR 201 follow-up: visible shared outline
 
 PR 201 delivered organizer preferences and sort controls but retained the old
