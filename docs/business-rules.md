@@ -10,6 +10,13 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Keep teacher notes and answer keys private. Check access to protected attachments separately.
 - Check current access when a student requests class material online. A class hide or enrollment removal takes effect on that check.
 
+## Assignment student lists and versions
+
+- The first version of an assignment starts with its class's student list. Teachers can edit who is eligible to submit for each version, so they can assign work to a subset of the class.
+- Every student with class access can read all published assignment versions, regardless of the submission lists. To start an attempt or submit, the student must have class access, be on the version's submission list, and be within that published version's participation window.
+- Creating a replacement automatically closes the previous version to new submissions. Keep only students with an accepted submission for that version on its student list. Keep their submissions and feedback with the version they used.
+- The replacement's initial submission list excludes students who already submitted an earlier version of the assignment. Teachers can edit the new list. A draft replacement becomes available to students under the usual publication and participation rules.
+
 ## Class archives and student history
 
 - An ended class stays available to authorized readers and becomes read-only for teacher edits. A previously scheduled assignment can open for participation after the class ends. Eligible students can work through that assignment's own cutoff.

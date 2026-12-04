@@ -1,5 +1,7 @@
 # Assignment replacements and written responses
 
+This document describes the existing implementation. The [application business rules](business-rules.md#assignment-student-lists-and-versions) record the agreed product behavior for changes to assignment versions and their student lists.
+
 This feature belongs to the hosted modular monolith. The assignment policy module owns response eligibility; Classes and Studio consume the same projection. Concrete assignment IDs remain the identities for instructions, media workflows, quiz answers and review sources.
 
 ## Allocation and locks
