@@ -12,7 +12,7 @@ import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';
 import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';
 import {parseLmsPackage} from './lms-import.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
-import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261128-shared-lesson-save';
+import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261203-name-first';
 import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 import {hasTeachingDescription} from './teaching-description.js';
 import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';
@@ -704,7 +704,7 @@ function lessonRows(course,unit,view){
   const list=document.createElement('div');list.className=view==='teaching'?'teaching-content-buttons':'lesson-rows';
   for(const lesson of unit.lessons||[]){
     if(view==='teaching'){
-      const edit=actionButton(lesson.title||'Lesson',()=>void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId:lesson.id}));
+      const edit=actionButton(lesson.title||'Lesson',()=>openLessonSettings(unit,lesson));
       edit.classList.add('teaching-content-button');edit.title='Edit lesson: '+(lesson.title||'Lesson');
       list.append(edit);continue;
     }
@@ -792,7 +792,7 @@ function scheduleControls(kind,course,unit=null,item=null,classRow=false){
     onSchedule:kind==='unit'?()=>openUnitSettings(course,unit,'schedule'):kind==='assignment'?control=>{
       if(!$('text-dialog').open)openAssignmentSettings(unit,item);
       if($('text-dialog').open&&$('text-form').dataset.editId===item.id)assignmentEmbeddedSchedule?.focus();
-    }:null});
+    }:kind==='lesson'?()=>openLessonSettings(unit,item,true):null});
   const spec=scheduleSpec(kind,course,unit,item),wrap=document.createElement('div');wrap.className='schedule-controls';
   wrap.classList.add('schedule-'+kind);wrap.dataset.scheduleKind=kind;wrap.dataset.scheduleEntity=spec.entity.id;wrap.dataset.scheduleCourse=course.id;wrap.dataset.scheduleUnit=unit?.id||'';
   wrap.onclick=event=>event.stopPropagation();
@@ -990,16 +990,14 @@ function teachingMenu(course,unit=null){
   }
   menu.append(choices);return menu;
 }
-function openInlineLesson(unit,host){
-  if(!dismissInlineEditor(false))return;
-  void unitLessonEditor.open({id:unit.id,title:unit.title,addNew:true,inlineHost:host});
-}
 function openAssignmentSettings(unit,item){
   openText('assignment',unit.id,'Edit assignment',true,{...item,id:item.id,name:item.title,description:item.instructions,description_rich:item.description_rich});
 }
-function openLessonSettings(unit,item){
+function openLessonSettings(unit,item,focusSchedule=false){
   if(!dismissInlineEditor(false))return;
-  void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId:item.id});
+  const course=data.classes_teaching.find(row=>row.units?.some(u=>u.id===unit.id));
+  void unitLessonEditor.open({id:unit.id,title:unit.title,lessonId:item.id,
+    course:data.content_lifecycle_active?course:null,status:item.publication_state,focusSchedule});
 }
 async function renameAssignment(item,title){
   const path='/api/assignments/'+encodeURIComponent(item.id);
@@ -1060,8 +1058,34 @@ function openNewInlineCreation(kind,course=null){
   openText(kind,course?.id||'',`New ${kind}`,false,null,host);
 }
 function openNewInlineLesson(unit){
-  const host=creationHost(unit);
-  if(host)openInlineLesson(unit,host);
+  if(!dismissInlineEditor(false)||document.getElementById('create-lesson-dialog'))return;
+  const dialog=document.createElement('dialog');dialog.id='create-lesson-dialog';dialog.className='class-settings-dialog';dialog.setAttribute('aria-labelledby','create-lesson-heading');
+  const form=document.createElement('form'),body=document.createElement('div');body.className='class-settings-body';
+  const heading=document.createElement('h2');heading.id='create-lesson-heading';heading.textContent='Create Lesson';
+  const label=document.createElement('label');label.textContent='Lesson name';
+  const name=document.createElement('input');name.required=true;name.maxLength=200;name.autocomplete='off';name.autofocus=true;label.append(name);
+  const error=document.createElement('p');error.setAttribute('role','alert');body.append(heading,label,error);
+  const footer=document.createElement('footer');footer.className='class-settings-footer';
+  let saving=false,creationId=crypto.randomUUID(),attemptedName=null;
+  const cancel=actionButton('Cancel',()=>{if(!saving)dialog.close();});
+  const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent='Create Lesson';
+  footer.append(cancel,save);form.append(body,footer);dialog.append(form);document.body.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
+  form.onsubmit=async event=>{
+    event.preventDefault();if(saving)return;
+    const title=name.value.trim();if(!title){error.textContent='Enter a lesson name.';name.focus();return;}
+    if(attemptedName!==null&&attemptedName!==title)creationId=crypto.randomUUID();attemptedName=title;
+    saving=true;save.disabled=cancel.disabled=name.disabled=true;error.textContent='';
+    try{
+      await request('/api/units/'+encodeURIComponent(unit.id)+'/lessons',{method:'POST',body:JSON.stringify({id:creationId,title})});
+      setBranchExpanded(teachingUI.openUnits,teachingUI.searchUnits,unit.id,searchingClasses(),true);
+      dialog.close();message('Lesson created as a draft.');
+      try{await refresh();restoreClassFocus('content:'+creationId);}catch(e){message('Lesson created, but refreshing the list failed: '+e.message,true);}
+    }catch(e){error.textContent=e.message;}
+    finally{saving=false;save.disabled=cancel.disabled=name.disabled=false;}
+  };
+  dialog.showModal();name.focus();
 }
 function renderOrderedTeachingContent(course,unit,searchMatch){
   const list=document.createElement('div');list.className='ordered-teaching-content';
