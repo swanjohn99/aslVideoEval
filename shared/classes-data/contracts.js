@@ -125,7 +125,7 @@ export function validatePageReference(v) {
 export function validateRootDescriptor(v) {
   keys(v,['doc_id','kind','raw_bytes','raw_sha256','generation_id','pages']);
   id(v.doc_id);oneOf(v.kind,DOCUMENT_KINDS);integer(v.raw_bytes);digest(v.raw_sha256);id(v.generation_id);
-  array(v.pages,(p,i)=>{validatePageReference(p);if(p.ordinal!==i) fail('Unordered descriptor pages');},'pages',MAX_PAGE_REFERENCES);
+  array(v.pages,(p,i)=>{validatePageReference(p);if(p.ordinal!==i) fail('Unordered descriptor pages');},'pages',1);
   if(v.raw_bytes>0&&!v.pages.length) fail('Missing descriptor pages');return v;
 }
 export function validateDescriptorPage(v) {
@@ -247,7 +247,7 @@ export const API_PREFIX='/api/classes-data';
 // Named positional arguments deliberately remain stable for independent PRs.
 export const PORTS=Object.freeze({
   storage:Object.freeze({
-    readHead:['actor'],readDocument:['actor','descriptor'],readSave:['actor','save_id'],
+    readHead:['actor'],readRoot:['actor','generation_id'],readDescriptor:['actor','doc_id'],readPage:['actor','doc_id','page_reference'],readDocument:['actor','descriptor'],readSave:['actor','save_id'],
     stageChunk:['actor','save_id','chunk'],stageCandidate:['actor','save_id','records'],
     sealCandidate:['actor','candidate_id','expected'],readPlanningState:['actor','affected_ids'],
     commitPlan:['actor','plan'],acceptActivity:['actor','command'],changeMembership:['actor','command'],
@@ -262,4 +262,169 @@ export function assertPorts(provider,group) {
   if(!own(PORTS,group)) fail('Unknown port group');
   for(const name of Object.keys(PORTS[group])) if(typeof provider?.[name]!=='function') fail('Missing '+group+'.'+name);
   return provider;
+}
+
+// Explicit DTO validators used by providers and contract test harnesses.
+export function validateFences(v) {
+  keys(v,['revision','activity_epoch','policy_epoch','clock_revision'],['valid_from','valid_until']);
+  for(const k of ['revision','activity_epoch','policy_epoch','clock_revision']) integer(v[k],k);
+  for(const k of ['valid_from','valid_until']) if(own(v,k)) nullable(v[k],integer);
+  if(v.valid_from!=null&&v.valid_until!=null&&v.valid_from>=v.valid_until)fail('Invalid fence time interval','INVALID_SCHEDULE');
+  return v;
+}
+export function validateClassFence(v) {
+  keys(v,['class_id','activity_epoch','policy_revision']);id(v.class_id);integer(v.activity_epoch);integer(v.policy_revision);return v;
+}
+export function validateClock(v) {
+  keys(v,['now','revision']);integer(v.now);integer(v.revision);return v;
+}
+export function validateActivityRecord(v) {
+  keys(v,['student_id','command','acceptance']);id(v.student_id);validateActivityCommand(v.command);validateAcceptance(v.acceptance);
+  if(v.command.definition_revision!==v.acceptance.definition_revision)fail('Activity definition mismatch');
+  return v;
+}
+export function validatePlanningState(v) {
+  keys(v,['head','root','clock','class_fences','activity']);
+  validateTeacherHead(v.head);validateRootDescriptor(v.root);validateClock(v.clock);
+  if(v.head.generation_id!==v.root.generation_id||v.head.manifest_root_id!==v.root.doc_id)fail('Planning head/root mismatch');
+  array(v.class_fences,validateClassFence);uniqueIds(v.class_fences.map(x=>x.class_id));
+  array(v.activity,validateActivityRecord);
+  return v;
+}
+export function validateSealExpectation(v) {
+  keys(v,['fences','root_hash','document_count']);validateFences(v.fences);digest(v.root_hash);integer(v.document_count,'document count',1);return v;
+}
+export function validateSealedCandidate(v) {
+  keys(v,['candidate_id','root','fences']);id(v.candidate_id);validateRootDescriptor(v.root);validateFences(v.fences);return v;
+}
+export function validateCommitPlan(v) {
+  keys(v,['save_id','candidate_id','request_hash','expected_revision'],['reconciliations']);
+  id(v.save_id);id(v.candidate_id);digest(v.request_hash);integer(v.expected_revision);
+  if(own(v,'reconciliations')) validateReconciliations(v.reconciliations);
+  return v;
+}
+export function validateReconciliations(v) {
+  if(Array.isArray(v))array(v,x=>{keys(x,['code','entity_ids']);id(x.code);uniqueIds(x.entity_ids);});
+  else {keys(v,['result_descriptor']);validateRootDescriptor(v.result_descriptor);}
+  return v;
+}
+export function validateSaveStatus(v) {
+  if(v===null)return v;
+  if(own(v,'committed_revision'))return validateReceipt(v);
+  keys(v,['state','save_id','request_hash']);oneOf(v.state,['staging']);id(v.save_id);nullable(v.request_hash,digest);return v;
+}
+export function validateViewIdentity(v) {
+  object(v);
+  if(own(v,'class_id')){keys(v,['class_id']);id(v.class_id);}
+  else {keys(v,['assignment_id','version']);id(v.assignment_id);integer(v.version,'version',1);}
+  return v;
+}
+export function validatePreferenceState(v) {
+  keys(v,['preference_revision','values']);integer(v.preference_revision);object(v.values);canonicalJson(v.values);return v;
+}
+export function validateStudentManifest(v) {
+  keys(v,['access_revision','overlay_revision','server_time','classes']);
+  for(const k of ['access_revision','overlay_revision','server_time'])integer(v[k],k);
+  array(v.classes,c=>{keys(c,['class_id','descriptor']);id(c.class_id);validateRootDescriptor(c.descriptor);
+    if(c.descriptor.kind!=='class-view')fail('Not a shared class descriptor');});
+  uniqueIds(v.classes.map(c=>c.class_id));return v;
+}
+export function validateEligibility(v){
+  keys(v,['class_id','assignment_id','version','definition_revision','policy_revision','eligible']);
+  id(v.class_id);id(v.assignment_id);integer(v.version,'version',1);digest(v.definition_revision);integer(v.policy_revision);bool(v.eligible);return v;
+}
+export function validateOverlay(v){
+  keys(v,['access_revision','overlay_revision','eligibility','events']);
+  integer(v.access_revision);integer(v.overlay_revision);array(v.eligibility,validateEligibility);array(v.events,validateActivityRecord);return v;
+}
+export function validateHistoryArtifact(v){
+  keys(v,['assignment_id','version','definition_revision','event_id','kind'],['document_id']);
+  id(v.assignment_id);integer(v.version,'version',1);digest(v.definition_revision);id(v.event_id);
+  oneOf(v.kind,['own-submission','returned-feedback']);if(own(v,'document_id'))id(v.document_id);return v;
+}
+export function validateAuthorizedViewState(v){
+  if(own(v,'history')){
+    keys(v,['history','preference_revision','values']);array(v.history,validateHistoryArtifact);
+  }else{
+    keys(v,['class_id','generation_id','descriptor','membership','publication_state','policy_revision','access_revision','overlay_revision','preference_revision','values']);
+    id(v.class_id);id(v.generation_id);validateRootDescriptor(v.descriptor);
+    if(v.descriptor.generation_id!==v.generation_id||v.descriptor.kind!=='class-view')fail('View identity mismatch');
+    if(v.membership!==true||v.publication_state!=='published')fail('Unauthorized view','FORBIDDEN');
+    for(const k of ['policy_revision','access_revision','overlay_revision'])integer(v[k],k);
+  }
+  validatePreferenceState({preference_revision:v.preference_revision,values:v.values});return v;
+}
+export function validateCatalogContinuation(v){
+  keys(v,['offset','generation_id','raw_sha256','access_revision']);integer(v.offset);id(v.generation_id);digest(v.raw_sha256);integer(v.access_revision);return v;
+}
+export function validateCatalogPage(v){
+  keys(v,['records','next']);
+  array(v.records,x=>{object(x);id(x.id);string(x.title);canonicalJson(x);},'archive records',MAX_PAGE_REFERENCES);
+  nullable(v.next,validateCatalogContinuation);return v;
+}
+export function validateChunkUpload(v){
+  keys(v,['descriptor','gzip']);validateChunkDescriptor(v.descriptor);
+  if(!(v.gzip instanceof Uint8Array))fail('Expected compressed bytes');
+  if(v.gzip.length>=MAX_GZIP_CHUNK_BYTES)fail('Compressed chunk exceeds limit','CHUNK_TOO_LARGE');
+  if(v.gzip.length!==v.descriptor.gzip_bytes)fail('Compressed length mismatch');return v;
+}
+export function validateAsyncIterable(v){
+  if(!v||typeof v[Symbol.asyncIterator]!=='function')fail('Expected async iterable');return v;
+}
+export function validateRecordSource(v){
+  if(!v||!(typeof v[Symbol.asyncIterator]==='function'||typeof v[Symbol.iterator]==='function'))fail('Expected record source');return v;
+}
+export function validatePlannedClass(v){
+  keys(v,['records','retained_ids','view_input']);validateRecordSource(v.records);uniqueIds(v.retained_ids);validateRecordSource(v.view_input);return v;
+}
+export function validateWorkspaceStore(v){
+  for(const name of ['hydrate','edit','freezeSave','acknowledge','discard'])if(typeof v?.[name]!=='function')fail('Missing workspace store '+name);return v;
+}
+export function validateClassesAdapter(v){
+  for(const name of ['load','edit','save','refresh','openComparison'])if(typeof v?.[name]!=='function')fail('Missing classes adapter '+name);return v;
+}
+// Storage provider boundary shape registry. Semantic authorization, actual
+// digest verification and stream exhaustion remain provider responsibilities.
+const optionalId=v=>v==null?v:id(v);
+const nullableContinuation=v=>v==null?v:validateCatalogContinuation(v);
+export const PORT_VALIDATORS=Object.freeze({
+  storage:Object.freeze({
+    readHead:{args:[validateActor],result:validateTeacherHead},
+    readRoot:{args:[validateActor,optionalId],result:validateRootDescriptor},
+    readDescriptor:{args:[validateActor,id],result:validateDocumentDescriptor},
+    readPage:{args:[validateActor,id,validatePageReference],result:validateDescriptorPage},
+    readDocument:{args:[validateActor,validateDocumentDescriptor],result:validateAsyncIterable},
+    readSave:{args:[validateActor,id],result:validateSaveStatus},
+    stageChunk:{args:[validateActor,id,validateChunkUpload],result:validateChunkDescriptor},
+    stageCandidate:{args:[validateActor,id,object],result:id},
+    sealCandidate:{args:[validateActor,id,validateSealExpectation],result:validateSealedCandidate},
+    readPlanningState:{args:[validateActor,uniqueIds],result:validatePlanningState},
+    commitPlan:{args:[validateActor,validateCommitPlan],result:v=>own(v,'code')?validateFenceConflict(v):validateReceipt(v)},
+    acceptActivity:{args:[validateActor,validateActivityCommand],result:validateAcceptance},
+    changeMembership:{args:[validateActor,validateMembershipCommand],result:validateMembershipReceipt},
+    readAuthorizedViewState:{args:[validateActor,validateViewIdentity,optionalId],result:validateAuthorizedViewState},
+    readArchiveCatalog:{args:[validateActor,id,nullableContinuation],result:validateCatalogPage},
+    commitStudentPreferences:{args:[validateActor,validatePreferenceCommand],result:validatePreferenceState}
+  }),
+  save:Object.freeze({planClass:{args:[validateRecordSource,validateRecordSource,validatePlanningState,id],result:validatePlannedClass}}),
+  views:Object.freeze({
+    buildClassView:{args:[validateRecordSource,object],result:validateRecordSource},
+    readStudentManifest:{args:[validateActor],result:validateStudentManifest},
+    readOverlay:{args:[validateActor,integer],result:validateOverlay},
+    readHistory:{args:[validateActor,id,v=>integer(v,'version',1)],result:validateAuthorizedViewState}
+  }),
+  browser:Object.freeze({
+    createWorkspaceStore:{args:[id,object],result:validateWorkspaceStore},
+    createClassesAdapter:{args:[validateWorkspaceStore,object],result:validateClassesAdapter}
+  })
+});
+// Opt-in runtime checking for development/doubles, without requiring a proxy
+// in production. Awaiting a port preserves its async interface.
+export function checkedProvider(provider,group){
+  assertPorts(provider,group);
+  return Object.fromEntries(Object.entries(PORT_VALIDATORS[group]).map(([name,schema])=>[name,async(...args)=>{
+    if(args.length>schema.args.length)fail('Too many arguments to '+name);
+    schema.args.forEach((check,i)=>check(args[i]));
+    const result=await provider[name](...args);schema.result(result);return result;
+  }]));
 }
