@@ -1,4 +1,5 @@
 import {selectedTaskDefinition} from './assignment-replacements.js';
+import {validateLibraryDescription} from './library-description.js';
 import {SharedContentError,contentBatch,assertContentStatement,preparePlacement,prepareAuthoredRevision,resolveAuthoredRevision,resolveLibraryEntries} from './shared-content.js';
 const st=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 const first=(env,sql,...args)=>st(env,sql,...args).first();
@@ -25,6 +26,21 @@ export async function sharedPlacementRoute(req,env,user,path){
   return json({entries:entries.map(entry=>({...entry,tags:JSON.parse(entry.tags_json),items:grouped.get(entry.id)||[]}))});
  }
  const lessons=/^\/api\/units\/([^/]+)\/lessons$/.exec(path);
+ if(lessons&&req.method==='POST'){
+  const unit=await ownedUnit(env,user,decodeURIComponent(lessons[1]));if(!unit||unit.deleted_at!=null||unit.archived_at!=null)fail('Unit unavailable.',403);
+  const body=await req.json(),lessonId=body.id,title=typeof body.title==='string'?body.title.trim():'';
+  if(typeof lessonId!=='string'||!lessonId||lessonId.length>100||!title||title.length>200)fail('Enter a lesson name up to 200 characters.');
+  const prior=await first(env,'SELECT id,unit_id,deleted_at,archived_at FROM unit_lessons WHERE id=?',lessonId);
+  if(prior){if(prior.unit_id!==unit.id||prior.deleted_at!=null||prior.archived_at!=null)fail('Lesson unavailable.',409);return json({id:lessonId,idempotent:true});}
+  const prepared=await prepareAuthoredRevision(env,user,{title,description:[],asset_id:null},'lesson'),stamp=Date.now();
+  await contentBatch(env,[
+   assertContentStatement(env,'EXISTS(SELECT 1 FROM units u JOIN classes c ON c.id=u.class_id WHERE u.id=? AND c.owner_id=? AND u.deleted_at IS NULL AND c.deleted_at IS NULL) AND NOT EXISTS(SELECT 1 FROM unit_lessons WHERE id=?)',[unit.id,user.id,lessonId]),
+   ...prepared.statements,
+   st(env,"INSERT INTO unit_lessons(id,unit_id,base_title,pinned_revision_id,position,created_at,updated_at,publication_state) SELECT ?,?,?,?,COALESCE(MAX(position),-1)+1,?,?,'draft' FROM unit_lessons WHERE unit_id=?",lessonId,unit.id,title,prepared.revision,stamp,stamp,unit.id),
+   st(env,'UPDATE units SET lessons_revision=lessons_revision+1 WHERE id=?',unit.id),touch(env,user)
+  ]);
+  return json({id:lessonId},201);
+ }
  if(lessons&&req.method==='PUT'){
   const unit=await ownedUnit(env,user,lessons[1]);if(!unit)fail('Unit unavailable.',403);
   const body=await req.json();if(!Array.isArray(body.lessons)||body.lessons.length>200)fail('Invalid lesson list.');
@@ -40,6 +56,10 @@ export async function sharedPlacementRoute(req,env,user,path){
    }
    const pending=input.pending_job_id??null;
    if(pending!==null&&(typeof pending!=='string'||!pending||pending.length>120||input.source||input.content?.asset_id))fail('Invalid pending lesson video.');
+   if(previous&&!input.source&&!input.content?.asset_id&&!pending&&!validateLibraryDescription(input.content?.description||[],message=>new SharedContentError(message)).hasContent){
+    if(previous.publication_state==='published')fail('Change the lesson to draft before removing all content.',409);
+    statements.push(assertContentStatement(env,"EXISTS(SELECT 1 FROM unit_lessons WHERE id=? AND publication_state='draft')",[input.id]));
+   }
    if(previous)statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM effective_unit_lessons WHERE id=? AND content_revision_id=?)',[input.id,input.content_revision_id||'']));
    const prepared=await preparePlacement(env,user,input,'lesson');statements.push(...prepared.statements);
    if(previous)statements.push(st(env,'UPDATE unit_lessons SET library_id=?,pinned_revision_id=?,reuse_library_id=?,pending_job_id=?,committed_job_id=NULL,position=?,comments_private=?,updated_at=? WHERE id=?',prepared.library,prepared.revision,prepared.origin,pending,position,Number(input.comments_private??previous.comments_private),Date.now(),input.id));

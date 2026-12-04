@@ -540,3 +540,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal .hierarchy-content-modal :is(.actions,.unit-lesson-dialog-footer){position:sticky;bottom:0;z-index:3;display:flex;justify-content:flex-end;gap:.55rem;margin:0;padding:.8rem 1.2rem;border-top:1px solid #dbe4ed;background:#f8fafc}
 .cloud-portal .hierarchy-content-modal :is(#assignment-delete,#unit-lesson-delete){margin-right:auto}
 .cloud-portal .hierarchy-content-modal #assignment-edit-schedule{margin:16px 0;border-top:1px solid #dbe4ed;padding-top:12px}
+
+/* Lesson Edit: keep the existing content editor and a compact collapsible schedule. */
+.cloud-portal .lesson-edit-schedule{margin:16px;border:1px solid #dbe4ed;border-radius:8px;padding:0 12px;background:#fff}
+.cloud-portal .lesson-edit-schedule>summary{cursor:pointer;font-weight:650;padding:12px 0}
+.cloud-portal .lesson-edit-schedule .shared-schedule-fields{padding-bottom:12px}
+.cloud-portal #create-lesson-dialog{width:min(440px,calc(100vw - 28px))}

@@ -362,3 +362,31 @@ test('library listings batch mixed authored revisions and nested children withou
  assert.deepEqual(await empty.json(),{entries:[]});
  assert.equal(queries.length,1);
 });
+
+
+test('name-only lesson creation persists a draft and clearing content retains its identity',async t=>{
+ const {db,send}=await fixture(t),route='/api/units/unit/lessons';
+ const payload={id:'name-only',title:'  Greetings  '};
+ const created=await send('POST',route,payload);
+ assert.equal(created.status,201);
+ assert.equal((await created.json()).id,payload.id);
+ const retry=await (await send('POST',route,payload)).json();
+ assert.equal(retry.idempotent,true);
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM unit_lessons WHERE unit_id=?').bind('unit').first()).n,1);
+ assert.equal((await db.prepare('SELECT publication_state FROM unit_lessons WHERE id=?').bind(payload.id).first()).publication_state,'draft');
+ const get=async()=>(await (await send('GET',route)).json());
+ let data=await get(),lesson=data.lessons.find(l=>l.id===payload.id);
+ assert.equal(lesson.content.title,'Greetings');
+ assert.deepEqual(lesson.content.description,[]);
+ assert.equal(lesson.content.asset_id,null);
+ const save=async content=>send('PUT',route,{revision:data.unit.revision,lessons:[{id:payload.id,content_revision_id:lesson.content_revision_id,content}]});
+ await save({title:'Greetings',description:[{type:'text',text:'Instructions'}],asset_id:null});
+ data=await get();lesson=data.lessons.find(l=>l.id===payload.id);
+ await save({title:'Greetings',description:[],asset_id:null});
+ data=await get();lesson=data.lessons.find(l=>l.id===payload.id);
+ assert.ok(lesson);
+ assert.deepEqual(lesson.content.description,[]);
+ assert.equal((await db.prepare('SELECT publication_state FROM unit_lessons WHERE id=?').bind(payload.id).first()).publication_state,'draft');
+ await assert.rejects(send('POST',route,{id:'foreign',title:'No access'},{id:'other'}),{status:403});
+ await assert.rejects(send('POST',route,{id:'blank',title:'   '}),{status:400});
+});
