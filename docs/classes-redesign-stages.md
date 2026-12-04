@@ -4,6 +4,8 @@
 
 The current Classes data-structure rebuild preserves the existing UI and workflow. Use the current application as the reference for screens, controls, search results, navigation, and user actions. Change the underlying representation, storage, retrieval, and reconciliation behind those interactions. Previously discussed UI or workflow additions remain deferred for this rebuild. Earlier UI redesign stages below describe their own work.
 
+Validate the database approach first. Defer assignment-type details, including quiz behavior and timed-assignment rules, until the database results are accepted. Use a basic assignment model and synthetic student activity to evaluate storage, reads, saves, and preservation of accepted work. Record those limits when interpreting the results. Database acceptance is a separate milestone before full assignment behavior is implemented.
+
 ## PR 201 follow-up: visible shared outline
 
 PR 201 delivered organizer preferences and sort controls but retained the old
