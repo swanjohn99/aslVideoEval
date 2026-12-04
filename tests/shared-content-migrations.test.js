@@ -53,3 +53,30 @@ test('fresh schema shares immutable authored content with owner-scoped live and 
  assert.equal((await db.prepare('SELECT content_json FROM rich_text_documents').first()).content_json,nodes);
  assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
 });
+
+test('description deduplication migration indexes existing documents without changing owner scope or uniqueness',async t=>{
+ const app=await lifecycleMiniflareFixture({sharedContent:true});t.after(()=>app.close());const db=app.db;
+ const run=(q,...args)=>db.prepare(q).bind(...args).run();
+ const lookup='SELECT id FROM rich_text_documents WHERE owner_id=? AND content_json=? LIMIT 1';
+ const description=JSON.stringify([{type:'text',text:'Shared description'}]);
+ await db.exec('DROP INDEX idx_rich_text_documents_owner_content');
+ for(const owner of ['owner','other'])await run('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)',owner,owner+'@example.test',owner,'s','h',1,1);
+ for(const [id,owner,json] of [['first','owner',description],['duplicate','owner',description],['foreign','other',description],['different','owner','[]']]){
+  await run('INSERT INTO rich_text_documents(id,owner_id,content_json,created_at) VALUES(?,?,?,?)',id,owner,json,1);
+ }
+ const migrationSql=await readFile(new URL('../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzz_rich_text_document_lookup.sql',import.meta.url),'utf8');
+ const plan=async()=>(await db.prepare('EXPLAIN QUERY PLAN '+lookup).bind('owner',description).all()).results.map(row=>row.detail).join(' ');
+ assert.match(await plan(),/SCAN rich_text_documents/);
+ await db.exec(migrationSql.replace(/--[^\n]*/g,'').replace(/\n/g,' '));
+ assert.match(await plan(),/SEARCH rich_text_documents USING (?:COVERING )?INDEX idx_rich_text_documents_owner_content \(owner_id=\? AND content_json=\?\)/);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM rich_text_documents').first()).n,4);
+ const find=(owner,json)=>db.prepare(lookup).bind(owner,json).first();
+ assert.ok(['first','duplicate'].includes((await find('owner',description)).id));
+ assert.equal((await find('other',description)).id,'foreign');
+ assert.equal((await find('owner','[]')).id,'different');
+ assert.equal(await find('other','[]'),null);
+ assert.equal(await find('owner','[{"type":"text","text":"Missing"}]'),null);
+ await run('INSERT INTO rich_text_documents(id,owner_id,content_json,created_at) VALUES(?,?,?,?)','new-duplicate','owner',description,2);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM rich_text_documents WHERE owner_id=? AND content_json=?').bind('owner',description).first()).n,3);
+ assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+});

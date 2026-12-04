@@ -1,5 +1,6 @@
 import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
+import {validateLibraryDescription} from './library-description.js';
 import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,normalizeDeadlineTime,rebaseCalendarTimezone} from '../web/schedule-dates.js';
 
 const tables={class:'classes',unit:'units',lesson:'unit_lessons',assignment:'assignments'};
@@ -12,13 +13,24 @@ export async function contentLifecycleActive(env){
 }
 async function graph(env,user,kind,id){
   const table=tables[kind];if(!table)conflict('Unknown content kind.','INVALID_REQUEST',400);
-  const course=await first(env,kind==='class'?'SELECT * FROM classes WHERE id=? AND owner_id=?':
-    kind==='unit'?'SELECT c.* FROM classes c JOIN units u ON u.class_id=c.id WHERE u.id=? AND c.owner_id=?':
-      `SELECT c.* FROM classes c JOIN units u ON u.class_id=c.id JOIN ${table} x ON x.unit_id=u.id WHERE x.id=? AND c.owner_id=?`,id,user.id);
-  if(!course)conflict('Content unavailable.','FORBIDDEN',403);
-  const units=await rows(env,'SELECT * FROM units WHERE class_id=?',course.id);
-  const lessons=await rows(env,'SELECT l.*,COALESCE(e.title_override,e.base_title) AS title FROM unit_lessons l JOIN effective_unit_lessons e ON e.id=l.id JOIN units u ON u.id=l.unit_id WHERE u.class_id=?',course.id);
-  const assignments=await rows(env,'SELECT a.*,e.title AS title FROM assignments a JOIN effective_assignments e ON e.id=a.id JOIN units u ON u.id=a.unit_id WHERE u.class_id=?',course.id);
+  const owned=await first(env,kind==='class'?'SELECT * FROM classes WHERE id=? AND owner_id=?':
+    kind==='unit'?'SELECT c.*,u.id AS scope_unit_id FROM classes c JOIN units u ON u.class_id=c.id WHERE u.id=? AND c.owner_id=?':
+      `SELECT c.*,u.id AS scope_unit_id FROM classes c JOIN units u ON u.class_id=c.id JOIN ${table} x ON x.unit_id=u.id WHERE x.id=? AND c.owner_id=?`,id,user.id);
+  if(!owned)conflict('Content unavailable.','FORBIDDEN',403);
+  const {scope_unit_id:unitId,...course}=owned;
+  // Only the target's subtree can change. Keep its ancestors for inherited
+  // starts, schedule constraints, ownership and the class revision fence.
+  const units=kind==='class'
+    ?await rows(env,'SELECT * FROM units WHERE class_id=?',course.id)
+    :await rows(env,'SELECT * FROM units WHERE id=? AND class_id=?',unitId,course.id);
+  const lessons=kind==='assignment'?[]:await rows(env,
+    'SELECT l.*,COALESCE(e.title_override,e.base_title) AS title,e.content_revision_id AS authored_revision,COALESCE(e.description_override_json,e.base_description_json) AS effective_description,CASE WHEN e.video_mode=\'remove\' THEN NULL WHEN e.video_mode=\'replace\' THEN e.asset_override_id ELSE e.base_asset_id END AS effective_asset FROM unit_lessons l JOIN effective_unit_lessons e ON e.id=l.id '+
+    (kind==='class'?'JOIN units u ON u.id=l.unit_id WHERE u.class_id=?':kind==='unit'?'WHERE l.unit_id=?':'WHERE l.id=? AND l.unit_id=?'),
+    ...(kind==='class'?[course.id]:kind==='unit'?[unitId]:[id,unitId]));
+  const assignments=kind==='lesson'?[]:await rows(env,
+    'SELECT a.*,e.title AS title,e.description_json AS authored_description_json,e.instructions AS authored_instructions,e.video_asset_id AS authored_video_asset_id,e.extra_time_seconds AS authored_extra_time_seconds FROM assignments a JOIN effective_assignments e ON e.id=a.id '+
+    (kind==='class'?'JOIN units u ON u.id=a.unit_id WHERE u.class_id=?':kind==='unit'?'WHERE a.unit_id=?':'WHERE a.id=? AND a.unit_id=?'),
+    ...(kind==='class'?[course.id]:kind==='unit'?[unitId]:[id,unitId]));
   const nodes=[{...course,kind:'class'},...units.map(x=>({...x,kind:'unit'})),...lessons.map(x=>({...x,kind:'lesson'})),...assignments.map(x=>({...x,kind:'assignment',starts_at:x.schedule_starts_at,ends_at:x.closes_at}))];
   return {course,nodes,target:nodes.find(x=>x.kind===kind&&x.id===id)};
 }
@@ -84,9 +96,10 @@ export async function contentLifecycleRoute(req,env,user,path){
     if(!target||target.deleted_at!=null||course.deleted_at!=null)conflict('Content unavailable.','CONTENT_DELETED',404);
     const subtree=branch(nodes,target).filter(n=>n.deleted_at==null);
     const summary=Object.fromEntries(Object.keys(tables).map(kind=>[kind,subtree.filter(n=>n.kind===kind).length]));
-    const closures=await rows(env,`SELECT DISTINCT assignment_id FROM assignment_closures
-      WHERE assignment_id IN (SELECT value FROM json_each(?))`,JSON.stringify(subtree.filter(n=>n.kind==='assignment').map(n=>n.id)));
-    const describe=node=>({...node,protected_closure:closures.some(c=>c.assignment_id===node.id)});
+    const assignmentIds=subtree.filter(n=>n.kind==='assignment').map(n=>n.id);
+    const closures=new Set(assignmentIds.length?(await rows(env,`SELECT DISTINCT assignment_id FROM assignment_closures
+      WHERE assignment_id IN (SELECT value FROM json_each(?))`,JSON.stringify(assignmentIds))).map(c=>c.assignment_id):[]);
+    const describe=node=>({...node,protected_closure:node.kind==='assignment'&&closures.has(node.id)});
     return response({item:describe(target),hierarchy_revision:course.hierarchy_revision,subtree_summary:summary,
       schedule_timezone:course.schedule_timezone,submission_deadline_time:course.submission_deadline_time,
       descendants:subtree.filter(n=>n!==target).map(describe)});
@@ -105,6 +118,12 @@ export async function contentLifecycleRoute(req,env,user,path){
   if(!(await first(env,'SELECT writes_available FROM lifecycle_policy WHERE singleton=1'))?.writes_available)conflict('Lifecycle writes are temporarily unavailable.','CLIENT_UPDATE_REQUIRED',503);
   if(body.action==='close'&&target.ends_at!=null&&target.ends_at<=now)return response(await op.commit([assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id]),...(target.kind==='assignment'?closureStatements(env,target.id,now):[])],{ok:true,revision:target.lifecycle_revision,hierarchy_revision:course.hierarchy_revision,closed_at:target.ends_at,accepted_at:now}));
   if(body.action==='publish')initializePublicationStarts(nodes,target,now);
+  const publishingAssignments=body.action==='publish'?selected.filter(n=>n.kind==='assignment'&&live(n)).map(n=>n.id):[];
+  // A JSON array is one D1 bind parameter even for large Publish All requests.
+  // Preserve the existing workflow owner, kind, state and expiration filters.
+  const pendingMedia=new Set(publishingAssignments.length?(await rows(env,`SELECT DISTINCT assignment_id FROM media_workflows
+    WHERE owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>?
+      AND assignment_id IN (SELECT value FROM json_each(?))`,user.id,now,JSON.stringify(publishingAssignments))).map(row=>row.assignment_id):[]);
   if(body.action==='publish')for(const n of selected){
     if(n.deleted_at!=null||n.kind!=='class'&&n.archived_at!=null||n.hidden)continue;
     if(n.kind==='assignment'&&n.replaces_assignment_id&&n.replacement_effective_at==null){
@@ -112,7 +131,18 @@ export async function contentLifecycleRoute(req,env,user,path){
       if(!policy||!['accept_existing','require_updated'].includes(policy.policy)||!Number.isSafeInteger(policy.expected_group_revision))conflict('Choose a policy and current group revision for each replacement.','REPLACEMENT_POLICY_REQUIRED',409);
       n.replacement_policy=policy.policy;
     }
-    if(n.kind==='assignment'&&await first(env,"SELECT 1 FROM media_workflows WHERE assignment_id=? AND owner_id=? AND kind='assignment' AND status IN ('reserved','uploading','ready') AND expires_at>? LIMIT 1",n.id,user.id,now))conflict('The assignment video is still synchronizing.','MEDIA_PENDING',409);
+    if(n.kind==='lesson'){
+      if(n.pending_job_id)conflict('The lesson video is still synchronizing.','MEDIA_PENDING',409);
+      if(!n.effective_asset&&!validateLibraryDescription(JSON.parse(n.effective_description||'[]'),message=>new Error(message)).hasContent)
+        conflict('Add a video or description before publishing '+n.title+'.','CONTENT_REQUIRED',409);
+    }
+    if(n.kind==='assignment'&&pendingMedia.has(n.id))conflict('The assignment video is still synchronizing.','MEDIA_PENDING',409);
+    if(n.kind==='assignment'&&n.publication_state==='draft'){
+      const description=JSON.parse(n.authored_description_json||'[]');
+      const hasDescription=!!n.authored_instructions?.trim()||validateLibraryDescription(description,message=>new Error(message)).hasContent;
+      if(!n.authored_video_asset_id&&!hasDescription)conflict('Add a video or instructions before publishing “'+n.title+'”.','ASSIGNMENT_CONTENT_REQUIRED',409);
+      if(n.authored_extra_time_seconds!=null&&!n.authored_video_asset_id)conflict('Add an instructional video before publishing timed assignment “'+n.title+'”.','ASSIGNMENT_VIDEO_REQUIRED',409);
+    }
     n.publication_state='published';
     n.first_published_at??=now;
   }
@@ -176,6 +206,8 @@ export async function contentLifecycleRoute(req,env,user,path){
   const statements=[assertContentStatement(env,'EXISTS(SELECT 1 FROM classes WHERE id=? AND hierarchy_revision=? AND owner_id=?)',[course.id,body.expected_hierarchy_revision,user.id]),
     assertContentStatement(env,`EXISTS(SELECT 1 FROM ${tables[target.kind]} WHERE id=? AND lifecycle_revision=?)`,[target.id,body.expected_revision]),
     st(env,'INSERT INTO content_schedule_guards(class_id,token) VALUES(?,?)',course.id,guard)];
+  if(body.action==='publish')for(const n of selected.filter(n=>n.kind==='lesson'&&live(n)&&!n.hidden))
+    statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM effective_unit_lessons WHERE id=? AND content_revision_id=? AND pending_job_id IS NULL)',[n.id,n.authored_revision]));
   for(const old of before.filter(n=>n.kind==='assignment'&&affected.some(a=>a.id===n.id&&a.kind===n.kind)))statements.push(...closureStatements(env,old.id,now));
   for(const n of nodes){
     const old=before.find(x=>x.id===n.id&&x.kind===n.kind);if(JSON.stringify(n)===JSON.stringify(old))continue;

@@ -218,7 +218,7 @@ export function mountEmbeddedSchedule({host,kind,id,course,request,onChange}){
   const owner=node('form');owner.id='embedded-schedule-'+crypto.randomUUID();owner.hidden=true;document.body.append(owner);
   const heading=node('h3','Schedule'),detail=node('p'),status=node('p','Loading schedule…'),fields=node('div'),actions=node('div');
   heading.tabIndex=-1;detail.className='form-note';if(kind==='class')detail.textContent=publicationStatus(course,kind)+' · '+lifecycleScheduleText({...course,kind},course.schedule_timezone||'UTC');status.setAttribute('role','status');actions.className='embedded-schedule-actions';actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
-  const parentSave=kind==='class'||kind==='assignment';
+  const parentSave=kind==='class'||kind==='assignment'||kind==='lesson';
   const parentSaveLabel=kind==='class'?'Save class':'Save changes';
   const save=parentSave?null:button('Save schedule',()=>void submit()),reset=parentSave?null:button('Reload schedule',()=>void load(true)),revise=parentSave?null:button('Refresh revisions; retain edits',()=>void revisions());
   if(!parentSave){save.disabled=true;reset.disabled=true;revise.hidden=true;actions.append(reset,revise,save);}
