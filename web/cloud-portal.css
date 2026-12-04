@@ -497,7 +497,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal .accordion-name>.rename-trigger{flex:none;width:auto;min-width:26px;padding:.15rem .3rem}
 
 /* Class and unit glyphs use the shared content-kind renderer and native hover labels. */
-.accordion-name > .content-kind:is(.class,.unit){flex:0 0 16px;width:16px;height:16px;margin-right:2px;color:#475569}
+.accordion-name > .content-kind:is(.content-kind-class,.content-kind-unit){flex:0 0 16px;width:16px;height:16px;margin-right:2px;color:#475569}
 .organizer-toolbar,.organizer-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;min-width:0;max-width:100%}
 .cloud-portal .organizer-toolbar button{padding:.35rem .65rem;min-height:32px;font-size:.86rem;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .organizer-tabs [role=tab]{flex:0 0 auto;max-width:20rem;overflow-wrap:anywhere}
