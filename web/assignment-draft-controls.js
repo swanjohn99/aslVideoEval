@@ -14,7 +14,7 @@ export function createAssignmentDraftControls({host,getDraft,onChange=()=>{},isL
     return state;
   }
   function getType(){return stateFor(getDraft()).type;}
-  function validate(){
+  function validate({allowIncomplete=false}={}){
     const draft=getDraft();
     if(getType()==='quiz'){
       if(!hasVideo())return 'Record or upload a quiz video.';
@@ -23,7 +23,7 @@ export function createAssignmentDraftControls({host,getDraft,onChange=()=>{},isL
         (q.question_type==='multiple_choice'&&(!q.options||q.options.length<2||q.options.some(v=>!v.trim())||!Number.isInteger(q.correct_option)||q.correct_option<0||q.correct_option>=q.options.length))))return 'Complete the quiz questions and correct answers.';
     }else{
       if(!draft.video_response_required&&!draft.text_response_required)return 'Select a student response type.';
-      if(draft.extra_time_seconds!==null&&(!hasVideo()||!Number.isInteger(draft.extra_time_seconds)||draft.extra_time_seconds<0||draft.extra_time_seconds>3600||!Number.isInteger(draft.max_attempts)||draft.max_attempts<1||draft.max_attempts>100))return 'Timed recording requires a video, 0–3600 extra seconds and 1–100 attempts.';
+      if(draft.extra_time_seconds!==null&&((!hasVideo()&&!allowIncomplete)||!Number.isInteger(draft.extra_time_seconds)||draft.extra_time_seconds<0||draft.extra_time_seconds>3600||!Number.isInteger(draft.max_attempts)||draft.max_attempts<1||draft.max_attempts>100))return 'Timed recording requires a video, 0–3600 extra seconds and 1–100 attempts.';
     }
     return '';
   }

@@ -554,3 +554,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .authoring-schedule {border:1px solid #dbe4ed;border-radius:8px;margin:12px 0;padding:10px;}
 .authoring-schedule > summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere;}
 .authoring-schedule #assignment-edit-schedule {margin:8px 0 0;}
+
+/* Lesson Edit: keep the existing content editor and a compact collapsible schedule. */
+.cloud-portal .lesson-edit-schedule{margin:16px;border:1px solid #dbe4ed;border-radius:8px;padding:0 12px;background:#fff}
+.cloud-portal .lesson-edit-schedule>summary{cursor:pointer;font-weight:650;padding:12px 0}
+.cloud-portal .lesson-edit-schedule .shared-schedule-fields{padding-bottom:12px}
+.cloud-portal #create-lesson-dialog{width:min(440px,calc(100vw - 28px))}
