@@ -1,5 +1,6 @@
 import {operation,statement as st,conflict} from './assignment-operations.js';
 import {assertContentStatement} from './shared-content.js';
+import {validateLibraryDescription} from './library-description.js';
 import {scheduleTimestamp,calendarDayDelta,shiftCalendarDays,normalizeScheduleTimezone,normalizeDeadlineTime,rebaseCalendarTimezone} from '../web/schedule-dates.js';
 
 const tables={class:'classes',unit:'units',lesson:'unit_lessons',assignment:'assignments'};
@@ -27,7 +28,7 @@ async function graph(env,user,kind,id){
     (kind==='class'?'JOIN units u ON u.id=l.unit_id WHERE u.class_id=?':kind==='unit'?'WHERE l.unit_id=?':'WHERE l.id=? AND l.unit_id=?'),
     ...(kind==='class'?[course.id]:kind==='unit'?[unitId]:[id,unitId]));
   const assignments=kind==='lesson'?[]:await rows(env,
-    'SELECT a.*,e.title AS title FROM assignments a JOIN effective_assignments e ON e.id=a.id '+
+    'SELECT a.*,e.title AS title,e.description_json AS authored_description_json,e.instructions AS authored_instructions,e.video_asset_id AS authored_video_asset_id,e.extra_time_seconds AS authored_extra_time_seconds FROM assignments a JOIN effective_assignments e ON e.id=a.id '+
     (kind==='class'?'JOIN units u ON u.id=a.unit_id WHERE u.class_id=?':kind==='unit'?'WHERE a.unit_id=?':'WHERE a.id=? AND a.unit_id=?'),
     ...(kind==='class'?[course.id]:kind==='unit'?[unitId]:[id,unitId]));
   const nodes=[{...course,kind:'class'},...units.map(x=>({...x,kind:'unit'})),...lessons.map(x=>({...x,kind:'lesson'})),...assignments.map(x=>({...x,kind:'assignment',starts_at:x.schedule_starts_at,ends_at:x.closes_at}))];
@@ -131,6 +132,12 @@ export async function contentLifecycleRoute(req,env,user,path){
       n.replacement_policy=policy.policy;
     }
     if(n.kind==='assignment'&&pendingMedia.has(n.id))conflict('The assignment video is still synchronizing.','MEDIA_PENDING',409);
+    if(n.kind==='assignment'&&n.publication_state==='draft'){
+      const description=JSON.parse(n.authored_description_json||'[]');
+      const hasDescription=!!n.authored_instructions?.trim()||validateLibraryDescription(description,message=>new Error(message)).hasContent;
+      if(!n.authored_video_asset_id&&!hasDescription)conflict('Add a video or instructions before publishing “'+n.title+'”.','ASSIGNMENT_CONTENT_REQUIRED',409);
+      if(n.authored_extra_time_seconds!=null&&!n.authored_video_asset_id)conflict('Add an instructional video before publishing timed assignment “'+n.title+'”.','ASSIGNMENT_VIDEO_REQUIRED',409);
+    }
     n.publication_state='published';
     n.first_published_at??=now;
   }
