@@ -7,6 +7,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - **Publication controls visibility.** A student with class access can see published material when all its parents are published. A draft item and the material under it stay hidden. Published material stays visible before its participation window opens and after it closes.
 - **Timing controls participation.** Use the assignment's effective schedule and the student's eligibility to decide when they can start an attempt or submit. Participation opens on schedule. New participation closes at the effective cutoff, including applicable grace or an individual extension. An upload for a submission already accepted can finish afterward.
 - Interpret schedule dates and times in the class's time zone. Preserve deliberate manual closures when other schedule details change.
+- When a class's time zone changes, future scheduled dates and times keep their local calendar date and clock time in the new zone. A deadline of Friday at 5 p.m. New York time becomes Friday at 5 p.m. Chicago time. A manual closure keeps its original instant.
 - Keep teacher notes and answer keys private. Check access to protected attachments separately.
 - Check current access when a student requests class material online. A class hide or enrollment removal takes effect on that check.
 
