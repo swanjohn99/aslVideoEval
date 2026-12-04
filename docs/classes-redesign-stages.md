@@ -1,5 +1,9 @@
 # Classes redesign delivery stages
 
+## Current data-structure rebuild scope
+
+The current Classes data-structure rebuild preserves the existing UI and workflow. Use the current application as the reference for screens, controls, search results, navigation, and user actions. Change the underlying representation, storage, retrieval, and reconciliation behind those interactions. Previously discussed UI or workflow additions remain deferred for this rebuild. Earlier UI redesign stages below describe their own work.
+
 ## PR 201 follow-up: visible shared outline
 
 PR 201 delivered organizer preferences and sort controls but retained the old
