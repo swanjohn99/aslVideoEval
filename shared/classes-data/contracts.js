@@ -107,8 +107,8 @@ export async function hashJson(value) {return sha256(new TextEncoder().encode(ca
 export const DOCUMENT_KINDS=Object.freeze(['working-class','archived-class','catalog','manifest','class-view','definition','personal-history','reconciliations','descriptor-page']);
 export function validateChunkDescriptor(v) {
   keys(v,['ordinal','chunk_id','raw_bytes','gzip_bytes','raw_sha256']);
-  integer(v.ordinal,'ordinal');id(v.chunk_id);integer(v.raw_bytes,'raw bytes',1,MAX_RAW_CHUNK_BYTES);
-  integer(v.gzip_bytes,'gzip bytes',1,MAX_GZIP_CHUNK_BYTES-1);digest(v.raw_sha256);
+  integer(v.ordinal,'ordinal');id(v.chunk_id);integer(v.raw_bytes,'raw bytes',1);integer(v.gzip_bytes,'gzip bytes',1);
+  if(v.raw_bytes>MAX_RAW_CHUNK_BYTES||v.gzip_bytes>=MAX_GZIP_CHUNK_BYTES)fail('Chunk exceeds transport limit','CHUNK_TOO_LARGE');digest(v.raw_sha256);
   return v;
 }
 export function validateDocumentDescriptor(v) {
@@ -308,6 +308,10 @@ export function validateReconciliations(v) {
   else {keys(v,['result_descriptor']);validateRootDescriptor(v.result_descriptor);}
   return v;
 }
+export function validateCandidateRecords(v) {
+  keys(v,['request','workspace','fences'],['archived']);validateCommitRequest(v.request);validateFences(v.fences);
+  object(v.workspace);if(own(v,'archived'))array(v.archived,object);return v;
+}
 export function validateSaveStatus(v) {
   if(v===null)return v;
   if(own(v,'committed_revision'))return validateReceipt(v);
@@ -396,7 +400,7 @@ export const PORT_VALIDATORS=Object.freeze({
     readDocument:{args:[validateActor,validateDocumentDescriptor],result:validateAsyncIterable},
     readSave:{args:[validateActor,id],result:validateSaveStatus},
     stageChunk:{args:[validateActor,id,validateChunkUpload],result:validateChunkDescriptor},
-    stageCandidate:{args:[validateActor,id,object],result:id},
+    stageCandidate:{args:[validateActor,id,validateCandidateRecords],result:id},
     sealCandidate:{args:[validateActor,id,validateSealExpectation],result:validateSealedCandidate},
     readPlanningState:{args:[validateActor,uniqueIds],result:validatePlanningState},
     commitPlan:{args:[validateActor,validateCommitPlan],result:v=>own(v,'code')?validateFenceConflict(v):validateReceipt(v)},
