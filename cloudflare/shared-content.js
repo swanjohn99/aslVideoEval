@@ -111,7 +111,10 @@ function definition(value){
   if(q.question_type==='multiple_choice'&&(options.length<2||options.length>12||!Number.isInteger(q.correct_option)||q.correct_option<0||q.correct_option>=options.length))fail('Invalid quiz choices.');
   return {...q,id:id(),prompt:requiredText(q.prompt,2000),options,correct_option:q.question_type==='multiple_choice'?q.correct_option:null};
  });
- if(data.questions.length){data.video_response_required=false;data.text_response_required=false;}
+ if(data.questions.length){data.video_response_required=false;data.continuous_recording_only=false;}
+ else if(data.extra_time_seconds!==null){data.video_response_required=true;}
+ else if(!data.video_response_required){data.continuous_recording_only=false;}
+ if(data.extra_time_seconds===null&&!data.questions.length&&!data.video_response_required&&!data.text_response_required)fail('Select a student response type.');
  return data;
 }
 export async function prepareAuthoredRevision(env,user,input,destination){

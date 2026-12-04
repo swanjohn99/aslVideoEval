@@ -179,7 +179,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     if(inlineHost)inlineMount=mountInlineLessonEditor(dialog,inlineHost);
     const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;loaded=false;
     creating=addNew;
-    lessonContent.setLibraryImportVisible(!addNew);
+    lessonContent.setLibraryImportVisible(false);
     schedulePanel.hidden=!course||!lessonId;schedulePanel.open=!!focusSchedule;
     dialog.classList.add('single-lesson-editor');
     dialog.classList.toggle('hierarchy-content-modal',!!lessonId&&!inlineMount);

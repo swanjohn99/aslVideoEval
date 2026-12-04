@@ -2774,7 +2774,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
         : Number(current.video_response_required??1);
       if(extraTime!==null)videoRequired=1;
       if(hasQuiz)videoRequired=0;
-      const continuous = Object.hasOwn(body,'continuous_recording_only') ? (!!body.continuous_recording_only && extraTime===null && !hasQuiz ? 1 : 0) : current.continuous_recording_only;
+      const continuous = !hasQuiz && videoRequired ? Number(!!(Object.hasOwn(body,'continuous_recording_only') ? body.continuous_recording_only : current.continuous_recording_only)) : 0;
       // Check inside the D1 write, not only in the preliminary read: a lock can win while Save is in flight.
       const guard = '(?=0 OR '+replacementAllowedSQL('?')+')';
       const guardArgs = [Number(contentRequested),destinationKey];

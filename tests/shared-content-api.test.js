@@ -442,3 +442,17 @@ test('name-only lesson creation persists a draft and clearing content retains it
  await assert.rejects(send('POST',route,{id:'foreign',title:'No access'},{id:'other'}),{status:403});
  await assert.rejects(send('POST',route,{id:'blank',title:'   '}),{status:400});
 });
+
+
+test('authored quiz written response and combined timed continuous recording survive revision normalization',async t=>{
+ const {create,content}=await fixture(t);
+ const quiz=await create('quiz-with-writing',null,{content:content('Quiz with writing',{text_response_required:true,continuous_recording_only:true,questions:[{at_seconds:0,question_type:'open_ended',prompt:'Explain'}]})});
+ assert.equal(Boolean(quiz.content.assignment.text_response_required),true);
+ assert.equal(Boolean(quiz.content.assignment.video_response_required),false);
+ assert.equal(Boolean(quiz.content.assignment.continuous_recording_only),false);
+ const timed=await create('timed-continuous',null,{content:content('Timed continuous',{extra_time_seconds:10,continuous_recording_only:true,video_response_required:true})});
+ assert.equal(timed.content.assignment.extra_time_seconds,10);
+ assert.equal(Boolean(timed.content.assignment.continuous_recording_only),true);
+ const written=await create('written-only',null,{content:content('Written only',{text_response_required:true,video_response_required:false,continuous_recording_only:true})});
+ assert.equal(Boolean(written.content.assignment.continuous_recording_only),false);
+});
