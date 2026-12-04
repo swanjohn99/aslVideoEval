@@ -361,7 +361,7 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   const unit={id:'unit-1',title:'Unit A',lessons_revision:0,assignments:[assignment],content_items:[{id:lesson.id,kind:'lesson',title:lesson.base_title},assignment]};
   const user={id:'teacher',display_name:'Test Teacher',email:'teacher@example.test',default_schedule_timezone:'UTC',default_submission_deadline_time:'00:00',submission_defaults_pending:false};
   const entries=['unit','assignment'].map(type=>({id:'library-'+type,library_type:type,title:'Library '+type,description,tags:[],content_revision_id:'library-rev-'+type}));
-  const libraryWrites=[],lessonWrites=[],assignmentWrites=[];
+  const libraryWrites=[],lessonWrites=[],assignmentWrites=[],lessonCreates=[];
   let lockRead=null,lockOnPatch=false;
   await page.route('**/api/**',async route=>{
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
@@ -371,7 +371,11 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
     if(path==='/api/media/replacement-lock')return lockRead===null?route.fulfill({status:503,json:{error:'Temporary read failure'}}):json({replacement_not_allowed:lockRead});
     if(path==='/api/teaching-library'&&method==='GET')return json({entries});
     if(path==='/api/teaching-library'&&method==='POST'){const item=request.postDataJSON();libraryWrites.push(item);entries.push(item);return json({id:item.id});}
-    if(path==='/api/units/unit-1/lessons'&&method==='GET')return json({unit:{title:unit.title,revision:0},lessons:[lesson]});
+    if(path==='/api/units/unit-1/lessons'&&method==='GET')return json({unit:{title:unit.title,revision:lessonCreates.length},lessons:[lesson,...lessonCreates.map(item=>({id:item.id,base_title:item.title,base_description:[],video_mode:'inherit',publication_state:'draft'}))]});
+    if(path==='/api/units/unit-1/lessons'&&method==='POST'){
+      const item=request.postDataJSON();lessonCreates.push(item);
+      unit.content_items.push({id:item.id,kind:'lesson',title:item.title,publication_state:'draft'});return json({id:item.id});
+    }
     if(path==='/api/units/unit-1/lessons'&&method==='PUT'){lessonWrites.push(request.postDataJSON());return json({revision:1});}
     if(path==='/api/assignments/assignment-1'&&method==='PATCH'){
       if(lockOnPatch){lockOnPatch=false;lockRead=true;assignment.replacement_not_allowed=true;
@@ -521,11 +525,25 @@ test('Classes inline lesson and assignment editors wire record, upload, import a
   await lockedEditor.getByRole('button',{name:'Cancel',exact:true}).click();
   await lockedEditor.waitFor({state:'hidden'});
   assert.equal(assignmentWrites.length,assignmentCount);
-  // New lessons use the same inline editor as existing lessons.
+  // Creating a lesson requires only its name, without opening the content editor.
   await page.getByLabel('Add lesson',{exact:true}).click();
   await page.getByRole('button',{name:'Create new lesson',exact:true}).click();
+  const create=page.locator('#create-lesson-dialog');
+  await create.waitFor({state:'visible'});
+  assert.equal(await create.evaluate(el=>el.matches(':modal')),true);
+  assert.equal(await create.locator('input').count(),1);
+  assert.equal(await page.locator('#unit-lessons-dialog').isVisible(),false);
+  await create.getByLabel('Lesson name').fill('Name-only lesson');
+  await create.getByRole('button',{name:'Create Lesson',exact:true}).click();
+  await create.waitFor({state:'hidden'});
+  assert.equal(lessonCreates.length,1);
+  assert.equal(lessonCreates[0].title,'Name-only lesson');
+  assert.deepEqual(Object.keys(lessonCreates[0]).sort(),['id','title']);
+  assert.equal(await page.locator('#unit-lessons-dialog').isVisible(),false);
+  await page.getByRole('button',{name:'Edit lesson: Name-only lesson',exact:true}).click();
   await page.locator('#unit-lessons-dialog').waitFor({state:'visible'});
-  assert.equal(await page.locator('#unit-lessons-dialog').evaluate(el=>el.matches(':modal')),false);
-  assert.equal(await page.locator('#unit-lesson-title').evaluate(el=>el.readOnly),false);
+  await page.waitForFunction(()=>document.querySelector('#unit-lesson-title').value==='Name-only lesson');
+  assert.equal(await page.locator('#unit-lessons-dialog').evaluate(el=>el.matches(':modal')),true);
+  await page.locator('#unit-lessons-cancel').click();
   assert.deepEqual(errors,[]);
 });
