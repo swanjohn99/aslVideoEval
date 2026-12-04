@@ -563,10 +563,10 @@ function openText(action, parent, title, assignment = false, current = null, inl
   dialog.classList.toggle('hierarchy-creation-editor',!!inlineCreationHost);
   dialog.setAttribute('aria-labelledby','text-title');
   $('creation-collapse').hidden=!inlineCreationHost;
-  $('text-name-label').textContent=action==='class'?'Class name':unit?'Unit name':'Name';
+  $('text-name-label').textContent=action==='class'?'Class name':unit?'Unit name':action==='assignment'?'Assignment name':'Name';
   form.elements.name.placeholder=inlineCreationHost?`Enter a ${action} name`:'';
   const submit=form.querySelector('.actions button:last-child');
-  submit.textContent=inlineCreationHost?`Create ${action}`:assignment&&current?.id?'Save changes':'Save';
+  submit.textContent=inlineCreationHost?`Create ${action}`:'Save';
   submit.disabled=!!inlineCreationHost;
   $('creation-status').hidden=!inlineCreationHost;
   $('creation-status').textContent=`New ${action} · Nothing saved`;
@@ -1041,8 +1041,12 @@ function creationHost(unit){
   return findHost();
 }
 function openNewInlineAssignment(unit){
+  if(!dismissInlineEditor(false)||$('text-dialog').open)return;
   const host=creationHost(unit);
-  if(host)openText('assignment',unit.id,'Add assignment',true,null,host);
+  if(host){
+    host.dataset.classFocusKey='unit:'+unit.id;
+    openText('assignment',unit.id,'New assignment',false,null,host);
+  }
 }
 function openNewInlineCreation(kind,course=null){
   if(!dismissInlineEditor(false)||$('text-dialog').open)return;
@@ -1086,7 +1090,9 @@ function renderOrderedTeachingContent(course,unit,searchMatch){
 }
 function openNewAssignmentFromLibrary(unit,type){
   if($('text-dialog').open)return;
-  openNewInlineAssignment(unit);
+  const host=creationHost(unit);
+  if(!host)return;
+  openText('assignment',unit.id,'Add from Assignment Library',true,null,host);
   if(!$('text-dialog').open)return;
   pickingUnitLesson=false;
   teachingLibrary.open(type,{select:true});
@@ -1474,6 +1480,21 @@ $('text-form').onsubmit = async event => {
   $('assignment-edit-error').hidden=true;$('assignment-edit-error').textContent='';
   const identity = form.dataset.localIdentity;
   const isAssignment = form.elements.action.value === 'assignment';
+  // Name-only creation uses the same lightweight form as classes and units.
+  // Do not initialize media or authored settings from the hidden editor.
+  if(isAssignment&&inlineCreationHost){
+    const name=form.elements.name.value.trim();
+    if(!name){form.elements.name.focus();return;}
+    const save=form.querySelector('.actions button:last-child');
+    form.dataset.saving='true';save.disabled=true;$('creation-error').hidden=true;
+    try{
+      await request('/api/assignments',{method:'POST',body:JSON.stringify({unit_id:form.elements.parent.value,client_creation_id:identity,content:{title:name,description:[],asset_id:null,assignment:assignmentDefaults()}})});
+      closeTextEditor();message('Assignment created as a draft. Select Edit to configure it.');
+      void refresh().catch(error=>message('Assignment created, but could not refresh classes: '+error.message,true));
+    }catch(error){$('creation-error').textContent=error.message;$('creation-error').hidden=false;}
+    finally{delete form.dataset.saving;save.disabled=!form.elements.name.value.trim();}
+    return;
+  }
   const wasLocked = isAssignment && form.dataset.replacementNotAllowed === 'true';
   if(isAssignment&&modalAssignmentBaseline!==null){
     assignmentLessonContent.flush();
@@ -1534,7 +1555,9 @@ $('text-form').onsubmit = async event => {
       (!Number.isInteger(payload.max_attempts) || payload.max_attempts < 1 || payload.max_attempts > 100)) {
     message('Number of attempts must be between 1 and 100.', true); return;
   }
-  if (values.action==='assignment' && !contentLocked && !hasAssignmentLessonContent({
+  const existingAssignment=data?.classes_teaching?.flatMap(course=>course.units).flatMap(unit=>unit.assignments).find(item=>item.id===form.dataset.editId);
+  const editingDraft=existingAssignment?.publication_state==='draft'||(existingAssignment&&!data?.content_lifecycle_active&&!existingAssignment.release_at);
+  if (values.action==='assignment' && !editingDraft && !contentLocked && !hasAssignmentLessonContent({
     description:payload.description,descriptionNodes:assignmentDescriptionNodes,
     assetId:form.dataset.videoAssetId,library:selectedLibraryVideo,file:assignmentVideoFile
   })){
@@ -1568,7 +1591,7 @@ $('text-form').onsubmit = async event => {
       form.dataset.editId=result.id;assignmentRevision=result.content_revision_id;
       if(assignmentVideoFile)await queueAssignmentVideo(assignmentVideoFile,result.id);
       else if(selectedLibraryVideo?.job_id)await attachSelectedLibraryVideo({kind:'assignment',assignment_id:result.id});
-      closeTextEditor();message(wasReleased?'Assignment saved.':'Assignment saved as a draft. Select Release to make it available to students.');void refresh().catch(error=>message(error.message,true));
+      closeTextEditor();message(wasReleased?'Assignment saved.':'Assignment saved as a draft. Publish manually when ready.');void refresh().catch(error=>message(error.message,true));
     }catch(error){
       if(error.status===409&&form.dataset.editId){try{const lock=await request('/api/media/replacement-lock?kind=assignment&resource_id='+encodeURIComponent(form.dataset.editId));if(lock.replacement_not_allowed){form.dataset.replacementNotAllowed='true';setAssignmentVideoLock(true);}}catch{}}
       message((assignmentEmbeddedSchedule?.hasCommitted()?'Schedule saved; other assignment changes could not be saved: ':'')+error.message,true);
