@@ -234,8 +234,8 @@ export async function unitLessonsRoute(req,env,user,path){
       const effectiveDescription=overrideDescription===null
         ?validateLessonDescription(parse(library?.description_json||baseDescription))
         :validateLessonDescription(parse(overrideDescription));
-      if(!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
-        fail('Every lesson requires a video or a description.');
+      if(previous?.publication_state==='published'&&!effectiveDescription.hasContent&&!effectiveVideo&&!pending)
+        fail('Change the lesson to draft before removing all content.',409);
       // Scheduling is exclusively handled by the shared date-only schedule route.
       const lessonStart=previous?.starts_at??null;
       if(input.starts_at!==undefined)fail('Use the lesson schedule control to change availability.');
