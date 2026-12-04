@@ -194,7 +194,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     render();clearError();$('unit-lessons-unit-title').value=title||'';
     $('unit-lesson-selection-hint').textContent='Loading lessons…';
     if(inlineMount)inlineMount.show();else dialog.showModal();
-    if(course&&lessonId){embeddedSchedule=mountEmbeddedSchedule({host:scheduleHost,kind:'lesson',id:lessonId,course,request,onChange:()=>{}});if(focusSchedule)embeddedSchedule.focus();}
+    if(course&&lessonId){embeddedSchedule=mountEmbeddedSchedule({host:scheduleHost,kind:'lesson',id:lessonId,course,request,onChange:()=>{}});if(focusSchedule)scheduleSummary.focus();}
     try{
       const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons');
       if(token!==loadToken||!dialog.open)return;
@@ -238,7 +238,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       const id=unitId;
       // A single footer coordinates schedule and authored-content writes. Keep
       // the editor open if either fails; a committed schedule is not resubmitted.
-      if(!deleteSelected&&embeddedSchedule&&!await embeddedSchedule.saveForParent())return;
+      if(!deleteSelected&&embeddedSchedule&&!await embeddedSchedule.saveForParent()){schedulePanel.open=true;scheduleSummary.scrollIntoView({block:'nearest'});return;}
       if(!deleteSelected&&!creating&&draftSnapshot()===baseline){close();notify('Lesson saved successfully.');void onSaved?.();return;}
       const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons',{
         method:'PUT',body:JSON.stringify({revision,title,lessons:valid.map(serialize)})
