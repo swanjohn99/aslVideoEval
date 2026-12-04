@@ -56,7 +56,10 @@ export async function sharedPlacementRoute(req,env,user,path){
    }
    const pending=input.pending_job_id??null;
    if(pending!==null&&(typeof pending!=='string'||!pending||pending.length>120||input.source||input.content?.asset_id))fail('Invalid pending lesson video.');
-   if(previous?.publication_state==='published'&&!input.source&&!input.content?.asset_id&&!pending&&!validateLibraryDescription(input.content?.description||[],message=>new SharedContentError(message)).hasContent)fail('Change the lesson to draft before removing all content.',409);
+   if(previous&&!input.source&&!input.content?.asset_id&&!pending&&!validateLibraryDescription(input.content?.description||[],message=>new SharedContentError(message)).hasContent){
+    if(previous.publication_state==='published')fail('Change the lesson to draft before removing all content.',409);
+    statements.push(assertContentStatement(env,"EXISTS(SELECT 1 FROM unit_lessons WHERE id=? AND publication_state='draft')",[input.id]));
+   }
    if(previous)statements.push(assertContentStatement(env,'EXISTS(SELECT 1 FROM effective_unit_lessons WHERE id=? AND content_revision_id=?)',[input.id,input.content_revision_id||'']));
    const prepared=await preparePlacement(env,user,input,'lesson');statements.push(...prepared.statements);
    if(previous)statements.push(st(env,'UPDATE unit_lessons SET library_id=?,pinned_revision_id=?,reuse_library_id=?,pending_job_id=?,committed_job_id=NULL,position=?,comments_private=?,updated_at=? WHERE id=?',prepared.library,prepared.revision,prepared.origin,pending,position,Number(input.comments_private??previous.comments_private),Date.now(),input.id));
