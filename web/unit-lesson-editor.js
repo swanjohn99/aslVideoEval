@@ -1,7 +1,8 @@
 // Unit Lesson Editor: local-first media, reference-only imports, field-specific overrides.
-// A lesson with neither video nor description is removed from its unit, not its Library.
+// Name-only drafts remain persistent; only explicit deletion removes a lesson.
 import {hasTeachingDescription} from './teaching-description.js';
 import {probeVideo} from './cloudflare-storage.js';
+import {mountEmbeddedSchedule} from './content-lifecycle-controls.js';
 import {createLessonContentEditor,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';
 
 const $=id=>document.getElementById(id);
@@ -9,7 +10,11 @@ const makeId=()=>crypto.randomUUID();
 const clone=value=>JSON.parse(JSON.stringify(value||[]));
 export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveToLibrary,onSaved,onInlineClose}) {
   const dialog=$('unit-lessons-dialog');
-  let inlineMount=null;
+  let inlineMount=null,embeddedSchedule=null;
+  const schedulePanel=document.createElement('details');schedulePanel.className='lesson-edit-schedule';
+  const scheduleSummary=document.createElement('summary');scheduleSummary.textContent='Schedule';
+  const scheduleHost=document.createElement('div');schedulePanel.append(scheduleSummary,scheduleHost);
+  $('unit-lesson-error').before(schedulePanel);
   let unitId=null,revision=0,lessons=[],selectedId=null,loadToken=0,saving=false,creating=false,loaded=false,baseline=null;
   const synchronizing=new Set();
   const localKey=()=> 'clipresponse-unit-lesson-uploads-v1:'+(storage.user?.id||'');
@@ -31,7 +36,6 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
       (item.content?.asset_id||item.source_asset_id||item.base_asset_id||null);
   }
   function hasVideo(item){return !!(effectiveAsset(item)||item.pending_job_id);}
-  function isEmpty(item){return !hasVideo(item)&&!hasTeachingDescription(effectiveDescription(item));}
   function showError(message){
     const node=$('unit-lesson-error');node.textContent=message;node.hidden=false;notify(message,true);
   }
@@ -155,7 +159,7 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     });
   }
   function close({redraw=true}={}){
-    ++loadToken;stopPreview();
+    ++loadToken;stopPreview();embeddedSchedule?.dispose();embeddedSchedule=null;scheduleHost.replaceChildren();schedulePanel.hidden=true;
     const mounted=inlineMount;inlineMount=null;
     if(mounted)mounted.close();else dialog.close();
     previewEditor.select(null,[]);
@@ -165,28 +169,32 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
   }
   function dismissInline({redraw=true}={}){
     if(!dialog.open)return true;
-    if(saving||lessonContent.isMediaBusy())return false;
+    if(saving||lessonContent.isMediaBusy()||embeddedSchedule&&!embeddedSchedule.canLeave())return false;
     flush();
     if(loaded&&baseline!==null&&draftSnapshot()!==baseline && !confirm('Discard unsaved lesson changes?'))return false;
     close({redraw});return true;
   }
-  async function open({id,title,lessonId=null,addNew=false,inlineHost=null}){
+  async function open({id,title,lessonId=null,addNew=false,inlineHost=null,course=null,status=null,focusSchedule=false}){
     if(!id||dialog.open||(!addNew&&!lessonId))return;
     if(inlineHost)inlineMount=mountInlineLessonEditor(dialog,inlineHost);
     const token=++loadToken;unitId=id;revision=0;lessons=[];selectedId=null;loaded=false;
     creating=addNew;
-    lessonContent.setLibraryImportVisible(!addNew);
+    lessonContent.setLibraryImportVisible(false);
+    schedulePanel.hidden=!course||!lessonId;schedulePanel.open=!!focusSchedule;
     dialog.classList.add('single-lesson-editor');
     dialog.classList.toggle('hierarchy-content-modal',!!lessonId&&!inlineMount);
     $('lesson-dialog-close').hidden=!(lessonId&&!inlineMount);
     $('unit-lessons-heading').textContent=addNew?'Add lesson':'Edit lesson';
+    const eyebrow=dialog.querySelector('.unit-lessons-heading .eyebrow');
+    eyebrow.textContent=status==='published'?'PUBLISHED':status==='draft'?'DRAFT':'UNIT LESSON';
     $('unit-lessons-save').textContent=lessonId?'Save changes':'Save';
     $('unit-lessons-save').disabled=true;
-    $('unit-lesson-delete').hidden=!lessonId;
+    $('unit-lesson-delete').hidden=!lessonId||!!course;
     $('unit-lesson-delete').disabled=true;
     render();clearError();$('unit-lessons-unit-title').value=title||'';
     $('unit-lesson-selection-hint').textContent='Loading lessons…';
     if(inlineMount)inlineMount.show();else dialog.showModal();
+    if(course&&lessonId){embeddedSchedule=mountEmbeddedSchedule({host:scheduleHost,kind:'lesson',id:lessonId,course,request,onChange:()=>{}});if(focusSchedule)embeddedSchedule.focus();}
     try{
       const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons');
       if(token!==loadToken||!dialog.open)return;
@@ -214,14 +222,13 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     const deletedId=deleteSelected?selectedId:null;
     if(!deleteSelected)flush();
     clearError();
-    if(creating&&(!current()||isEmpty(current()))){showError('Add a video or description first.');return;}
+    if(creating&&(!current()||(!hasVideo(current())&&!hasTeachingDescription(effectiveDescription(current()))))){showError('Add a video or description first.');return;}
     const title=$('unit-lessons-unit-title').value.trim();
     if(!title){showError('Enter a unit title.');$('unit-lessons-unit-title').focus();return;}
     const valid=[];
     for(const item of lessons){
       if(item.id===deletedId)continue;
       if(item.id!==selectedId){valid.push(item);continue;}
-      if(isEmpty(item)&&(!item.content_revision_id||serialize(item).content))continue; // Only remove a lesson if its content was actually cleared.
       if(!effectiveTitle(item).trim()){showError('Each lesson needs a title.');return;}
       valid.push(item);
     }
@@ -229,6 +236,10 @@ export function createUnitLessonEditor({request,storage,notify,pickLibrary,saveT
     $('unit-lessons-cancel').disabled=true;
     try{
       const id=unitId;
+      // A single footer coordinates schedule and authored-content writes. Keep
+      // the editor open if either fails; a committed schedule is not resubmitted.
+      if(!deleteSelected&&embeddedSchedule&&!await embeddedSchedule.saveForParent())return;
+      if(!deleteSelected&&!creating&&draftSnapshot()===baseline){close();notify('Lesson saved successfully.');void onSaved?.();return;}
       const result=await request('/api/units/'+encodeURIComponent(id)+'/lessons',{
         method:'PUT',body:JSON.stringify({revision,title,lessons:valid.map(serialize)})
       });
