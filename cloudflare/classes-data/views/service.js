@@ -1,11 +1,10 @@
 import {fail,id,integer,validateActor,validateStudentManifest,validateOverlay,validateAuthorizedViewState,
-  validateRootDescriptor,validateCatalogPage,validateCatalogContinuation,validatePageReference,canonicalJson} from '../../../shared/classes-data/contracts.js';
+  validateRootDescriptor,validateCatalogPage,validateCatalogContinuation,validatePageReference,validateDocumentDescriptor,validateDescriptorPage} from '../../../shared/classes-data/contracts.js';
 import {buildClassView} from './projection.js';
 
 const forbidden=()=>fail('Content unavailable','FORBIDDEN');
 const changed=()=>fail('Access changed; refresh the manifest','STATE_CHANGED',{retryable:true});
 const student=a=>{validateActor(a);if(a.role!=='student')forbidden();};
-const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
 const etag=d=>'"'+d.raw_sha256+'"';
 function classState(value,classId) {
   validateAuthorizedViewState(value);
@@ -62,7 +61,7 @@ export function createViews({storage,readStudentSnapshot}) {
   }
   async function readClassDescriptor(actor,classId,pinned) {
     const current=await authorizeClassDocument(actor,classId,pinned);
-    const descriptor=await storage.readDescriptor(actor,current.doc_id);
+    const descriptor=validateDocumentDescriptor(await storage.readDescriptor(actor,current.doc_id));
     if(descriptor.doc_id!==current.doc_id||descriptor.kind!=='class-view'||descriptor.raw_sha256!==current.raw_sha256||descriptor.raw_bytes!==current.raw_bytes) forbidden();
     await authorizeClassDocument(actor,classId,pinned);
     return descriptor;
@@ -70,7 +69,7 @@ export function createViews({storage,readStudentSnapshot}) {
   async function readClassPage(actor,classId,pinned,page) {
     validatePageReference(page);
     const current=await authorizeClassDocument(actor,classId,pinned);
-    const result=await storage.readPage(actor,current.doc_id,page);
+    const result=validateDescriptorPage(await storage.readPage(actor,current.doc_id,page));
     if(result.doc_id!==current.doc_id||result.raw_sha256!==current.raw_sha256||result.generation_id!==current.generation_id) forbidden();
     await authorizeClassDocument(actor,classId,pinned);
     return result;

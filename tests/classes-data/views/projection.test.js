@@ -55,3 +55,34 @@ test('archive pages are bounded and preserve repeated title descendants, owner t
   assert.equal((await collect(searchCatalog(owner,{query:'Repeated title'}))).length,600);
   assert.equal((await collect(searchCatalog(owner,{query:'language',tagIds:['tag:asl'],favoritesOnly:true}))).length,owner.length);
 });
+
+test('future publications stay readable without roster membership and synthetic assets retain only public states',async()=>{
+  const {course,now}=await fixture();
+  course.starts_at=now+1000;
+  course.units[0].starts_at=now+2000;
+  const item=course.units[0].items[1];
+  item.starts_at=now+3000;item.submission_student_ids=[];
+  item.description={type:'doc',content:['ready','pending','failed'].map(state=>({
+    type:'image',attrs:{asset_id:'asset:'+state,url:'https://private.invalid',private_notes:'SECRET'}
+  }))};
+  const assets=new Map(['ready','pending','failed'].map(state=>['asset:'+state,{
+    public:true,public_id:'public:'+state,state,private_notes:'SECRET'
+  }]));
+  const records=await collect(buildClassView(classRecords(course),{assets}));
+  const projected=records.find(r=>r.value.id===item.id).value;
+  assert.deepEqual(projected.description.content.map(n=>n.attrs),['ready','pending','failed'].map(state=>({
+    asset_id:'public:'+state,state
+  })));
+  assert.ok(!JSON.stringify(records).includes('SECRET'));
+  assert.equal(participationStatus({course,unit:course.units[0],item,membership:true,eligible:false,now}).eligible,false);
+});
+
+test('student catalog search applies private organizer preferences without changing shared rows',async()=>{
+  const {course}=await fixture();
+  const rows=await collect(buildCatalogRecords(classRecords(course),{teacher_id:'teacher:fixture',descriptor:descriptor('class-view')}));
+  const before=JSON.stringify(rows);
+  const preferences=new Map([[course.id,{tags:['tag:mine'],tag_names:['My language'],favorite:true}]]);
+  assert.equal((await collect(searchCatalog(rows,{query:'my language',tagIds:['tag:mine'],favoritesOnly:true,preferences}))).length,rows.length);
+  assert.equal((await collect(searchCatalog(rows,{query:'my language',favoritesOnly:true}))).length,0);
+  assert.equal(JSON.stringify(rows),before);
+});
