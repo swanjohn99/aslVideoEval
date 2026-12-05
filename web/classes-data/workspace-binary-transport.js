@@ -12,7 +12,8 @@ function inWorker(message,transfer=[]){
   });
 }
 export async function prepareBinarySave(snapshot,{base_revision,reviewed_revision}){
-  if(snapshot.revision!==base_revision)throw Object.assign(new Error('Local workspace revision does not match its saved base.'),{code:'INVALID_DOCUMENT'});
+  if(reviewed_revision!==null)throw Object.assign(new Error('Discard and reload the latest workspace before saving.'),{code:'WORKSPACE_CHANGED'});
+  if(!Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||snapshot.revision!==base_revision)throw Object.assign(new Error('Local workspace revision does not match its saved base.'),{code:'INVALID_DOCUMENT'});
   const {checksum,parts}=await inWorker({operation:'encode',workspace:snapshot});
   return {request:{protocol_version:2,save_id:crypto.randomUUID(),base_revision,reviewed_revision,request_hash:checksum,parts},chunks:[]};
 }
@@ -27,7 +28,7 @@ async function binaryFetch(path,options={}){
 export function createBinaryWorkspaceTransport(){
   const legacy=createPreviewTransport();
   const meta=id=>request('/workspace-v2/generation/'+encodeURIComponent(id));
-  return {...legacy,
+  return {...legacy,strictRevision:true,
     readManifest:()=>request('/workspace-v2/manifest'),
     readGeneration:async id=>(await meta(id)).head||legacy.readGeneration(id),
     async readWorkspace(head){
@@ -44,9 +45,10 @@ export function createBinaryWorkspaceTransport(){
     },
     async commit(frozen){
       if(frozen.protocol_version!==2)return legacy.commit(frozen);
+      if(frozen.reviewed_revision!==null)throw Object.assign(new Error('Reviewed-revision overwrite is disabled.'),{code:'INVALID_DOCUMENT'});
       const response=await binaryFetch('/save/'+encodeURIComponent(frozen.save_id),{
         method:'POST',headers:{'Content-Type':'application/octet-stream','X-Workspace-SHA256':frozen.request_hash,
-          'X-Base-Revision':String(frozen.base_revision),'X-Reviewed-Revision':frozen.reviewed_revision===null?'':String(frozen.reviewed_revision)},
+          'X-Base-Revision':String(frozen.base_revision),'X-Reviewed-Revision':''},
         body:new Blob(frozen.parts,{type:'application/octet-stream'})
       });
       return response.json();
