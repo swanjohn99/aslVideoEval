@@ -1,0 +1,47 @@
+// Whole compressed workspace persistence. Callers authenticate teacherId before
+// calling this module; browser code owns serialization and compression.
+const MAX_PART_BYTES=1_800_000;
+const changed=()=>Object.assign(new Error('A newer workspace was saved. Load the latest version before saving.'),{code:'WORKSPACE_CHANGED',status:409});
+const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
+const primary=db=>db.withSession?.('first-primary')??db;
+
+export async function loadTeacherWorkspace(database,teacherId){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  // One SELECT provides a consistent snapshot of all parts, including part zero.
+  const {results}=await db.prepare('SELECT part_number,total_parts,revision,compressed_data,updated_at,last_save_id FROM teacher_workspaces WHERE teacher_id=? ORDER BY part_number').bind(teacherId).all();
+  if(!results.length)return {revision:0,last_save_id:null,updated_at:null,parts:[]};
+  const head=results[0];
+  if(head.total_parts!==results.length||results.some((p,i)=>p.part_number!==i||p.total_parts!==head.total_parts||p.revision!==head.revision))
+    throw new Error('Incomplete saved workspace');
+  return {revision:head.revision,last_save_id:head.last_save_id,updated_at:head.updated_at,
+    parts:results.map(p=>new Uint8Array(p.compressed_data))};
+}
+
+export async function saveTeacherWorkspace(database,teacherId,{base_revision,save_id,parts},now=Date.now()){
+  if(!validId(teacherId)||!validId(save_id)||!Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
+    !Number.isSafeInteger(now)||now<0||!Array.isArray(parts)||!parts.length||
+    parts.some(p=>!(p instanceof Uint8Array)||!p.byteLength||p.byteLength>MAX_PART_BYTES))
+    throw new TypeError('Invalid workspace save');
+  const db=primary(database),revision=base_revision+1;
+  const statements=parts.map((part,i)=>db.prepare(`
+    INSERT INTO teacher_workspaces(teacher_id,part_number,total_parts,revision,compressed_data,updated_at,last_save_id)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(teacher_id,part_number) DO UPDATE SET
+      total_parts=excluded.total_parts,revision=excluded.revision,
+      compressed_data=excluded.compressed_data,updated_at=excluded.updated_at,last_save_id=excluded.last_save_id
+  `).bind(teacherId,i,parts.length,revision,part,now,i===0?save_id:null));
+  // Never delete part zero. The first UPSERT enforces the revision before any
+  // other part can change. Remove only surplus rows after the replacements.
+  statements.push(db.prepare('DELETE FROM teacher_workspaces WHERE teacher_id=? AND part_number>=?').bind(teacherId,parts.length));
+  try{
+    await db.batch(statements);
+    return {revision,save_id};
+  }catch(error){
+    // Only the latest save is remembered. A lost-response retry can return that
+    // result; a retry superseded by another save must report a conflict.
+    const head=await db.prepare('SELECT revision,last_save_id FROM teacher_workspaces WHERE teacher_id=? AND part_number=0').bind(teacherId).first();
+    if(head?.revision===revision&&head.last_save_id===save_id)return {revision,save_id};
+    if(String(error).includes('WORKSPACE_CHANGED'))throw changed();
+    throw error;
+  }
+}
