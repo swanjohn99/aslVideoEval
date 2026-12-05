@@ -4,9 +4,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,readBounded,workspaceChecksum} from '../../../shared/classes-data/workspace-binary-limits.js';
-import {encodeBinaryWorkspace,decodeBinaryWorkspace} from '../../../web/classes-data/workspace-compression-worker.js';
+import {encodeBinaryWorkspace,decodeBinaryWorkspace,validateAndEncodeWorkspace} from '../../../web/classes-data/workspace-compression-worker.js';
 import {handleBinaryWorkspace} from '../../../cloudflare/classes-data/workspace-binary.js';
 import {createWorkspaceStore} from '../../../web/classes-data/workspace-store.js';
+import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
 
 const schema=readFileSync(new URL('../../../migrations-classes-data/0002_workspace_binary.sql',import.meta.url),'utf8');
 const actor={id:'teacher',role:'teacher'};
@@ -105,4 +106,49 @@ test('binary frozen request remains durable until matching receipt and refreshed
   await reopened.acknowledge(receipt,{...ws,revision:2,classes:[{id:'c'}]},{revision:2,generation_id:'new'});
   const saved=await reopened.hydrate();
   assert.equal(saved.outbox,null);assert.equal(saved.meta.dirty,false);
+});
+
+const validWorkspace=()=>({schema_version:1,teacher_id:'teacher',revision:1,archive_catalog_revision:0,classes:[],archive_catalog:[]});
+test('save-time browser validator rejects malformed active and archived classes',async()=>{
+  const ws=validWorkspace();
+  const encoded=await validateAndEncodeWorkspace(ws);
+  assert.deepEqual(await decodeBinaryWorkspace(Buffer.concat(encoded.parts),encoded.checksum),ws);
+  await assert.rejects(validateAndEncodeWorkspace({...ws,classes:[{id:'bad'}]}));
+  await assert.rejects(validateAndEncodeWorkspace({...ws,archive_catalog:[{id:'bad'}]}));
+});
+test('actual adapter Save Workspace persists binary outbox and synchronizes from matching revision receipt without redownload',async()=>{
+  let disk,commits=0,downloads=0,receipt;
+  const namespace={environment:'test',origin:'https://example.test',accountId:'teacher',fixture:'basic',schema:1};
+  const storage={read:async()=>structuredClone(disk),update:async change=>structuredClone(disk=change(structuredClone(disk)))};
+  const store=createWorkspaceStore(namespace,{storage});
+  const ws=validWorkspace(),head={revision:1,generation_id:'legacy'};
+  await store.installClean(ws,head);
+  await store.edit(w=>w,{actions:[]});
+  let active=false;
+  const gate={acquire:async()=>{active=true;return true;},snapshot:()=>({active}),release:()=>{active=false;}};
+  const transport={
+    readManifest:async()=>head,readWorkspace:async()=>{downloads++;throw Error('Unexpected redownload');},
+    readSave:async()=>null,stageChunk:async()=>{throw Error('Unexpected legacy staging');},
+    commit:async frozen=>{
+      commits++;
+      assert.equal(frozen.protocol_version,2);
+      assert.equal((await store.hydrate()).meta.dirty,true);
+      assert.equal((await store.hydrate()).outbox.request.save_id,frozen.save_id);
+      assert.deepEqual(await decodeBinaryWorkspace(Buffer.concat(frozen.parts),frozen.request_hash),ws);
+      receipt={save_id:frozen.save_id,request_hash:frozen.request_hash,committed_revision:2,generation_id:frozen.save_id,accepted_at:Date.now()};
+      return receipt;
+    }
+  };
+  const prepareSave=async(snapshot,options)=>{
+    const {parts,checksum}=await validateAndEncodeWorkspace(snapshot);
+    return {request:{protocol_version:2,save_id:crypto.randomUUID(),request_hash:checksum,parts,...options},chunks:[]};
+  };
+  const adapter=createClassesAdapter({namespace,store,transport,prepareSave,gate});
+  await adapter.load();
+  assert.equal((await adapter.save()).status,'saved');
+  const result=await store.hydrate();
+  assert.equal(result.working.revision,2);assert.equal(result.outbox,null);
+  assert.equal(result.meta.dirty,false);assert.equal(result.meta.needs_freshness_check,true);
+  assert.equal(commits,1);assert.equal(downloads,0);
+  adapter.close();
 });
