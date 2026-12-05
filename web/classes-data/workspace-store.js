@@ -166,6 +166,10 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
     async verifyFresh(serial){
       return update(state=>{state.meta.needs_freshness_check=false;},serial);
     },
+    async setOrganizerPreferences(view,value,serial){
+      if(!['teaching','participating'].includes(view))throw workspaceError('INVALID_EDIT','Invalid organizer view.');
+      return update(state=>{state.meta.organizer_preferences={...state.meta.organizer_preferences,[view]:copy(value)};},serial);
+    },
     async cacheArchive(key,value,serial){
       return update(state=>{state.archive_cache[key]=copy(value);},serial);
     },
