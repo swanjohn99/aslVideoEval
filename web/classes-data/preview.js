@@ -216,6 +216,7 @@ async function start(){
   $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
   if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
   const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
+  // Save Workspace uses the whole-workspace binary protocol in the configured staging experiment.
   adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:status.binary_workspace?createBinaryWorkspaceTransport():createPreviewTransport(),prepareSave:status.binary_workspace?prepareBinarySave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
   await adapter.load();
 }
