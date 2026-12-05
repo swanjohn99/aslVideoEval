@@ -34,3 +34,11 @@ test('Classes2 activates the exact shared Classes CSS scope and control hooks',(
   const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/\.classes-toolbar\s*\{/);
 });
+
+test('Classes2 retains the rename pencil on expanded rows and restores controls after a server action',()=>{
+  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
+  assert.match(css,/body\.cloud-classes-mode\.classes2-preview \.browser-expanded-row \.rename-trigger\{display:inline-flex/);
+  assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
+  assert.match(entry,/writes&&latest\?\.editable&&!busy&&!comparison/);
+  assert.match(entry,/'rename-trigger',!enabled/);
+});
