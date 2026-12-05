@@ -1,5 +1,7 @@
 import {canonicalJson, fail, id, integer, digest, validateRecordSource} from '../../../shared/classes-data/contracts.js';
 
+import {publicAssessment} from '../../../shared/classes-data/instructional-content.js';
+
 const STATES = new Set(['ready','pending','failed']);
 const NODES = new Set(['doc','paragraph','text','heading','bulletList','orderedList','listItem','hardBreak','blockquote','codeBlock','horizontalRule','attachment','image','video']);
 const MARKS = new Set(['bold','italic','underline','strike','code','subscript','superscript']);
@@ -65,6 +67,7 @@ function publicItem(v,policy) {
     out.grace_days = integer(v.grace_days,'grace_days');
     out.closes_at = v.closes_at == null ? null : integer(v.closes_at,'closes_at');
     if (['scheduled','manual_close','manual','due','inherited'].includes(v.close_origin)) out.close_origin=v.close_origin;
+    if(own(v,'assessment'))out.assessment=publicAssessment(v.assessment);
     for (const k of ['response_type','response_mode','assignment_type']) if(RESPONSE_TYPES.has(v[k])) out[k]=v[k];
     for (const k of ['allow_video_response','allow_written_response','continuous_recording','continuous_recording_only','timed_assignment'])
       if(typeof v[k]==='boolean') out[k]=v[k];
