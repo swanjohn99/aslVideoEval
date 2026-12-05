@@ -80,7 +80,7 @@ CREATE TABLE class_states (
  class_revision INTEGER NOT NULL CHECK(class_revision>=0), starts_at INTEGER, ends_at INTEGER,
  publication_state TEXT NOT NULL CHECK(publication_state IN('draft','published')),
  archive_partition TEXT NOT NULL CHECK(archive_partition IN('working','archived')),
- document_id TEXT NOT NULL, policy_hash TEXT NOT NULL,
+ document_id TEXT NOT NULL, policy_hash TEXT NOT NULL, policy_generation_revision INTEGER NOT NULL DEFAULT 0 CHECK(policy_generation_revision>=0),
  PRIMARY KEY(teacher_id,class_generation_id), UNIQUE(teacher_id,class_generation_id,class_id),
  FOREIGN KEY(teacher_id,class_id) REFERENCES class_index(teacher_id,class_id),
  FOREIGN KEY(teacher_id,candidate_id) REFERENCES generation_candidates(teacher_id,candidate_id),
@@ -171,11 +171,11 @@ CREATE TABLE membership_receipts (
  teacher_id TEXT NOT NULL,operation_id TEXT NOT NULL,command_json TEXT NOT NULL,result_json TEXT NOT NULL,
  PRIMARY KEY(teacher_id,operation_id)
 );
-CREATE TABLE transition_guards (token TEXT NOT NULL PRIMARY KEY,valid INTEGER NOT NULL CHECK(valid=1));
+CREATE TABLE transition_guards (token TEXT NOT NULL PRIMARY KEY,valid INTEGER NOT NULL CHECK(valid=1), accepted_at INTEGER NOT NULL CHECK(accepted_at>=0));
 CREATE VIEW active_classes AS
  SELECT h.teacher_id,h.generation_id,h.policy_epoch,h.activity_epoch AS teacher_activity_epoch,
  g.class_id,g.class_generation_id,c.class_revision,c.publication_state,c.archive_partition,
- c.document_id,c.policy_hash,i.policy_revision,i.activity_epoch
+ c.document_id,c.policy_hash,c.policy_generation_revision+i.policy_revision AS policy_revision,i.activity_epoch
  FROM teacher_heads h JOIN generation_classes g ON g.teacher_id=h.teacher_id AND g.generation_id=h.generation_id
  JOIN class_states c ON c.teacher_id=g.teacher_id AND c.class_generation_id=g.class_generation_id
  JOIN class_index i ON i.teacher_id=g.teacher_id AND i.class_id=g.class_id;
