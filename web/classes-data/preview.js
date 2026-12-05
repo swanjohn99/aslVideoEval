@@ -83,6 +83,7 @@ function renderControls(){
   $('add-class').disabled=!canEdit();
   $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected','reviewing'].includes(latest.status);
   $('refresh').disabled=busy||!latest?.dashboard;
+  $('discard-reload').disabled=busy||!latest?.canDiscard||navigator.onLine===false;
   $('compare').hidden=latest?.status!=='conflict';$('review').hidden=!writes||!['conflict','reviewing'].includes(latest?.status);
   $('correct').hidden=!writes||latest?.status!=='rejected';
   if(latest)notice(latest.serverConfirmed?'Workspace saved on the server. Refreshing the browser copy is a separate step.':'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
@@ -222,6 +223,10 @@ $('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',
 $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
+$('discard-reload').onclick=()=>run(()=>{
+  if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved workspace changes and reload the latest saved version from the server? This cannot be undone.'))return;
+  return serverAction(()=>adapter.discardAndReload());
+});
 $('compare').onclick=()=>run(()=>adapter.openComparison());
 $('review').onclick=()=>run(()=>serverAction(async()=>{const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);},{saving:true}));
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));

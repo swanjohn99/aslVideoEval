@@ -10,6 +10,9 @@ export function namespaceKey(namespace) {
     throw workspaceError('INVALID_NAMESPACE','An authenticated, fully scoped workspace is required.');
   return JSON.stringify(values.map(String));
 }
+// A pending save with an unknown outcome must be resolved before discarding.
+export const canDiscardOutbox = box => !box || box.status==='conflict' ||
+  (box.status==='rejected' && box.failure?.code!=='SAVE_ID_REUSED');
 const empty = () => ({
   server_base:null, working:null, journal:[], outbox:null, archive_cache:{},
   meta:{generation:0, serial:0, dirty:false, needs_freshness_check:false}
@@ -178,6 +181,13 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
     },
     async cacheArchive(key,value,serial){
       return update(state=>{state.archive_cache[key]=copy(value);},serial);
+    },
+    async discardAndInstall(snapshot,head,serial){
+      return update(state=>{
+        if(!canDiscardOutbox(state.outbox))throw workspaceError('SAVE_PENDING','Resolve the pending save before discarding changes.');
+        install(state,snapshot,head);
+        state.outbox=null;
+      },serial);
     },
     async discard(serial){
       return update(state=>{

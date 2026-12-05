@@ -232,3 +232,47 @@ test('publish immediately initializes missing start timestamps and never resets 
   const c=w.classes[0],u=c.units[0];
   assert.ok([c,u,...u.items].every(n=>n.starts_at===now));
 });
+
+test('dirty reload and ordinary refresh perform no workspace network reads',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Local draft'));
+  h.advance(base(2,'Other device'));const before=h.counts();
+  assert.equal((await h.adapter.refresh()).status,'dirty');assert.deepEqual(h.counts(),before);
+  h.adapter.close();const reopened=harness({storage:h.storage});reopened.advance(base(2,'Other device'));
+  await reopened.adapter.load();assert.equal(reopened.counts().reads,0);
+  assert.equal(reopened.adapter.snapshot().dashboard.classes_teaching[0].name,'Local draft');
+  assert.equal(reopened.adapter.snapshot().dirty,true);
+});
+test('discard downloads latest snapshot and atomically replaces local draft',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Local draft'));
+  h.advance(base(2,'Other device'));const before=h.counts();
+  const result=await h.adapter.discardAndReload();
+  assert.equal(result.status,'clean');assert.equal(result.dirty,false);
+  assert.equal(result.dashboard.classes_teaching[0].name,'Other device');
+  const stored=await h.store.hydrate();
+  assert.equal(stored.working.revision,2);assert.deepEqual(stored.working,stored.server_base.snapshot);
+  assert.deepEqual(stored.journal,[]);assert.equal(stored.outbox,null);
+  assert.equal(h.counts().reads,before.reads+2);assert.equal(h.counts().commits,before.commits);
+});
+test('failed or offline discard preserves local changes and journal',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Keep me'));
+  const before=await h.store.hydrate();h.offline(true);
+  await assert.rejects(h.adapter.discardAndReload(),{code:'OFFLINE'});
+  h.offline(false);h.transport.readWorkspace=async()=>{throw Error('download failed');};
+  await assert.rejects(h.adapter.discardAndReload(),/download failed/);
+  assert.deepEqual(await h.store.hydrate(),before);
+});
+test('discard protects unresolved saves but allows a definitive conflict',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Mine'));
+  h.offline(true);await h.adapter.save();h.offline(false);
+  assert.equal(h.adapter.snapshot().canDiscard,false);
+  await assert.rejects(h.adapter.discardAndReload(),{code:'SAVE_PENDING'});
+  h.advance(base(2,'Other'));h.conflict(true);await h.adapter.refresh();
+  assert.equal(h.adapter.snapshot().canDiscard,true);
+  await h.adapter.discardAndReload();
+  assert.equal((await h.store.hydrate()).outbox,null);
+  assert.equal(h.adapter.snapshot().dashboard.classes_teaching[0].name,'Other');
+});
+test('clean ordinary refresh still loads a newer revision',async()=>{
+  const h=harness();await h.adapter.load();h.advance(base(2,'Newer'));
+  assert.equal((await h.adapter.refresh()).dashboard.classes_teaching[0].name,'Newer');
+});

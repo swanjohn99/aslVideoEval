@@ -1,6 +1,6 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {validatePreferenceCommand} from '../../shared/classes-data/contracts.js';
-import {namespaceKey, workspaceError} from './workspace-store.js';
+import {namespaceKey, workspaceError, canDiscardOutbox} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace, findEntity, applyCommand, organizerData, searchWorkspace} from './render-model.js';
 
@@ -44,7 +44,7 @@ export function createClassesAdapter({
   function snapshot(){
     const source=comparisonGeneration?comparison:state?.working;
     return {status,editable:owns()&&!state?.outbox,readOnly:!owns(),dirty:!!state?.meta.dirty,
-      pending:!!state?.outbox,needs_freshness_check:!!state?.meta.needs_freshness_check,
+      pending:!!state?.outbox,canDiscard:owns()&&!!state?.working&&canDiscardOutbox(state.outbox),needs_freshness_check:!!state?.meta.needs_freshness_check,
       serverConfirmed:!!state?.outbox?.receipt,
       lastServerSave:clone(state?.meta?.last_server_save||null),
       conflict:clone(state?.outbox?.conflict||state?.meta?.review?.conflict||null),observed:clone(observed),
@@ -58,6 +58,12 @@ export function createClassesAdapter({
   }
   async function fresh(token,{allowOffline=false}={}){
     try{
+      // Check durable local edits before any workspace network read.
+      if(owns()){
+        state=await call(token,()=>store.hydrate());
+        if(state.meta.dirty||state.outbox)
+          return publish(state.outbox?.status||(state.meta.review?'reviewing':'dirty'));
+      }
       const head=await currentHead(token);
       if(!owns()){
         if(!state?.server_base||state.server_base.head.generation_id!==head.generation_id||state.meta.dirty){
@@ -67,8 +73,6 @@ export function createClassesAdapter({
         }
         return publish('read-only');
       }
-      state=await call(token,()=>store.hydrate());
-      if(state.meta.dirty||state.outbox)return publish(state.outbox?.status||'dirty');
       if(state.server_base?.head.generation_id!==head.generation_id){
         const remote=await call(token,()=>transport.readWorkspace(head));
         state=await call(token,()=>store.installClean(remote,head,state.meta.serial));
@@ -276,10 +280,25 @@ export function createClassesAdapter({
       return fresh(token,{allowOffline:true});
     }).catch(report);
   }
+  async function discardAndReload(){
+    return serial(async token=>{
+      requireEdit();
+      state=await call(token,()=>store.hydrate());
+      if(!canDiscardOutbox(state.outbox))throw workspaceError('SAVE_PENDING','Resolve the pending save before discarding changes.');
+      if(!online())throw workspaceError('OFFLINE','Connect to the server before discarding changes.');
+      const expectedSerial=state.meta.serial;
+      // Never delete the draft before a complete remote snapshot is available.
+      const head=await currentHead(token);
+      const remote=await call(token,()=>transport.readWorkspace(head));
+      requireEdit();
+      state=await call(token,()=>store.discardAndInstall(remote,head,expectedSerial));
+      return publish('clean');
+    }).catch(report);
+  }
   function close(){
     closed=true;epoch++;editable=false;gate.release();store.close();state=null;comparison=null;observed=null;
   }
-  return {load,edit,save,refresh,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
+  return {load,edit,save,refresh,discardAndReload,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
     organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta?.organizer_preferences?.[view],view),
     async execute(command){await edit(command);return save();}
