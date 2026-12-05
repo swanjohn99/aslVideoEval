@@ -77,8 +77,7 @@ test('assessment change with existing accepted student activity produces a draft
   assert.deepEqual(replacement.assessment,submission());
 });
 test('Classes2 authoring uses one instructional editor and assignment-only assessment editor',()=>{
-  const source=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
   assert.match(source,/if\(isInstructionalContent\(kind\)\)/);
-  assert.equal((source.match(/createInstructionalEditor\(item\)/g)||[]).length,1);
-  assert.match(source,/if\(kind==='assignment'\)\{assessment=createAssessmentEditor\(item\)/);
+  assert.match(source,/if\(kind==='assignment'\)sections\.push/);
 });

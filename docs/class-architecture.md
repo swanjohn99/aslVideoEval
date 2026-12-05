@@ -278,7 +278,7 @@ The media service path is the intended integration boundary; actual R2 authoring
 - Persistence and transport implement storage, caching, serialization, conflicts and retries. They should not invent academic rules.
 - Server authorization, membership, activity, protected-work checks and commit fences remain authoritative even when pure rules are shared with the browser.
 
-The current `preview.js` combines view and controller code; `render-model.js` combines rendering projections and mutations. This is an incremental refactoring opportunity, not evidence of a completed MVC reorganization.
+The edit dialog is composed in [views/node-editor.js](../web/classes-data/views/node-editor.js): common details and schedule first, then class settings or shared instructional content, followed by assignment assessment. Sections return changed patches to the existing controller in `preview.js`; no section calls persistence directly. Creation and pencil rename remain name-only. Real media and roster management remain disconnected in the isolated preview. Outside the edit dialog, `preview.js` still combines view and controller code; `render-model.js` combines rendering projections and mutations. This is an incremental refactoring opportunity, not evidence of a completed MVC reorganization.
 
 ## 5. Shared schedule and lifecycle behavior
 

@@ -1,15 +1,11 @@
-import {createInstructionalEditor} from './instructional-editor.js';
-import {createAssessmentEditor} from './assessment-editor.js';
-import {isInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {createWorkspaceStore} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
-import {createSliderPeriod} from '../schedule-period-fields.js';
-import {scheduleDate,scheduleTimestamp} from '../schedule-dates.js';
-import {classes2ScheduleFields,classes2ScheduleRange} from '../schedule-summary.js';
+import {classes2ScheduleRange} from '../schedule-summary.js';
+import {openNodeEditor} from './views/node-editor.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -189,52 +185,22 @@ function renderRows(){
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
 }
-function field(label,input){const l=el('label','',label);l.append(input);return l;}
 function editDialog({kind,item,parent,course,renameOnly=false}){
   if(!canEdit())return;
-  const dialog=el('dialog','class-settings-dialog'+(kind==='unit'?' unit-settings-dialog':'')),form=el('form'),body=el('div','class-settings-body'),fields=el('section','class-settings-section classes2-edit-fields'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
-  dialog.setAttribute('aria-label',(item?'Edit ':'Create ')+kind);msg.setAttribute('role','alert');
-  const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';fields.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
-  let start,period,grace,instructional,assessment,schedule,zone,deadline;
-  if(item&&!renameOnly){
-    schedule=classes2ScheduleFields(kind,item,course);zone=schedule.timezone;deadline=schedule.deadlineTime;
-    start=el('input');start.type='date';start.value=scheduleDate(schedule.start,zone);
-    period=createSliderPeriod({...schedule,kind,startInput:start});
-    if(isInstructionalContent(kind)){
-      instructional=createInstructionalEditor(item);fields.append(instructional.element);
-      if(kind==='assignment'){assessment=createAssessmentEditor(item);fields.append(assessment.element);}
+  openNodeEditor({kind,item,course,renameOnly,canEdit,onDone:async ({name,patch})=>{
+    if(!canEdit())throw Error('This workspace is read-only.');
+    if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
+    if(!item){
+      await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name}});
+      if(kind==='class')organizer.showDraft();
+      if(parent)(kind==='unit'?openClasses:openUnits).add(parent.id);
+    }else if(renameOnly&&name!==item.title){
+      await command({type:'rename',target_id:item.id,title:name});
+    }else if(Object.keys(patch).length){
+      await command({type:'patch',target_id:item.id,fields:patch});
     }
-    fields.append(el('h3','','Schedule'),period.group);
-    if(kind==='assignment'){grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.value=item.grace_days||0;fields.append(field('Grace period (days)',grace));}
-  }
-  const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
-  footer.append(button('Cancel',()=>dialog.close()),save);const header=el('header','class-settings-head'),heading=el('div');heading.append(el('p','eyebrow',kind.toUpperCase()),el('h2','',(renameOnly?'Rename ':item?'Edit ':'Create ')+kind));header.append(heading,button('×',()=>dialog.close(),'quiet'));body.append(fields,msg);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
-  form.onsubmit=async e=>{
-    e.preventDefault();if(!canEdit()||save.disabled)return;
-    const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}
-    if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return;
-    save.disabled=true;
-    try{
-      if(!item){
-        await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name}});
-        if(kind==='class')organizer.showDraft();
-        if(parent)(kind==='unit'?openClasses:openUnits).add(parent.id);
-      }else{
-        const patch={};if(name!==item.title)patch.title=name;
-        if(period){if(!period.valid())throw Error('Choose a valid schedule.');
-          if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,zone);
-          const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,zone,true,deadline);
-          if(grace&&Number(grace.value)!==item.grace_days)patch.grace_days=Number(grace.value);
-          if(instructional)Object.assign(patch,instructional.changedPatch());
-          if(assessment)Object.assign(patch,assessment.changedPatch());
-        }
-        if(renameOnly&&name!==item.title)await command({type:'rename',target_id:item.id,title:name});
-        else if(Object.keys(patch).length)await command({type:'patch',target_id:item.id,fields:patch});
-      }
-      dialog.close();refreshOrganizer();
-    }catch(e){msg.textContent=e.message;}finally{save.disabled=false;}
-  };
-  dialog.showModal();title.focus();
+    refreshOrganizer();return true;
+  }});
 }
 async function start(){
   const status=await request('/status');account=status.account_id;writes=status.writes_available===true;

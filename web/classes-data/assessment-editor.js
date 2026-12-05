@@ -33,7 +33,7 @@ function quizQuestionEditor(q,onRemove){
 // definition, never serializes both panels. Existing legacy fields are kept
 // intact until an explicit migration is implemented.
 export function createAssessmentEditor(item){
-  const root=el('section');root.className='classes2-assessment-editor';root.append(el('h3','Assignment type'));
+  const root=el('section');root.className='class-settings-section classes2-assessment-editor';root.dataset.editorSection='assessment';root.append(el('h3','Assignment type'));
   if(!item.assessment&&hasLegacyAssessment(item)){
     root.append(el('p','This assignment uses an older assessment definition. Its existing quiz or response settings are retained; migration is not connected.'));
     return {element:root,changedPatch:()=>({})};

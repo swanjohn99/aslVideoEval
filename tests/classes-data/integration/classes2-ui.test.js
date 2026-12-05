@@ -15,7 +15,9 @@ test('Classes 2 loads shared Classes presentation without legacy portal bootstra
   assert.doesNotMatch(html,/src="[^"]*cloud-portal\.js/);
   assert.match(entry,/createClassOrganizer/);
   assert.match(entry,/renderBrowserRows/);
-  assert.match(entry,/createSliderPeriod/);
+  assert.match(entry,/openNodeEditor/);
+  const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
+  assert.match(scheduleView,/createSliderPeriod/);
 });
 test('Experimental entry only uses the isolated transport and adapter for writes',()=>{
   assert.doesNotMatch(entry,/\bfetch\s*\(/);
@@ -91,7 +93,8 @@ test('Classes2 outer schedule labels use the published start immediately, includ
   assert.match(browser,/browserScheduleCell\(date\)/);
   assert.match(browser,/browserScheduleCell\(preserveScheduleLabels&&!student\?period:null\)/);
   assert.equal([...entry.matchAll(/classes2ScheduleRange\(/g)].length,1,'one schedule formatter call for every node');
-  assert.match(entry,/schedule=classes2ScheduleFields\(kind,item,course\)/);
+  const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
+  assert.match(scheduleView,/schedule=classes2ScheduleFields\(kind,item,course\)/);
   const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
   assert.match(css,/\.classes2-preview \.browser-expanded-row>\.browser-end-cell\{display:block\}/);
 });
