@@ -1,0 +1,787 @@
+
+> still-asl-review@1.0.0 test:core
+> node --test tests/searchable-breadcrumb.test.js tests/browser-storage.test.js tests/browser-media-store.test.js tests/local-video-retention.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-lesson-editor.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/library-preview.test.js tests/teaching-libraries.test.js tests/teaching-rich-description.test.js tests/teaching-library-transfer.test.js tests/teaching-library-api.test.js tests/r2-thumbnails.test.js tests/studio-sidebar-order.test.js tests/unit-lesson-sidebar.test.js tests/cloud-portal-order.test.js tests/breadcrumb-visibility.test.js tests/assignment-media-save.test.js tests/local-first-video-interfaces.test.js tests/uploader-player-actions.test.js tests/student-feedback-panel.test.js tests/teacher-feedback-timestamp.test.js tests/studio-connectivity.test.js tests/offline-media-grants.test.js tests/student-media-prefetch.test.js tests/student-offline-readiness.test.js tests/review-local-store.test.js tests/recorder-countdown.test.js tests/shared-recorder-integration.test.js tests/ui-contrast.test.js
+
+✔ description-only, video-only and linked pending media are valid assignment lessons (3.2629ms)
+✔ one shared content editor drives both the Unit and single-lesson Assignment forms (0.7149ms)
+✔ structured inline images are stored intact, and plain text remains a fallback (0.712ms)
+✔ record/upload is local-first; imported media and Library save do not duplicate R2 (0.4415ms)
+✖ assignment options remain underneath one lesson editor with lock protections (4.0592ms)
+✔ both editors expose the same library actions; each saves to its own library (0.8814ms)
+✔ new assignment and lesson editors hide library imports without removing edit or dropdown actions (0.5599ms)
+✖ library selection preserves lesson routing across close and imports direct lesson content (1.2594ms)
+✔ single lesson authoring hides unit management and uses compact shared action styles (0.7737ms)
+✔ teacher class hierarchy uses mixed ordered content rows and deletes inside editors (1.0924ms)
+✔ teacher Classes page is setup-only, searchable, compact and archives without hiding access (1.1343ms)
+✔ classes header exposes compact back and account controls (0.496ms)
+✔ class and unit names use explicit rename controls (0.8354ms)
+✔ assignment editor is reused non-modally in an inline host (0.5588ms)
+✔ assignment Save waits for IndexedDB acceptance, never for R2 completion (4.6605ms)
+✔ Save rejects unavailable durable storage instead of falling back to synchronous R2 (1.4055ms)
+✔ Save surfaces local queue write failure (0.7575ms)
+✔ quiz button stays disabled without a completed or uploaded video (5.3947ms)
+✔ unverified replacement cannot use saved-video readiness (0.3325ms)
+✔ quizzes are unavailable for units and timed assignments (0.3185ms)
+✔ Create quiz sits below Record and Upload inside assignment video actions (13.843ms)
+✔ timed attempt limit sits below the toggle and restores saved settings (13.4825ms)
+✔ hidden teaching classes and units are excluded without altering the hierarchy (3.777ms)
+✔ student navigation and legacy records are unaffected (0.5048ms)
+✔ unhiding a class restores only units that were not independently hidden (0.5086ms)
+✔ acknowledged Done can advance to a new immutable action and cancelled Publish unfreezes acceptance (59.045ms)
+✔ blob and job commit atomically; failed write leaves neither record (15.4503ms)
+✔ reopening preserves local media and unsynced uploads across accounts (30.6183ms)
+✔ quota cleanup skips unsynced, pinned, and standalone local recordings (88.5022ms)
+✔ queue lease expires for a second tab and does not cross account boundaries (80.9335ms)
+✔ legacy Cache Storage pending entries are imported before removal and only once (136.7449ms)
+✔ attempt, source, local final intent and all distinct pins survive an atomic reload (14.5193ms)
+✔ lease takeover rejects stale mutation even if its network response arrives later (76.4395ms)
+✔ downloaded disposable bytes are evicted, but not pinned or standalone recordings (47.8253ms)
+✔ legacy migration preserves timed manifest and attempt metadata before deletion (16.6188ms)
+✔ database v2 upgrades v1 records in place and exposes account-scoped drafts and aliases (8.8383ms)
+✔ local media acceptance journals attachment and job atomically without modifying bytes (40.9526ms)
+✔ student final intent pins media and job in a single durable and idempotent transaction (103.8661ms)
+✔ action requests are durably frozen and canonical asset aliases commit together (48.2238ms)
+✔ explicit cleanup removes completed recordings and expired downloads but protects every unfinished upload (123.4473ms)
+✔ hosted workspace discovers existing exports without changing review status or notes (7.5708ms)
+✔ missing evaluated folder clears saved export indicators (1.1028ms)
+✔ folder permission errors remain visible (9.7073ms)
+✔ a restored source file clears persisted missing-file errors (21.6881ms)
+✔ player waits for the complete local file before assigning a video source (80.6145ms)
+✔ clearing during a download never installs the stale source (1.8282ms)
+✔ revocation stops playback immediately and prevents a cached URL from lingering (4.5108ms)
+✔ account switch cancels a playing video and its lease (1.4472ms)
+✔ failed loads can retry without importing upload or Cloudflare modules (3.1031ms)
+Could not create local thumbnail asset-1: ReferenceError: document is not defined
+    at renderThumbnailSizes (file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:27:17)
+    at renderThumbnail (file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:73:17)
+    at file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:99:33
+✔ cloud video URLs are exposed only after the media is stored in Cache Storage (90.6066ms)
+✔ classes are ordered by creation time, not alphabetically (3.8136ms)
+✔ newly added units and assignments appear first in each class (2.2079ms)
+✔ missing timestamps and equal positions keep a stable order (0.5811ms)
+✔ the teacher mixed lesson and assignment sequence is preserved (0.4047ms)
+✔ class period preferences keep valid saved choices and allow all toggles off (1.9497ms)
+✔ nested search matches archived content only when archived is selected (1.741ms)
+✔ search expansion is temporary and independent ordinary branches survive it (1.6057ms)
+✔ evaluated folders are read-only across platform paths and nested folders (2.7941ms)
+✔ multiword queries match across metadata and rank exact title ahead of recent clips (3.2988ms)
+✔ favorites stay separate, all clips include inbox and archive, and tags match any selected tag (33.5606ms)
+✔ only a video directly inside the selected folder is included (1.9116ms)
+✔ folder matching handles Windows shares and preserves POSIX case (0.8481ms)
+✔ a selected folder hides demo videos stored outside it (0.7105ms)
+✔ missing source videos disappear while cleaned reviews remain available (0.484ms)
+✔ header path keeps only the hierarchy under the video folder (0.9769ms)
+✔ feedback text stays up for at least two seconds (0.7677ms)
+✔ preview timestamps match export minutes, seconds, and ranges (7.9612ms)
+✔ student preview starts three seconds before completed feedback and ends with it (1.1543ms)
+✔ written-only preview uses the marked range or two seconds and stops with the note (6.724ms)
+✔ final written feedback follows an earlier response hold in preview (0.4233ms)
+✔ student preview pauses the student frame while a long correction finishes (0.4944ms)
+✔ point feedback at the student end plays the full clip after the final three seconds (13.928ms)
+✔ student preview replays nearby context after a response hold (1.0383ms)
+✔ final point feedback stops before the remaining student footage (0.9105ms)
+✔ preview skips gaps and tail footage in timestamp order like export (1.3764ms)
+✔ overlapping feedback gets full independent responses and repeated context (0.4206ms)
+✔ a feedback section keeps only its latest clip (0.3898ms)
+✔ signed feedback can complete a review without typing, empty feedback cannot (0.2526ms)
+✔ export needs a note, clip, or untimed correction (0.3189ms)
+✔ signed feedback plays separately and resumes the main video on natural end (6.8501ms)
+✔ manual pause or manual main play cancels automatic continuation (2.6726ms)
+✔ a manually played feedback clip pauses an already playing main video (2.6307ms)
+✔ seeking away prevents a delayed cache fetch from starting an old clip (0.6564ms)
+✔ clip fetch failure keeps main paused for the written response (2.0342ms)
+✔ opening or rendering a library does not download any video; Preview initiates loading (4.1169ms)
+✔ closing a preview prevents a late download from resuming playback (0.8532ms)
+✔ Library Preview and attached feedback share one in-flight download and cached media (66.7581ms)
+✔ attached feedback, Library Preview and timestamp handoff share the same versioned local media (19.5512ms)
+✔ loading an assignment does not prefetch unrelated Library or feedback clips (10.129ms)
+✔ attaching pending Library feedback reuses its local media without requesting R2 (1.2869ms)
+✔ ordinary record interfaces use the shared generic recorder (44.2439ms)
+✖ record and upload entry points save locally without awaiting R2 (39.4423ms)
+✔ safely queued uploads have no progress, manual retry, or close-warning UI (35.5264ms)
+✔ a 30-day retention window prevents old automatic downloads but does not protect expired R2 copies (2.4394ms)
+✔ server expiration, missing D1 metadata, and unknown R2 status never block cleanup of completed media (0.4245ms)
+✔ only unsynced user-created media has permanent cleanup protection (0.3733ms)
+✔ Forever is default for fresh accounts; explicit 7/15/30-day choices remain available (0.6993ms)
+✔ Clear now removes recent and server-expired completed copies even under Forever (0.3637ms)
+✔ local cleanup does not contact R2 and can delete a completed file when D1 no longer lists it (122.0223ms)
+✔ one account uses one session, and logout discards it (12.9192ms)
+✔ queue receipts are pending until acknowledged; retry and discard remain available (2.9715ms)
+✔ legacy uploads are tracked rather than silently claiming a pending save succeeded (0.7225ms)
+✔ safely persisted uploads do not block leaving the page (0.8869ms)
+✔ playback lease is released for stale results and account invalidation (4.4087ms)
+✔ local library changes survive background server commits (1.2684ms)
+✔ workflow receipts reject stale revisions and conflicting foreground edits (0.9818ms)
+✔ feedback media can wait for durable completion without losing its file (7.6443ms)
+✔ studio does not mount synchronization progress or manual upload retry controls (34.4995ms)
+✔ legacy asynchronous upload progress is inline with cancel and verification states (15.7477ms)
+✔ media session exposes local acceptance and final-action journals without waiting for uploads (162.281ms)
+✔ v2 startup retains legacy upload bytes and recovers them as a private manifested draft (77.7467ms)
+✔ video inspection returns callback results and disposes its input (4.4119ms)
+▶ video inspection disposes its input when loading or validation fails
+  ✔ track lookup fails (1.752ms)
+  ✔ consumer validation fails (1.6425ms)
+✔ video inspection disposes its input when loading or validation fails (4.798ms)
+✔ server signs grants and offline browser independently verifies the persisted signature (56.1328ms)
+✔ offline grant fails closed without an online-pinned public key (26.4227ms)
+✔ offline grant cannot be replayed across accounts or immutable video versions (12.1902ms)
+✔ complete local files are authorized and used before any download (33.9382ms)
+✔ concurrent readers share one download and cancellation only removes its own reader (109.3243ms)
+✔ download queue has a concurrency limit and skips abandoned queued requests (46.7909ms)
+✔ source-version changes reject a late old response and never store it (4.6248ms)
+✔ URL leases are reference counted and held until the last consumer releases (1.9729ms)
+✔ revocation invalidates the source and forcibly revokes active URLs (1.5549ms)
+✔ account change cancels playback, removes leases, and isolates cached media (2.3199ms)
+✔ offline grants are bound to account, asset, version, and a maximum 24 hours (7.7443ms)
+✔ offline grants must be independently verified and cannot fetch missing files (13.7698ms)
+✔ offline access is revoked when the 24-hour grant timer expires during playback (20.3836ms)
+✔ wrong byte count never becomes a playable or persisted file (5.2635ms)
+✔ Play downloads a deleted local video again when its server asset remains available (1.1892ms)
+✔ an expired R2 asset still plays a complete cached copy without downloading (1.078ms)
+✔ expired R2 asset without local bytes says video no longer available and never downloads (0.7594ms)
+✔ actual permission revocation still denies locally cached media (1.0197ms)
+✔ quiz requires earliest unanswered question, including same-timestamp questions (1.9709ms)
+✔ seeking cannot jump over an unanswered checkpoint (0.4835ms)
+✔ the Library can render small thumbnails without downloading any video (8.04ms)
+✔ a normal new upload creates two thumbnail objects from one browser decode (75.0233ms)
+✔ existing Library Preview backfills only the missing resolution, once (1.7685ms)
+✔ Preview cancellation cannot trigger thumbnail backfill (5.1373ms)
+✔ a thumbnail upload fails closed when the active account changes (7.8472ms)
+✔ three full seconds elapse before capture begins (5.1349ms)
+✔ canceled countdown does not call onComplete; retake restarts (0.436ms)
+✔ zero seconds starts capture immediately (0.4256ms)
+✔ Done persists the entire review and first-review lock without a network (78.1309ms)
+✔ newer D1 replaces the whole document, but older D1 cannot merge in a timestamp (46.2092ms)
+✔ acknowledgement of an earlier Save never clears later local work (40.2271ms)
+✔ offline publication remains queued across reopening and account boundaries (33.8355ms)
+✔ UI tests use Playwright bundled Chromium without a machine-specific path (13.2423ms)
+✔ breadcrumb search matches case-insensitive substrings in original order (4.9402ms)
+✔ empty search retains all available choices and no match is empty (1.7822ms)
+✔ other breadcrumb selectors retain the native select (0.8792ms)
+✔ both studio paths and the legacy student path use the shared component (8.7023ms)
+✔ teacher, library and student entries share the same recorder (117.127ms)
+✔ timed evaluation and standalone Slide Recorder remain separate capture interfaces (9.1948ms)
+✔ startup event registrations refer to existing elements and handlers (8.8107ms)
+✔ failed save retry reuses the same upload (12.8173ms)
+✔ failed save then retake uploads the new file (76.639ms)
+✔ teacher feedback Record opens the student recorder UI (55.0178ms)
+✔ teacher feedback Replace recording opens the student recorder UI (15.8247ms)
+✔ teacher tile sync keeps published status when the stored review says In progress (7.7556ms)
+✔ student feedback panel requires a published submission with feedback (3.2109ms)
+✔ switching to assignment details or an empty submission clears old feedback (1.5446ms)
+✔ published review playback is shared by teacher and student, never drafts (0.6985ms)
+✔ collect all authorized linked videos, never unpublished feedback or unknown assets (7.213ms)
+✔ skip missing assets and local-only IDs (4.2011ms)
+✔ prefetch deduplicates, renews cached media grants, skips old media and limits workers (19.1466ms)
+✔ offline queue resumes, but never transfers into another account (14.8489ms)
+✔ manual-only mode aborts an in-flight background download and prevents refilling (6.6016ms)
+✔ badge stays hidden until every eligible student video is cached and authorized (5.2947ms)
+✔ badge never claims readiness for zero eligible videos or expired grants (0.9036ms)
+✔ retention-excluded older videos do not block eligible student media (11.0941ms)
+✔ a grant that expires during a readiness check cannot enable the badge (2.1015ms)
+✔ offline event updates header state without separate Online/Offline text (2.4405ms)
+✔ network failure enters offline mode, online event probes and restores (0.8911ms)
+✔ the student header has only one readiness indicator with orange offline styling (37.6094ms)
+✔ HTTP or abort errors do not misreport offline (0.6584ms)
+✔ quiz and video assignment groups share latest-activity order (6.0562ms)
+✔ breadcrumb selection promotes quiz and video assignments without splitting groups (0.6354ms)
+✔ unanswered quizzes have deterministic assignment-label fallback order (23.6886ms)
+✔ quiz entry and legacy submission of one assignment are kept together (0.4565ms)
+✔ not-submitted entries and non-quiz assignments stay in the same ordering model (0.4512ms)
+✔ selecting a timestamp directly opens existing feedback without Done, closing or staging edits (3.0802ms)
+✔ timestamp navigation preserves an unsaved first feedback draft locally, without Done (0.4878ms)
+✔ timestamp navigation discards blank draft placeholders rather than storing empty feedback (0.3663ms)
+✔ timestamp navigation does nothing when a marker no longer belongs to this submission (0.7031ms)
+✔ switching timestamps never duplicates a locally staged feedback section (0.4439ms)
+Video retention lookup failed; using default 60-day playback deadline: Error: D1_ERROR: too many terms in compound SELECT: SQLITE_ERROR
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async videoRetentionStatus (file:///C:/Users/borai/work/aslVideoEval/cloudflare/video-retention.js:77:20)
+    at async TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/teaching-libraries.test.js:21:17)
+    at async Test.run (node:internal/test_runner/test:1404:7)
+    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+  [cause]: Error: too many terms in compound SELECT: SQLITE_ERROR
+      at D1DatabaseSessionAlwaysPrimary._sendOrThrow (cloudflare-internal:d1-api:194:24)
+      at async cloudflare-internal:d1-api:417:19 {
+    [cause]: undefined
+  }
+}
+✔ saved lesson and assignment libraries permanently retain the same R2 object despite class expiry (2663.0601ms)
+✔ a single asset can back multiple uniquely titled lessons without allowing duplicate names or empty entries (2474.2162ms)
+✔ both libraries persist favorites, preserve edits, and enforce owner isolation (3768.2218ms)
+✔ assignment text uses the existing permanent lock, including a lock racing a PATCH (3795.5041ms)
+✔ unit export/import preserves formatting and favorites and excludes embedded images (8.8511ms)
+✔ assignment export/import preserves formatting and favorites and excludes embedded images (0.8567ms)
+✔ assignment library v2 carries reusable settings and quiz definitions while accepting v1 defaults (0.8342ms)
+✔ imports reject mismatched types, malformed formatting and unsafe media paths (1.3814ms)
+✔ empty/image-only entries and invalid titles/tags are skipped after image extraction (0.826ms)
+✔ favorites combine with search across structured description text (0.6794ms)
+✔ portable folder deduplicates videos and imports them in another account (10.3037ms)
+✔ failed video export does not publish a catalog claiming success (0.8511ms)
+✔ pending local videos export from local storage and retain usable media paths (0.8899ms)
+✔ library ranks exact titles, partial titles and description-only matches; tags are separate filters (0.9385ms)
+✔ empty formatted document does not qualify as a Library description (2.0508ms)
+✔ formatted text qualifies without a video (0.3038ms)
+✔ an inline image qualifies without a video or text (0.2538ms)
+✔ malformed nodes do not falsely count as description content (0.3155ms)
+✔ teaching Libraries use a navigable full page instead of a modal (6.423ms)
+✔ lesson editing requires explicit Save or Copy and offers duplicate-title recovery (4.6134ms)
+✔ shared rich-text controls preserve focus, dispatch changes and respect locks (3.3457ms)
+✔ all teaching rich-text editors delegate toolbar commands to the common editor (8.0244ms)
+✔ timed recording links one teacher asset without baking teacher frames into student media (3.7968ms)
+✔ invalid synchronization offsets are rejected instead of storing an unusable pair (0.6356ms)
+✔ only new separate format enables dual playback (2.123ms)
+✔ student controls the combined clock, including an initial offset and extra time (4.3958ms)
+✔ video recorder and popup share a readable independent light palette (21.9881ms)
+✔ slide-recorder interactive text and help labels meet 4.5:1 contrast (11.3271ms)
+✔ light homepage icons and sign-in glyph have readable colors (14.4606ms)
+✔ text-only and video lessons remain ordered together within their parent unit (29.5498ms)
+✔ legacy unit discussion tiles are ignored (0.4376ms)
+✔ empty draft lessons do not generate tiles; a pending video does (0.4468ms)
+✔ closed player uses neutral default tooltip and hides only record/upload (4.3133ms)
+✔ interface tooltip override persists across ordinary refreshes and can reset (3.0377ms)
+✔ toolbar visibility remains controlled by uploader permission (1.2256ms)
+✔ new player selection reads D1 once and hides Record/Upload on a lock (2.3162ms)
+✔ late D1 response from previous video never locks the newly selected video (1.9149ms)
+✔ click refreshes D1 without cancelling user activation; offline and unconfigured skip (2.4335ms)
+✔ all players use the same encoded, authenticated lookup endpoint (1.0734ms)
+✔ uploads wait for module initialization rather than selecting legacy transport (64.2157ms)
+✔ account changes during media initialization abort the upload (1.4464ms)
+✔ all user-facing video players avoid direct /media streaming URLs (14.6958ms)
+✔ concurrent playback requests share a single local download (3.133ms)
+✔ media assets preserve trim ranges and pinned subtitles; private notes stay out of downloads (3.3163ms)
+✔ all of the original footage survives; feedback adds time instead of trimming or replaying context (3.1478ms)
+✔ feedback videos are shown beside a frozen original frame with subtitles for at least two seconds (0.9064ms)
+✔ text-only feedback inserts a readable hold without losing subsequent original footage (0.7952ms)
+✔ nearby and identical feedback positions produce stable, ordered exported timestamps (1.3773ms)
+✔ feedback at the beginning or end includes all original frames (1.0463ms)
+✔ a final correction follows all source frames and gets an exported chapter marker (0.7623ms)
+✔ a review with no feedback preserves the full video and has no index overlay (0.4311ms)
+✔ output timecodes use the expanded video clock, including fractional seconds and hours (1.0694ms)
+✔ Feedback at is burned in as outlined text without reserving a panel or canvas space (3.403ms)
+✔ source footage keeps its full canvas when teacher video or correction has a different aspect ratio (1.4898ms)
+✔ the cloud download hook renders locally and does not trigger a cloud upload or replace the source (11.5448ms)
+✔ caption wrapping preserves paragraphs and breaks oversized words within the measured width (2.8972ms)
+ℹ tests 242
+ℹ suites 0
+ℹ pass 239
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11963.9714
+
+✖ failing tests:
+
+test at tests\assignment-lesson-editor.test.js:77:1
+✖ assignment options remain underneath one lesson editor with lock protections (4.0592ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /assignmentLessonContent\?\.setLocked\(!!locked\)/. Input:
+  
+  "import {assignmentDefaults,createAssignmentDraftControls} from './assignment-draft-controls.js';\r\n" +
+    "import {mountAccountMenu} from './account-menu.js';\r\n" +
+    "import {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';\r\n" +
+    "import {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';\r\n" +
+    "import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';\r\n" +
+    "import {attachPlaybackSpeedControls} from './playback-speed.js';\r\n" +
+    "import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';\r\n" +
+    "import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';\r\n" +
+    "import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';\r\n" +
+    "import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';\r\n" +
+    "import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';\r\n" +
+    "import {parseLmsPackage} from './lms-import.js';\r\n" +
+    "import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';\r\n" +
+    "import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';\r\n" +
+    "import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';\r\n" +
+    "import {hasTeachingDescription} from './teaching-description.js';\r\n" +
+    "import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';\r\n" +
+    "import {createUnitLibrary} from './unit-library.js';\r\n" +
+    '\r\n' +
+    'const $ = id => document.getElementById(id);\r\n' +
+    "const assignmentLessonRoot=cloneLessonContentMarkup($('unit-lesson-preview'),$('assignment-lesson-host'));\r\n" +
+    'const assignmentPreviewUploaderActions = createUploaderPlayerActions({\r\n' +
+    '  checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),\r\n' +
+    "  isOffline: () => typeof navigator !== 'undefined' && navigator.onLine === false\r\n" +
+    '});\r\n' +
+    'const assignmentPlayerDestination = () => {\r\n' +
+    "  const form=$('text-form');\r\n" +
+    "  return form.elements.action.value === 'assignment' && form.dataset.editId\r\n" +
+    "    ? {kind:'assignment',resourceId:form.dataset.editId} : null;\r\n" +
+    '};\r\n' +
+    "// Keep the existing destination-lock adapter for the editor's authoring controls,\r\n" +
+    '// without mounting its redundant uploader buttons in the playback UI.\r\n' +
+    `const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));\r\n` +
+    'const fields = form => Object.fromEntries(new FormData(form).entries());\r\n' +
+    'let status, data;\r\n' +
+    'const videoStorage = new CloudflareStorage();\r\n' +
+    'let assignmentVideoFile = null;\r\n' +
+    'let assignmentMediaId = null, assignmentMediaJobId = null;\r\n' +
+    'let selectedLibraryVideo = null, teachingLibraryAccount = null;\r\n' +
+    'let assignmentLessonContent = null;\r\n' +
+    'let assignmentDescriptionNodes = [];\r\n' +
+    'let assignmentOriginalContent = null;\r\n' +
+    'let assignmentAuthoredDraft=assignmentDefaults(),assignmentSource=null,assignmentRevision=null;\r\n' +
+    "const assignmentSourceNotice=document.createElement('div');\r\n" +
+    "$('assignment-lesson-host').before(assignmentSourceNotice);\r\n" +
+    "const assignmentDraftControls=createAssignmentDraftControls({host:$('assignment-extras'),getDraft:()=>assignmentAuthoredDraft,\r\n" +
+    "  isLocked:()=>assignmentSource?.mode==='link'||$('text-form').dataset.replacementNotAllowed==='true',\r\n" +
+    "  hasVideo:()=>!!($('text-form').dataset.videoAssetId||selectedLibraryVideo?.asset_id||selectedLibraryVideo?.job_id||assignmentMediaJobId),\r\n" +
+    '  onChange:()=>{applyAssignmentSettings();updateTimedControls();}});\r\n' +
+    'function applyAssignmentSettings(){\r\n' +
+    '  const d=assignmentAuthoredDraft;timedAssignmentEnabled=d.extra_time_seconds!==null;\r\n' +
+    "  $('assignment-extra-time').value=d.extra_time_seconds??0;$('assignment-max-attempts').value=d.max_attempts;\r\n" +
+    "  $('assignment-continuous-recording').checked=!!d.continuous_recording_only;\r\n" +
+    "  $('assignment-text-required').checked=!!d.text_response_required;$('assignment-video-required').checked=!!d.video_response_required;\r\n" +
+    "  $('text-form').dataset.hasQuiz=d.questions.length?'true':'';\r\n" +
+    '}\r\n' +
+    'function renderAssignmentSource(){\r\n' +
+    "  const linked=assignmentSource?.mode==='link',locked=$('text-form').dataset.replacementNotAllowed==='true';\r\n" +
+    '  assignmentSourceNotice.replaceChildren();\r\n' +
+    '  if(assignmentSource?.library_id){\r\n' +
+    "    const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+assignmentSource.library_id;assignmentSourceNotice.append(label);\r\n" +
+    "    if(linked&&!locked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{assignmentSource={...assignmentSource,mode:'copy'};renderAssignmentSource();};assignmentSourceNotice.append(copy);}\r\n" +
+    '  }\r\n' +
+    '  assignmentLessonContent?.setLocked(linked||locked);assignmentDraftControls.render();\r\n' +
+    '}\r\n' +
+    '\r\n' +
+    'let timedAssignmentEnabled = false;\r\n' +
+    'let quizRedirectPending = false;\r\n' +
+    'let assignmentVideoValidated = false;\r\n' +
+    'let assignmentValidationToken = 0;\r\n' +
+    'let availabilityRefreshTimer=null;\r\n' +
+    "function scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of data?.classes_teaching||[]){times.push(course.starts_at,course.ends_at);for(const unit of course.units||[]){times.push(unit.starts_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at||course.ends_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}\r\n" +
+    '// UI adapter for the same D1 destination lock used by student submissions.\r\n' +
+    '// This interface has no automatic lock setter in the present PR.\r\n' +
+    'function setAssignmentVideoLock(locked) {\r\n' +
+    "  const form = $('text-form');\r\n" +
+    "  const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';\r\n" +
+    '  form.dataset.replacementNotAllowed = String(!!locked);\r\n' +
+    "  $('assignment-lock-notice').hidden = !locked;\r\n" +
+    "  assignmentLessonContent?.setLocked(!!locked||assignmentSource?.mode==='link');\r\n" +
+    '  renderAssignmentSource();\r\n' +
+    '  if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();\r\n' +
+    '  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {\r\n' +
+    '    isUploader: !!(data?.user?.id && (assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId)),\r\n' +
+    '    hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,\r\n' +
+    '    destination:assignmentPlayerDestination()\r\n' +
+    '  });\r\n' +
+    '  // Saving an existing teacher video as a reusable Library reference does\r\n' +
+    "  // not replace the locked assignment's video and must remain possible.\r\n" +
+    "  $('assignment-video-save-library').disabled = !(\r\n" +
+    '    assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id ||\r\n' +
+    '    form.dataset.videoAssetId || hasTeachingDescription(assignmentDescriptionNodes)\r\n' +
+    '  );\r\n' +
+    '}\r\n' +
+    'function restoreLockedAssignmentContent(saved = assignmentOriginalContent) {\r\n' +
+    '  if (!saved) return;\r\n' +
+    "  const form = $('text-form');\r\n" +
+    '  // Discard unaccepted changes when a permanent lock wins. Pending media already\r\n' +
+    '  // accepted by D1 can still finish under the existing media workflow fence.\r\n' +
+    '  assignmentValidationToken++;\r\n' +
+    '  assignmentVideoFile = null; selectedLibraryVideo = null;\r\n' +
+    '  assignmentMediaId = assignmentMediaJobId = null; assignmentVideoValidated = false;\r\n' +
+    '  form.elements.name.value = saved.title;\r\n' +
+    '  assignmentDescriptionNodes = structuredClone(saved.description);\r\n' +
+    '  form.elements.description.value = saved.instructions;\r\n' +
+    "  form.dataset.videoAssetId = saved.assetId || '';\r\n" +
+    '  assignmentLessonContent.select({id:form.dataset.localIdentity,title:saved.title,\r\n' +
+    '    description:assignmentDescriptionNodes,assetId:saved.assetId});\r\n' +
+    '  assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);\r\n' +
+    "  showAssignmentPreview(null,saved.assetId || '');\r\n" +
+    '}\r\n' +
+    'async function refreshAssignmentVideoLock() {\r\n' +
+    "  const form = $('text-form'), assignmentId = form.dataset.editId;\r\n" +
+    "  if (form.elements.action.value !== 'assignment' || !assignmentId) return false;\r\n" +
+    "  if (form.dataset.replacementNotAllowed === 'true') return true;\r\n" +
+    '  const identity = form.dataset.localIdentity;\r\n' +
+    "  // Share the player's in-flight D1 lookup with the native authoring controls.\r\n" +
+    '  const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});\r\n' +
+    "  if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');\r\n" +
+    "  if (state.status === 'stale') return false;\r\n" +
+    "  if (form.dataset.editId !== assignmentId || form.dataset.localIdentity !== identity || form.elements.action.value !== 'assignment' || (!$('text-dialog').open && !returnToLibraryEditor)) return false;\r\n" +
+    '  if (state.locked) setAssignmentVideoLock(true);\r\n' +
+    "  return form.dataset.replacementNotAllowed === 'true';\r\n" +
+    '}\r\n' +
+    "const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');\r\n" +
+    'function pendingAttachments() {\r\n' +
+    "  try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}\r\n" +
+    '}\r\n' +
+    'function retainAttachments(items) {\r\n' +
+    '  try {\r\n' +
+    '    if (items.length) localStorage.setItem(attachmentKey(),JSON.stringify(items));\r\n' +
+    '    else localStorage.removeItem(attachmentKey());\r\n' +
+    "  } catch (error) {console.warn('Could not retain pending media attachments:',error.message);}\r\n" +
+    '}\r\n' +
+    'async function resumePreparedAttachment(bindingId) {\r\n' +
+    '  const binding = pendingAttachments().find(item => item.id === bindingId);\r\n' +
+    '  if (!binding) return null;\r\n' +
+    '  const synced = await videoStorage.mediaSession.awaitSynced(binding.job_id);\r\n' +
+    '  if (!pendingAttachments().some(item => item.id === binding.id)) return null;\r\n' +
+    '  const ass'... 102862 more characters
+  
+      at TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/assignment-lesson-editor.test.js:88:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1397:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:969:18)
+      at Test.postRun (node:internal/test_runner/test:1537:19)
+      at Test.run (node:internal/test_runner/test:1462:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `import {assignmentDefaults,createAssignmentDraftControls} from './assignment-draft-controls.js';\r\nimport {mountAccountMenu} from './account-menu.js';\r\nimport {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';\r\nimport {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';\r\nimport {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';\r\nimport {attachPlaybackSpeedControls} from './playback-speed.js';\r\nimport {runGuardedLifecycleApp} from './lifecycle-app-gate.js';\r\nimport {CloudflareStorage, probeVideo} from './cloudflare-storage.js';\r\nimport {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';\r\nimport {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';\r\nimport {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';\r\nimport {parseLmsPackage} from './lms-import.js';\r\nimport {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';\r\nimport {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';\r\nimport {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';\r\nimport {hasTeachingDescription} from './teaching-description.js';\r\nimport {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';\r\nimport {createUnitLibrary} from './unit-library.js';\r\n\r\nconst $ = id => document.getElementById(id);\r\nconst assignmentLessonRoot=cloneLessonContentMarkup($('unit-lesson-preview'),$('assignment-lesson-host'));\r\nconst assignmentPreviewUploaderActions = createUploaderPlayerActions({\r\n  checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),\r\n  isOffline: () => typeof navigator !== 'undefined' && navigator.onLine === false\r\n});\r\nconst assignmentPlayerDestination = () => {\r\n  const form=$('text-form');\r\n  return form.elements.action.value === 'assignment' && form.dataset.editId\r\n    ? {kind:'assignment',resourceId:form.dataset.editId} : null;\r\n};\r\n// Keep the existing destination-lock adapter for the editor's authoring controls,\r\n// without mounting its redundant uploader buttons in the playback UI.\r\nconst escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));\r\nconst fields = form => Object.fromEntries(new FormData(form).entries());\r\nlet status, data;\r\nconst videoStorage = new CloudflareStorage();\r\nlet assignmentVideoFile = null;\r\nlet assignmentMediaId = null, assignmentMediaJobId = null;\r\nlet selectedLibraryVideo = null, teachingLibraryAccount = null;\r\nlet assignmentLessonContent = null;\r\nlet assignmentDescriptionNodes = [];\r\nlet assignmentOriginalContent = null;\r\nlet assignmentAuthoredDraft=assignmentDefaults(),assignmentSource=null,assignmentRevision=null;\r\nconst assignmentSourceNotice=document.createElement('div');\r\n$('assignment-lesson-host').before(assignmentSourceNotice);\r\nconst assignmentDraftControls=createAssignmentDraftControls({host:$('assignment-extras'),getDraft:()=>assignmentAuthoredDraft,\r\n  isLocked:()=>assignmentSource?.mode==='link'||$('text-form').dataset.replacementNotAllowed==='true',\r\n  hasVideo:()=>!!($('text-form').dataset.videoAssetId||selectedLibraryVideo?.asset_id||selectedLibraryVideo?.job_id||assignmentMediaJobId),\r\n  onChange:()=>{applyAssignmentSettings();updateTimedControls();}});\r\nfunction applyAssignmentSettings(){\r\n  const d=assignmentAuthoredDraft;timedAssignmentEnabled=d.extra_time_seconds!==null;\r\n  $('assignment-extra-time').value=d.extra_time_seconds??0;$('assignment-max-attempts').value=d.max_attempts;\r\n  $('assignment-continuous-recording').checked=!!d.continuous_recording_only;\r\n  $('assignment-text-required').checked=!!d.text_response_required;$('assignment-video-required').checked=!!d.video_response_required;\r\n  $('text-form').dataset.hasQuiz=d.questions.length?'true':'';\r\n}\r\nfunction renderAssignmentSource(){\r\n  const linked=assignmentSource?.mode==='link',locked=$('text-form').dataset.replacementNotAllowed==='true';\r\n  assignmentSourceNotice.replaceChildren();\r\n  if(assignmentSource?.library_id){\r\n    const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+assignmentSource.library_id;assignmentSourceNotice.append(label);\r\n    if(linked&&!locked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{assignmentSource={...assignmentSource,mode:'copy'};renderAssignmentSource();};assignmentSourceNotice.append(copy);}\r\n  }\r\n  assignmentLessonContent?.setLocked(linked||locked);assignmentDraftControls.render();\r\n}\r\n\r\nlet timedAssignmentEnabled = false;\r\nlet quizRedirectPending = false;\r\nlet assignmentVideoValidated = false;\r\nlet assignmentValidationToken = 0;\r\nlet availabilityRefreshTimer=null;\r\nfunction scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of data?.classes_teaching||[]){times.push(course.starts_at,course.ends_at);for(const unit of course.units||[]){times.push(unit.starts_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at||course.ends_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}\r\n// UI adapter for the same D1 destination lock used by student submissions.\r\n// This interface has no automatic lock setter in the present PR.\r\nfunction setAssignmentVideoLock(locked) {\r\n  const form = $('text-form');\r\n  const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';\r\n  form.dataset.replacementNotAllowed = String(!!locked);\r\n  $('assignment-lock-notice').hidden = !locked;\r\n  assignmentLessonContent?.setLocked(!!locked||assignmentSource?.mode==='link');\r\n  renderAssignmentSource();\r\n  if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();\r\n  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {\r\n    isUploader: !!(data?.user?.id && (assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId)),\r\n    hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,\r\n    destination:assignmentPlayerDestination()\r\n  });\r\n  // Saving an existing teacher video as a reusable Library reference does\r\n  // not replace the locked assignment's video and must remain possible.\r\n  $('assignment-video-save-library').disabled = !(\r\n    assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id ||\r\n    form.dataset.videoAssetId || hasTeachingDescription(assignmentDescriptionNodes)\r\n  );\r\n}\r\nfunction restoreLockedAssignmentContent(saved = assignmentOriginalContent) {\r\n  if (!saved) return;\r\n  const form = $('text-form');\r\n  // Discard unaccepted changes when a permanent lock wins. Pending media already\r\n  // accepted by D1 can still finish under the existing media workflow fence.\r\n  assignmentValidationToken++;\r\n  assignmentVideoFile = null; selectedLibraryVideo = null;\r\n  assignmentMediaId = assignmentMediaJobId = null; assignmentVideoValidated = false;\r\n  form.elements.name.value = saved.title;\r\n  assignmentDescriptionNodes = structuredClone(saved.description);\r\n  form.elements.description.value = saved.instructions;\r\n  form.dataset.videoAssetId = saved.assetId || '';\r\n  assignmentLessonContent.select({id:form.dataset.localIdentity,title:saved.title,\r\n    description:assignmentDescriptionNodes,assetId:saved.assetId});\r\n  assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);\r\n  showAssignmentPreview(null,saved.assetId || '');\r\n}\r\nasync function refreshAssignmentVideoLock() {\r\n  const form = $('text-form'), assignmentId = form.dataset.editId;\r\n  if (form.elements.action.value !== 'assignment' || !assignmentId) return false;\r\n  if (form.dataset.replacementNotAllowed === 'true') return true;\r\n  const identity = form.dataset.localIdentity;\r\n  // Share the player's in-flight D1 lookup with the native authoring controls.\r\n  const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});\r\n  if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');\r\n  if (state.status === 'stale') return false;\r\n  if (form.dataset.editId !== assignmentId || form.dataset.localIdentity !== identity || form.elements.action.value !== 'assignment' || (!$('text-dialog').open && !returnToLibraryEditor)) return false;\r\n  if (state.locked) setAssignmentVideoLock(true);\r\n  return form.dataset.replacementNotAllowed === 'true';\r\n}\r\nconst attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');\r\nfunction pendingAttachments() {\r\n  try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}\r\n}\r\nfunction retainAttachments(items) {\r\n  try {\r\n    if (items.length) localStorage.setItem(attachmentKey(),JSON.stringify(items));\r\n    else localStorage.removeItem(attachmentKey());\r\n  } catch (error) {console.warn('Could not retain pending media attachments:',error.message);}\r\n}\r\nasync function resumePreparedAttachment(bindingId) {\r\n  const binding = pendingAttachments().find(item => item.id === bindingId);\r\n  if (!binding) return null;\r\n  const synced = await videoStorage.mediaSession.awaitSynced(binding.job_id);\r\n  if (!pendingAttachments().some(item => item.id === binding.id)) return null;\r\n  const ass`... 102862 more characters,
+    expected: /assignmentLessonContent\?\.setLocked\(!!locked\)/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\assignment-lesson-editor.test.js:115:1
+✖ library selection preserves lesson routing across close and imports direct lesson content (1.2594ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /if\(!saving&&isSelectable\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/. Input:
+  
+  "import {createAssignmentDraftControls} from './assignment-draft-controls.js';\r\n" +
+    "import {rebaseMediaWorkspace} from './workspace-media-rebase.js';\r\n" +
+    "import {libraryUrl} from './library-route.js';\r\n" +
+    "import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-visible-select';\r\n" +
+    "import {attachPlaybackSpeedControls} from './playback-speed.js';\r\n" +
+    '// Unit Lesson and Assignment Libraries share the durable media queue, never\r\n' +
+    '// duplicate the underlying Blob, and keep only pending-upload metadata locally.\r\n' +
+    "import {probeVideo} from './cloudflare-storage.js';\r\n" +
+    "import {recordStudentSubmission} from './student-recorder.js';\r\n" +
+    "import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';\r\n" +
+    "import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';\r\n" +
+    "import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';\r\n" +
+    '\r\n' +
+    'const $ = id => document.getElementById(id);\r\n' +
+    "const titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];\r\n" +
+    'const validType = type => !!titleFor(type);\r\n' +
+    '\r\n' +
+    "export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {\r\n" +
+    '  const legacyRequest=request;\r\n' +
+    '  request=(path,options={})=>{\r\n' +
+    "    if(options.body&&['POST','PATCH'].includes(options.method)&&path.startsWith('/api/teaching-library')){\r\n" +
+    "      const body=JSON.parse(options.body),item=serverEntries.find(row=>path.endsWith('/'+encodeURIComponent(row.id)));\r\n" +
+    "      if((body.library_type||item?.library_type)!=='response'&&Object.hasOwn(body,'title')){\r\n" +
+    '        const {title,description,asset_id,assignment,...metadata}=body;\r\n' +
+    '        options={...options,body:JSON.stringify({...metadata,content_revision_id:item?.content_revision_id,\r\n' +
+    '          content:{title,description,asset_id,assignment}})};\r\n' +
+    '        if(item){const parsed=JSON.parse(options.body);delete parsed.tags;delete parsed.favorite;options.body=JSON.stringify(parsed);}\r\n' +
+    '      }\r\n' +
+    '    }\r\n' +
+    '    return legacyRequest(path,options);\r\n' +
+    '  };\r\n' +
+    "  if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));\r\n" +
+    "  let currentType = 'unit', choosing = false, serverEntries = [], pending = [];\r\n" +
+    '  let previewKey = null, selectedId = null, loadSequence = 0;\r\n' +
+    '  let editorOpen = false, saving = false, favoritesOnly = false;\r\n' +
+    '  const selectedTags=new Set();\r\n' +
+    '  const togglingFavorites=new Set();\r\n' +
+    '  let tagTarget=null,tagDraft=[],mediaTarget=null,renameDraft=null;\r\n' +
+    "  const tagPopover=()=>$('teaching-library-tag-popover');\r\n" +
+    '  const newEditor = () => ({\r\n' +
+    '    editorKey:crypto.randomUUID(),id:null,library_type:currentType,\r\n' +
+    "    title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null,\r\n" +
+    '    assignment:{extra_time_seconds:null,max_attempts:1,continuous_recording_only:false,\r\n' +
+    "      text_response_required:false,video_response_required:true,target:'',questions:[]}\r\n" +
+    '  });\r\n' +
+    '  let editor = newEditor();\r\n' +
+    '  const snapshot = item => JSON.stringify([\r\n' +
+    "    item.title||'', item.tags||[], item.description||[],\r\n" +
+    '    item.asset_id||null, item.job_id||null, item.local_id||null,item.assignment||null\r\n' +
+    '  ]);\r\n' +
+    '  let baseline = snapshot(editor);\r\n' +
+    "  const assignmentControls=createAssignmentDraftControls({host:$('teaching-library-editor-body'),getDraft:()=>editor.assignment,\r\n" +
+    '    onChange:()=>updateEditorState(),isLocked:()=>saving,hasVideo:()=>mediaExists(editor)});\r\n' +
+    '\r\n' +
+    '  const dirty = () => snapshot(editor)!==baseline;\r\n' +
+    '  const mediaExists = item => !!(item.asset_id || item.job_id || item.local_id);\r\n' +
+    "  const complete = item => !!String(item.title||'').trim() &&\r\n" +
+    '    (mediaExists(item) || hasTeachingDescription(item.description));\r\n' +
+    '  const duplicate = (title,exceptId=null) => entries().find(entry =>\r\n' +
+    '    entry.library_type===currentType && entry.id!==exceptId &&\r\n' +
+    '    normalizedTitle(entry.title)===normalizedTitle(title));\r\n' +
+    '  const resetEditor = item => {\r\n' +
+    '    editor=item ? {...item,editorKey:crypto.randomUUID(),\r\n' +
+    '      tags:[...(item.tags||[])],description:structuredClone(item.description||[]),\r\n' +
+    '      assignment:structuredClone(item.assignment||newEditor().assignment)} : newEditor();\r\n' +
+    '    selectedId=item?.id||null;\r\n' +
+    '    baseline=snapshot(editor);\r\n' +
+    '    assignmentControls.render();\r\n' +
+    "    $('teaching-library-title').value=editor.title||'';\r\n" +
+    "    $('teaching-library-new-tag-input').value='';\r\n" +
+    "    $('teaching-library-validation-error').hidden=true;\r\n" +
+    '  };\r\n' +
+    '  const confirmDiscard = () => {\r\n' +
+    '    if(saving)return false;\r\n' +
+    '    descriptionEditor.flush();\r\n' +
+    "    return !dirty() || window.confirm('Discard unsaved changes?');\r\n" +
+    '  };\r\n' +
+    "  const page = $('teaching-library-page');\r\n" +
+    "  const panel = $('teaching-library-preview-panel');\r\n" +
+    "  const accountSlot=page.querySelector('.library-account-slot');\r\n" +
+    '  let accountHome=null,accountHost=null,accountId=storage.user?.id;\r\n' +
+    '  function moveAccount(){\r\n' +
+    "    const host=$('account-menu-host');\r\n" +
+    '    if(!host||accountSlot.contains(host))return;\r\n' +
+    '    accountHost=host;\r\n' +
+    "    accountHome=document.createComment('Library account home');\r\n" +
+    '    host.before(accountHome);\r\n' +
+    "    const menu=host.querySelector('details');if(menu)menu.open=false;\r\n" +
+    '    accountSlot.append(host);\r\n' +
+    '  }\r\n' +
+    '  function restoreAccount(){\r\n' +
+    '    if(!accountHost)return;\r\n' +
+    "    const menu=accountHost.querySelector('details');if(menu)menu.open=false;\r\n" +
+    '    if(accountHome?.parentNode)accountHome.replaceWith(accountHost);\r\n' +
+    '    accountHome=null;accountHost=null;\r\n' +
+    '  }\r\n' +
+    '  function hidePresentation(){\r\n' +
+    '    closeTagPicker();mediaTarget=null;renameDraft=null;\r\n' +
+    '    page.hidden=true;previewKey=null;\r\n' +
+    "    const video=$('teaching-library-preview');\r\n" +
+    "    video.pause();video.removeAttribute('src');video.load();\r\n" +
+    "    for(const menu of page.querySelectorAll('details[open]'))menu.open=false;\r\n" +
+    '    restoreAccount();\r\n' +
+    '  }\r\n' +
+    '  // A host may forcibly hide the page (authentication failure) or close its\r\n' +
+    '  // native dialog. Neither may leave the live account control inside it.\r\n' +
+    '  new MutationObserver(()=>{\r\n' +
+    '    if(page.hidden&&accountHost)hidePresentation();\r\n' +
+    "  }).observe(page,{attributes:true,attributeFilter:['hidden']});\r\n" +
+    "  page.closest('dialog')?.addEventListener('close',()=>{\r\n" +
+    "    if(!page.closest('dialog')?.open&&!page.hidden)hidePresentation();\r\n" +
+    '  });\r\n' +
+    "  document.addEventListener('click',event=>{\r\n" +
+    '    if(page.hidden)return;\r\n' +
+    "    for(const menu of page.querySelectorAll('.library-extra-menu[open]'))\r\n" +
+    '      if(!menu.contains(event.target))menu.open=false;\r\n' +
+    '  });\r\n' +
+    "  page.addEventListener('keydown',event=>{\r\n" +
+    "    if(event.key!=='Escape')return;\r\n" +
+    "    const menu=event.target.closest('.library-extra-menu[open]');\r\n" +
+    "    if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}\r\n" +
+    '  });\r\n' +
+    "  const recoveryPanel=document.createElement('section');recoveryPanel.className='teaching-library-pending';recoveryPanel.hidden=true;\r\n" +
+    `  recoveryPanel.innerHTML='<h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div>';\r\n` +
+    "  page.querySelector('.teaching-library-scroll')?.before(recoveryPanel);\r\n" +
+    "  attachPlaybackSpeedControls($('teaching-library-preview'));\r\n" +
+    '  const syncing = new Set();\r\n' +
+    "  const storageKey = () => 'clipresponse-'+pendingNamespace+'-library-pending-v1:' + (storage.user?.id || '');\r\n" +
+    '  const readPending = () => {\r\n' +
+    '    try {\r\n' +
+    "      const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');\r\n" +
+    '      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type))\r\n' +
+    "        .filter(item=>item.added!==false && String(item.title||'').trim() &&\r\n" +
+    '          (item.job_id || item.asset_id || hasTeachingDescription(item.description)))\r\n' +
+    '        .map(item=>({...item,added:true})) : [];\r\n' +
+    '    } catch { return []; }\r\n' +
+    '  };\r\n' +
+    '  let pendingBaseline=[];\r\n' +
+    '  const persist = () => {\r\n' +
+    '    try {\r\n' +
+    '      // Do not erase pending uploads added in another library/Classes tab.\r\n' +
+    '      pending=rebaseMediaWorkspace({base:{library:pendingBaseline},local:{library:pending},\r\n' +
+    "        remote:{library:readPending()},collections:['library']}).state.library;\r\n" +
+    '      if (pending.length) localStorage.setItem(storageKey(), JSON.stringify(pending));\r\n' +
+    '      else localStorage.removeItem(storageKey());\r\n' +
+    '      pendingBaseline=structuredClone(pending);\r\n' +
+    "    } catch (error) { console.warn('Could not retain pending library metadata:', error); }\r\n" +
+    '  };\r\n' +
+    '  const entries = () => [...pending, ...serverEntries.filter(item =>\r\n' +
+    '    !pending.some(local => local.id === item.id))];\r\n' +
+    '  const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);\r\n' +
+    "  const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');\r\n" +
+    '  const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();\r\n' +
+    "  const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();\r\n" +
+    '  const titleTaken = (title,type,excludedId) => entries().some(entry =>\r\n' +
+    '    entry.id!==excludedId && entry.library_type===type &&\r\n' +
+    '    normalizedTitle(entry.title)===normalizedTitle(title));\r\n' +
+    "  const duplicateTitleError = () => 'An entry with this title already exists.';\r\n" +
+    '  const showTitleError = message => {\r\n' +
+    "    const error=$('teaching-library-validation-error');\r\n" +
+    '    error.textContent=message;error.hidden=false;\r\n' +
+    '    notify(message,true);\r\n' +
+    '  };\r\n' +
+    '  const updateEditorState = () => {\r\n' +
+    "    assignmentControls.root.hidden=currentType!=='assignment';\r\n" +
+    '    const match=duplicate(editor.title,editor.id);\r\n' +
+    '    const isValid=complete(editor) && editor.title.trim().length<=200;\r\n' +
+    "    const hint=$('teaching-library-title-help');\r\n" +
+    '    hint.hidden=!match;\r\n' +
+    "    $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';\r\n" +
+    "    $('teaching-library-open-existing').hidden=!match;\r\n" +
+    "    $('teaching-library-title').setAttribute('aria-invalid',String(!!match));\r\n" +
+    "    $('teaching-library-title').disabled=saving;\r\n" +
+    "    $('teaching-l"... 48328 more characters
+  
+      at TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/assignment-lesson-editor.test.js:116:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1397:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:969:18)
+      at Test.postRun (node:internal/test_runner/test:1537:19)
+      at Test.run (node:internal/test_runner/test:1462:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `import {createAssignmentDraftControls} from './assignment-draft-controls.js';\r\nimport {rebaseMediaWorkspace} from './workspace-media-rebase.js';\r\nimport {libraryUrl} from './library-route.js';\r\nimport {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-visible-select';\r\nimport {attachPlaybackSpeedControls} from './playback-speed.js';\r\n// Unit Lesson and Assignment Libraries share the durable media queue, never\r\n// duplicate the underlying Blob, and keep only pending-upload metadata locally.\r\nimport {probeVideo} from './cloudflare-storage.js';\r\nimport {recordStudentSubmission} from './student-recorder.js';\r\nimport {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';\r\nimport {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';\r\nimport {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';\r\n\r\nconst $ = id => document.getElementById(id);\r\nconst titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];\r\nconst validType = type => !!titleFor(type);\r\n\r\nexport function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {\r\n  const legacyRequest=request;\r\n  request=(path,options={})=>{\r\n    if(options.body&&['POST','PATCH'].includes(options.method)&&path.startsWith('/api/teaching-library')){\r\n      const body=JSON.parse(options.body),item=serverEntries.find(row=>path.endsWith('/'+encodeURIComponent(row.id)));\r\n      if((body.library_type||item?.library_type)!=='response'&&Object.hasOwn(body,'title')){\r\n        const {title,description,asset_id,assignment,...metadata}=body;\r\n        options={...options,body:JSON.stringify({...metadata,content_revision_id:item?.content_revision_id,\r\n          content:{title,description,asset_id,assignment}})};\r\n        if(item){const parsed=JSON.parse(options.body);delete parsed.tags;delete parsed.favorite;options.body=JSON.stringify(parsed);}\r\n      }\r\n    }\r\n    return legacyRequest(path,options);\r\n  };\r\n  if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));\r\n  let currentType = 'unit', choosing = false, serverEntries = [], pending = [];\r\n  let previewKey = null, selectedId = null, loadSequence = 0;\r\n  let editorOpen = false, saving = false, favoritesOnly = false;\r\n  const selectedTags=new Set();\r\n  const togglingFavorites=new Set();\r\n  let tagTarget=null,tagDraft=[],mediaTarget=null,renameDraft=null;\r\n  const tagPopover=()=>$('teaching-library-tag-popover');\r\n  const newEditor = () => ({\r\n    editorKey:crypto.randomUUID(),id:null,library_type:currentType,\r\n    title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null,\r\n    assignment:{extra_time_seconds:null,max_attempts:1,continuous_recording_only:false,\r\n      text_response_required:false,video_response_required:true,target:'',questions:[]}\r\n  });\r\n  let editor = newEditor();\r\n  const snapshot = item => JSON.stringify([\r\n    item.title||'', item.tags||[], item.description||[],\r\n    item.asset_id||null, item.job_id||null, item.local_id||null,item.assignment||null\r\n  ]);\r\n  let baseline = snapshot(editor);\r\n  const assignmentControls=createAssignmentDraftControls({host:$('teaching-library-editor-body'),getDraft:()=>editor.assignment,\r\n    onChange:()=>updateEditorState(),isLocked:()=>saving,hasVideo:()=>mediaExists(editor)});\r\n\r\n  const dirty = () => snapshot(editor)!==baseline;\r\n  const mediaExists = item => !!(item.asset_id || item.job_id || item.local_id);\r\n  const complete = item => !!String(item.title||'').trim() &&\r\n    (mediaExists(item) || hasTeachingDescription(item.description));\r\n  const duplicate = (title,exceptId=null) => entries().find(entry =>\r\n    entry.library_type===currentType && entry.id!==exceptId &&\r\n    normalizedTitle(entry.title)===normalizedTitle(title));\r\n  const resetEditor = item => {\r\n    editor=item ? {...item,editorKey:crypto.randomUUID(),\r\n      tags:[...(item.tags||[])],description:structuredClone(item.description||[]),\r\n      assignment:structuredClone(item.assignment||newEditor().assignment)} : newEditor();\r\n    selectedId=item?.id||null;\r\n    baseline=snapshot(editor);\r\n    assignmentControls.render();\r\n    $('teaching-library-title').value=editor.title||'';\r\n    $('teaching-library-new-tag-input').value='';\r\n    $('teaching-library-validation-error').hidden=true;\r\n  };\r\n  const confirmDiscard = () => {\r\n    if(saving)return false;\r\n    descriptionEditor.flush();\r\n    return !dirty() || window.confirm('Discard unsaved changes?');\r\n  };\r\n  const page = $('teaching-library-page');\r\n  const panel = $('teaching-library-preview-panel');\r\n  const accountSlot=page.querySelector('.library-account-slot');\r\n  let accountHome=null,accountHost=null,accountId=storage.user?.id;\r\n  function moveAccount(){\r\n    const host=$('account-menu-host');\r\n    if(!host||accountSlot.contains(host))return;\r\n    accountHost=host;\r\n    accountHome=document.createComment('Library account home');\r\n    host.before(accountHome);\r\n    const menu=host.querySelector('details');if(menu)menu.open=false;\r\n    accountSlot.append(host);\r\n  }\r\n  function restoreAccount(){\r\n    if(!accountHost)return;\r\n    const menu=accountHost.querySelector('details');if(menu)menu.open=false;\r\n    if(accountHome?.parentNode)accountHome.replaceWith(accountHost);\r\n    accountHome=null;accountHost=null;\r\n  }\r\n  function hidePresentation(){\r\n    closeTagPicker();mediaTarget=null;renameDraft=null;\r\n    page.hidden=true;previewKey=null;\r\n    const video=$('teaching-library-preview');\r\n    video.pause();video.removeAttribute('src');video.load();\r\n    for(const menu of page.querySelectorAll('details[open]'))menu.open=false;\r\n    restoreAccount();\r\n  }\r\n  // A host may forcibly hide the page (authentication failure) or close its\r\n  // native dialog. Neither may leave the live account control inside it.\r\n  new MutationObserver(()=>{\r\n    if(page.hidden&&accountHost)hidePresentation();\r\n  }).observe(page,{attributes:true,attributeFilter:['hidden']});\r\n  page.closest('dialog')?.addEventListener('close',()=>{\r\n    if(!page.closest('dialog')?.open&&!page.hidden)hidePresentation();\r\n  });\r\n  document.addEventListener('click',event=>{\r\n    if(page.hidden)return;\r\n    for(const menu of page.querySelectorAll('.library-extra-menu[open]'))\r\n      if(!menu.contains(event.target))menu.open=false;\r\n  });\r\n  page.addEventListener('keydown',event=>{\r\n    if(event.key!=='Escape')return;\r\n    const menu=event.target.closest('.library-extra-menu[open]');\r\n    if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}\r\n  });\r\n  const recoveryPanel=document.createElement('section');recoveryPanel.className='teaching-library-pending';recoveryPanel.hidden=true;\r\n  recoveryPanel.innerHTML='<h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div>';\r\n  page.querySelector('.teaching-library-scroll')?.before(recoveryPanel);\r\n  attachPlaybackSpeedControls($('teaching-library-preview'));\r\n  const syncing = new Set();\r\n  const storageKey = () => 'clipresponse-'+pendingNamespace+'-library-pending-v1:' + (storage.user?.id || '');\r\n  const readPending = () => {\r\n    try {\r\n      const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');\r\n      return Array.isArray(saved) ? saved.filter(item => validType(item.library_type))\r\n        .filter(item=>item.added!==false && String(item.title||'').trim() &&\r\n          (item.job_id || item.asset_id || hasTeachingDescription(item.description)))\r\n        .map(item=>({...item,added:true})) : [];\r\n    } catch { return []; }\r\n  };\r\n  let pendingBaseline=[];\r\n  const persist = () => {\r\n    try {\r\n      // Do not erase pending uploads added in another library/Classes tab.\r\n      pending=rebaseMediaWorkspace({base:{library:pendingBaseline},local:{library:pending},\r\n        remote:{library:readPending()},collections:['library']}).state.library;\r\n      if (pending.length) localStorage.setItem(storageKey(), JSON.stringify(pending));\r\n      else localStorage.removeItem(storageKey());\r\n      pendingBaseline=structuredClone(pending);\r\n    } catch (error) { console.warn('Could not retain pending library metadata:', error); }\r\n  };\r\n  const entries = () => [...pending, ...serverEntries.filter(item =>\r\n    !pending.some(local => local.id === item.id))];\r\n  const selectedEntry = () => entries().find(item => item.id === selectedId && item.library_type === currentType);\r\n  const displayTitle = item => item.title || (item.recorded ? 'Untitled recording' : item.job_id ? 'Untitled upload' : 'Untitled entry');\r\n  const sameTag = (a,b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();\r\n  const normalizedTitle = value => String(value||'').trim().toLocaleLowerCase();\r\n  const titleTaken = (title,type,excludedId) => entries().some(entry =>\r\n    entry.id!==excludedId && entry.library_type===type &&\r\n    normalizedTitle(entry.title)===normalizedTitle(title));\r\n  const duplicateTitleError = () => 'An entry with this title already exists.';\r\n  const showTitleError = message => {\r\n    const error=$('teaching-library-validation-error');\r\n    error.textContent=message;error.hidden=false;\r\n    notify(message,true);\r\n  };\r\n  const updateEditorState = () => {\r\n    assignmentControls.root.hidden=currentType!=='assignment';\r\n    const match=duplicate(editor.title,editor.id);\r\n    const isValid=complete(editor) && editor.title.trim().length<=200;\r\n    const hint=$('teaching-library-title-help');\r\n    hint.hidden=!match;\r\n    $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';\r\n    $('teaching-library-open-existing').hidden=!match;\r\n    $('teaching-library-title').setAttribute('aria-invalid',String(!!match));\r\n    $('teaching-library-title').disabled=saving;\r\n    $('teaching-l`... 48328 more characters,
+    expected: /if\(!saving&&isSelectable\(item\)&&close\(\{selectingEntry:true\}\)\)onChoose/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\local-first-video-interfaces.test.js:26:1
+✖ record and upload entry points save locally without awaiting R2 (39.4423ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /kind:assignmentId \? 'assignment' : 'reference'/. Input:
+  
+  "import {assignmentDefaults,createAssignmentDraftControls} from './assignment-draft-controls.js';\r\n" +
+    "import {mountAccountMenu} from './account-menu.js';\r\n" +
+    "import {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';\r\n" +
+    "import {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';\r\n" +
+    "import {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';\r\n" +
+    "import {attachPlaybackSpeedControls} from './playback-speed.js';\r\n" +
+    "import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';\r\n" +
+    "import {CloudflareStorage, probeVideo} from './cloudflare-storage.js';\r\n" +
+    "import {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';\r\n" +
+    "import {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';\r\n" +
+    "import {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';\r\n" +
+    "import {parseLmsPackage} from './lms-import.js';\r\n" +
+    "import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';\r\n" +
+    "import {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';\r\n" +
+    "import {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';\r\n" +
+    "import {hasTeachingDescription} from './teaching-description.js';\r\n" +
+    "import {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';\r\n" +
+    "import {createUnitLibrary} from './unit-library.js';\r\n" +
+    '\r\n' +
+    'const $ = id => document.getElementById(id);\r\n' +
+    "const assignmentLessonRoot=cloneLessonContentMarkup($('unit-lesson-preview'),$('assignment-lesson-host'));\r\n" +
+    'const assignmentPreviewUploaderActions = createUploaderPlayerActions({\r\n' +
+    '  checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),\r\n' +
+    "  isOffline: () => typeof navigator !== 'undefined' && navigator.onLine === false\r\n" +
+    '});\r\n' +
+    'const assignmentPlayerDestination = () => {\r\n' +
+    "  const form=$('text-form');\r\n" +
+    "  return form.elements.action.value === 'assignment' && form.dataset.editId\r\n" +
+    "    ? {kind:'assignment',resourceId:form.dataset.editId} : null;\r\n" +
+    '};\r\n' +
+    "// Keep the existing destination-lock adapter for the editor's authoring controls,\r\n" +
+    '// without mounting its redundant uploader buttons in the playback UI.\r\n' +
+    `const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));\r\n` +
+    'const fields = form => Object.fromEntries(new FormData(form).entries());\r\n' +
+    'let status, data;\r\n' +
+    'const videoStorage = new CloudflareStorage();\r\n' +
+    'let assignmentVideoFile = null;\r\n' +
+    'let assignmentMediaId = null, assignmentMediaJobId = null;\r\n' +
+    'let selectedLibraryVideo = null, teachingLibraryAccount = null;\r\n' +
+    'let assignmentLessonContent = null;\r\n' +
+    'let assignmentDescriptionNodes = [];\r\n' +
+    'let assignmentOriginalContent = null;\r\n' +
+    'let assignmentAuthoredDraft=assignmentDefaults(),assignmentSource=null,assignmentRevision=null;\r\n' +
+    "const assignmentSourceNotice=document.createElement('div');\r\n" +
+    "$('assignment-lesson-host').before(assignmentSourceNotice);\r\n" +
+    "const assignmentDraftControls=createAssignmentDraftControls({host:$('assignment-extras'),getDraft:()=>assignmentAuthoredDraft,\r\n" +
+    "  isLocked:()=>assignmentSource?.mode==='link'||$('text-form').dataset.replacementNotAllowed==='true',\r\n" +
+    "  hasVideo:()=>!!($('text-form').dataset.videoAssetId||selectedLibraryVideo?.asset_id||selectedLibraryVideo?.job_id||assignmentMediaJobId),\r\n" +
+    '  onChange:()=>{applyAssignmentSettings();updateTimedControls();}});\r\n' +
+    'function applyAssignmentSettings(){\r\n' +
+    '  const d=assignmentAuthoredDraft;timedAssignmentEnabled=d.extra_time_seconds!==null;\r\n' +
+    "  $('assignment-extra-time').value=d.extra_time_seconds??0;$('assignment-max-attempts').value=d.max_attempts;\r\n" +
+    "  $('assignment-continuous-recording').checked=!!d.continuous_recording_only;\r\n" +
+    "  $('assignment-text-required').checked=!!d.text_response_required;$('assignment-video-required').checked=!!d.video_response_required;\r\n" +
+    "  $('text-form').dataset.hasQuiz=d.questions.length?'true':'';\r\n" +
+    '}\r\n' +
+    'function renderAssignmentSource(){\r\n' +
+    "  const linked=assignmentSource?.mode==='link',locked=$('text-form').dataset.replacementNotAllowed==='true';\r\n" +
+    '  assignmentSourceNotice.replaceChildren();\r\n' +
+    '  if(assignmentSource?.library_id){\r\n' +
+    "    const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+assignmentSource.library_id;assignmentSourceNotice.append(label);\r\n" +
+    "    if(linked&&!locked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{assignmentSource={...assignmentSource,mode:'copy'};renderAssignmentSource();};assignmentSourceNotice.append(copy);}\r\n" +
+    '  }\r\n' +
+    '  assignmentLessonContent?.setLocked(linked||locked);assignmentDraftControls.render();\r\n' +
+    '}\r\n' +
+    '\r\n' +
+    'let timedAssignmentEnabled = false;\r\n' +
+    'let quizRedirectPending = false;\r\n' +
+    'let assignmentVideoValidated = false;\r\n' +
+    'let assignmentValidationToken = 0;\r\n' +
+    'let availabilityRefreshTimer=null;\r\n' +
+    "function scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of data?.classes_teaching||[]){times.push(course.starts_at,course.ends_at);for(const unit of course.units||[]){times.push(unit.starts_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at||course.ends_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}\r\n" +
+    '// UI adapter for the same D1 destination lock used by student submissions.\r\n' +
+    '// This interface has no automatic lock setter in the present PR.\r\n' +
+    'function setAssignmentVideoLock(locked) {\r\n' +
+    "  const form = $('text-form');\r\n" +
+    "  const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';\r\n" +
+    '  form.dataset.replacementNotAllowed = String(!!locked);\r\n' +
+    "  $('assignment-lock-notice').hidden = !locked;\r\n" +
+    "  assignmentLessonContent?.setLocked(!!locked||assignmentSource?.mode==='link');\r\n" +
+    '  renderAssignmentSource();\r\n' +
+    '  if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();\r\n' +
+    '  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {\r\n' +
+    '    isUploader: !!(data?.user?.id && (assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId)),\r\n' +
+    '    hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,\r\n' +
+    '    destination:assignmentPlayerDestination()\r\n' +
+    '  });\r\n' +
+    '  // Saving an existing teacher video as a reusable Library reference does\r\n' +
+    "  // not replace the locked assignment's video and must remain possible.\r\n" +
+    "  $('assignment-video-save-library').disabled = !(\r\n" +
+    '    assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id ||\r\n' +
+    '    form.dataset.videoAssetId || hasTeachingDescription(assignmentDescriptionNodes)\r\n' +
+    '  );\r\n' +
+    '}\r\n' +
+    'function restoreLockedAssignmentContent(saved = assignmentOriginalContent) {\r\n' +
+    '  if (!saved) return;\r\n' +
+    "  const form = $('text-form');\r\n" +
+    '  // Discard unaccepted changes when a permanent lock wins. Pending media already\r\n' +
+    '  // accepted by D1 can still finish under the existing media workflow fence.\r\n' +
+    '  assignmentValidationToken++;\r\n' +
+    '  assignmentVideoFile = null; selectedLibraryVideo = null;\r\n' +
+    '  assignmentMediaId = assignmentMediaJobId = null; assignmentVideoValidated = false;\r\n' +
+    '  form.elements.name.value = saved.title;\r\n' +
+    '  assignmentDescriptionNodes = structuredClone(saved.description);\r\n' +
+    '  form.elements.description.value = saved.instructions;\r\n' +
+    "  form.dataset.videoAssetId = saved.assetId || '';\r\n" +
+    '  assignmentLessonContent.select({id:form.dataset.localIdentity,title:saved.title,\r\n' +
+    '    description:assignmentDescriptionNodes,assetId:saved.assetId});\r\n' +
+    '  assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);\r\n' +
+    "  showAssignmentPreview(null,saved.assetId || '');\r\n" +
+    '}\r\n' +
+    'async function refreshAssignmentVideoLock() {\r\n' +
+    "  const form = $('text-form'), assignmentId = form.dataset.editId;\r\n" +
+    "  if (form.elements.action.value !== 'assignment' || !assignmentId) return false;\r\n" +
+    "  if (form.dataset.replacementNotAllowed === 'true') return true;\r\n" +
+    '  const identity = form.dataset.localIdentity;\r\n' +
+    "  // Share the player's in-flight D1 lookup with the native authoring controls.\r\n" +
+    '  const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});\r\n' +
+    "  if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');\r\n" +
+    "  if (state.status === 'stale') return false;\r\n" +
+    "  if (form.dataset.editId !== assignmentId || form.dataset.localIdentity !== identity || form.elements.action.value !== 'assignment' || (!$('text-dialog').open && !returnToLibraryEditor)) return false;\r\n" +
+    '  if (state.locked) setAssignmentVideoLock(true);\r\n' +
+    "  return form.dataset.replacementNotAllowed === 'true';\r\n" +
+    '}\r\n' +
+    "const attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');\r\n" +
+    'function pendingAttachments() {\r\n' +
+    "  try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}\r\n" +
+    '}\r\n' +
+    'function retainAttachments(items) {\r\n' +
+    '  try {\r\n' +
+    '    if (items.length) localStorage.setItem(attachmentKey(),JSON.stringify(items));\r\n' +
+    '    else localStorage.removeItem(attachmentKey());\r\n' +
+    "  } catch (error) {console.warn('Could not retain pending media attachments:',error.message);}\r\n" +
+    '}\r\n' +
+    'async function resumePreparedAttachment(bindingId) {\r\n' +
+    '  const binding = pendingAttachments().find(item => item.id === bindingId);\r\n' +
+    '  if (!binding) return null;\r\n' +
+    '  const synced = await videoStorage.mediaSession.awaitSynced(binding.job_id);\r\n' +
+    '  if (!pendingAttachments().some(item => item.id === binding.id)) return null;\r\n' +
+    '  const ass'... 102862 more characters
+  
+      at TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/local-first-video-interfaces.test.js:37:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1397:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:969:18)
+      at Test.postRun (node:internal/test_runner/test:1537:19)
+      at Test.run (node:internal/test_runner/test:1462:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `import {assignmentDefaults,createAssignmentDraftControls} from './assignment-draft-controls.js';\r\nimport {mountAccountMenu} from './account-menu.js';\r\nimport {libraryUrl,libraryType,legacyLibraryType} from './library-route.js';\r\nimport {getAccountStatus,openSubmissionSettingsDialog} from './submission-settings.js';\r\nimport {scheduleDate,scheduleTimestamp,displayScheduleDate,submissionDeadlineLabel} from './schedule-dates.js';\r\nimport {attachPlaybackSpeedControls} from './playback-speed.js';\r\nimport {runGuardedLifecycleApp} from './lifecycle-app-gate.js';\r\nimport {CloudflareStorage, probeVideo} from './cloudflare-storage.js';\r\nimport {orderClassesNewestFirst,readClassPeriods,searchTeachingClasses,branchExpanded,setBranchExpanded} from './cloud-portal-order.js';\r\nimport {canCreateAssignmentQuiz} from './assignment-quiz-controls.js';\r\nimport {createUploaderPlayerActions,updateUploaderPlayerActions,refreshUploaderPlayerLock,checkPlayerReplacementLock} from './uploader-player-actions.js';\r\nimport {parseLmsPackage} from './lms-import.js';\r\nimport {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';\r\nimport {createUnitLessonEditor} from './unit-lesson-editor.js?v=20261127-add-dialog-imports';\r\nimport {createLessonContentEditor,cloneLessonContentMarkup,libraryLessonContent,mountInlineLessonEditor} from './lesson-content-editor.js?v=20261127-add-dialog-imports';\r\nimport {hasTeachingDescription} from './teaching-description.js';\r\nimport {hasAssignmentLessonContent,lessonHasVideo,flattenLessonText} from './assignment-lesson.js';\r\nimport {createUnitLibrary} from './unit-library.js';\r\n\r\nconst $ = id => document.getElementById(id);\r\nconst assignmentLessonRoot=cloneLessonContentMarkup($('unit-lesson-preview'),$('assignment-lesson-host'));\r\nconst assignmentPreviewUploaderActions = createUploaderPlayerActions({\r\n  checkReplacementLock: destination => checkPlayerReplacementLock(path => request(path),destination),\r\n  isOffline: () => typeof navigator !== 'undefined' && navigator.onLine === false\r\n});\r\nconst assignmentPlayerDestination = () => {\r\n  const form=$('text-form');\r\n  return form.elements.action.value === 'assignment' && form.dataset.editId\r\n    ? {kind:'assignment',resourceId:form.dataset.editId} : null;\r\n};\r\n// Keep the existing destination-lock adapter for the editor's authoring controls,\r\n// without mounting its redundant uploader buttons in the playback UI.\r\nconst escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));\r\nconst fields = form => Object.fromEntries(new FormData(form).entries());\r\nlet status, data;\r\nconst videoStorage = new CloudflareStorage();\r\nlet assignmentVideoFile = null;\r\nlet assignmentMediaId = null, assignmentMediaJobId = null;\r\nlet selectedLibraryVideo = null, teachingLibraryAccount = null;\r\nlet assignmentLessonContent = null;\r\nlet assignmentDescriptionNodes = [];\r\nlet assignmentOriginalContent = null;\r\nlet assignmentAuthoredDraft=assignmentDefaults(),assignmentSource=null,assignmentRevision=null;\r\nconst assignmentSourceNotice=document.createElement('div');\r\n$('assignment-lesson-host').before(assignmentSourceNotice);\r\nconst assignmentDraftControls=createAssignmentDraftControls({host:$('assignment-extras'),getDraft:()=>assignmentAuthoredDraft,\r\n  isLocked:()=>assignmentSource?.mode==='link'||$('text-form').dataset.replacementNotAllowed==='true',\r\n  hasVideo:()=>!!($('text-form').dataset.videoAssetId||selectedLibraryVideo?.asset_id||selectedLibraryVideo?.job_id||assignmentMediaJobId),\r\n  onChange:()=>{applyAssignmentSettings();updateTimedControls();}});\r\nfunction applyAssignmentSettings(){\r\n  const d=assignmentAuthoredDraft;timedAssignmentEnabled=d.extra_time_seconds!==null;\r\n  $('assignment-extra-time').value=d.extra_time_seconds??0;$('assignment-max-attempts').value=d.max_attempts;\r\n  $('assignment-continuous-recording').checked=!!d.continuous_recording_only;\r\n  $('assignment-text-required').checked=!!d.text_response_required;$('assignment-video-required').checked=!!d.video_response_required;\r\n  $('text-form').dataset.hasQuiz=d.questions.length?'true':'';\r\n}\r\nfunction renderAssignmentSource(){\r\n  const linked=assignmentSource?.mode==='link',locked=$('text-form').dataset.replacementNotAllowed==='true';\r\n  assignmentSourceNotice.replaceChildren();\r\n  if(assignmentSource?.library_id){\r\n    const label=document.createElement('p');label.textContent=(linked?'Linked to Library: ':'Copied from Library: ')+assignmentSource.library_id;assignmentSourceNotice.append(label);\r\n    if(linked&&!locked){const copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='Create a copy';copy.onclick=()=>{assignmentSource={...assignmentSource,mode:'copy'};renderAssignmentSource();};assignmentSourceNotice.append(copy);}\r\n  }\r\n  assignmentLessonContent?.setLocked(linked||locked);assignmentDraftControls.render();\r\n}\r\n\r\nlet timedAssignmentEnabled = false;\r\nlet quizRedirectPending = false;\r\nlet assignmentVideoValidated = false;\r\nlet assignmentValidationToken = 0;\r\nlet availabilityRefreshTimer=null;\r\nfunction scheduleAvailabilityRefresh(){clearTimeout(availabilityRefreshTimer);const now=Date.now(),times=[];for(const course of data?.classes_teaching||[]){times.push(course.starts_at,course.ends_at);for(const unit of course.units||[]){times.push(unit.starts_at);for(const lesson of unit.lessons||[])times.push(lesson.starts_at);for(const assignment of unit.assignments||[])times.push(assignment.release_at,assignment.closes_at||course.ends_at);}}const next=times.map(Number).filter(value=>Number.isFinite(value)&&value>now).sort((a,b)=>a-b)[0];if(next)availabilityRefreshTimer=setTimeout(()=>void refresh().catch(error=>console.warn('Availability refresh failed:',error.message)),Math.min(next-now+250,2147483647));}\r\n// UI adapter for the same D1 destination lock used by student submissions.\r\n// This interface has no automatic lock setter in the present PR.\r\nfunction setAssignmentVideoLock(locked) {\r\n  const form = $('text-form');\r\n  const newlyLocked = !!locked && form.dataset.replacementNotAllowed !== 'true';\r\n  form.dataset.replacementNotAllowed = String(!!locked);\r\n  $('assignment-lock-notice').hidden = !locked;\r\n  assignmentLessonContent?.setLocked(!!locked||assignmentSource?.mode==='link');\r\n  renderAssignmentSource();\r\n  if (newlyLocked && assignmentOriginalContent) restoreLockedAssignmentContent();\r\n  updateUploaderPlayerActions(assignmentPreviewUploaderActions, {\r\n    isUploader: !!(data?.user?.id && (assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId)),\r\n    hasVideo: !!(assignmentVideoFile || selectedLibraryVideo || form.dataset.videoAssetId),closed:!!locked,\r\n    destination:assignmentPlayerDestination()\r\n  });\r\n  // Saving an existing teacher video as a reusable Library reference does\r\n  // not replace the locked assignment's video and must remain possible.\r\n  $('assignment-video-save-library').disabled = !(\r\n    assignmentVideoFile || selectedLibraryVideo?.asset_id || selectedLibraryVideo?.job_id ||\r\n    form.dataset.videoAssetId || hasTeachingDescription(assignmentDescriptionNodes)\r\n  );\r\n}\r\nfunction restoreLockedAssignmentContent(saved = assignmentOriginalContent) {\r\n  if (!saved) return;\r\n  const form = $('text-form');\r\n  // Discard unaccepted changes when a permanent lock wins. Pending media already\r\n  // accepted by D1 can still finish under the existing media workflow fence.\r\n  assignmentValidationToken++;\r\n  assignmentVideoFile = null; selectedLibraryVideo = null;\r\n  assignmentMediaId = assignmentMediaJobId = null; assignmentVideoValidated = false;\r\n  form.elements.name.value = saved.title;\r\n  assignmentDescriptionNodes = structuredClone(saved.description);\r\n  form.elements.description.value = saved.instructions;\r\n  form.dataset.videoAssetId = saved.assetId || '';\r\n  assignmentLessonContent.select({id:form.dataset.localIdentity,title:saved.title,\r\n    description:assignmentDescriptionNodes,assetId:saved.assetId});\r\n  assignmentLessonContent.restoreDescription(form.dataset.localIdentity,assignmentDescriptionNodes);\r\n  showAssignmentPreview(null,saved.assetId || '');\r\n}\r\nasync function refreshAssignmentVideoLock() {\r\n  const form = $('text-form'), assignmentId = form.dataset.editId;\r\n  if (form.elements.action.value !== 'assignment' || !assignmentId) return false;\r\n  if (form.dataset.replacementNotAllowed === 'true') return true;\r\n  const identity = form.dataset.localIdentity;\r\n  // Share the player's in-flight D1 lookup with the native authoring controls.\r\n  const state = await refreshUploaderPlayerLock(assignmentPreviewUploaderActions,{force:true});\r\n  if (state.status === 'unavailable') throw new Error('Could not verify the current assignment video lock.');\r\n  if (state.status === 'stale') return false;\r\n  if (form.dataset.editId !== assignmentId || form.dataset.localIdentity !== identity || form.elements.action.value !== 'assignment' || (!$('text-dialog').open && !returnToLibraryEditor)) return false;\r\n  if (state.locked) setAssignmentVideoLock(true);\r\n  return form.dataset.replacementNotAllowed === 'true';\r\n}\r\nconst attachmentKey = () => 'still-pending-media-attachments-v1:' + (videoStorage.user?.id || '');\r\nfunction pendingAttachments() {\r\n  try {return JSON.parse(localStorage.getItem(attachmentKey()) || '[]');} catch {return [];}\r\n}\r\nfunction retainAttachments(items) {\r\n  try {\r\n    if (items.length) localStorage.setItem(attachmentKey(),JSON.stringify(items));\r\n    else localStorage.removeItem(attachmentKey());\r\n  } catch (error) {console.warn('Could not retain pending media attachments:',error.message);}\r\n}\r\nasync function resumePreparedAttachment(bindingId) {\r\n  const binding = pendingAttachments().find(item => item.id === bindingId);\r\n  if (!binding) return null;\r\n  const synced = await videoStorage.mediaSession.awaitSynced(binding.job_id);\r\n  if (!pendingAttachments().some(item => item.id === binding.id)) return null;\r\n  const ass`... 102862 more characters,
+    expected: /kind:assignmentId \? 'assignment' : 'reference'/,
+    operator: 'match',
+    diff: 'simple'
+  }

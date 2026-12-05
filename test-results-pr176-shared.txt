@@ -1,0 +1,25 @@
+
+> still-asl-review@1.0.0 test:shared-content
+> node --test tests/shared-content-migrations.test.js tests/shared-content-api.test.js
+
+✔ effective revisions, cross-type contracts, atomic creation retries and destination ownership (12206.0671ms)
+✔ quiz response fences roll back failures, accepted answers lock links, Save pins only locked assignments (9544.905ms)
+✔ Library deletion pins locked placements, deletes linked lessons and discussions, and returns actual counts (6981.5953ms)
+✔ Unit Library and class copies share revisions, documents, questions and media with independent placements (15802.7397ms)
+✔ timed start rejects stale revisions without a lock or attempt and locks successful acceptance (12908.4308ms)
+✔ resolved dashboard, Studio, attachment authorization and retention follow heads and preserve copies (12024.3015ms)
+✔ simultaneous creation retries make one placement and response versus Library Save has one revision winner (8001.7295ms)
+✔ direct assignment content saves quiz settings atomically and media attachments advance revision under the lock fence (7521.1773ms)
+✔ teacher-imported response insertion locks only a successful revision-fenced acceptance (6145.6001ms)
+✔ new lessons save authored content, unchanged placements and privacy, and pending media attaches to a revision (6721.2001ms)
+✔ unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices (5339.8816ms)
+✔ reset migration is last and refuses populated targets before changing schema (5210.892ms)
+✔ fresh schema shares immutable authored content with owner-scoped live and pinned placements (6391.9108ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 107047.243

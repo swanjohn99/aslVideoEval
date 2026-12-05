@@ -1,0 +1,10 @@
+✔ release, projection, outline and class copy preserve availability rules (18370.1523ms)
+✔ new units inherit current, ongoing and future class availability without an explicit override (8459.3248ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 29081.5888
