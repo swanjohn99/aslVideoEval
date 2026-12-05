@@ -1,9 +1,7 @@
 /* Original Classes styles are loaded above; these are experiment-only additions. */
-.classes2-preview .classes2-notice{margin:12px 0;padding:10px 14px;border:1px solid #d8dce2;border-radius:8px;background:var(--surface,#fff)}
+.classes2-preview .classes2-notice{margin:0 0 12px;padding:8px 12px;border:1px solid var(--line,#d9e0e8);border-radius:9px;background:#fff}
 .classes2-preview #notice{margin:6px 0;font-weight:600}
 .classes2-preview #tools:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}
 .classes2-preview #error{color:#a12b2b;margin:6px 0}
-.classes2-preview .classes-toolbar{flex-wrap:wrap}
-.classes2-preview .classes2-edit-fields{display:grid;gap:12px}
 .classes2-preview .classes2-edit-fields textarea{min-height:110px;resize:vertical}
 .classes2-preview .classes2-notice [hidden],.classes2-preview [hidden]{display:none!important}
