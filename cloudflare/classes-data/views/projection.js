@@ -89,7 +89,7 @@ export async function* buildClassView(records,policy = {}) {
       if(courseVisible) {
         const header=publicHeader(v);
         if(typeof v.timezone==='string') header.timezone=v.timezone;
-        if(typeof v.deadline_time==='string' && /^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(v.deadline_time)) header.deadline_time=v.deadline_time;
+        if(typeof v.deadline_time==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.deadline_time)) header.deadline_time=v.deadline_time;
         yield {kind:'class',parent_id:null,value:header};
       }
     } else if(record.kind==='unit') {
