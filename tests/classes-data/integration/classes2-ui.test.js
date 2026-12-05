@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {classes2ScheduleRange} from '../../../web/schedule-summary.js';
+import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
 const html=readFileSync(new URL('../../../web/classes2.html',import.meta.url),'utf8');
 const entry=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
 test('Classes 2 loads shared Classes presentation without legacy portal bootstrap',()=>{
@@ -41,4 +43,26 @@ test('Classes2 retains the rename pencil on expanded rows and restores controls 
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
   assert.match(entry,/writes&&latest\?\.editable&&!busy&&!comparison/);
   assert.match(entry,/'rename-trigger',!enabled/);
+});
+
+test('Classes2 outer schedule labels use the published start immediately, including expanded branches',()=>{
+  const timezone='America/New_York',now=Date.UTC(2026,11,5,2,11,42,123);
+  const common={publication_state:'draft',starts_at:null,ends_at:null};
+  const workspace={classes:[{...common,id:'c',title:'Class',timezone,units:[{...common,id:'u',title:'Unit',items:[{...common,id:'l',type:'lesson',title:'Lesson'},{...common,id:'a',type:'assignment',title:'Assignment',due_at:null}]}]}]};
+  for(const [kind,id] of [['class','c'],['unit','u'],['lesson','l'],['assignment','a']]){
+    const next=applyCommand(workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
+    const c=renderWorkspace(next).classes_teaching[0],u=c.units[0];
+    const row=kind==='class'?c:kind==='unit'?u:u.content_items.find(i=>i.id===id);
+    assert.equal(classes2ScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='assignment'?'No due date':'No end date'));
+    assert.equal(row.starts_at,now);
+    assert.equal(classes2ScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
+  }
+  const end=Date.UTC(2026,11,12,5);
+  assert.equal(classes2ScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');
+  assert.equal(classes2ScheduleRange('assignment',{starts_at:now,due_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
+  assert.match(entry,/renderBrowserRows\([^\n]+preserveScheduleLabels:true/);
+  const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
+  assert.match(browser,/if\(preserveScheduleLabels&&!student&&period\)/);
+  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
+  assert.match(css,/\.classes2-preview \.browser-expanded-row>\.browser-end-cell\{display:block\}/);
 });
