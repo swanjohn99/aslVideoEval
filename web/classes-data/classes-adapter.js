@@ -40,7 +40,7 @@ export function createClassesAdapter({
     const source=comparisonGeneration?comparison:state?.working;
     return {status,editable:owns()&&!state?.outbox,readOnly:!owns(),dirty:!!state?.meta.dirty,
       pending:!!state?.outbox,needs_freshness_check:!!state?.meta.needs_freshness_check,
-      conflict:clone(state?.outbox?.conflict||null),observed:clone(observed),
+      conflict:clone(state?.outbox?.conflict||state?.meta?.review?.conflict||null),observed:clone(observed),
       dashboard:source?renderWorkspace(source,dashboard):null};
   }
   const report=error=>{if(!closed)onError(error);throw error;};
@@ -174,6 +174,7 @@ export function createClassesAdapter({
   async function save(){
     return serial(async token=>{
       requireEdit();
+      if(state.meta.review&&!state.outbox)throw workspaceError('REVIEW_REQUIRED','Explicitly save against the reviewed revision.');
       if(!state.outbox&&state.meta.dirty){
         state=await call(token,()=>store.freezeSave(prepareSave));
       }
@@ -182,7 +183,7 @@ export function createClassesAdapter({
   }
   async function openComparison(){
     return serial(async token=>{
-      const conflict=state?.outbox?.conflict;
+      const conflict=state?.outbox?.conflict||state?.meta?.review?.conflict;
       const generation=conflict?.generation_id||conflict?.observed_head?.generation_id||conflict?.comparison?.generation_id;
       if(!generation)throw workspaceError('NO_COMPARISON','No immutable comparison generation supplied.');
       const pinned=headOf(await call(token,()=>transport.readGeneration(generation)));
@@ -192,21 +193,51 @@ export function createClassesAdapter({
       return {generation_id:generation,revision:pinned.revision};
     }).catch(report);
   }
-  async function saveAnyway(reviewedRevision){
+  async function beginReview(reviewedRevision){
     return serial(async token=>{
       requireEdit();
       const box=state.outbox;
       if(!box||box.status!=='conflict'||box.conflict.current_revision!==reviewedRevision)
         throw workspaceError('REVIEW_REQUIRED','Review the observed revision.');
-      // Replace only a definitively rejected command. A crash between these
-      // transactions leaves the durable draft intact, not a claimed save.
       state=await call(token,()=>store.rejectForReview(box.request.save_id,reviewedRevision,state.meta.serial));
-      state=await call(token,()=>store.freezeSave(async(...args)=>{
-        const next=await prepareSave(...args);
-        if(next.request.save_id===box.request.save_id)throw workspaceError('SAVE_ID_REUSED','Confirmation needs a new save ID.');
-        return next;
-      },{reviewed_revision:reviewedRevision}));
+      return publish('reviewing');
+    }).catch(report);
+  }
+  async function saveAnyway(reviewedRevision){
+    return serial(async token=>{
+      requireEdit();
+      if(state.outbox?.status==='conflict'){
+        state=await call(token,()=>store.rejectForReview(state.outbox.request.save_id,reviewedRevision,state.meta.serial));
+      }
+      if(state.meta.review?.revision!==reviewedRevision)throw workspaceError('REVIEW_REQUIRED','Review the observed revision.');
+      state=await call(token,()=>store.freezeSave(prepareSave,{reviewed_revision:reviewedRevision}));
       return recover(token);
+    }).catch(report);
+  }
+  async function correctRejected(){
+    return serial(async token=>{
+      requireEdit();
+      state=await call(token,()=>store.releaseRejected(state.outbox?.request.save_id,state.meta.serial));
+      return publish('dirty');
+    }).catch(report);
+  }
+  async function studentPreferences(command){
+    return serial(async token=>{
+      requireEdit();
+      if(!Number.isInteger(command.expected_revision))throw workspaceError('INVALID_EDIT','Preference revision required.');
+      return call(token,()=>transport.writeStudentPreferences(clone(command)));
+    }).catch(report);
+  }
+  async function readArchive(classId){
+    return serial(async token=>{
+      const head=comparisonGeneration?observed:state?.server_base?.head;
+      if(!head)throw workspaceError('NOT_LOADED','Workspace has not loaded.');
+      const key=JSON.stringify([head.generation_id,classId]);
+      if(state?.archive_cache?.[key])return clone(state.archive_cache[key]);
+      const result=await call(token,()=>transport.readArchive(head,classId));
+      if(result.id!==classId)throw workspaceError('INVALID_SNAPSHOT','Archive identity changed.');
+      if(owns())state=await call(token,()=>store.cacheArchive(key,result,state.meta.serial));
+      return clone(result);
     }).catch(report);
   }
   async function refresh(){
@@ -221,7 +252,7 @@ export function createClassesAdapter({
   function close(){
     closed=true;epoch++;editable=false;gate.release();store.close();state=null;comparison=null;observed=null;
   }
-  return {load,edit,save,refresh,openComparison,saveAnyway,close,snapshot,
+  return {load,edit,save,refresh,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,close,snapshot,
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
     organizer:()=>organizerData(snapshot().dashboard?.classes_teaching||[]),
     async execute(command){await edit(command);return save();}
