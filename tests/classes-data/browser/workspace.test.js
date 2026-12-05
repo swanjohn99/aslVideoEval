@@ -30,7 +30,7 @@ function lockPool(){
     snapshot:()=>({active}),release(){if(active)held=false;active=false;}
   };};
 }
-function harness({storage=disk(),gate=lockPool()(),comparisonGeneration=null}={}){
+function harness({storage=disk(),gate=lockPool()(),comparisonGeneration=null,onChange=()=>{}}={}){
   let current=base(),id=0,offline=false,headFailure=false,lost=false,conflict=false,commits=0,reads=0,stages=0,receipt=null;
   const generations=new Map([['g1',current]]);
   const store=createWorkspaceStore(namespace,{storage});
@@ -45,12 +45,12 @@ function harness({storage=disk(),gate=lockPool()(),comparisonGeneration=null}={}
       if(conflict)throw Object.assign(Error('conflict'),{code:'WORKSPACE_CHANGED',current_revision:current.revision,generation_id:'g'+current.revision});
       const snapshot=JSON.parse(request.root_descriptor.payload);current={...snapshot,revision:current.revision+1};
       generations.set('g'+current.revision,current);
-      receipt={save_id:request.save_id,request_hash:request.request_hash,committed_revision:current.revision,generation_id:'g'+current.revision};
+      receipt={save_id:request.save_id,request_hash:request.request_hash,committed_revision:current.revision,generation_id:'g'+current.revision,accepted_at:1796438266277};
       if(lost){lost=false;throw Error('response lost');}return receipt;
     }
   };
   const prepareSave=async(snapshot,options)=>({request:{save_id:'save'+ ++id,request_hash:'hash'+id,root_descriptor:{payload:JSON.stringify(snapshot)},...options},chunks:[{chunk_id:'chunk',gzip:new Uint8Array([1,2])}]});
-  const adapter=createClassesAdapter({namespace,store,transport,prepareSave,gate,comparisonGeneration,online:()=>!offline});
+  const adapter=createClassesAdapter({namespace,store,transport,prepareSave,gate,comparisonGeneration,onChange,online:()=>!offline});
   return {adapter,store,transport,storage,prepareSave,counts:()=>({commits,reads,stages}),offline:v=>offline=v,headFailure:v=>headFailure=v,lost:v=>lost=v,conflict:v=>conflict=v,
     advance(v){current=v;generations.set('g'+v.revision,v);}};
 }
@@ -80,13 +80,19 @@ test('offline save freezes bytes; receipt recovery does not commit twice',async(
   assert.equal(h.counts().commits,1);assert.equal(h.counts().stages,1);
 });
 test('persist accepted receipt when head check fails; recover latest not historical',async()=>{
-  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Saved'));
+  const events=[];const h=harness({onChange:s=>events.push(s)});await h.adapter.load();await h.adapter.edit(rename('Saved'));
   h.headFailure(true);
-  assert.equal((await h.adapter.save()).status,'acknowledgment-pending');
+  const pending=await h.adapter.save();
+  assert.equal(pending.status,'acknowledgment-pending');assert.equal(pending.serverConfirmed,true);
+  assert.equal(pending.lastServerSave.accepted_at,1796438266277);assert.equal(pending.lastServerSave.committed_revision,2);
+  assert.ok(events.some(s=>s.status==='sending'&&!s.serverConfirmed));
+  assert.ok(events.some(s=>s.status==='acknowledgment-pending'&&s.serverConfirmed));
   assert.ok((await h.store.hydrate()).outbox.receipt);
   h.advance(base(3,'Newer device'));h.headFailure(false);
   const recovered=await h.adapter.refresh();
   assert.equal(recovered.dashboard.classes_teaching[0].name,'Newer device');
+  assert.equal(recovered.serverConfirmed,false);assert.equal(recovered.lastServerSave.committed_revision,2);
+  assert.equal((await h.store.hydrate()).meta.last_server_save.accepted_at,1796438266277);
   assert.equal(h.counts().commits,1);
 });
 test('freshness check failure allows draft, later target deletion is detected',async()=>{
@@ -196,4 +202,15 @@ test('shared ContractError details retain immutable comparison metadata',async()
   h.transport.commit=async()=>{throw Object.assign(Error('changed'),{code:'WORKSPACE_CHANGED',details:{current_revision:1,comparison:{generation_id:'g1'}}});};
   assert.equal((await h.adapter.save()).conflict.current_revision,1);
   assert.equal((await h.adapter.openComparison()).generation_id,'g1');
+});
+
+test('server confirmation is published before snapshot refresh and survives reload',async()=>{
+  const events=[];const h=harness({onChange:s=>events.push(s)});await h.adapter.load();await h.adapter.edit(rename('Confirmed'));
+  const read=h.transport.readManifest;h.transport.readManifest=async()=>{
+    assert.equal(events.at(-1).serverConfirmed,true);assert.equal(events.at(-1).status,'acknowledgment-pending');return read();
+  };
+  const saved=await h.adapter.save();assert.equal(saved.status,'saved');assert.equal(saved.lastServerSave.committed_revision,2);
+  h.adapter.close();const reopened=harness({storage:h.storage});reopened.advance(base(2,'Confirmed'));await reopened.adapter.load();
+  assert.equal(reopened.adapter.snapshot().lastServerSave.accepted_at,1796438266277);
+  await reopened.adapter.edit(rename('New draft'));assert.equal(reopened.adapter.snapshot().dirty,true);assert.equal(reopened.adapter.snapshot().serverConfirmed,false);
 });
