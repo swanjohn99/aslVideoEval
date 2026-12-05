@@ -59,8 +59,8 @@ function applyActions(course,old,actions,now,members){
     let publishAll=inheritedPublish;
     if(inheritedPublish){
       v.publication_state='published';
-      if(before?.publication_state!=='published'||v.starts_at===null){
-        v.starts_at=Math.max(parent?.starts_at??now,now);v.start_origin='publish';
+      if(v.starts_at==null){
+        v.starts_at=now;v.start_origin='publish';
       }
     }
     for(const a of list){
@@ -69,8 +69,8 @@ function applyActions(course,old,actions,now,members){
         case 'publish':
         case 'publish_all':
           v.publication_state='published';
-          if(before?.publication_state!=='published'){
-            v.starts_at=parent?.starts_at>now?parent.starts_at:now;v.start_origin='publish';
+          if(v.starts_at==null){
+            v.starts_at=now;v.start_origin='publish';
           }
           if(a.kind==='publish_all')publishAll=true;
           break;
