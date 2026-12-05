@@ -40,7 +40,7 @@ jobs:
             slide-recorder/package-lock.json
       - run: npm ci
       - name: Test Classes2 preview route and codec
-        run: node --test tests/classes-data/integration/classes2-route.test.js tests/release-verification.test.mjs tests/grant.test.js
+        run: node --test tests/classes-data/integration/classes2-route.test.js tests/classes-data/integration/classes2-ui.test.js tests/release-verification.test.mjs tests/grant.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - run: npm run build:cloudflare
