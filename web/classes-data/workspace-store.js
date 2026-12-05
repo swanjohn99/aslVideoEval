@@ -135,6 +135,10 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
       return update(state=>{
         if(state.outbox?.request.save_id!==saveId)throw workspaceError('LOCAL_CHANGED','Save no longer current.');
         state.outbox={...state.outbox,...copy(extra),status};
+        if(status==='acknowledgment-pending'&&extra.receipt){
+          const {accepted_at,committed_revision,save_id}=extra.receipt;
+          state.meta.last_server_save={accepted_at,committed_revision,save_id};
+        }
       },serial);
     },
     async acknowledge(receipt,snapshot,head,serial){
@@ -145,6 +149,8 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
           throw workspaceError('STALE_RECEIPT','Receipt does not acknowledge the current generation.');
         install(state,snapshot,head);
         state.outbox=null;state.meta.needs_freshness_check=true;
+        const {accepted_at,committed_revision,save_id}=receipt;
+        state.meta.last_server_save={accepted_at,committed_revision,save_id};
       },serial);
     },
     async rejectForReview(saveId,reviewedRevision,serial){

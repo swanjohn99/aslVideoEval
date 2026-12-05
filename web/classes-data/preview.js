@@ -11,10 +11,14 @@ import {lifecycleDate} from '../schedule-summary.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
 const notice=message=>{$('notice').textContent=message;};
+const saveStatus=el('div','classes2-save-status');
+saveStatus.setAttribute('role','status');saveStatus.setAttribute('aria-live','polite');
+$('save').before(saveStatus);
+const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,saveTime);
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
 const comparison=new URL(location.href).searchParams.get('comparison');
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,busy=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
+let adapter,latest=null,account,writes=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 const query=()=>$('class-search').value.trim();
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy&&!comparison);
@@ -56,14 +60,33 @@ async function run(fn){
   if(busy)return;
   error('');try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
 }
-async function serverAction(fn){busy=true;renderControls();renderRows();try{await fn();}finally{busy=false;}}
+async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;}}
+function renderSaveStatus(){
+  const s=latest,confirmed=s?.serverConfirmed,last=s?.lastServerSave;
+  let label='',tone='neutral';
+  if(s?.readOnly||!writes){label='';}
+  else if(confirmed){label=busy?'Successfully saved · Syncing…':'Successfully saved · Refresh needed';tone='success';}
+  else if(savingWorkspace||s?.status==='sending'){label='Saving workspace…';}
+  else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false&&!s.pending)){label='Saved locally · Not synced';tone='warning';}
+  else if(s?.status==='pending'||s?.status==='unknown'||s?.pending&&!['conflict','rejected'].includes(s.status)){label='Save not confirmed · Retry to verify';tone='warning';}
+  else if(s?.status==='conflict'){label='Save conflict · Local changes retained';tone='warning';}
+  else if(s?.status==='rejected'){label='Save rejected · Local changes retained';tone='warning';}
+  else if(s?.dirty){label='Unsaved changes';tone='warning';}
+  else if(last){label='Successfully saved';tone='success';}
+  else if(s?.dashboard){label='No unsaved changes';}
+  saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
+  saveTime.textContent=label&&Number.isSafeInteger(last?.accepted_at)?'Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · Rev '+last.committed_revision:'';
+  saveTime.hidden=!saveTime.textContent;
+  $('save').textContent=confirmed?(busy?'Syncing…':'Sync workspace'):savingWorkspace?'Saving…':'Save workspace';
+}
 function renderControls(){
+  renderSaveStatus();
   $('add-class').disabled=!canEdit();
   $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected','reviewing'].includes(latest.status);
   $('refresh').disabled=busy||!latest?.dashboard;
   $('compare').hidden=latest?.status!=='conflict';$('review').hidden=!writes||!['conflict','reviewing'].includes(latest?.status);
   $('correct').hidden=!writes||latest?.status!=='rejected';
-  if(latest)notice('Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
+  if(latest)notice(latest.serverConfirmed?'Workspace saved on the server. Refreshing the browser copy is a separate step.':'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
 }
 function receive(s){
   latest=s;$('dashboard').hidden=!s.dashboard;renderControls();refreshOrganizer();
@@ -216,18 +239,19 @@ async function start(){
   $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
   if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
   const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
-  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(e.message),openTab:url=>window.open(url,'_blank','noopener')});
+  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
   await adapter.load();
 }
 $('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',{});await start();}));
 $('add-class').onclick=()=>editDialog({kind:'class'});
-$('save').onclick=()=>run(()=>serverAction(()=>adapter.save()));
+$('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
 $('compare').onclick=()=>run(()=>adapter.openComparison());
-$('review').onclick=()=>run(()=>serverAction(async()=>{const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);}));
+$('review').onclick=()=>run(()=>serverAction(async()=>{const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);},{saving:true}));
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
+window.addEventListener('offline',renderControls);
 window.addEventListener('online',()=>{if(adapter)run(()=>serverAction(()=>adapter.refresh()));});
 window.addEventListener('pagehide',()=>{organizer.dispose();adapter?.close();});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
