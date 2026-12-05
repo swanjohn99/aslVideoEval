@@ -4,9 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFile} from 'node:fs/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {createClassesDataStorage} from '../../../cloudflare/classes-data/storage/index.js';
-import {createExamples,fixtureActors,candidateClasses,publicFixtureClass} from '../../helpers/classes-data-contracts.js';
+import {createExamples,fixtureActors,candidateClasses} from '../../helpers/classes-data-contracts.js';
 import {runProviderContractSuite} from '../contracts/provider-suite.test.js';
-import {classRecords} from '../../../shared/classes-data/model.js';
 import {encodeDocument,readUtf8,joinDescriptor} from '../../../shared/classes-data/codec.js';
 import {requestHash,sha256} from '../../../shared/classes-data/contracts.js';
 
@@ -20,10 +19,10 @@ function sqlite(){
   function statement(query,args=[]){
     const bound=()=>raw.prepare(query);
     return {bind(...a){return statement(query,a.map(normalize));},async first(){return bound().get(...args)??null;},async all(){return {results:bound().all(...args)};},
-      async run(){return {meta:{changes:Number(bound().run(...args).changes)}};}};
+      execute(){return {meta:{changes:Number(bound().run(...args).changes)}};},async run(){return this.execute();}};
   }
   const db={prepare:statement,async batch(statements){
-    raw.exec('BEGIN IMMEDIATE');try{const results=[];for(const s of statements)results.push(await s.run());raw.exec('COMMIT');return results;}catch(e){raw.exec('ROLLBACK');throw e;}
+    raw.exec('BEGIN IMMEDIATE');try{const results=[];for(const s of statements)results.push(s.execute());raw.exec('COMMIT');return results;}catch(e){raw.exec('ROLLBACK');throw e;}
   }};
   return {db,close:()=>raw.close()};
 }
@@ -198,5 +197,20 @@ test('chunk bounds, tampered gzip, raw identity retries',async()=>{
     await assert.rejects(s.stageChunk(teacher,'chunks',{...ch,descriptor:{...ch.descriptor,raw_bytes:1000001}}),{code:'CHUNK_TOO_LARGE'});
     await assert.rejects(s.stageChunk(teacher,'chunks',{...ch,descriptor:{...ch.descriptor,gzip_bytes:1800000}}),{code:'CHUNK_TOO_LARGE'});
     assert.deepEqual(await s.stageChunk(teacher,'chunks',ch),first);
+  }
+});
+
+test('cleanup versus commit competes by candidate state without a clock change',async()=>{
+  const f=await fixture(miniflare),s=f.storage;
+  const plan=await stage(f,edit(f,2),f.archive,'cleanup:race');
+  await run(f.db,'UPDATE save_staging SET expires_at=created_at WHERE teacher_id=? AND save_id=?',teacher.id,plan.save_id);
+  const [result]=await Promise.all([s.commitPlan(teacher,plan),s.abandonExpired(admin)]);
+  const state=await one(f.db,'SELECT state FROM generation_candidates WHERE candidate_id=?',plan.candidate_id);
+  if(state.state==='committed'){
+    assert.equal(result.committed_revision,2);
+    assert.deepEqual(await s.readSave(teacher,plan.save_id),result);
+  }else{
+    assert.equal(state.state,'abandoned');assert.equal(result.code,'STATE_CHANGED');
+    assert.equal((await s.readHead(teacher)).revision,1);assert.equal(await s.readSave(teacher,plan.save_id),null);
   }
 });
