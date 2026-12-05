@@ -183,7 +183,7 @@ export function createClassesAdapter({
     if(!online())return publish('pending-offline');
     try{
       // Always look up the frozen ID before any possibly repeated mutation.
-      const lookup=await call(token,()=>transport.readSave(box.request.save_id));
+      const lookup=await call(token,()=>transport.readSave(box.request.save_id,box.request.protocol_version));
       const receipt=lookup?.receipt||(lookup?.committed_revision!==undefined?lookup:null);
       if(receipt)return finishReceipt(token,receipt);
       const staged=new Set(lookup?.staged_chunk_ids||[]);
