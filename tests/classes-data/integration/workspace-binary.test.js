@@ -57,7 +57,7 @@ test('exact compressed limit: two binary rows, one atomic batch, one receipt, fu
   const result=await h.save(bytes,1,id);assert.equal(result.status,200);
   const receipt=await result.json();assert.equal(receipt.committed_revision,2);
   assert.equal(h.batches(),1);
-  assert.deepEqual(h.db.prepare('SELECT length(gzip) AS size FROM workspace_v2_parts ORDER BY ordinal').all().map(r=>r.size),[MAX_PART_SIZE,MAX_PART_SIZE]);
+  assert.deepEqual(h.db.prepare('SELECT length(compressed_data) AS size FROM teacher_workspaces ORDER BY part_number').all().map(r=>r.size),[MAX_PART_SIZE,MAX_PART_SIZE]);
   const replay=await h.save(bytes,1,id);assert.deepEqual(await replay.json(),receipt);assert.equal(h.batches(),1);
   const lookup=await h.call('/workspace-v2/save/'+id);assert.deepEqual((await lookup.json()).receipt,receipt);
   const raw=await h.call('/workspace-v2/generation/'+id+'/body');
@@ -75,16 +75,16 @@ test('stale revision in the batch and injected part failure leave no partial gen
   assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
   h.failPart();
   await assert.rejects(h.save(bytes,2),/injected failure/);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_parts').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces').get().n,0);
   assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
 });
-test('checksum mismatch rejects before storage; reviewed revision remains guarded',async()=>{
+test('checksum mismatch rejects before storage; reviewed revision cannot bypass strict CAS',async()=>{
   const h=harness(),bytes=gzipSync('{"classes":[]}');
   assert.equal((await h.save(bytes,1,crypto.randomUUID(),'0'.repeat(64))).status,400);
   assert.equal(h.batches(),0);
   const first=await h.save(bytes,1);assert.equal(first.status,200);
-  const reviewed=await h.save(bytes,1,crypto.randomUUID(),undefined,'2');assert.equal(reviewed.status,200);
-  assert.equal((await reviewed.json()).committed_revision,3);
+  const reviewed=await h.save(bytes,1,crypto.randomUUID(),undefined,'2');assert.equal(reviewed.status,400);
+  assert.equal((await (await h.call('/workspace-v2/manifest')).json()).revision,2);
 });
 test('binary frozen request remains durable until matching receipt and refreshed head',async()=>{
   let disk;
@@ -151,4 +151,18 @@ test('actual adapter Save Workspace persists binary outbox and synchronizes from
   assert.equal(result.meta.dirty,false);assert.equal(result.meta.needs_freshness_check,true);
   assert.equal(commits,1);assert.equal(downloads,0);
   adapter.close();
+});
+
+test('revision 12 -> 13 -> 14: replacement removes surplus parts, stale save cannot mutate, old save ID replays',async()=>{
+  const h=harness();h.db.exec("UPDATE teacher_heads SET revision=12 WHERE teacher_id='teacher'");
+  const large=gzipSync(JSON.stringify({text:'x'.repeat(MAX_PART_SIZE+1000)}),{level:0});
+  const small=gzipSync('{"classes":[]}');const id=crypto.randomUUID();
+  const first=await h.save(large,12,id);assert.equal(first.status,200);const receipt=await first.json();assert.equal(receipt.committed_revision,13);
+  const rows=()=>h.db.prepare('SELECT part_number,total_parts,revision,length(compressed_data) AS bytes FROM teacher_workspaces ORDER BY part_number').all();
+  const before=rows();assert.equal(before.length,2);assert.ok(before.every(r=>r.revision===13&&r.total_parts===2));
+  const stale=await h.save(small,12);assert.equal(stale.status,409);assert.equal((await stale.json()).error.current_revision,13);assert.deepEqual(rows(),before);
+  const next=await h.save(small,13);assert.equal(next.status,200);assert.equal((await next.json()).committed_revision,14);
+  assert.deepEqual(rows().map(r=>({...r})),[{part_number:0,total_parts:1,revision:14,bytes:small.length}]);
+  assert.deepEqual(await (await h.save(large,12,id)).json(),receipt);
+  assert.equal((await h.call('/workspace-v2/generation/'+id+'/body')).status,409);
 });
