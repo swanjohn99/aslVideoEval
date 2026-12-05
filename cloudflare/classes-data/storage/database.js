@@ -71,7 +71,7 @@ export function createDocumentStore(d){
   async function authorized(a,doc){
     C.validateActor(a);C.id(doc);
     if(a.role==='teacher'){
-      const row=await one("SELECT d.teacher_id,d.candidate_id AS generation_id FROM documents d JOIN generation_candidates g USING(teacher_id,candidate_id) WHERE d.teacher_id=? AND d.doc_id=? AND g.state='committed'",a.id,doc);
+      const row=await one("SELECT d.teacher_id,d.candidate_id AS generation_id FROM documents d JOIN generation_candidates g USING(teacher_id,candidate_id) WHERE d.teacher_id=? AND d.doc_id=? AND (g.state='committed' OR (d.kind='definition' AND EXISTS(SELECT 1 FROM assignment_versions v JOIN version_states vs ON vs.teacher_id=v.teacher_id AND vs.assignment_id=v.assignment_id AND vs.version=v.version AND vs.definition_revision=v.definition_revision JOIN class_states cs ON cs.teacher_id=vs.teacher_id AND cs.class_generation_id=vs.class_generation_id JOIN generation_candidates gc ON gc.teacher_id=cs.teacher_id AND gc.candidate_id=cs.candidate_id WHERE v.teacher_id=d.teacher_id AND v.document_id=d.doc_id AND gc.state='committed')))",a.id,doc);
       if(!row)forbidden();return row;
     }
     const s=student(a);
@@ -81,7 +81,7 @@ export function createDocumentStore(d){
   async function readDescriptor(a,doc){const scope=await authorized(a,doc);return descriptor(scope.teacher_id,doc);}
   async function readPage(a,doc,ref){
     C.validatePageReference(ref);const scope=await authorized(a,doc);
-    const row=await one('SELECT page_json,generation_id,ordinal FROM descriptor_pages WHERE teacher_id=? AND doc_id=? AND page_id=?',scope.teacher_id,doc,ref.page_id);
+    const row=await one('SELECT p.page_json,p.generation_id,p.ordinal FROM descriptor_pages p JOIN generation_candidates g ON g.teacher_id=p.teacher_id AND g.candidate_id=p.generation_id WHERE p.teacher_id=? AND p.doc_id=? AND p.page_id=? AND g.state='committed'',scope.teacher_id,doc,ref.page_id);
     if(!row||row.ordinal!==ref.ordinal||(a.role==='student'&&row.generation_id!==scope.generation_id))forbidden();
     const page=parse(row.page_json);
     if(await C.hashJson(C.logicalDescriptor(page))!==ref.raw_sha256)forbidden();
