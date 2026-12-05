@@ -119,6 +119,13 @@ function browserActionMenu(actions,lifecycle,item){
   return menu;
 }
 
+// One cell mounts the existing schedule control without cloning or replacing its label.
+export function browserScheduleCell(control){
+  const cell=el('div','browser-end-cell');
+  if(control)cell.append(control);
+  return cell;
+}
+
 // Content rows use the same live status disclosure and action menu as their parents.
 export function decorateTeacherContentRow(row,item,name,open){
   const lifecycle=row.querySelector('.content-lifecycle-controls');
@@ -129,7 +136,7 @@ export function decorateTeacherContentRow(row,item,name,open){
   const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
   const edit=button('Edit',open);edit.classList.add('primary');actions.append(edit);
   for(const control of [...row.children])if(control.tagName==='BUTTON')actions.append(control);
-  const end=el('div','browser-end-cell');if(date)end.append(date);
+  const end=browserScheduleCell(date);
   const statusCell=el('div','browser-status-cell');if(status)statusCell.append(status);
   browserActionMenu(actions,lifecycle,item);
   lifecycle.remove();
@@ -147,7 +154,7 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
     const metadata=row.querySelector(':scope > .class-row-metadata,:scope > .schedule-controls');
     const actions=row.querySelector(':scope > .hierarchy-row-actions');
     const lifecycle=row.querySelector('.content-lifecycle-controls');
-    const period=kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
+    const period=preserveScheduleLabels?lifecycle?.querySelector('.schedule-date-button'):kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
     const student=card.classList.contains('student-class');
     const publicationMenu=lifecycle?.querySelector('.publication-status-menu');
     if(!student&&actions){
@@ -156,10 +163,10 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
       browserActionMenu(actions,lifecycle,item);
       lifecycle?.remove();
     }
-    const end=el('div','browser-end-cell');
+    const end=browserScheduleCell(preserveScheduleLabels&&!student?period:null);
     const value=classEndDate({...item,schedule_timezone:course.schedule_timezone});
     const date=value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'No end date';
-    if(preserveScheduleLabels&&!student&&period){period.classList.add('browser-text-target');period.setAttribute('aria-label','Edit schedule for '+(item.name||item.title)+', currently '+period.textContent);end.append(period);}
+    if(preserveScheduleLabels&&!student&&period){/* The shared cell already owns the live schedule control. */}
     else if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
     else if(!student&&period){period.textContent=date;period.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(period);}
     else end.textContent=date;
