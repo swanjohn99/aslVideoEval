@@ -27,6 +27,14 @@ if(state?.lifecycle_mode!=='preview')throw Error('Expected initialized preview d
 const teacher=(await query(authId,{sql:'SELECT id,studio_view,onboarding_pending FROM users WHERE id=?',params:[owner]}))[0].results[0];
 if(!teacher||teacher.studio_view!=='teaching'||teacher.onboarding_pending)throw Error('Expected existing staging teacher login');
 if(process.argv[2]==='configure'){
+  // Existing pre-v2 staging tables may already have the six original columns.
+  // Only alter the verified isolated DB, and only if the column is absent.
+  const columns=(await query(id,{sql:'PRAGMA table_info(teacher_workspaces)'}))[0].results;
+  if(columns.length&&!columns.some(c=>c.name==='last_save_id')){
+    const rows=(await query(id,{sql:'SELECT COUNT(*) AS n FROM teacher_workspaces'}))[0].results[0].n;
+    if(rows!==0)throw Error('Existing binary rows without save IDs require explicit migration');
+    await query(id,{sql:'ALTER TABLE teacher_workspaces ADD COLUMN last_save_id TEXT'});
+  }
   cfg.d1_databases=cfg.d1_databases.slice(0,1);
   cfg.d1_databases.push({binding:'CLASSES_DATA_DB',database_name:name,database_id:id,migrations_dir:'migrations-classes-data'});
   cfg.vars.CLASSES_DATA_ENABLED='1';cfg.vars.CLASSES_DATA_TEACHER_IDS=owner;cfg.vars.CLASSES_DATA_BINARY_ENABLED='1';
@@ -74,7 +82,7 @@ if(process.argv[2]==='configure'){
     if(!s.initialized)await call('/bootstrap',{});
     // The activation adapter uses the legacy fixture seed only before any
     // binary save. Never seed or replace a workspace after binary cutover.
-    const binary=await query(id,{sql:'SELECT revision FROM workspace_v2_generations WHERE teacher_id=? ORDER BY revision DESC LIMIT 1',params:[owner]});
+    const binary=await query(id,{sql:'SELECT revision FROM teacher_workspaces WHERE teacher_id=? AND part_number=0',params:[owner]});
     if(binary[0].results.length){
       const head=await fetch(origin+'/api/classes-data/workspace-v2/manifest',{signal:AbortSignal.timeout(15000)});
       const value=await head.json();
