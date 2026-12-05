@@ -17,6 +17,16 @@ export async function getAccountStatus(){
   }
   return status;
 }
+// Read the account defaults at each class creation, not from a cached workspace.
+export async function getNewClassSubmissionDefaults(){
+  const {user}=await getAccountStatus();
+  // Classes2 is also a public synthetic test workspace. Anonymous visitors
+  // have no account defaults; retain the model's synthetic defaults for them.
+  if(!user)return {};
+  if(!user.default_schedule_timezone||!user.default_submission_deadline_time)
+    throw new Error('Set your default submission timezone and deadline in Account options before creating a class.');
+  return {timezone:user.default_schedule_timezone,deadline_time:user.default_submission_deadline_time};
+}
 export function defaultSubmissionLabel(user){
   return user?.default_schedule_timezone&&user?.default_submission_deadline_time
     ? submissionDeadlineLabel(user.default_submission_deadline_time,user.default_schedule_timezone)
