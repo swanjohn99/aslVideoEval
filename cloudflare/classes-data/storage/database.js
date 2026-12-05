@@ -95,8 +95,10 @@ export function createDocumentStore(d){
       // Reauthorize on every chunk, not merely when creating the stream.
       const current=await authorized(a,input.doc_id);
       if(current.teacher_id!==scope.teacher_id||(a.role==='student'&&current.generation_id!==scope.generation_id))forbidden();
-      const row=await one('SELECT gzip FROM chunks WHERE teacher_id=? AND chunk_id=?',scope.teacher_id,c.chunk_id);
-      if(!row)C.fail('Missing chunk');return new Uint8Array(row.gzip);
+      const row=a.role==='teacher'
+        ?await one('SELECT gzip FROM chunks WHERE teacher_id=? AND chunk_id=?',scope.teacher_id,c.chunk_id)
+        :await one("SELECT ch.gzip FROM document_chunks dc JOIN chunks ch USING(teacher_id,chunk_id) WHERE dc.teacher_id=? AND dc.doc_id=? AND dc.ordinal=? AND (EXISTS(SELECT 1 FROM active_classes ac JOIN memberships m ON m.teacher_id=ac.teacher_id AND m.class_id=ac.class_id AND m.student_id=? AND m.active=1 JOIN projection_states p ON p.teacher_id=ac.teacher_id AND p.class_generation_id=ac.class_generation_id WHERE ac.teacher_id=dc.teacher_id AND ac.generation_id=? AND ac.publication_state='published' AND p.document_id=dc.doc_id) OR EXISTS(SELECT 1 FROM personal_history h WHERE h.teacher_id=dc.teacher_id AND h.student_id=? AND h.document_id=dc.doc_id))",scope.teacher_id,input.doc_id,c.ordinal,a.id,scope.generation_id,a.id);
+      if(!row){if(a.role==='student')forbidden();C.fail('Missing chunk');}return new Uint8Array(row.gzip);
     });
   }
   async function readRoot(a,generation){
