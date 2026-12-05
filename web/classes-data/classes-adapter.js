@@ -200,7 +200,7 @@ export function createClassesAdapter({
       const pinned=headOf(await call(token,()=>transport.readGeneration(generation)));
       if(pinned.generation_id!==generation||pinned.revision!==conflict.current_revision)
         throw workspaceError('INVALID_GENERATION','Comparison revision does not match.');
-      openTab('/classes?comparison='+encodeURIComponent(generation),{noopener:true});
+      openTab('/classes2?comparison='+encodeURIComponent(generation),{noopener:true});
       return {generation_id:generation,revision:pinned.revision};
     }).catch(report);
   }

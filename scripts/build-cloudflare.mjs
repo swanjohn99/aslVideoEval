@@ -2,6 +2,7 @@ import {cp, mkdir, writeFile, access} from 'node:fs/promises';
 import {writeReleaseManifest} from './lifecycle-release.mjs';
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
+await cp('shared/classes-data', 'dist/shared/classes-data', {recursive: true});
 // Bundle local-only Slide Recorder in the same Worker assets.
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});
 const modules = ['browser-media-store.js','upload-manager.js','cloudflare-media-transport.js','playback-manager.js','cached-player.js'];

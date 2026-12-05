@@ -148,7 +148,7 @@ export function createCandidateStore(d,docs){
     if(records.request.save_id!==s)C.fail('Save ID mismatch');
     if(records.workspace.teacher_id!==t)forbidden();
     const f=records.fences,base=await docs.head(t),clock=await docs.clock();
-    if(records.request.base_revision!==f.revision||records.workspace.revision<f.revision||records.workspace.revision>f.revision+1)C.fail('Invalid candidate revision');
+    if((records.request.reviewed_revision??records.request.base_revision)!==f.revision||records.workspace.revision<f.revision||records.workspace.revision>f.revision+1)C.fail('Invalid candidate revision');
     const existing=await docs.save(t,s,records.request.request_hash);
     if(existing.state==='committed'){const receipt=await one('SELECT generation_id FROM save_receipts WHERE teacher_id=? AND save_id=?',t,s);return receipt.generation_id;}
     if((base?.revision??0)!==f.revision||(base?.activity_epoch??0)!==f.activity_epoch||(base?.policy_epoch??0)!==f.policy_epoch||clock.revision!==f.clock_revision)changed();

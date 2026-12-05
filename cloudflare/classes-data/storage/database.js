@@ -81,7 +81,7 @@ export function createDocumentStore(d){
   async function readDescriptor(a,doc){const scope=await authorized(a,doc);return descriptor(scope.teacher_id,doc);}
   async function readPage(a,doc,ref){
     C.validatePageReference(ref);const scope=await authorized(a,doc);
-    const row=await one('SELECT p.page_json,p.generation_id,p.ordinal FROM descriptor_pages p JOIN generation_candidates g ON g.teacher_id=p.teacher_id AND g.candidate_id=p.generation_id WHERE p.teacher_id=? AND p.doc_id=? AND p.page_id=? AND g.state='committed'',scope.teacher_id,doc,ref.page_id);
+    const row=await one('SELECT p.page_json,p.generation_id,p.ordinal FROM descriptor_pages p JOIN generation_candidates g ON g.teacher_id=p.teacher_id AND g.candidate_id=p.generation_id WHERE p.teacher_id=? AND p.doc_id=? AND p.page_id=? AND g.state=\'committed\'',scope.teacher_id,doc,ref.page_id);
     if(!row||row.ordinal!==ref.ordinal||(a.role==='student'&&row.generation_id!==scope.generation_id))forbidden();
     const page=parse(row.page_json);
     if(await C.hashJson(C.logicalDescriptor(page))!==ref.raw_sha256)forbidden();
