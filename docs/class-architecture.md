@@ -1,0 +1,333 @@
+# Class architecture — ClipResponse
+
+**Scope:** Classes 2 (the experimental, offline-first teacher workspace), with guidance for the eventual consolidation of the original Classes interface.  
+**Baseline:** main after [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252), commit `d2b478c`, December 5, 2026.
+
+This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Classes-data contracts](classes-data-prds/00-contracts.md) specify the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
+
+## 1. Programming paradigm
+
+ClipResponse uses modular JavaScript (ES modules), plain JSON-compatible objects, functions and factory-created components. It is not built on an object-oriented class hierarchy or a formal MVC framework.
+
+The intended style is **composition with shared domain functions**, not mandatory JavaScript `class` / `extends` inheritance. Logical inheritance means that a specialized entity contains the common fields and reuses the common behavior of its base entity. Plain JSON survives serialization to IndexedDB, compressed workspace documents and network transport without reconstructing JavaScript prototypes.
+
+The goals are DRY (one authoritative implementation of a rule), explicit data contracts, predictable local edits, and small modules whose names and dependencies explain their responsibilities. Do not duplicate functions merely because their callers operate on different node types. Retain separate code when behavior really differs.
+
+## 2. Two different relationships: containment and specialization
+
+Containment describes the actual tree that teachers edit:
+
+```mermaid
+flowchart TD
+    W[Teacher workspace] --> C[Class]
+    C --> U[Unit]
+    U --> L[Lesson]
+    U --> A[Assignment]
+    A --> Q[Quiz assessment]
+    A --> S[Submission assessment]
+```
+
+A teacher workspace has ordered classes; a class has ordered units; a unit has an ordered mixed collection of lessons and assignments. An assignment is not physically stored inside a lesson. Quiz and submission assessments are alternative inline definitions, not child rows in the Classes tree.
+
+Specialization describes reuse of fields and behavior:
+
+```mermaid
+classDiagram
+    TreeNode <|-- Class
+    TreeNode <|-- Unit
+    TreeNode <|-- Lesson
+    Lesson <|-- Assignment
+    Assignment *-- Assessment : exactly one variant
+    Assessment <|-- Quiz
+    Assessment <|-- Submission
+    Lesson *-- FormattedText
+    Lesson --> MediaReference : optional instructional video
+    FormattedText --> MediaReference : embedded assets
+    class TreeNode {
+        id
+        title
+        publication_state
+        starts_at
+        ends_at
+    }
+    class Class {
+        units
+        timezone
+        deadline_time
+        tags
+        favorite
+    }
+    class Unit {
+        items
+    }
+    class Lesson {
+        asset_id
+        description
+    }
+    class Assignment {
+        due_at
+        grace_days
+        closes_at
+        assessment
+        version
+        definition_revision
+    }
+    class Quiz {
+        questions
+        written_response_enabled
+    }
+    class Submission {
+        response_mode
+        continuous_recording
+        timed_recording
+        time_limit_seconds
+        max_attempts
+    }
+```
+
+The class diagram is a conceptual model, not a claim that JavaScript subclasses exist. The implementation uses shared fields, validators, functions and components. Both lesson and assignment are instructional-content nodes. Class membership is authoritative server state, not an editable class-roster field in the teacher JSON.
+
+### Common capabilities
+
+| Capability | Class | Unit | Lesson | Assignment |
+|---|---|---|---|---|
+| Stable identity, title, rename, edit, delete | Yes | Yes | Yes | Yes |
+| Draft, publish, start/end schedule | Yes | Yes | Yes | Yes |
+| Expand/collapse and ordered children | Yes | Yes | No | No |
+| Publish All | Yes | Yes | No | No |
+| Instructional video and formatted text | No | No | Yes | Yes |
+| Assessment and participation rules | No | No | No | Yes |
+| Due date, grace, submission cutoff | No | No | No | Yes |
+
+A shared node component and shared lifecycle engine are the target. Today, the common schedule renderer and editor are shared across all four types, but branch/leaf rendering and parts of lifecycle handling remain separate.
+
+## 3. JSON-native domain model
+
+The persisted workspace is a logical tree, not a table per logical entity. Stable IDs are independent of storage location. Arrays preserve authored order. The server validates the full contract, including class revision, IDs, types, schedules, assignment versions and allowed fields.
+
+```json
+{
+  "schema_version": 1,
+  "teacher_id": "teacher:example",
+  "revision": 1,
+  "archive_catalog_revision": 0,
+  "classes": [
+    {
+      "id": "class:asl",
+      "revision": 1,
+      "title": "ASL I",
+      "publication_state": "draft",
+      "starts_at": null,
+      "ends_at": null,
+      "timezone": "America/New_York",
+      "deadline_time": "16:00",
+      "tags": [],
+      "favorite": false,
+      "units": [
+        {
+          "id": "unit:one",
+          "title": "Fingerspelling",
+          "publication_state": "draft",
+          "starts_at": null,
+          "ends_at": null,
+          "items": [
+            {
+              "id": "lesson:one",
+              "type": "lesson",
+              "title": "Introduction",
+              "publication_state": "draft",
+              "starts_at": null,
+              "ends_at": null,
+              "asset_id": "video:one",
+              "description": {
+                "type": "doc",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Practice these signs.",
+                        "marks": [{"type": "bold"}]
+                      }
+                    ]
+                  },
+                  {"type": "image", "attrs": {"asset_id": "image:one"}},
+                  {
+                    "type": "attachment",
+                    "attrs": {
+                      "asset_id": "attachment:one",
+                      "filename": "Practice sheet.pdf"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+This example uses synthetic asset IDs. Real asset access is independently authorized. Dates are UTC epoch milliseconds or null, not date-only strings. Optional origin fields identify publication, scheduled times and manual closures.
+
+### Lesson content is reusable
+
+A lesson adds an optional instructional video reference (`asset_id`) and formatted text (`description`) to the common node fields. An assignment uses these same fields and the same content editor, rather than maintaining a parallel lesson-like implementation. A description is a structured document with text nodes, marks, lists, headings, and embedded asset references. It is stored inline in the workspace JSON, not in a separate rich-text document simply because it is formatted text.
+
+Media references are stable asset IDs, not signed URLs or raw binary data. Images, videos and attachments may be referenced by document nodes. The actual media belongs to media storage (R2 in the intended production integration); the browser cache stores downloaded files. Never place large binary files or base64 media in the workspace solely to make a reference work. Do not trust arbitrary HTML, URLs, or unvalidated asset references. Existing legacy description shapes are preserved rather than silently converted.
+
+### Assignment is a specialization of lesson
+
+In addition to the common instructional fields, the assignment carries its due date, grace days, actual submission cutoff, roster for that version, group ID, version, predecessor ID and definition revision. The class and unit remain its ancestors.
+
+The new assessment contract is a discriminated union: **one assessment object, one type**. New assignments default to a submission assessment in Draft. An assessment type change replaces the object, not merges two incompatible definitions.
+
+Submission assessment example (the value of `assignment.assessment`):
+
+```json
+{
+  "type": "submission",
+  "response_mode": "both",
+  "continuous_recording": true,
+  "timed_recording": true,
+  "time_limit_seconds": 120,
+  "max_attempts": 3
+}
+```
+
+- Response mode: `video`, `written`, or `both`.
+- Continuous and time-limited recording are independent options for video responses; either, both or neither may be selected.
+- Written-only responses cannot have video recording restrictions.
+- Timed recording requires a positive integer time limit. Otherwise the limit is null. Null maximum attempts represents no configured limit.
+
+Quiz assessment example (an alternative value of the same field):
+
+```json
+{
+  "type": "quiz",
+  "written_response_enabled": true,
+  "questions": [
+    {
+      "id": "question:one",
+      "timestamp_ms": 15000,
+      "type": "multiple_choice",
+      "question": "What was signed?",
+      "choices": ["Hello", "Goodbye", "Thanks"],
+      "correct_choice": 0
+    },
+    {
+      "id": "question:two",
+      "timestamp_ms": 42000,
+      "type": "written_response",
+      "question": "Translate the sentence."
+    }
+  ]
+}
+```
+
+Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key is not included in the student projection. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
+
+The common instructional description may still contain general explanatory instructions for either assessment type. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
+
+See [instructional-content.js](../shared/classes-data/instructional-content.js) and [model.js](../shared/classes-data/model.js) for exact validation.
+
+## 4. MVC-inspired responsibility boundaries
+
+MVC (Model–View–Controller) separates responsibilities; it is independent of whether code uses inheritance or composition. Classes 2 is MVC-inspired, but also has an offline workspace adapter and a separate server reconciliation/persistence layer.
+
+```mermaid
+flowchart TD
+    V[View: tree rows and editors] --> C[Controller: explicit commands]
+    C --> M[Local workspace model]
+    M --> V
+    M --> I[IndexedDB working copy]
+    C --> S[Save / sync adapter]
+    S --> P[Worker validation and reconciliation]
+    P --> D[D1 immutable documents and head]
+    P --> T[Authorized student projections]
+    T --> SC[Student workspace/cache]
+    V --> R[Media service boundary]
+    R --> O[R2 assets / local media cache]
+```
+
+The media service path is the intended integration boundary; actual R2 authoring and playback are not wired to the isolated Classes 2 preview.
+
+| Responsibility | Current code |
+|---|---|
+| Shared domain and record validation | [shared/classes-data/model.js](../shared/classes-data/model.js), [contracts.js](../shared/classes-data/contracts.js) |
+| Instructional content and assessment variants | [shared/classes-data/instructional-content.js](../shared/classes-data/instructional-content.js) |
+| Tree browser and schedule rendering | [web/class-browser.js](../web/class-browser.js), [web/schedule-summary.js](../web/schedule-summary.js) |
+| Shared instructional editor | [web/classes-data/instructional-editor.js](../web/classes-data/instructional-editor.js) |
+| Assignment-only editor | [web/classes-data/assessment-editor.js](../web/classes-data/assessment-editor.js) |
+| Preview UI and controller orchestration | [web/classes-data/preview.js](../web/classes-data/preview.js) |
+| Local commands and render-model transformations | [web/classes-data/render-model.js](../web/classes-data/render-model.js) |
+| Workspace state and save orchestration | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
+| Local persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
+| Preview network transport and encoding | [web/classes-data/preview-transport.js](../web/classes-data/preview-transport.js), [shared/classes-data/codec.js](../shared/classes-data/codec.js) |
+| Server save and protected-work reconciliation | [cloudflare/classes-data/save/planner.js](../cloudflare/classes-data/save/planner.js) |
+| Public instructional projection | [cloudflare/classes-data/views/projection.js](../cloudflare/classes-data/views/projection.js) |
+
+### Dependency rules (target)
+
+- Views render data and emit intentions. They should not make authoritative business-rule decisions or access storage directly.
+- Controllers dispatch commands, coordinate workflows and surface errors. They should not reimplement domain rules.
+- Domain functions operate on JSON-compatible data and injected inputs such as time. They should not manipulate the DOM, fetch resources or depend on D1 or R2.
+- Persistence and transport implement storage, caching, serialization, conflicts and retries. They should not invent academic rules.
+- Server authorization, membership, activity, protected-work checks and commit fences remain authoritative even when pure rules are shared with the browser.
+
+The current `preview.js` combines view and controller code; `render-model.js` combines rendering projections and mutations. This is an incremental refactoring opportunity, not evidence of a completed MVC reorganization.
+
+## 5. Shared schedule and lifecycle behavior
+
+PR #250 changed publication to initialize an unset start timestamp only. PR #251 consolidated the date-range display and schedule field selection across class, unit, lesson and assignment. Publishing preserves a previously configured start, including a future date; Draft does not erase it. The underlying timestamp retains its time of day.
+
+All four node types use the common lifecycle controls in Classes 2. `classes2ScheduleFields()` selects the same fields for the compact row and edit dialog, and `classes2ScheduleRange()` displays their calendar dates in the class timezone. Branch and leaf rows share `browserScheduleCell()`; expanded branches keep their date range visible. Classes, units and lessons display start to end; assignments display start to due date, not their submission cutoff. Date-only formatting does not change the stored timestamp. Assignment grace and manual cutoff are separate from the academic due date.
+
+Publication controls visibility through all ancestors. The effective start for participation is constrained by ancestor starts. An assignment can remain independently available for eligible submission after class end, subject to its actual cutoff and protected-work rules. Follow the canonical business rules for the distinction between viewing and participating.
+
+At present, local commands and the server planner both implement some lifecycle logic; in particular, some descendant publication states, closures and protected-work effects are server-reconciled rather than fully mirrored in the browser. The target is a shared deterministic lifecycle engine, while leaving authorization and protected-work reconciliation on the server. Do not describe that engine as already implemented.
+
+## 6. Offline workspace, media and student state
+
+1. A teacher edits a local working tree through explicit commands. Dialog Done updates that working copy; Save Workspace commits the frozen workspace and its explicit lifecycle intentions.
+2. IndexedDB retains the working copy and unsaved draft. The adapter updates the view from local state. Editing one browser tab at a time and cross-device version checks avoid silent loss.
+3. Workspace metadata and class documents are canonical JSON. The storage protocol splits UTF-8 bytes into bounded chunks, compresses each chunk, hashes content and reuses identical chunks within the teacher's scope. A generation head selects a consistent saved snapshot. D1 stores the Classes 2 document/metadata representation; do not assume the whole workspace is one database row or that each node requires a relational row.
+4. The Worker validates, reconciles protected history, checks current access and atomically commits the selected generation. A save receipt acknowledges success. Conflicts preserve local drafts for explicit comparison/review rather than silently overwriting another device's edits.
+5. Student-facing documents are separately projected from published teacher content, with per-student access, eligibility and activity kept separate. Do not deliver the full private teacher workspace to students or merely hide answer keys in their UI.
+6. In the intended media integration, binary files are saved locally first, uploaded asynchronously to R2 and resolved through authorized references. A common media service handles caching, upload state, retries, retention, deduplication and access. A text-only edit need not upload a media file. The current isolated preview accepts synthetic references only and does not implement this full upload/playback pipeline.
+
+Assignment attempts, accepted student submissions, membership and teacher feedback are not editable properties of the teacher's instructional definition. They remain independently controlled records, referencing the assignment and version. `definition_revision` hashes instructional content and assessment fields; a meaningful change can require a new immutable definition. The planner preserves existing protected versions and creates a draft replacement when required. Old work remains attached to the original version.
+
+See [Classes-data contracts](classes-data-prds/00-contracts.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
+
+## 7. Further consolidation (not yet implemented)
+
+Prioritize small behavior-preserving changes with tests rather than a wholesale rewrite or renaming files just to imitate MVC.
+
+| Area | Target |
+|---|---|
+| Tree utilities | One reusable traversal/indexing API for node lookup, children, ancestors, descendants, copying, deletion and validation |
+| Lifecycle | Shared deterministic publish, draft, close and schedule rules, parameterized by node capability |
+| Availability | One domain policy for effective publication, reading, commenting and submitting; use it for projections and open-assignment counts |
+| Tree UI | Common row, rename, edit, dates and actions; branch/leaf capabilities supply only genuinely different controls |
+| Instructional UI | Keep lesson and assignment content shared; integrate existing production media, library and rich-text components through appropriate adapters |
+| Assessment | Connect actual video-quiz and submission execution to validated definitions, without leaking answer keys or weakening version protection |
+| Classes UI | Eventually share the same presentation with the original Classes route, using separate persistence adapters during transition |
+
+Logical target modules may be organized into domain, views, controllers, services and persistence. Exact directories should follow actual responsibilities and existing repository conventions. Do not introduce class wrappers merely to achieve a diagram or create an additional architecture layer with no useful behavior.
+
+## 8. Self-explanatory code and maintenance
+
+Use descriptive domain names such as `publishNode`, `getEffectiveAvailability` or `createAssignmentReplacement` when adding or extracting corresponding functions. These are examples of naming, not claims that the functions currently exist. Keep each module's responsibility narrow and dependencies explicit. Write comments explaining why a non-obvious decision exists, especially offline conflict handling, data integrity and security boundaries.
+
+The repository should be understandable from code, module names and tests without needing a separate detailed technical narrative for every feature. Keep this document as a concise architectural map, updating it when entity relationships or boundaries change. Do not duplicate the business-rules file or let diagrams override tests and actual contracts.
+
+### Verification and current limits
+
+- [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252) are merged; their overlapping schedule/editor changes were reconciled.
+- Regression tests: [classes2-ui.test.js](../tests/classes-data/integration/classes2-ui.test.js) and [instructional-content.test.js](../tests/classes-data/integration/instructional-content.test.js). The staging workflow includes both suites; execution and deployment had not been verified at this baseline.
+- New assessment definitions are validated in both browser and server model code. Legacy definitions and their hashes are preserved; legacy assessment migration is not wired. Structured descriptions are edited in the common preview editor; unsupported legacy formats are retained.
+- The preview remains isolated and synthetic. R2 upload/playback, full legacy editor/library integration, live student quiz execution and production migration are not completed by these PRs. No production database schema migration was introduced for the new assessment object.
