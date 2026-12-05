@@ -160,5 +160,5 @@ export function createClassesDataStorage(env){
       sql("UPDATE save_staging SET state='abandoned' WHERE teacher_id=? AND state='staging' AND expires_at<=(SELECT now FROM experiment_clock)",t)
     ]);
   }
-  return C.assertPorts({readHead,readRoot:docs.readRoot,readDescriptor:docs.readDescriptor,readPage:docs.readPage,readDocument:docs.readDocument,readSave,stageChunk:docs.stageChunk,stageCandidate:candidates.stageCandidate,readCandidate:candidates.readCandidate,sealCandidate:candidates.sealCandidate,readPlanningState,commitPlan,acceptActivity,changeMembership,readAuthorizedViewState,readArchiveCatalog,commitStudentPreferences,advanceClock,abandonExpired},'storage');
+  return C.assertPorts({readHead,readRoot:docs.readRoot,readDescriptor:docs.readDescriptor,readPage:docs.readPage,readDocument:docs.readDocument,readSave,stageChunk:docs.stageChunk,stageCandidate:candidates.stageCandidate,readCandidate:candidates.readCandidate,stageReconciliations:candidates.stageReconciliations,sealCandidate:candidates.sealCandidate,readPlanningState,commitPlan,acceptActivity,changeMembership,readAuthorizedViewState,readArchiveCatalog,commitStudentPreferences,advanceClock,abandonExpired},'storage');
 }
