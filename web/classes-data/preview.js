@@ -199,12 +199,12 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
     zone=item.timezone||course?.timezone||'UTC';deadline=item.deadline_time||course?.deadline_time||'23:59';
     start=el('input');start.type='date';start.value=scheduleDate(item.starts_at,zone);
     period=createSliderPeriod({kind,start:item.starts_at,end:kind==='assignment'?item.due_at:item.ends_at,timezone:zone,deadlineTime:deadline,startInput:start,endLabel:kind==='assignment'?'Due date':'End date'});
-    fields.append(period.group);
-    if(kind==='assignment'){grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.value=item.grace_days||0;fields.append(field('Grace period (days)',grace));}
     if(isInstructionalContent(kind)){
       instructional=createInstructionalEditor(item);fields.append(instructional.element);
       if(kind==='assignment'){assessment=createAssessmentEditor(item);fields.append(assessment.element);}
     }
+    fields.append(el('h3','','Schedule'),period.group);
+    if(kind==='assignment'){grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.value=item.grace_days||0;fields.append(field('Grace period (days)',grace));}
   }
   const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
   footer.append(button('Cancel',()=>dialog.close()),save);const header=el('header','class-settings-head'),heading=el('div');heading.append(el('p','eyebrow',kind.toUpperCase()),el('h2','',(renameOnly?'Rename ':item?'Edit ':'Create ')+kind));header.append(heading,button('×',()=>dialog.close(),'quiet'));body.append(fields,msg);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
