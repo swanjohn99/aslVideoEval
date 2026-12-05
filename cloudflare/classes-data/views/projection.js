@@ -25,7 +25,7 @@ export function publicDescription(node, policy = {}, depth = 0) {
   const type = node.type;
   if (['attachment','image','video'].includes(type)) {
     const asset = resolvePublicAsset(node.attrs?.asset_id,policy);
-    return asset ? {type,attrs:{asset_id:asset.id,state:asset.state}} : null;
+    return asset ? {type,attrs:{asset_id:asset.id,state:asset.state,...(type==='attachment'&&typeof node.attrs?.filename==='string'&&node.attrs.filename.length<=255&&!/[\\x00-\\x1f\\x7f]/.test(node.attrs.filename)?{filename:node.attrs.filename}:{})}} : null;
   }
   if (type === 'text') {
     if (typeof node.text !== 'string') return null;
