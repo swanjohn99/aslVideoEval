@@ -1,5 +1,7 @@
 import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uniqueIds,nullable,own,canonicalJson,hashJson,digest} from './contracts.js';
 
+import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
+
 export function newEntityId(){return globalThis.crypto.randomUUID();}
 export function fixtureId(namespace,...parts){
   return [id(namespace),...parts.map(p=>id(String(p)))].map(p=>p.length+':'+p).join(':');
@@ -9,9 +11,9 @@ const timestamp=v=>nullable(v,x=>integer(x,'UTC milliseconds'));
 const required=['id','title','publication_state','starts_at','ends_at'];
 const originFields=['start_origin','end_origin'];
 const classFields=[...required,'revision','timezone','deadline_time','tags','favorite'];
-const itemFields=['id','type','title','publication_state','description','asset_id','starts_at','ends_at'];
+const itemFields=[...required,'type','description','asset_id'];
 const assignmentFields=['group_id','version','predecessor_id','due_at','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
-const additionalAssignmentFields=['assignment_metadata','assignment_type','response_type','response_mode','quiz','quiz_config','timed','timed_assignment','continuous_recording','continuous_recording_only','time_limit_seconds','attempts','max_attempts','written_response','video_response','instructions','extra_time_seconds','allow_written_response','allow_video_response','quiz_questions','quiz_settings','timed_settings'];
+const additionalAssignmentFields=['assignment_metadata','assessment',...legacyAssessmentFields];
 function dateOrder(start,end,record){
   if(start!==null&&end!==null&&start>=end&&record.end_origin!=='manual_close'&&record.close_origin!=='manual_close')
     fail('Schedule end must follow start','INVALID_SCHEDULE',{entity_ids:[record.id]});
@@ -46,7 +48,7 @@ function itemHeader(v,parent){
   core(v);checkParent(v,parent);
   // Teacher descriptions may contain rich text and private metadata; the view
   // provider independently allowlists public nodes/attachments.
-  canonicalJson(v.description);nullable(v.asset_id,id);
+  canonicalJson(v.description);nullable(v.asset_id,id);validateInstructionalContent(v);
   if(v.type==='assignment'){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
     timestamp(v.due_at);integer(v.grace_days,'grace days');timestamp(v.closes_at);

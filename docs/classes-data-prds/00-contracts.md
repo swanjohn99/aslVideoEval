@@ -100,3 +100,7 @@ storage.readAuthorizedViewState also returns the student's preference revision/v
 ## Completion evidence
 
 Verify canonical hashes, UTF-8 split/reassembly, corrupt/truncated gzip, duplicate IDs, omitted/null commands, deeply nested input rejection and error examples. Publish the exact merged contract commit before parallel work starts. In-memory contracts establish interface behavior; actual D1 tests follow in PR 2.
+
+### Shared instructional content and assessment variant
+
+Lessons and assignments share the same instructional content fields: asset_id (stable media reference) and description (structured document with formatted text and embedded image/attachment/video asset IDs). The editable class JSON stores these definitions; actual files stay in media storage. Assignments add exactly one assessment object: type submission with response_mode, continuous_recording, timed_recording, time_limit_seconds and max_attempts; or type quiz with written_response_enabled and timestamped questions. The validator rejects mixed variants. Existing pre-variant definitions retain their original fields and hashes until explicitly migrated. New assessment changes participate in definition_revision and the existing replacement rules. Student projections allowlist public quiz fields and omit correct choices. The isolated preview only accepts synthetic asset references, not production uploads or playback.

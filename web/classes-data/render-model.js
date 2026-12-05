@@ -1,6 +1,7 @@
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
 import {validateAction} from '../../shared/classes-data/contracts.js';
+import {defaultAssessment,hasLegacyAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {workspaceError} from './workspace-store.js';
 
 const copy=structuredClone;
@@ -94,7 +95,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now}={}){
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   const action=(kind,extra={})=>actions.push(validateAction({...extra,kind,entity_id:entity.id,entity_type:hit.kind}));
   switch(command.type){
-    case 'patch':need();patch(entity,command.fields);
+    case 'patch':need();patch(entity,command.fields);if(entity.type==='lesson'||entity.type==='assignment')validateInstructionalContent(entity);
       {const schedule=Object.fromEntries(Object.entries(command.fields||{}).filter(([key])=>['starts_at','ends_at','due_at','grace_days','closes_at'].includes(key)));
       if(Object.keys(schedule).length)action('schedule',schedule);}break;
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
@@ -116,7 +117,9 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now}={}){
         entity.units.push({...record,items:[]});
       }else{
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
-        entity.items.push({description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})});
+        const item={description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
+        if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
+        validateInstructionalContent(item);entity.items.push(item);
       }
       break;
     }
@@ -137,6 +140,8 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now}={}){
         };
         initialize(entity);
         entity.publication_state='published';
+        const check=record=>{if(record.type==='assignment')validateInstructionalContent({...record,publication_state:'published'});if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])check(child);};
+        check(entity);
       }
       // Descendant publication states, closures and protected work are reconciled by the server.
       break;
