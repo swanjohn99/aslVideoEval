@@ -6,6 +6,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classes2ScheduleRange} from '../schedule-summary.js';
 import {openNodeEditor} from './views/node-editor.js';
+import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -198,7 +199,8 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
-      await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name}});
+      const defaults=kind==='class'?await getNewClassSubmissionDefaults():{};
+      await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name,...defaults}});
       if(kind==='class')organizer.showDraft();
       if(parent)(kind==='unit'?openClasses:openUnits).add(parent.id);
     }else if(renameOnly&&name!==item.title){
