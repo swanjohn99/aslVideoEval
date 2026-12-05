@@ -15,3 +15,12 @@
 /* Renaming remains available on expanded branches as well as collapsed ones.
    The button's disabled state still follows the adapter's editing safeguards. */
 body.cloud-classes-mode.classes2-preview .browser-expanded-row .rename-trigger{display:inline-flex;align-items:center;justify-content:center}
+
+/* Shared lesson content, plus the assignment-only assessment section. */
+.classes2-preview .classes2-instructional-editor,.classes2-preview .classes2-assessment-editor{display:grid;gap:10px;border-top:1px solid #d9e0e8;padding-top:12px;min-width:0}
+.classes2-preview .classes2-format-toolbar{display:flex;gap:6px;flex-wrap:wrap}
+.classes2-preview .classes2-format-toolbar button{width:auto;min-height:28px;padding:4px 8px;font-size:12px}
+.classes2-preview .classes2-rich-text{min-height:125px;border:1px solid #cbd5e1;border-radius:6px;padding:10px;overflow-wrap:anywhere;background:#fff;color:#243347}
+.classes2-preview .classes2-rich-text:focus{outline:2px solid #2563eb;outline-offset:2px}
+.classes2-preview .classes2-assessment-editor fieldset{min-width:0;border:1px solid #d9e0e8;border-radius:8px;padding:10px;margin:8px 0;display:grid;gap:8px}
+.classes2-preview .classes2-assessment-editor input[type=checkbox]{width:auto;min-height:0}
