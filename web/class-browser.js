@@ -149,7 +149,10 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
   const decorate=(box,item,kind)=>{
     const row=box.querySelector(':scope > .accordion-row');if(!row)return;
     const title=row.querySelector('.accordion-name-button');
-    const expanded=title?.getAttribute('aria-expanded')==='true';
+    // Expansion belongs to the expander, not the name's edit action. Fall back
+    // to the legacy title attribute for callers without a separate toggle.
+    const expander=row.querySelector(':scope > .accordion-toggle');
+    const expanded=(expander?.getAttribute('aria-expanded')??title?.getAttribute('aria-expanded'))==='true';
     row.classList.add('browser-outline-row');row.classList.toggle('browser-expanded-row',expanded);
     const metadata=row.querySelector(':scope > .class-row-metadata,:scope > .schedule-controls');
     const actions=row.querySelector(':scope > .hierarchy-row-actions');
