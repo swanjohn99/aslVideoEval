@@ -24,7 +24,7 @@ function quizQuestionEditor(q,onRemove){
     const result={id:q.id,timestamp_ms:Math.round(Number(time.value)*1000),type:type.value,question:prompt.value.trim()};
     if(type.value==='multiple_choice'){
       result.choices=options.value.split('\n').map(s=>s.trim()).filter(Boolean);
-      result.correct_choice=answer.value===''?null:Number(answer.value)-1;
+      if(answer.value!==''||Object.hasOwn(q,'correct_choice'))result.correct_choice=answer.value===''?null:Number(answer.value)-1;
     }
     return result;
   }};
@@ -40,6 +40,7 @@ export function createAssessmentEditor(item){
   }
   const original=item.assessment??null;
   let active=original?structuredClone(original):defaultAssessment();
+  const baseline=canonicalJson(active);let modeChanged=false;
   const mode=select([['submission','Submission assignment'],['quiz','Video quiz']],active.type);
   const panel=el('div');root.append(field('Assessment',mode),panel);
   let read=()=>active;let lastMode=active.type;
@@ -51,7 +52,7 @@ export function createAssessmentEditor(item){
       const limit=number(active.time_limit_seconds??120,1),attempts=number(active.max_attempts,1);
       const video=el('div'),limitField=field('Time limit (seconds)',limit);
       video.append(continuous.field,timed.field,limitField);
-      function sync(){video.hidden=response.value==='written';limitField.hidden=!timed.input.checked;}
+      function sync(){const hasVideo=response.value!=='written';video.hidden=!hasVideo;continuous.input.disabled=timed.input.disabled=!hasVideo;limitField.hidden=!timed.input.checked;limit.disabled=!hasVideo||!timed.input.checked;}
       response.onchange=timed.input.onchange=sync;sync();
       panel.append(field('Response type',response),video,field('Maximum attempts (blank = unlimited)',attempts));
       read=()=>{const hasVideo=response.value!=='written',isTimed=hasVideo&&timed.input.checked;return {
@@ -72,10 +73,10 @@ export function createAssessmentEditor(item){
   mode.onchange=()=>{
     if(mode.value===lastMode)return;
     if(!confirm('Replace the current assessment settings with '+(mode.value==='quiz'?'a quiz':'submission requirements')+'?')){mode.value=lastMode;return;}
-    lastMode=mode.value;active=defaultAssessment(lastMode);render();
+    lastMode=mode.value;modeChanged=true;active=defaultAssessment(lastMode);render();
   };render();
   return {element:root,changedPatch(){
     const value=validateAssessment(read());
-    return original&&canonicalJson(original)===canonicalJson(value)?{}:{assessment:value};
+    return !modeChanged&&canonicalJson(value)===baseline?{}:{assessment:value};
   }};
 }
