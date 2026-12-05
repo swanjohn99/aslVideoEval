@@ -11,14 +11,10 @@ const PREFIX='/api/classes-data';
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN && env.APP_ORIGIN===ORIGIN;
-const eligible=(env,user)=>Boolean(user && !user.onboarding_pending && String(env.CLASSES_DATA_TEACHER_IDS||'').split(',').map(x=>x.trim()).includes(user.id));
+const publicActor=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
 export async function classes2Page(req,env,actorFor){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
   if(!['GET','HEAD'].includes(req.method))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
-  if(!env.DB)return error('RETRYABLE','Authentication database unavailable',503);
-  const user=await actorFor(req,env.DB);
-  if(!user)return Response.redirect(new URL('/login?next=%2Fclasses2',req.url),302);
-  if(user.onboarding_pending)return Response.redirect(new URL('/welcome',req.url),302);
   const asset=new URL('/classes2.html',req.url);
   const response=await env.ASSETS.fetch(new Request(asset,req));
   const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');
@@ -75,15 +71,16 @@ export function stagedReader(d,actor,request,pages){
 }
 export async function handleClasses2(req,env,user,path){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
-  if(!eligible(env,user))return error('FORBIDDEN','This preview requires an allowlisted staging teacher account.',403);
+  const owner=publicActor(env);
+  if(!owner||owner.includes(','))return error('RETRYABLE','Single synthetic workspace required.',503);
   if(env.CLASSES_DATA_ENABLED!=='1'||!env.CLASSES_DATA_DB||env.CLASSES_DATA_DB===env.DB)return error('RETRYABLE','The isolated Classes2 database is not configured or enabled.',503);
   if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==ORIGIN)return error('FORBIDDEN','Same-origin requests required.',403);
   try{
-    const d=database(env),storage=createClassesDataStorage(env),actor={id:user.id,role:'teacher'};
+    const d=database(env),storage=createClassesDataStorage(env),actor={id:owner,role:'teacher'};
     const state=await d.one('SELECT lifecycle_mode,writes_available FROM experiment_state WHERE singleton=1');
     if(!state)return error('RETRYABLE','Classes2 migration is missing.',503);
     const route=path.slice(PREFIX.length);
-    if(route==='/status'&&req.method==='GET')return reply({account_id:user.id,initialized:Boolean(await d.one('SELECT revision FROM teacher_heads WHERE teacher_id=?',actor.id)),writes_available:state.writes_available===1,lifecycle_mode:state.lifecycle_mode});
+    if(route==='/status'&&req.method==='GET')return reply({account_id:owner,initialized:Boolean(await d.one('SELECT revision FROM teacher_heads WHERE teacher_id=?',actor.id)),writes_available:state.writes_available===1,lifecycle_mode:state.lifecycle_mode});
     if(req.method==='POST'&&state.writes_available!==1)return error('RETRYABLE','Experiment writes disabled.',503);
     if(route==='/bootstrap'&&req.method==='POST')return reply(await bootstrap(storage,d,actor));
     if(route==='/teacher/manifest'&&req.method==='GET')return reply(await storage.readHead(actor));
