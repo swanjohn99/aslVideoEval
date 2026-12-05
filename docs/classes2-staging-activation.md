@@ -21,3 +21,7 @@ Classes2 now exposes the existing synthetic workspace anonymously on the exact s
 ## Explicit Classes2 rename-control deployment
 
 Owner requested staging deployment of merged PR #249 (460b37e). Use the existing staging-only activation trigger for this specific Classes2 fix because the connected GitHub client cannot dispatch workflows directly. Preserve the isolated database, public synthetic workspace, preview mode and release verification gates. No production deployment or permanent trigger change is requested.
+
+## Explicit Classes2 publication timestamp deployment
+
+Owner requested staging deployment of merged PR #250 (3f69524). Use the existing staging-only activation trigger because the connected GitHub client cannot dispatch workflows directly. Preserve the isolated synthetic workspace, preview mode and release verification gates. No production deployment or permanent workflow trigger change is requested.
