@@ -226,6 +226,14 @@ export function createClassesAdapter({
       return publish('dirty');
     }).catch(report);
   }
+  async function setOrganizerPreferences(view,value){
+    return serial(async token=>{
+      requireEdit();
+      const data=organizerData(snapshot().dashboard?.classes_teaching||[],value,view);
+      state=await call(token,()=>store.setOrganizerPreferences(view,data.selection,state.meta.serial));
+      return clone(data.selection);
+    }).catch(report);
+  }
   async function studentPreferences(command){
     return serial(async token=>{
       requireEdit();
@@ -257,9 +265,9 @@ export function createClassesAdapter({
   function close(){
     closed=true;epoch++;editable=false;gate.release();store.close();state=null;comparison=null;observed=null;
   }
-  return {load,edit,save,refresh,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,close,snapshot,
+  return {load,edit,save,refresh,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    organizer:()=>organizerData(snapshot().dashboard?.classes_teaching||[]),
+    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta?.organizer_preferences?.[view],view),
     async execute(command){await edit(command);return save();}
   };
 }
