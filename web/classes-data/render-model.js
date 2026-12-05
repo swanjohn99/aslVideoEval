@@ -1,5 +1,6 @@
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
+import {validateAction} from '../../shared/classes-data/contracts.js';
 import {workspaceError} from './workspace-store.js';
 
 const copy=structuredClone;
@@ -78,7 +79,7 @@ function copyClass(source,id,name,allocate){
     record.id=nextId;record.publication_state='draft';
     for(const key of ['revision','definition_revision','group_id','predecessor_id','replacement_children','submission_student_ids','archived_at','deleted_at','closes_at','close_origin'])
       delete record[key];
-    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.submission_student_ids=[];}
+    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.closes_at=null;record.close_origin=null;}
     for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
   };
   scrub(result,id);result.title=name;delete result.name;result.revision=0;result.favorite=false;return result;
@@ -91,9 +92,11 @@ export function applyCommand(input,command,{allocate=newId}={}){
   if(command.target_id&&!hit)fail('TARGET_DELETED','Item no longer exists.');
   const entity=hit?.entity;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
-  const action=(type,extra={})=>actions.push({type,entity_id:entity.id,...extra});
+  const action=(kind,extra={})=>actions.push(validateAction({...extra,kind,entity_id:entity.id,entity_type:hit.kind}));
   switch(command.type){
-    case 'patch':need();patch(entity,command.fields);break;
+    case 'patch':need();patch(entity,command.fields);
+      {const schedule=Object.fromEntries(Object.entries(command.fields||{}).filter(([key])=>['starts_at','ends_at','due_at','grace_days','closes_at'].includes(key)));
+      if(Object.keys(schedule).length)action('schedule',schedule);}break;
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
     case 'favorite':need();if(hit.kind!=='class')fail('INVALID_EDIT','Favorite requires a class.');entity.favorite=!!command.favorite;break;
     case 'tags':need();if(hit.kind!=='class'||!Array.isArray(command.tags))fail('INVALID_EDIT','Invalid class tags.');entity.tags=copy(command.tags);break;
@@ -102,17 +105,18 @@ export function applyCommand(input,command,{allocate=newId}={}){
       if(!['class','unit','lesson','assignment'].includes(kind))fail('INVALID_EDIT','Unknown content kind.');
       const id=value.id||allocate();
       if(locate(workspace,id))fail('INVALID_EDIT','Duplicate entity ID.');
-      const record={...value,id,title:title(value),publication_state:'draft'};
+      const record={starts_at:null,ends_at:null,...value,id,title:title(value),publication_state:'draft'};
+      delete record.type;
       if(!record.title.trim())fail('INVALID_EDIT','Title is required.');
       if(kind==='class'){
         if(entity)fail('INVALID_EDIT','Class cannot have a parent.');
-        workspace.classes.push({...record,revision:0,units:[],tags:[],favorite:false});
+        workspace.classes.push({timezone:'UTC',deadline_time:'23:59',...record,revision:0,units:[],tags:[],favorite:false});
       }else if(kind==='unit'){
         if(hit?.kind!=='class')fail('INVALID_EDIT','Unit requires a class.');
         entity.units.push({...record,items:[]});
       }else{
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
-        entity.items.push({...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[]}: {})});
+        entity.items.push({description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})});
       }
       break;
     }
@@ -129,7 +133,7 @@ export function applyCommand(input,command,{allocate=newId}={}){
       // Descendant dates, closures and protected work are reconciled by the server.
       break;
     }
-    case 'roster':need();if(hit.kind!=='class')fail('INVALID_EDIT','Roster requires a class.');action('roster',copy(command.fields||{}));break;
+    case 'roster':need();if(hit.kind!=='assignment')fail('INVALID_EDIT','Roster requires an assignment.');action('roster',copy(command.fields||{}));break;
     case 'reorder':{
       need();const records=hit.kind==='class'?entity.units:hit.kind==='unit'?entity.items:null;
       if(!records||!Array.isArray(command.ids)||records.length!==command.ids.length||new Set(command.ids).size!==records.length||command.ids.some(id=>!records.some(r=>r.id===id)))fail('INVALID_EDIT','Reorder must include all siblings exactly once.');

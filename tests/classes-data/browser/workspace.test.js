@@ -1,3 +1,6 @@
+import {validateAction,validatePreferenceCommand,requestHash,verifyCommitRequest} from '../../../shared/classes-data/contracts.js';
+import {definitionRevision,validateWorkspace} from '../../../shared/classes-data/model.js';
+import {encodeDocument,splitDescriptor} from '../../../shared/classes-data/codec.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceStore,namespaceKey} from '../../../web/classes-data/workspace-store.js';
@@ -5,9 +8,12 @@ import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js
 import {renderWorkspace,searchWorkspace,applyCommand} from '../../../web/classes-data/render-model.js';
 
 const namespace={environment:'test',origin:'https://example.test',accountId:'teacher',fixture:'basic',schema:1};
+const itemDefaults={starts_at:null,ends_at:null,description:null,asset_id:null};
+const assignmentDefaults={...itemDefaults,group_id:'a',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:[]};
+assignmentDefaults.definition_revision=await definitionRevision({...assignmentDefaults,type:'assignment'});
 const base=(revision=1,title='Original')=>({schema_version:1,teacher_id:'teacher',revision,archive_catalog_revision:0,classes:[
-  {id:'c',title,revision,publication_state:'draft',tags:['ASL'],favorite:false,units:[
-    {id:'u',title:'Unit',publication_state:'draft',items:[{id:'l',type:'lesson',title:'Lesson',publication_state:'draft'},{id:'a',type:'assignment',title:'Assignment',publication_state:'draft'}]}]}]});
+  {id:'c',title,revision,publication_state:'draft',starts_at:null,ends_at:null,timezone:'UTC',deadline_time:'23:59',tags:['ASL'],favorite:false,units:[
+    {id:'u',title:'Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[{...itemDefaults,id:'l',type:'lesson',title:'Lesson',publication_state:'draft'},{...assignmentDefaults,id:'a',type:'assignment',title:'Assignment',publication_state:'draft'}]}]}]});
 const head=revision=>({revision,generation_id:'g'+revision});
 function disk(){
   let value,fail=false;
@@ -142,4 +148,52 @@ test('archive catalog preserves tags, mixed order and replacement-title search',
   const courses=renderWorkspace(workspace).classes_teaching;
   assert.equal(searchWorkspace(courses,'History')[0].course.id,'archive');
   assert.ok(searchWorkspace(courses,'New prompt')[0].units.get('arch-u').items.has('replacement'));
+});
+
+test('teacher commands and created or copied snapshots conform to PR 1',async()=>{
+  const h=harness();await h.adapter.load();
+  for(const command of [
+    {type:'create',kind:'class',entity:{id:'new-c',title:'New class'}},
+    {type:'create',kind:'unit',target_id:'new-c',entity:{id:'new-u',title:'New unit'}},
+    {type:'create',kind:'assignment',target_id:'new-u',entity:{id:'new-a',title:'New assignment'}},
+    {type:'copy',target_id:'c',new_id:'copy'},
+    {type:'patch',target_id:'a',fields:{due_at:1000}},
+    {type:'roster',target_id:'a',fields:{student_ids:['student']}},
+    {type:'lifecycle',target_id:'c',operation:'publish_all'},
+    {type:'delete',target_id:'l'}
+  ])await h.adapter.edit(command);
+  const state=await h.store.hydrate();await validateWorkspace(state.working);
+  for(const action of state.journal.flatMap(e=>e.actions))validateAction(action);
+  assert.deepEqual(state.journal.flatMap(e=>e.actions).map(a=>a.kind),['schedule','roster','publish_all','delete']);
+  assert.throws(()=>applyCommand(base(),{type:'roster',target_id:'c',fields:{student_ids:[]}}),{code:'INVALID_EDIT'});
+});
+test('shared chunk uploads skip staged descriptors and preserve a canonical request',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Encoded'));
+  const state=await h.store.hydrate();
+  const document=await encodeDocument(new TextEncoder().encode(JSON.stringify(state.working)),{teacher_id:'teacher',doc_id:'workspace',kind:'manifest'});
+  const {root}=await splitDescriptor(document.descriptor,'candidate');
+  const chunks=[];for await(const chunk of document.chunks)chunks.push(chunk);
+  const request={protocol_version:1,save_id:'canonical',base_revision:1,reviewed_revision:null,root_descriptor:root,actions:[]};
+  request.request_hash=await requestHash(request);await verifyCommitRequest(request);
+  await h.store.freezeSave(async()=>({request,chunks}));
+  h.transport.readSave=async()=>({state:'staging',staged_chunk_ids:chunks.map(c=>c.descriptor.chunk_id)});
+  h.transport.commit=async value=>{await verifyCommitRequest(value);throw Error('retry later');};
+  // Reload to recover the durable command through the adapter's normal seam.
+  h.adapter.close();const reopened=harness({storage:h.storage});
+  reopened.transport.readSave=h.transport.readSave;reopened.transport.commit=h.transport.commit;
+  await reopened.adapter.load();assert.equal(reopened.counts().stages,0);
+  assert.deepEqual((await reopened.store.hydrate()).outbox.request,request);
+});
+test('student preferences use the separate shared revisioned command',async()=>{
+  const h=harness();await h.adapter.load();let received;
+  h.transport.writeStudentPreferences=async command=>{validatePreferenceCommand(command);received=command;return {preference_revision:3,values:command.values};};
+  await h.adapter.studentPreferences({expected_preference_revision:2,values:{favorite:true}});
+  assert.equal(received.expected_preference_revision,2);
+  await assert.rejects(h.adapter.studentPreferences({expected_revision:2,values:{}}),{code:'INVALID_DOCUMENT'});
+});
+test('shared ContractError details retain immutable comparison metadata',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Mine'));
+  h.transport.commit=async()=>{throw Object.assign(Error('changed'),{code:'WORKSPACE_CHANGED',details:{current_revision:1,comparison:{generation_id:'g1'}}});};
+  assert.equal((await h.adapter.save()).conflict.current_revision,1);
+  assert.equal((await h.adapter.openComparison()).generation_id,'g1');
 });

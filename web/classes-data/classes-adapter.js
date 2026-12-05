@@ -1,11 +1,13 @@
-import {workspaceError} from './workspace-store.js';
+import {definitionRevision} from '../../shared/classes-data/model.js';
+import {validatePreferenceCommand} from '../../shared/classes-data/contracts.js';
+import {namespaceKey, workspaceError} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace, findEntity, applyCommand, organizerData, searchWorkspace} from './render-model.js';
 
 const clone=structuredClone;
 const codeOf=error=>error?.code||error?.error?.code;
 const conflictOf=error=>{
-  const source=error?.error||error;
+  const source=error?.error||{...error,message:error?.message,...error?.details};
   return Object.fromEntries(['code','message','entity_ids','current_revision','retryable','generation_id','observed_head','comparison','descriptor'].filter(key=>source[key]!==undefined).map(key=>[key,clone(source[key])]));
 };
 const headOf=value=>value.head||value;
@@ -13,7 +15,7 @@ const isConflict=error=>['WORKSPACE_CHANGED','STATE_CHANGED'].includes(codeOf(er
 const inaccessible=error=>['FORBIDDEN','UNAUTHORIZED'].includes(codeOf(error))||[401,403].includes(error?.status);
 
 // Transport is injected by the integration owner. prepareSave is the shared
-// codec bridge; it returns {request:CommitRequest,chunks:[{chunk_id,...,gzip}]}.
+// codec bridge; it returns {request:CommitRequest,chunks:[{descriptor,gzip}]}.
 // Every network method uses the already-authenticated actor, never body IDs.
 // readWorkspace(head) must decode a complete, pinned logical snapshot.
 export function createClassesAdapter({
@@ -24,7 +26,7 @@ export function createClassesAdapter({
 }){
   let closed=false, epoch=0, editable=false, comparison=null, observed=null, busy=Promise.resolve();
   let state=null, status='idle';
-  const key=JSON.stringify([namespace.environment,namespace.origin,namespace.accountId,namespace.fixture,namespace.schema]);
+  const key=namespaceKey(namespace);
   const alive=token=>{if(closed||token!==epoch)throw workspaceError('STALE_SESSION','Workspace session ended.');};
   const serial=fn=>{
     const token=epoch;
@@ -112,6 +114,10 @@ export function createClassesAdapter({
       if(command.target_id&&!findEntity(state.working,command.target_id))
         throw workspaceError('TARGET_DELETED','This item no longer exists in the saved workspace.');
       const action=applyCommand(state.working,command);
+      for(const course of action.workspace.classes)for(const unit of course.units)for(const item of unit.items){
+        if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+      }
+      alive(token);
       state=await call(token,()=>store.edit(()=>action.workspace,{command:clone(command),actions:action.actions},state.meta.serial));
       return publish('dirty');
     }).catch(report);
@@ -157,7 +163,7 @@ export function createClassesAdapter({
       box=await mark(token,box,'sending');
       for(const chunk of box.chunks||[]){
         requireEdit();
-        if(!staged.has(chunk.chunk_id))await call(token,()=>transport.stageChunk(box.request.save_id,clone(chunk)));
+        if(!staged.has(chunk.descriptor?.chunk_id??chunk.chunk_id))await call(token,()=>transport.stageChunk(box.request.save_id,clone(chunk)));
       }
       requireEdit();
       const accepted=await call(token,()=>transport.commit(clone(box.request)));
@@ -237,7 +243,7 @@ export function createClassesAdapter({
   async function studentPreferences(command){
     return serial(async token=>{
       requireEdit();
-      if(!Number.isInteger(command.expected_revision))throw workspaceError('INVALID_EDIT','Preference revision required.');
+      validatePreferenceCommand(command);
       return call(token,()=>transport.writeStudentPreferences(clone(command)));
     }).catch(report);
   }
