@@ -12,6 +12,7 @@ function inWorker(message,transfer=[]){
   });
 }
 export async function prepareBinarySave(snapshot,{base_revision,reviewed_revision}){
+  if(snapshot.revision!==base_revision)throw Object.assign(new Error('Local workspace revision does not match its saved base.'),{code:'INVALID_DOCUMENT'});
   const {checksum,parts}=await inWorker({operation:'encode',workspace:snapshot});
   return {request:{protocol_version:2,save_id:crypto.randomUUID(),base_revision,reviewed_revision,request_hash:checksum,parts},chunks:[]};
 }
@@ -35,7 +36,7 @@ export function createBinaryWorkspaceTransport(){
       const checksum=response.headers.get('X-Workspace-SHA256');
       const compressed=await readBounded(response.body,MAX_COMPRESSED_WORKSPACE_BYTES);
       const workspace=await inWorker({operation:'decode',compressed,checksum},[compressed.buffer]);
-      return {...workspace,revision:head.revision,teacher_id:workspace.teacher_id};
+      return {...workspace,revision:head.revision};
     },
     async readSave(id){
       const result=await request('/workspace-v2/save/'+encodeURIComponent(id));
