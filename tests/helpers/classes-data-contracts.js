@@ -72,6 +72,7 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
   examples??=await createExamples();
   const teacher=actors.teacher.id;
   let now=examples.now,clock_revision=0;
+  let candidateSequence=0;
   let workspace=clone(examples.workspace),archived=[clone(examples.archived)];
   const docs=new Map(),roots=new Map(),saves=new Map(),chunks=new Map(),candidates=new Map(),
     memberships=new Map(),policy=new Map(),activity=new Map(),membershipOps=new Map(),preferences=new Map(),history=new Map(),views=new Map(),classEpochs=new Map();
@@ -162,12 +163,14 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
         (entry.scope==='working'?ws.classes:archive).push(course);
       }
       await validateWorkspace(ws);
-      const candidate_id=fixtureId('candidate',save_id);
-      if(candidates.has(candidate_id))fail('Candidate already staged','STATE_CHANGED');
-      const generation=fixtureId('generation',save_id);
+      // A frozen save can have several inactive attempts after fence conflicts.
+      // Candidate identity is distinct from the idempotent command identity.
+      const attempt=String(++candidateSequence);
+      const candidate_id=fixtureId('candidate',save_id,attempt);
+      const generation=fixtureId('generation',save_id,attempt);
       const bundle=await prepare(ws,archive,generation);
-      if(candidates.has(candidate_id))changed();
       if(saves.get(save_id)?.request_hash&&saves.get(save_id).request_hash!==records.request.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
+      if(saves.get(save_id)?.receipt)return saves.get(save_id).receipt.generation_id;
       candidates.set(candidate_id,{save_id,records:{request:clone(records.request),fences:clone(records.fences)},workspace:ws,archive,bundle,state:'staging'});
       saves.set(save_id,{request_hash:records.request.request_hash});return candidate_id;
     },
