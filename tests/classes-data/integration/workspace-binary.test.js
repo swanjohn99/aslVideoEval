@@ -166,3 +166,45 @@ test('revision 12 -> 13 -> 14: replacement removes surplus parts, stale save can
   assert.deepEqual(await (await h.save(large,12,id)).json(),receipt);
   assert.equal((await h.call('/workspace-v2/generation/'+id+'/body')).status,409);
 });
+
+test('strict browser conflict keeps base 12 and local draft until explicit discard/reload',async()=>{
+  let disk,reads=0,commits=0;
+  const namespace={environment:'test',origin:'https://example.test',accountId:'teacher',fixture:'basic',schema:1};
+  const storage={read:async()=>structuredClone(disk),update:async change=>structuredClone(disk=change(structuredClone(disk)))};
+  const store=createWorkspaceStore(namespace,{storage});
+  const ws={...validWorkspace(),revision:12},head={revision:12,generation_id:'legacy'};
+  const remote={...ws,revision:13},remoteHead={revision:13,generation_id:'other-save',binary_v2:true};
+  await store.installClean(ws,head);
+  await store.edit(w=>w,{actions:[]});
+  let active=false;
+  const gate={acquire:async()=>{active=true;return true;},snapshot:()=>({active}),release:()=>{active=false;}};
+  const transport={strictRevision:true,
+    readManifest:async()=>{reads++;return remoteHead;},readWorkspace:async()=>remote,
+    readSave:async()=>null,commit:async frozen=>{
+      commits++;assert.equal(frozen.base_revision,12);assert.equal(frozen.reviewed_revision,null);
+      assert.equal((await store.hydrate()).outbox.request.save_id,frozen.save_id);
+      throw Object.assign(Error('Workspace revision changed.'),{code:'WORKSPACE_CHANGED',current_revision:13,generation_id:'other-save'});
+    }};
+  const prepareSave=async(snapshot,options)=>{
+    const {parts,checksum}=await validateAndEncodeWorkspace(snapshot);
+    return {request:{protocol_version:2,save_id:crypto.randomUUID(),request_hash:checksum,parts,...options},chunks:[]};
+  };
+  const adapter=createClassesAdapter({namespace,store,transport,prepareSave,gate});
+  await adapter.load();assert.equal(reads,0);
+  const result=await adapter.save();assert.equal(result.status,'conflict');assert.equal(result.baseRevision,12);assert.equal(result.conflict.current_revision,13);
+  const retained=await store.hydrate();assert.equal(retained.meta.dirty,true);assert.equal(retained.working.revision,12);
+  await adapter.refresh();assert.equal(reads,0);
+  await assert.rejects(adapter.saveAnyway(13),{code:'REVIEW_REQUIRED'});assert.equal(commits,1);
+  await adapter.discardAndReload();const clean=await store.hydrate();assert.equal(reads,1);
+  assert.equal(clean.meta.dirty,false);assert.equal(clean.outbox,null);assert.equal(clean.working.revision,13);
+  adapter.close();
+});
+test('failed replacement rolls back deletion and keeps the previous revision readable',async()=>{
+  const h=harness(),bytes=gzipSync('{"classes":[]}'),id=crypto.randomUUID();
+  assert.equal((await h.save(bytes,1,id)).status,200);
+  h.failPart();
+  await assert.rejects(h.save(gzipSync('{"classes":[1]}'),2),/injected failure/);
+  assert.equal((await (await h.call('/workspace-v2/manifest')).json()).revision,2);
+  const raw=await h.call('/workspace-v2/generation/'+id+'/body');
+  assert.deepEqual(Buffer.from(await raw.arrayBuffer()),bytes);
+});
