@@ -116,7 +116,9 @@ test('publish initializes only missing starts for every node and preserves sched
     const old=clone(e.course);
     const select=c=>kind==='class'?c:kind==='unit'?c.units[0]:c.units[0].items[kind==='lesson'?0:1];
     for(const start of [null,e.now-12345,e.now+12345]){
-      const base=clone(old),node=select(base);node.publication_state='draft';node.starts_at=start;
+      const base=clone(old),node=select(base);
+      for(const other of [base,...base.units,...base.units.flatMap(u=>u.items)])if(other!==node)other.starts_at=null;
+      node.publication_state='draft';node.starts_at=start;
       const result=await reconcileClass(base,base,state(e),'save:publish',[{kind:'publish',entity_id:node.id}]);
       assert.equal(select(result.course).starts_at,start??e.now);
       assert.equal(select(result.course).publication_state,'published');
