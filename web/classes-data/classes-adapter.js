@@ -1,6 +1,6 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {validatePreferenceCommand} from '../../shared/classes-data/contracts.js';
-import {namespaceKey, workspaceError} from './workspace-store.js';
+import {namespaceKey, workspaceError, canDiscardOutbox} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace, findEntity, applyCommand, organizerData, searchWorkspace} from './render-model.js';
 
@@ -44,7 +44,7 @@ export function createClassesAdapter({
   function snapshot(){
     const source=comparisonGeneration?comparison:state?.working;
     return {status,editable:owns()&&!state?.outbox,readOnly:!owns(),dirty:!!state?.meta.dirty,
-      pending:!!state?.outbox,needs_freshness_check:!!state?.meta.needs_freshness_check,
+      pending:!!state?.outbox,canDiscard:owns()&&!!state?.working&&canDiscardOutbox(state.outbox),baseRevision:state?.server_base?.head?.revision??null,needs_freshness_check:!!state?.meta.needs_freshness_check,
       serverConfirmed:!!state?.outbox?.receipt,
       lastServerSave:clone(state?.meta?.last_server_save||null),
       conflict:clone(state?.outbox?.conflict||state?.meta?.review?.conflict||null),observed:clone(observed),
@@ -53,11 +53,15 @@ export function createClassesAdapter({
   const report=error=>{if(!closed)onError(error);throw error;};
   async function currentHead(token){
     const head=headOf(await call(token,()=>transport.readManifest()));
-    if(!Number.isInteger(head.revision)||!head.generation_id)throw workspaceError('INVALID_HEAD','Invalid workspace head.');
+    if(!Number.isSafeInteger(head.revision)||head.revision<0||!head.generation_id)throw workspaceError('INVALID_HEAD','Invalid workspace head.');
     observed=clone(head);return head;
   }
   async function fresh(token,{allowOffline=false}={}){
     try{
+      if(owns()&&transport.strictRevision){
+        state=await call(token,()=>store.hydrate());
+        if(state.meta.dirty||state.outbox)return publish(state.outbox?.status||'dirty');
+      }
       const head=await currentHead(token);
       if(!owns()){
         if(!state?.server_base||state.server_base.head.generation_id!==head.generation_id||state.meta.dirty){
@@ -137,7 +141,7 @@ export function createClassesAdapter({
       typeof receipt.generation_id!=='string'||!receipt.generation_id)
       throw workspaceError('INVALID_RECEIPT','Receipt does not match frozen request.');
     const binary=box.request.protocol_version===2;
-    if(binary&&(receipt.committed_revision!==(box.request.reviewed_revision??box.request.base_revision)+1||
+    if(binary&&(receipt.committed_revision!==box.request.base_revision+1||
       receipt.generation_id!==box.request.save_id))
       throw workspaceError('INVALID_RECEIPT','Binary receipt revision or generation does not match.');
     box=await mark(token,box,'acknowledgment-pending',{receipt});
@@ -231,6 +235,7 @@ export function createClassesAdapter({
   async function beginReview(reviewedRevision){
     return serial(async token=>{
       requireEdit();
+      if(transport.strictRevision)throw workspaceError('REVIEW_REQUIRED','Discard and reload the current workspace before saving.');
       const box=state.outbox;
       if(!box||box.status!=='conflict'||box.conflict.current_revision!==reviewedRevision)
         throw workspaceError('REVIEW_REQUIRED','Review the observed revision.');
@@ -241,6 +246,7 @@ export function createClassesAdapter({
   async function saveAnyway(reviewedRevision){
     return serial(async token=>{
       requireEdit();
+      if(transport.strictRevision)throw workspaceError('REVIEW_REQUIRED','Discard and reload the current workspace before saving.');
       if(state.outbox?.status==='conflict'){
         state=await call(token,()=>store.rejectForReview(state.outbox.request.save_id,reviewedRevision,state.meta.serial));
       }
@@ -292,10 +298,24 @@ export function createClassesAdapter({
       return fresh(token,{allowOffline:true});
     }).catch(report);
   }
+  async function discardAndReload(){
+    return serial(async token=>{
+      requireEdit();
+      state=await call(token,()=>store.hydrate());
+      if(!canDiscardOutbox(state.outbox))throw workspaceError('SAVE_PENDING','Resolve the pending save before discarding changes.');
+      if(!online())throw workspaceError('OFFLINE','Connect to the server before discarding changes.');
+      const expectedSerial=state.meta.serial;
+      const head=await currentHead(token);
+      const remote=await call(token,()=>transport.readWorkspace(head));
+      requireEdit();
+      state=await call(token,()=>store.discardAndInstall(remote,head,expectedSerial));
+      return publish('clean');
+    }).catch(report);
+  }
   function close(){
     closed=true;epoch++;editable=false;gate.release();store.close();state=null;comparison=null;observed=null;
   }
-  return {load,edit,save,refresh,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
+  return {load,edit,save,refresh,discardAndReload,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
     organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta?.organizer_preferences?.[view],view),
     async execute(command){await edit(command);return save();}
