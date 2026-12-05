@@ -45,6 +45,8 @@ export function createClassesAdapter({
     const source=comparisonGeneration?comparison:state?.working;
     return {status,editable:owns()&&!state?.outbox,readOnly:!owns(),dirty:!!state?.meta.dirty,
       pending:!!state?.outbox,needs_freshness_check:!!state?.meta.needs_freshness_check,
+      serverConfirmed:!!state?.outbox?.receipt,
+      lastServerSave:clone(state?.meta?.last_server_save||null),
       conflict:clone(state?.outbox?.conflict||state?.meta?.review?.conflict||null),observed:clone(observed),
       dashboard:source?renderWorkspace(source,dashboard):null};
   }
@@ -129,9 +131,14 @@ export function createClassesAdapter({
   }
   async function finishReceipt(token,receipt){
     let box=state.outbox;
-    if(receipt.save_id!==box.request.save_id||receipt.request_hash!==box.request.request_hash)
+    if(receipt?.save_id!==box.request.save_id||receipt.request_hash!==box.request.request_hash||
+      !Number.isSafeInteger(receipt.accepted_at)||receipt.accepted_at<0||
+      !Number.isSafeInteger(receipt.committed_revision)||receipt.committed_revision<(box.request.reviewed_revision??box.request.base_revision)||
+      typeof receipt.generation_id!=='string'||!receipt.generation_id)
       throw workspaceError('INVALID_RECEIPT','Receipt does not match frozen request.');
     box=await mark(token,box,'acknowledgment-pending',{receipt});
+    // Commit confirmation is independent of fetching the current browser snapshot.
+    publish('acknowledgment-pending');
     try{
       const head=await currentHead(token);
       if(head.revision<receipt.committed_revision)throw workspaceError('INVALID_HEAD','Head predates the receipt.');
@@ -161,6 +168,7 @@ export function createClassesAdapter({
       if(receipt)return finishReceipt(token,receipt);
       const staged=new Set(lookup?.staged_chunk_ids||[]);
       box=await mark(token,box,'sending');
+      publish('sending');
       for(const chunk of box.chunks||[]){
         requireEdit();
         if(!staged.has(chunk.descriptor?.chunk_id??chunk.chunk_id))await call(token,()=>transport.stageChunk(box.request.save_id,clone(chunk)));
