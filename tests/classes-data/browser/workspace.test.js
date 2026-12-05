@@ -149,6 +149,18 @@ test('new entities always draft; protected fields and unknown commands fail clos
   assert.throws(()=>applyCommand(base(),{type:'patch',target_id:'c',fields:{publication_state:'published'}}),{code:'INVALID_EDIT'});
   assert.throws(()=>applyCommand(base(),{type:'unmapped'}),{code:'UNSUPPORTED_COMMAND'});
 });
+test('new class snapshots inherit supplied submission defaults without changing existing classes',()=>{
+  const workspace=applyCommand(base(),{type:'create',kind:'class',entity:{id:'new-c',title:'New class',timezone:'America/New_York',deadline_time:'17:00'}}).workspace;
+  const [existing,created]=workspace.classes;
+  assert.equal(existing.timezone,'UTC');
+  assert.equal(existing.deadline_time,'23:59');
+  assert.equal(created.timezone,'America/New_York');
+  assert.equal(created.deadline_time,'17:00');
+  assert.equal(created.publication_state,'draft');
+  const rendered=renderWorkspace(workspace).classes_teaching[1];
+  assert.equal(rendered.submission_deadline_time,'17:00');
+  assert.equal(rendered.schedule_timezone,'America/New_York');
+});
 test('archive catalog preserves tags, mixed order and replacement-title search',()=>{
   const workspace={...base(),archive_catalog:[{...base().classes[0],id:'archive',archived_at:1,tags:['History'],units:[{id:'arch-u',title:'Old',items:[{id:'old',type:'assignment',title:'Prompt',replacement_children:[{id:'replacement',type:'assignment',title:'New prompt'}]}]}]}]};
   const courses=renderWorkspace(workspace).classes_teaching;
