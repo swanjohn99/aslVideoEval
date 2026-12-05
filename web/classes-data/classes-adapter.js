@@ -4,7 +4,10 @@ import {renderWorkspace, findEntity, applyCommand, organizerData, searchWorkspac
 
 const clone=structuredClone;
 const codeOf=error=>error?.code||error?.error?.code;
-const conflictOf=error=>error?.error||error;
+const conflictOf=error=>{
+  const source=error?.error||error;
+  return Object.fromEntries(['code','message','entity_ids','current_revision','retryable','generation_id','observed_head','comparison','descriptor'].filter(key=>source[key]!==undefined).map(key=>[key,clone(source[key])]));
+};
 const headOf=value=>value.head||value;
 const isConflict=error=>['WORKSPACE_CHANGED','STATE_CHANGED'].includes(codeOf(error));
 const inaccessible=error=>['FORBIDDEN','UNAUTHORIZED'].includes(codeOf(error))||[401,403].includes(error?.status);
@@ -132,6 +135,7 @@ export function createClassesAdapter({
       return publish('saved');
     }catch(error){
       alive(token);
+      if(inaccessible(error)){editable=false;gate.release();state=null;publish('access-denied');throw error;}
       onError(error);
       return publish('acknowledgment-pending');
     }
@@ -160,6 +164,7 @@ export function createClassesAdapter({
       return finishReceipt(token,accepted.receipt||accepted);
     }catch(error){
       alive(token);requireEdit();
+      if(inaccessible(error)){editable=false;gate.release();state=null;publish('access-denied');throw error;}
       if(isConflict(error)){
         await mark(token,box,'conflict',{conflict:clone(conflictOf(error))});
         return publish('conflict');
@@ -184,7 +189,7 @@ export function createClassesAdapter({
   async function openComparison(){
     return serial(async token=>{
       const conflict=state?.outbox?.conflict||state?.meta?.review?.conflict;
-      const generation=conflict?.generation_id||conflict?.observed_head?.generation_id||conflict?.comparison?.generation_id;
+      const generation=conflict?.generation_id||conflict?.observed_head?.generation_id||conflict?.comparison?.generation_id||conflict?.descriptor?.generation_id;
       if(!generation)throw workspaceError('NO_COMPARISON','No immutable comparison generation supplied.');
       const pinned=headOf(await call(token,()=>transport.readGeneration(generation)));
       if(pinned.generation_id!==generation||pinned.revision!==conflict.current_revision)
