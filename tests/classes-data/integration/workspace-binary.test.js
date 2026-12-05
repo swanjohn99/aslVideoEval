@@ -18,7 +18,8 @@ function harness(){
   const sql=(query,...args)=>({query,args:args.map(v=>v instanceof ArrayBuffer?new Uint8Array(v):v)});
   const one=async(query,...args)=>db.prepare(query).get(...args)||null;
   let beforeBatch=null,failPart=false,batches=0;
-  const d={sql,one,async batch(statements){
+  const all=async(query,...args)=>db.prepare(query).all(...args);
+  const d={sql,one,all,async batch(statements){
     batches++;
     beforeBatch?.();beforeBatch=null;
     db.exec('BEGIN');
@@ -72,11 +73,11 @@ test('stale revision in the batch and injected part failure leave no partial gen
   const h=harness(),bytes=gzipSync('{"classes":[]}');
   h.injectRace(()=>h.db.exec("UPDATE teacher_heads SET revision=2 WHERE teacher_id='teacher'"));
   assert.equal((await h.save(bytes,1)).status,409);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces WHERE part_number=0').get().n,0);
   h.failPart();
   await assert.rejects(h.save(bytes,2),/injected failure/);
   assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces').get().n,0);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces WHERE part_number=0').get().n,0);
 });
 test('checksum mismatch rejects before storage; reviewed revision cannot bypass strict CAS',async()=>{
   const h=harness(),bytes=gzipSync('{"classes":[]}');
@@ -153,17 +154,20 @@ test('actual adapter Save Workspace persists binary outbox and synchronizes from
   adapter.close();
 });
 
-test('revision 12 -> 13 -> 14: replacement removes surplus parts, stale save cannot mutate, old save ID replays',async()=>{
+test('revision 12 -> 13 -> 14: replacement removes surplus parts, stale save cannot mutate, only latest save ID replays',async()=>{
   const h=harness();h.db.exec("UPDATE teacher_heads SET revision=12 WHERE teacher_id='teacher'");
   const large=gzipSync(JSON.stringify({text:'x'.repeat(MAX_PART_SIZE+1000)}),{level:0});
   const small=gzipSync('{"classes":[]}');const id=crypto.randomUUID();
   const first=await h.save(large,12,id);assert.equal(first.status,200);const receipt=await first.json();assert.equal(receipt.committed_revision,13);
+  assert.deepEqual(h.db.prepare('SELECT DISTINCT last_save_id FROM teacher_workspaces').all().map(r=>r.last_save_id),[id]);
+  assert.deepEqual(await (await h.save(large,12,id)).json(),receipt);
   const rows=()=>h.db.prepare('SELECT part_number,total_parts,revision,length(compressed_data) AS bytes FROM teacher_workspaces ORDER BY part_number').all();
   const before=rows();assert.equal(before.length,2);assert.ok(before.every(r=>r.revision===13&&r.total_parts===2));
   const stale=await h.save(small,12);assert.equal(stale.status,409);assert.equal((await stale.json()).error.current_revision,13);assert.deepEqual(rows(),before);
   const next=await h.save(small,13);assert.equal(next.status,200);assert.equal((await next.json()).committed_revision,14);
   assert.deepEqual(rows().map(r=>({...r})),[{part_number:0,total_parts:1,revision:14,bytes:small.length}]);
-  assert.deepEqual(await (await h.save(large,12,id)).json(),receipt);
+  assert.equal((await h.save(large,12,id)).status,409);
+  assert.equal((await (await h.call('/workspace-v2/save/'+id)).json()).receipt,null);
   assert.equal((await h.call('/workspace-v2/generation/'+id+'/body')).status,409);
 });
 
@@ -207,4 +211,23 @@ test('failed replacement rolls back deletion and keeps the previous revision rea
   assert.equal((await (await h.call('/workspace-v2/manifest')).json()).revision,2);
   const raw=await h.call('/workspace-v2/generation/'+id+'/body');
   assert.deepEqual(Buffer.from(await raw.arrayBuffer()),bytes);
+});
+
+test('part-zero CAS detects a concurrent binary commit after the precheck',async()=>{
+  const h=harness(),bytes=gzipSync('{"classes":[]}');
+  const first=crypto.randomUUID(),winner=crypto.randomUUID();
+  assert.equal((await h.save(bytes,1,first)).status,200);
+  h.injectRace(()=>h.db.prepare('INSERT INTO teacher_workspaces VALUES(?,?,?,?,?,?,?) ON CONFLICT(teacher_id,part_number) DO UPDATE SET total_parts=excluded.total_parts,revision=excluded.revision,compressed_data=excluded.compressed_data,updated_at=excluded.updated_at,last_save_id=excluded.last_save_id').run('teacher',0,1,3,bytes,123,winner));
+  const stale=await h.save(bytes,2);assert.equal(stale.status,409);
+  assert.equal((await stale.json()).error.current_revision,3);
+  const row=h.db.prepare('SELECT revision,last_save_id,updated_at FROM teacher_workspaces').get();
+  assert.equal(row.revision,3);assert.equal(row.last_save_id,winner);assert.equal(row.updated_at,123);
+});
+test('latest save ID cannot be reused with different bytes; normal reads use only the current rows',async()=>{
+  const h=harness(),id=crypto.randomUUID(),bytes=gzipSync('{"classes":[]}');
+  assert.equal((await h.save(bytes,1,id)).status,200);
+  const result=await h.save(gzipSync('{"classes":[1]}'),1,id);
+  assert.equal(result.status,409);assert.equal((await result.json()).error.code,'SAVE_ID_REUSED');
+  assert.equal(h.batches(),1);
+  assert.deepEqual(h.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'workspace_v2_%'").all(),[]);
 });
