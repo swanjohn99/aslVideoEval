@@ -86,7 +86,7 @@ function copyClass(source,id,name,allocate){
 }
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
-export function applyCommand(input,command,{allocate=newId}={}){
+export function applyCommand(input,command,{allocate=newId,now=Date.now}={}){
   const workspace=copy(input), actions=[];
   const hit=command.target_id?locate(workspace,command.target_id):null;
   if(command.target_id&&!hit)fail('TARGET_DELETED','Item no longer exists.');
@@ -129,8 +129,16 @@ export function applyCommand(input,command,{allocate=newId}={}){
       if(!['draft','publish','publish_all','close'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
       action(operation,command.fields||{});
       if(operation==='draft')entity.publication_state='draft';
-      if(operation==='publish'||operation==='publish_all')entity.publication_state='published';
-      // Descendant dates, closures and protected work are reconciled by the server.
+      if(operation==='publish'||operation==='publish_all'){
+        const instant=now();
+        const initialize=record=>{
+          if(record.starts_at==null){record.starts_at=instant;record.start_origin='publish';}
+          if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])initialize(child);
+        };
+        initialize(entity);
+        entity.publication_state='published';
+      }
+      // Descendant publication states, closures and protected work are reconciled by the server.
       break;
     }
     case 'roster':need();if(hit.kind!=='assignment')fail('INVALID_EDIT','Roster requires an assignment.');action('roster',copy(command.fields||{}));break;
