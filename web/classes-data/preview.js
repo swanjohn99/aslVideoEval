@@ -125,17 +125,24 @@ function downloadOutline(course){
   const lines=[course.title];for(const unit of course.units||[]){lines.push('  '+unit.title);for(const item of unit.content_items||[])lines.push('    '+item.kind+': '+item.title);}
   const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain'})),a=el('a');a.href=url;a.download='class-outline.txt';a.click();URL.revokeObjectURL(url);
 }
-function nameControl(kind,item,open,enabled,branch=false,expanded=false){
+function nameControl(kind,item,open,enabled,branch=false){
   const n=el('div',branch?'accordion-name':'content-outline-name');n.append(contentKindIcon(kind));
-  const title=button(item.title||item.name,open,branch?'secondary accordion-name-button':'content-title');
-  if(branch)title.setAttribute('aria-expanded',String(expanded));n.append(title);
+  const title=button(item.title||item.name,open,branch?'secondary accordion-name-button':'content-title',!enabled);
+  title.title='Edit '+kind;title.setAttribute('aria-label','Edit '+kind+' '+(item.title||item.name));n.append(title);
   const rename=button('✎',()=>editDialog({kind,item,renameOnly:true}),'rename-trigger',!enabled);rename.setAttribute('aria-label','Rename '+item.title);n.append(rename);return n;
 }
 function branchRow(kind,item,course,expanded,toggle,enabled){
   const row=el('div','accordion-row '+kind+'-accordion-row');row.dataset.accordionId=item.id;
-  const expander=button('',toggle,'accordion-toggle');expander.append(el('span','chevron','›'));expander.dataset.classFocusKey=kind+':'+item.id;expander.setAttribute('aria-expanded',String(expanded));if(kind==='class')expander.setAttribute('aria-controls','class-panel-'+item.id);expander.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+item.title);
-  const name=nameControl(kind,item,toggle,enabled,true,expanded);
-  const actions=el('div','hierarchy-row-actions');actions.append(button('Edit',()=>editDialog({kind,item,course}),'primary',!enabled));
+  const expander=button('',toggle,'accordion-toggle'),chevron=el('span','chevron','›');
+  chevron.setAttribute('aria-hidden','true');expander.append(chevron);
+  expander.dataset.classFocusKey=kind+':'+item.id;expander.setAttribute('aria-expanded',String(expanded));
+  if(expanded)expander.setAttribute('aria-controls',kind+'-panel-'+item.id);
+  const children=kind==='class'?'units':'lessons and assignments';
+  expander.title=(expanded?'Collapse to hide ':'Expand to show ')+children;
+  expander.setAttribute('aria-label',expander.title+' for '+item.title);
+  const open=()=>{if(enabled)editDialog({kind,item,course});};
+  const name=nameControl(kind,item,open,enabled,true);
+  const actions=el('div','hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
   if(kind==='class'){
     actions.append(addMenu('unit',item,enabled));
     if(!expanded){const favorite=organizer.favorite(item);favorite.disabled=!enabled;name.append(favorite,el('span','browser-text-target',String(item.members?.length||0)+' students'));}
@@ -169,7 +176,7 @@ function renderClass(match){
       const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=el('section','teaching-unit');
       const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
       const ur=branchRow('unit',u,c,open,toggleUnit,enabled);marked(ur,m?.title);box.append(ur);
-      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');if(u.content_items.length)list.append(browserSortHeader(organizer,'content'));for(const item of organizer.sortItems(u.content_items,'content'))list.append(contentRow(item,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
+      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;if(u.content_items.length)list.append(browserSortHeader(organizer,'content'));for(const item of organizer.sortItems(u.content_items,'content'))list.append(contentRow(item,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
       units.append(box);
     }
     if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));

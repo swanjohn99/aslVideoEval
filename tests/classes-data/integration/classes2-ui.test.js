@@ -113,3 +113,19 @@ test('shared schedule cell preserves the original clickable control and label',(
     }
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
+
+test('Classes2 names edit while only the dedicated chevrons toggle branch expansion',()=>{
+  const names=entry.slice(entry.indexOf('function nameControl('),entry.indexOf('function branchRow('));
+  const branches=entry.slice(entry.indexOf('function branchRow('),entry.indexOf('function contentRow('));
+  assert.match(names,/button\(item\.title\|\|item\.name,open,[^\n]+,!enabled\)/);
+  assert.doesNotMatch(names,/aria-expanded/);
+  assert.match(branches,/button\('',toggle,'accordion-toggle'\)/);
+  assert.match(branches,/const open=\(\)=>\{if\(enabled\)editDialog\(\{kind,item,course\}\);\}/);
+  assert.match(branches,/nameControl\(kind,item,open,enabled,true\)/);
+  assert.match(branches,/Expand to show /);
+  assert.match(branches,/Collapse to hide /);
+  assert.match(branches,/kind==='class'\?'units':'lessons and assignments'/);
+  assert.match(entry,/contents\.id='unit-panel-'\+u\.id/);
+  const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
+  assert.match(browser,/expander\?\.getAttribute\('aria-expanded'\)\?\?title\?\.getAttribute\('aria-expanded'\)/);
+});
