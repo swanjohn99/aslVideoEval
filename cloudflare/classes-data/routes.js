@@ -12,6 +12,9 @@ const PREFIX='/api/classes-data';
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN && env.APP_ORIGIN===ORIGIN;
+// TEMPORARY synthetic staging-only identity. No session/ownership check is
+// performed here; ignore user and all client-supplied owner IDs. Restore
+// authentication and ownership checks before allowing real teacher data.
 const publicActor=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
 export async function classes2Page(req,env,actorFor){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
