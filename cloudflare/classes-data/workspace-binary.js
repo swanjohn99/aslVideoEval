@@ -19,12 +19,15 @@ export async function handleBinaryWorkspace(req,route,d,storage,actor){
   if(gen&&req.method==='GET'){
     const row=await find(gen[1]);
     if(!gen[2])return reply({head:row?head(row):null});
-    if(!row)return fail('FORBIDDEN','Generation unavailable.',403);
+    if(!row)return fail('NOT_FOUND','Generation unavailable.',404);
+    const latest=await binaryHead(d,t);
+    if(latest?.save_id!==row.save_id)return conflict();
     const parts=[];let size=0;
     for(let i=0;i<row.part_count;i++){
-      const part=await d.one('SELECT gzip FROM workspace_v2_parts WHERE teacher_id=? AND save_id=? AND ordinal=?',t,row.save_id,i);
-      if(!part)return fail('INVALID_DOCUMENT','Missing workspace part.',500);
-      const bytes=new Uint8Array(part.gzip);size+=bytes.length;parts.push(bytes);
+      const part=await d.one('SELECT compressed_data,total_parts FROM teacher_workspaces WHERE teacher_id=? AND revision=? AND part_number=?',t,row.revision,i);
+      if(!part){if((await binaryHead(d,t))?.save_id!==row.save_id)return conflict();return fail('INVALID_DOCUMENT','Missing workspace part.',500);}
+      if(part.total_parts!==row.part_count)return fail('INVALID_DOCUMENT','Workspace part count mismatch.',500);
+      const bytes=new Uint8Array(part.compressed_data);size+=bytes.length;parts.push(bytes);
     }
     if(size!==row.compressed_bytes)return fail('INVALID_DOCUMENT','Workspace size mismatch.',500);
     return new Response(new Blob(parts),{headers:{...headers,'Content-Type':'application/octet-stream','X-Workspace-SHA256':row.checksum}});
@@ -39,7 +42,7 @@ export async function handleBinaryWorkspace(req,route,d,storage,actor){
   const rawReviewed=req.headers.get('X-Reviewed-Revision');
   const reviewed=rawReviewed===''?null:revision(rawReviewed);
   if(req.headers.get('Content-Type')!=='application/octet-stream'||!checksum||!/^[0-9a-f]{64}$/.test(checksum)||base===null||
-    rawReviewed===null||(rawReviewed!==''&&(reviewed===null||reviewed<base)))return fail('INVALID_DOCUMENT','Invalid binary save metadata.',400);
+    rawReviewed!=='')return fail('INVALID_DOCUMENT','Invalid binary save metadata.',400);
   const replay=row=>row.checksum===checksum&&row.base_revision===base&&row.reviewed_revision===reviewed
     ?reply(receipt(row)):fail('SAVE_ID_REUSED','Save ID reused.',409);
   let previous=await find(id);if(previous)return replay(previous);
@@ -49,16 +52,18 @@ export async function handleBinaryWorkspace(req,route,d,storage,actor){
   if(compressed.length<18||compressed[0]!==31||compressed[1]!==139||compressed[2]!==8||
     new DataView(compressed.buffer).getUint32(compressed.length-4,true)>MAX_JSON_WORKSPACE_BYTES||
     await workspaceChecksum(compressed)!==checksum)return fail('INVALID_DOCUMENT','Invalid gzip header, size trailer or checksum.',400);
-  const expected=reviewed??base;
+  const expected=base;
   if((await current()).revision!==expected)return conflict();
   const count=Math.ceil(compressed.length/MAX_PART_SIZE);
   // Raw binary bind parameters. No base64, decompression, JSON parsing,
   // per-part digest, or business-rule reconciliation on this synthetic path.
+  const now=Date.now();
   const statements=[d.sql('INSERT INTO workspace_v2_generations VALUES(?,?,?,?,?,?,?,?,?)',
-    t,id,expected+1,base,reviewed,checksum,compressed.length,count,Date.now())];
+    t,id,expected+1,base,null,checksum,compressed.length,count,now),
+    d.sql('DELETE FROM teacher_workspaces WHERE teacher_id=?',t)];
   for(let i=0;i<count;i++){
     const part=compressed.slice(i*MAX_PART_SIZE,(i+1)*MAX_PART_SIZE);
-    statements.push(d.sql('INSERT INTO workspace_v2_parts VALUES(?,?,?,?)',t,id,i,part.buffer));
+    statements.push(d.sql('INSERT INTO teacher_workspaces (teacher_id,part_number,total_parts,revision,compressed_data,updated_at) VALUES(?,?,?,?,?,?)',t,i,count,expected+1,part.buffer,now));
   }
   try{await d.batch(statements);}
   catch(error){
