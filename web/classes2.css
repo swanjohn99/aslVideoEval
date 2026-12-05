@@ -27,3 +27,11 @@ body.cloud-classes-mode.classes2-preview .browser-expanded-row>.browser-end-cell
 .classes2-preview .classes2-rich-text:focus{outline:2px solid #2563eb;outline-offset:2px}
 .classes2-preview .classes2-assessment-editor fieldset{min-width:0;border:1px solid #d9e0e8;border-radius:8px;padding:10px;margin:8px 0;display:grid;gap:8px}
 .classes2-preview .classes2-assessment-editor input[type=checkbox]{width:auto;min-height:0}
+
+/* One dialog width and the same original Classes section spacing for every node. */
+.classes2-preview .classes2-node-editor .class-settings-section{min-width:0}
+.classes2-preview .classes2-node-editor .class-settings-section textarea{min-height:110px;resize:vertical}
+.classes2-preview .classes2-node-editor .classes2-instructional-editor,.classes2-preview .classes2-node-editor .classes2-assessment-editor{border-top:0;padding-top:17px}
+.classes2-preview .classes2-video-placeholder{min-height:110px;display:grid;place-items:center;border-radius:8px;background:#f0f4f8;color:#526273}
+.classes2-preview .classes2-node-editor .unit-lesson-video-actions{display:flex;flex-wrap:wrap;gap:8px}
+.classes2-preview .classes2-node-editor .class-settings-section input[type=checkbox]{width:auto;min-height:0}

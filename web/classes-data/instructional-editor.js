@@ -11,10 +11,16 @@ const tagForMark={bold:'strong',italic:'em',underline:'u',strike:'s',code:'code'
 // One instructional content editor for lessons and assignments. Media in the
 // isolated preview are references, never arbitrary URLs or actual R2 uploads.
 export function createInstructionalEditor(item){
-  const root=el('section');root.className='classes2-instructional-editor';
+  const root=el('section');root.className='class-settings-section classes2-instructional-editor';root.dataset.editorSection='instructional';
   root.append(el('h3','Instructional content'));
   const video=el('input');video.value=item.asset_id??'';video.placeholder='Existing synthetic asset ID';
-  root.append(field('Video reference (optional)',video),el('p','Classes 2 uses synthetic asset references only. Actual media upload/playback is not connected.'));
+  const frame=el('div');frame.className='unit-lesson-video-frame classes2-video-placeholder';
+  const status=el('p',video.value?'Synthetic video reference attached':'No video attached');status.setAttribute('role','status');frame.append(status);
+  video.addEventListener('input',()=>{status.textContent=video.value.trim()?'Synthetic video reference attached':'No video attached';});
+  const actions=el('div');actions.className='unit-lesson-video-actions';
+  for(const label of ['Record','Upload']){const b=button(label,()=>{});b.disabled=true;b.title='Media integration is not connected in Classes 2';actions.append(b);}
+  const remove=button('Remove video',()=>{video.value='';status.textContent='No video attached';});actions.append(remove);
+  root.append(frame,actions,field('Video reference (optional)',video),el('p','Synthetic asset references only. Actual recording, upload and playback are not connected.'));
   const original=item.description??null;
   if(original!==null&&typeof original!=='string'&&(original.type!=='doc'||!Array.isArray(original.content))){
     root.append(el('p','Legacy formatted content is retained unchanged. Conversion to the structured document is not connected.'));
