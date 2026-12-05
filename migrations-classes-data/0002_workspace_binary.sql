@@ -1,18 +1,4 @@
 -- Opt-in Classes2 teacher workspace, never applied to the primary LMS DB.
--- The latest committed generation is the head; no separately mutable pointer.
-CREATE TABLE IF NOT EXISTS workspace_v2_generations (
-  teacher_id TEXT NOT NULL,
-  save_id TEXT NOT NULL,
-  revision INTEGER NOT NULL CHECK(revision>0),
-  base_revision INTEGER NOT NULL CHECK(base_revision>=0),
-  reviewed_revision INTEGER CHECK(reviewed_revision IS NULL OR reviewed_revision>=base_revision),
-  checksum TEXT NOT NULL CHECK(length(checksum)=64),
-  compressed_bytes INTEGER NOT NULL CHECK(compressed_bytes BETWEEN 1 AND 3600000),
-  part_count INTEGER NOT NULL CHECK(part_count=(compressed_bytes+1799999)/1800000),
-  accepted_at INTEGER NOT NULL,
-  PRIMARY KEY(teacher_id,save_id),
-  UNIQUE(teacher_id,revision)
-);
 CREATE TABLE IF NOT EXISTS teacher_workspaces (
   teacher_id TEXT NOT NULL,
   part_number INTEGER NOT NULL,
@@ -20,27 +6,27 @@ CREATE TABLE IF NOT EXISTS teacher_workspaces (
   revision INTEGER NOT NULL,
   compressed_data BLOB NOT NULL,
   updated_at INTEGER NOT NULL,
+  last_save_id TEXT,
   PRIMARY KEY(teacher_id,part_number)
 );
--- Evaluated inside the same D1 batch as the generation, receipt, and parts.
-CREATE TRIGGER IF NOT EXISTS workspace_v2_revision_guard
-BEFORE INSERT ON workspace_v2_generations
+-- BEFORE INSERT also fires on the part-zero UPSERT's conflict path.
+-- It runs before any changes in the batch and is the compare-and-swap.
+CREATE TRIGGER IF NOT EXISTS teacher_workspaces_revision_guard
+BEFORE INSERT ON teacher_workspaces
+WHEN NEW.part_number=0
 BEGIN
   SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM experiment_state WHERE singleton=1 AND lifecycle_mode='preview' AND writes_available=1)
     THEN RAISE(ABORT,'workspace writes disabled') END;
-  SELECT CASE WHEN COALESCE(
-    (SELECT MAX(revision) FROM workspace_v2_generations WHERE teacher_id=NEW.teacher_id),
+  SELECT CASE WHEN NEW.last_save_id IS NULL OR NEW.revision<>COALESCE(
+    (SELECT revision FROM teacher_workspaces WHERE teacher_id=NEW.teacher_id AND part_number=0),
     (SELECT revision FROM teacher_heads WHERE teacher_id=NEW.teacher_id),0
-  )<>NEW.base_revision
-  OR NEW.reviewed_revision IS NOT NULL
-  OR NEW.revision<>NEW.base_revision+1
+  )+1 OR EXISTS(SELECT 1 FROM teacher_workspaces WHERE teacher_id=NEW.teacher_id AND part_number=0 AND last_save_id=NEW.last_save_id)
     THEN RAISE(ABORT,'workspace revision changed') END;
 END;
--- Once a teacher uses the binary path, stale legacy clients cannot advance
--- the old head (including a legacy save that began before the cutover).
-CREATE TRIGGER IF NOT EXISTS workspace_v2_freeze_legacy_head
+-- Once binary storage is authoritative, stale legacy saves cannot move the head.
+CREATE TRIGGER IF NOT EXISTS teacher_workspaces_freeze_legacy_head
 BEFORE UPDATE OF revision,generation_id ON teacher_heads
-WHEN EXISTS(SELECT 1 FROM workspace_v2_generations WHERE teacher_id=OLD.teacher_id)
+WHEN EXISTS(SELECT 1 FROM teacher_workspaces WHERE teacher_id=OLD.teacher_id AND part_number=0)
 BEGIN
   SELECT RAISE(ABORT,'workspace revision changed');
 END;
