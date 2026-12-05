@@ -10,3 +10,7 @@ Run 47459398330 successfully deployed the Worker and its isolated binding, but p
 ## Explicit Classes2 UI repair deployment
 
 Owner requested staging deployment of merged PR #246 (163d15a). Use the existing staging-only activation trigger for this specific Classes2 repair because the connected GitHub client cannot dispatch workflows directly. Preserve the existing staging preview, isolated database, synthetic workspace and release verification gates. No production deployment or permanent workflow trigger changes are requested.
+
+## Explicit Classes2 save acknowledgment deployment
+
+Owner requested deployment of the server-confirmed save acknowledgment to staging. Use the existing staging-only activation trigger for this explicit release because the GitHub connector does not expose workflow dispatch. Preserve the isolated database, synthetic workspace, preview mode and all release verification gates. No production deployment or permanent trigger changes requested.
