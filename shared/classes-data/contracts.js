@@ -309,8 +309,11 @@ export function validateReconciliations(v) {
   return v;
 }
 export function validateCandidateRecords(v) {
-  keys(v,['request','workspace','fences'],['archived']);validateCommitRequest(v.request);validateFences(v.fences);
-  object(v.workspace);if(own(v,'archived'))array(v.archived,object);return v;
+  keys(v,['request','workspace','fences','classes']);validateCommitRequest(v.request);validateFences(v.fences);
+  keys(v.workspace,['schema_version','teacher_id','revision','archive_catalog_revision']);
+  if(v.workspace.schema_version!==PROTOCOL_VERSION)fail('Unsupported workspace schema');
+  id(v.workspace.teacher_id);integer(v.workspace.revision);integer(v.workspace.archive_catalog_revision);
+  validateRecordSource(v.classes);return v;
 }
 export function validateSaveStatus(v) {
   if(v===null)return v;

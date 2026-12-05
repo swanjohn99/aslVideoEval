@@ -4,7 +4,7 @@ import {gzipSync} from 'node:zlib';
 import {canonicalJson,hashJson,sha256,requestHash,verifyCommitRequest,validateAction,validateErrorEnvelope,validateReceipt,validateCommitRequest,MAX_RAW_CHUNK_BYTES,logicalDescriptor,ContractError} from '../../../shared/classes-data/contracts.js';
 import {StreamingSha256,encodeDocument,decodeDocument,readUtf8,verifyChunk,splitDescriptor,joinDescriptor,pageReferences} from '../../../shared/classes-data/codec.js';
 import {classRecords,validateClass,validateWorkspace,definitionRevision,fixtureId,newEntityId,canParticipate} from '../../../shared/classes-data/model.js';
-import {createExamples,createMemoryStorage,createMemoryViews,createMemorySave,createMemoryWorkspaceStore,createMemoryClassesAdapter,fixtureActors} from '../../helpers/classes-data-contracts.js';
+import {candidateClasses,createExamples,createMemoryStorage,createMemoryViews,createMemorySave,createMemoryWorkspaceStore,createMemoryClassesAdapter,fixtureActors} from '../../helpers/classes-data-contracts.js';
 
 const bytes=s=>new TextEncoder().encode(s);
 const collect=async stream=>{const out=[];for await(const item of stream)out.push(item);return out;};
@@ -163,7 +163,8 @@ async function stage(s,e,save_id='save:commit'){
   const state=await s.readPlanningState(teacher,[e.course.id]),request=await makeRequest(state.root,save_id,state.head.revision);
   const workspace=structuredClone(s.inspect().workspace);workspace.revision++;workspace.classes[0].revision++;workspace.classes[0].title+=' edited';
   const fences={revision:state.head.revision,activity_epoch:state.head.activity_epoch,policy_epoch:state.head.policy_epoch,clock_revision:state.clock.revision};
-  const candidate_id=await s.stageCandidate(teacher,save_id,{request,workspace,fences});
+  const {classes,...header}=workspace;
+  const candidate_id=await s.stageCandidate(teacher,save_id,{request,workspace:header,fences,classes:candidateClasses(workspace,[e.archived])});
   const c=await s.readCandidate(teacher,candidate_id);
   await s.sealCandidate(teacher,candidate_id,{fences,root_hash:c.root.raw_sha256,document_count:c.document_count});
   return {save_id,candidate_id,request_hash:request.request_hash,expected_revision:state.head.revision,reconciliations:[]};
@@ -208,4 +209,21 @@ test('browser double freezes immutable save and preserves dirty work on hydrate'
   assert.equal(store.inspect().working.revision,3);
   const adapter=await createMemoryClassesAdapter(store,{comparison:async()=>e.workspace});
   assert.equal((await adapter.openComparison(root.generation_id)).read_only,true);
+});
+
+test('candidate streams reject duplicate scopes and interrupted input without publishing',async()=>{
+  const e=await createExamples(),s=await createMemoryStorage({examples:e});
+  const head=await s.readHead(teacher),root=await s.readRoot(teacher);
+  const {classes,...workspace}=e.workspace;
+  const fences={revision:head.revision,activity_epoch:head.activity_epoch,policy_epoch:head.policy_epoch,clock_revision:0};
+  const request=await makeRequest(root,'save:stream');
+  await assert.rejects(s.stageCandidate(teacher,request.save_id,{request,workspace,fences,
+    classes:candidateClasses(e.workspace,[e.course])}),{code:'INVALID_DOCUMENT'});
+  const broken={async *[Symbol.asyncIterator](){
+    yield {scope:'working',records:classRecords(e.course)};
+    throw new Error('source interrupted');
+  }};
+  await assert.rejects(s.stageCandidate(teacher,request.save_id,{request,workspace,fences,classes:broken}),/source interrupted/);
+  assert.deepEqual(await s.readHead(teacher),head);
+  assert.equal(await s.readSave(teacher,request.save_id),null);
 });

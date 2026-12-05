@@ -1,5 +1,5 @@
 import {
-  MAX_RAW_CHUNK_BYTES,MAX_GZIP_CHUNK_BYTES,MAX_PAGE_REFERENCES,
+  MAX_RAW_CHUNK_BYTES,MAX_GZIP_CHUNK_BYTES,MAX_PAGE_REFERENCES,ContractError,
   fail,id,integer,sha256,hashJson,logicalDescriptor,validateChunkDescriptor,
   validateDocumentDescriptor,validateRootDescriptor,validateDescriptorPage
 } from './contracts.js';
@@ -79,7 +79,7 @@ export async function verifyChunk(descriptor,gzip){
   if(gzip.length!==descriptor.gzip_bytes)fail('Compressed length mismatch');
   let raw;
   try{raw=await collectBounded(byteStream(gzip).pipeThrough(new DecompressionStream('gzip')),descriptor.raw_bytes,'INVALID_DOCUMENT');}
-  catch(e){if(e.code)throw e;fail('Corrupt or truncated gzip');}
+  catch(e){if(e instanceof ContractError)throw e;fail('Corrupt or truncated gzip');}
   if(raw.length!==descriptor.raw_bytes||await sha256(raw)!==descriptor.raw_sha256)fail('Raw chunk mismatch');
   return raw;
 }
@@ -132,7 +132,7 @@ export async function* decodeUtf8(rawStream){
   try{
     for await(const bytes of rawStream){const text=decoder.decode(bytes,{stream:true});if(text)yield text;}
     const tail=decoder.decode();if(tail)yield tail;
-  }catch(e){if(e.code)throw e;fail('Invalid UTF-8 or document stream');}
+  }catch(e){if(e instanceof ContractError)throw e;fail('Invalid UTF-8 or document stream');}
 }
 export async function readUtf8(rawStream){
   const pieces=[];for await(const text of decodeUtf8(rawStream))pieces.push(text);return pieces.join('');

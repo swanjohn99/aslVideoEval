@@ -1,13 +1,13 @@
 // Executable provider doubles. Intentionally not imported by the running app.
 // These model protocol behavior, not persistence, SQL or the production planner.
 import {
-  PROTOCOL_VERSION,fail,id,integer,canonicalJson,hashJson,validateActor,validateAction,
+  PROTOCOL_VERSION,fail,id,integer,keys,oneOf,validateRecordSource,canonicalJson,hashJson,validateActor,validateAction,
   validateTeacherHead,validateRootDescriptor,validateReceipt,validateActivityCommand,
   validateMembershipCommand,validatePreferenceCommand,verifyCommitRequest,
   validateDocumentDescriptor,assertPorts,logicalDescriptor,validateFences,validateSealExpectation,validateCommitPlan,validateCatalogContinuation,validateViewIdentity,validateCandidateRecords
 } from '../../shared/classes-data/contracts.js';
 import {encodeDocument,decodeDocument,verifyChunk,splitDescriptor} from '../../shared/classes-data/codec.js';
-import {fixtureId,definitionRevision,classRecords,materializeClass,isPublished,canParticipate,validateWorkspace} from '../../shared/classes-data/model.js';
+import {fixtureId,definitionRevision,classRecords,materializeClass,isPublished,canParticipate,validateWorkspace,validateClass} from '../../shared/classes-data/model.js';
 
 const clone=v=>structuredClone(v);
 const jsonEqual=(a,b)=>canonicalJson(a)===canonicalJson(b);
@@ -152,15 +152,23 @@ export async function createMemoryStorage({examples,actors=fixtureActors}={}){
       const s=saves.get(save_id)??{};
       if(s.request_hash&&s.request_hash!==records.request.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
       if(s.receipt)return s.receipt.generation_id;
-      const ws=await validateWorkspace(records.workspace);if(ws.teacher_id!==teacher)forbidden();
+      if(records.workspace.teacher_id!==teacher)forbidden();
+      const ws={...clone(records.workspace),classes:[]},archive=[],seen=new Set();
+      // Only this fixture double materializes trees. Production consumes each
+      // class record stream incrementally into its external spool.
+      for await(const entry of records.classes){
+        keys(entry,['scope','records']);oneOf(entry.scope,['working','archived']);validateRecordSource(entry.records);
+        const course=await materializeClass(validateClass(entry.records,{seen}));
+        (entry.scope==='working'?ws.classes:archive).push(course);
+      }
+      await validateWorkspace(ws);
       const candidate_id=fixtureId('candidate',save_id);
       if(candidates.has(candidate_id))fail('Candidate already staged','STATE_CHANGED');
-      const archive=clone(records.archived??archived);
       const generation=fixtureId('generation',save_id);
       const bundle=await prepare(ws,archive,generation);
       if(candidates.has(candidate_id))changed();
       if(saves.get(save_id)?.request_hash&&saves.get(save_id).request_hash!==records.request.request_hash)fail('Save ID reused','SAVE_ID_REUSED');
-      candidates.set(candidate_id,{save_id,records:clone(records),workspace:ws,archive,bundle,state:'staging'});
+      candidates.set(candidate_id,{save_id,records:{request:clone(records.request),fences:clone(records.fences)},workspace:ws,archive,bundle,state:'staging'});
       saves.set(save_id,{request_hash:records.request.request_hash});return candidate_id;
     },
     async sealCandidate(a,candidate_id,expected){
@@ -352,3 +360,11 @@ export async function createMemoryClassesAdapter(store,transport){
     async openComparison(generation_id){return {read_only:true,workspace:await transport.comparison(generation_id)};}};
 }
 export const browserDoubles=assertPorts({createWorkspaceStore:createMemoryWorkspaceStore,createClassesAdapter:createMemoryClassesAdapter},'browser');
+
+// One-shot candidate source, shared by save producers and storage consumers.
+export function candidateClasses(workspace,archived=[]){
+  return {async *[Symbol.asyncIterator](){
+    for(const course of workspace.classes)yield {scope:'working',records:classRecords(course)};
+    for(const course of archived)yield {scope:'archived',records:classRecords(course)};
+  }};
+}
