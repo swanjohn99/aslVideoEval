@@ -63,6 +63,24 @@ test('Classes2 outer schedule labels use the published start immediately, includ
     assert.equal(scheduleDate(fields.start,fields.timezone),'2026-12-04');
     assert.equal(fields.endKey,kind==='assignment'?'due_at':'ends_at');
     assert.equal(classes2ScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
+    const dated=applyCommand(workspace,{type:'patch',target_id:id,fields:{starts_at:now+86400000}}).workspace;
+    const published=applyCommand(dated,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
+    const pc=renderWorkspace(published).classes_teaching[0],pu=pc.units[0];
+    const scheduled=kind==='class'?pc:kind==='unit'?pu:pu.content_items.find(i=>i.id===id);
+    assert.equal(scheduled.starts_at,now+86400000);
+    assert.match(classes2ScheduleRange(kind,scheduled,timezone,'en-US'),/^Dec 5, 2026 to /);
+    const republished=applyCommand(applyCommand(next,{type:'lifecycle',target_id:id,operation:'draft'}).workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now+86400000}).workspace;
+    const rc=renderWorkspace(republished).classes_teaching[0],ru=rc.units[0];
+    const repeated=kind==='class'?rc:kind==='unit'?ru:ru.content_items.find(i=>i.id===id);
+    assert.equal(repeated.starts_at,now);
+    assert.equal(classes2ScheduleRange(kind,repeated,timezone,'en-US'),classes2ScheduleRange(kind,row,timezone,'en-US'));
+  }
+  for(const target_id of ['c','u']){
+    const published=applyCommand(workspace,{type:'lifecycle',target_id,operation:'publish_all'},{now:()=>now}).workspace;
+    const c=renderWorkspace(published).classes_teaching[0],u=c.units[0];
+    const affected=target_id==='c'?[c,u,...u.content_items]:[u,...u.content_items];
+    assert.ok(affected.every(node=>node.starts_at===now));
+    if(target_id==='u')assert.equal(c.starts_at,null);
   }
   const end=Date.UTC(2026,11,12,5);
   assert.equal(classes2ScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');
