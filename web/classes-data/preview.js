@@ -1,3 +1,6 @@
+import {createInstructionalEditor} from './instructional-editor.js';
+import {createAssessmentEditor} from './assessment-editor.js';
+import {isInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {createWorkspaceStore} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
@@ -191,18 +194,16 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
   const dialog=el('dialog','class-settings-dialog'+(kind==='unit'?' unit-settings-dialog':'')),form=el('form'),body=el('div','class-settings-body'),fields=el('section','class-settings-section classes2-edit-fields'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   dialog.setAttribute('aria-label',(item?'Edit ':'Create ')+kind);msg.setAttribute('role','alert');
   const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';fields.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
-  let start,period,grace,description,zone,deadline,originalDescription;
+  let start,period,grace,instructional,assessment,zone,deadline;
   if(item&&!renameOnly){
     zone=item.timezone||course?.timezone||'UTC';deadline=item.deadline_time||course?.deadline_time||'23:59';
     start=el('input');start.type='date';start.value=scheduleDate(item.starts_at,zone);
     period=createSliderPeriod({kind,start:item.starts_at,end:kind==='assignment'?item.due_at:item.ends_at,timezone:zone,deadlineTime:deadline,startInput:start,endLabel:kind==='assignment'?'Due date':'End date'});
     fields.append(period.group);
     if(kind==='assignment'){grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.value=item.grace_days||0;fields.append(field('Grace period (days)',grace));}
-    if(kind==='lesson'||kind==='assignment'){
-      description=el('textarea');originalDescription=typeof item.description==='string'?item.description:'';
-      description.value=originalDescription;
-      if(item.description!==null&&typeof item.description!=='string'){description.disabled=true;description.placeholder='Structured description is retained; rich-text editing is not connected in this experiment.';}
-      fields.append(field('Description',description),el('p','form-note','Video, library and quiz authoring are not connected in Classes 2.'));
+    if(isInstructionalContent(kind)){
+      instructional=createInstructionalEditor(item);fields.append(instructional.element);
+      if(kind==='assignment'){assessment=createAssessmentEditor(item);fields.append(assessment.element);}
     }
   }
   const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
@@ -223,7 +224,8 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
           if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,zone);
           const end=period.changedEnd();if('end' in end)patch[kind==='assignment'?'due_at':'ends_at']=scheduleTimestamp(end.end,zone,true,deadline);
           if(grace&&Number(grace.value)!==item.grace_days)patch.grace_days=Number(grace.value);
-          if(description&&!description.disabled&&description.value!==originalDescription)patch.description=description.value||null;
+          if(instructional)Object.assign(patch,instructional.changedPatch());
+          if(assessment)Object.assign(patch,assessment.changedPatch());
         }
         if(renameOnly&&name!==item.title)await command({type:'rename',target_id:item.id,title:name});
         else if(Object.keys(patch).length)await command({type:'patch',target_id:item.id,fields:patch});
