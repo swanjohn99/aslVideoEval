@@ -18,7 +18,7 @@ const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,save
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
 const comparison=new URL(location.href).searchParams.get('comparison');
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
+let adapter,latest=null,account,writes=false,strictRevision=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 const query=()=>$('class-search').value.trim();
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy&&!comparison);
@@ -69,7 +69,7 @@ function renderSaveStatus(){
   else if(savingWorkspace||s?.status==='sending'){label='Saving workspace…';}
   else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false&&!s.pending)){label='Saved locally · Not synced';tone='warning';}
   else if(s?.status==='pending'||s?.status==='unknown'||s?.pending&&!['conflict','rejected'].includes(s.status)){label='Save not confirmed · Retry to verify';tone='warning';}
-  else if(s?.status==='conflict'){label='Save conflict · Local changes retained';tone='warning';}
+  else if(s?.status==='conflict'){label=Number.isSafeInteger(s.conflict?.current_revision)?'Save conflict · Your revision '+s.baseRevision+'; server revision '+s.conflict.current_revision+' · Local changes retained':'Save conflict · Local changes retained';tone='warning';}
   else if(s?.status==='rejected'){label='Save rejected · Local changes retained';tone='warning';}
   else if(s?.dirty){label='Unsaved changes';tone='warning';}
   else if(last){label='Successfully saved';tone='success';}
@@ -84,7 +84,8 @@ function renderControls(){
   $('add-class').disabled=!canEdit();
   $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected','reviewing'].includes(latest.status);
   $('refresh').disabled=busy||!latest?.dashboard;
-  $('compare').hidden=latest?.status!=='conflict';$('review').hidden=!writes||!['conflict','reviewing'].includes(latest?.status);
+  $('compare').hidden=strictRevision||latest?.status!=='conflict';$('review').hidden=!writes||!['conflict','reviewing'].includes(latest?.status);
+  if(strictRevision){$('review').textContent='Discard changes and reload';$('review').disabled=busy||!latest?.canDiscard||navigator.onLine===false;}
   $('correct').hidden=!writes||latest?.status!=='rejected';
   if(latest)notice(latest.serverConfirmed?'Workspace saved on the server. Refreshing the browser copy is a separate step.':'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
 }
@@ -211,7 +212,7 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
   }});
 }
 async function start(){
-  const status=await request('/status');account=status.account_id;writes=status.writes_available===true;
+  const status=await request('/status');account=status.account_id;writes=status.writes_available===true;strictRevision=status.binary_workspace===true;
   $('tools').hidden=false;
   $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
   if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
@@ -225,7 +226,7 @@ $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
 $('compare').onclick=()=>run(()=>adapter.openComparison());
-$('review').onclick=()=>run(()=>serverAction(async()=>{const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);},{saving:true}));
+$('review').onclick=()=>run(()=>serverAction(async()=>{if(strictRevision){if(confirm('Discard your unsaved workspace and reload the latest server revision?'))await adapter.discardAndReload();return;}const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);},{saving:true}));
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
