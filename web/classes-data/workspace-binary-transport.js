@@ -39,9 +39,9 @@ export function createBinaryWorkspaceTransport(){
       const workspace=await inWorker({operation:'decode',compressed,checksum},[compressed.buffer]);
       return {...workspace,revision:head.revision};
     },
-    async readSave(id){
-      const result=await request('/workspace-v2/save/'+encodeURIComponent(id));
-      return result.receipt?result:legacy.readSave(id);
+    async readSave(id,protocolVersion){
+      if(protocolVersion===2)return request('/workspace-v2/save/'+encodeURIComponent(id));
+      return legacy.readSave(id);
     },
     async commit(frozen){
       if(frozen.protocol_version!==2)return legacy.commit(frozen);
