@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {resolve,join} from 'node:path';
-import {readJson,readTeacher,verified} from './artifacts.mjs';
+import {readJson,readTeacher,verified,fixtureFingerprint} from './artifacts.mjs';
 import {json,hash,VERSION} from './generate.mjs';
 import {classRecords,validateClass,canParticipate} from '../../shared/classes-data/model.js';
 import {encodeDocument} from '../../shared/classes-data/codec.js';
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS chunks(teacher TEXT NOT NULL,doc TEXT NOT NULL,ordina
 `;
 export async function loadLocal(directory,database,expectedFingerprint,{stopAfter=Infinity}={}){
   const root=resolve(directory),manifest=await readJson(join(root,'manifest.json'));
-  const fingerprint=hash(json(manifest.identity));
+  const fingerprint=fixtureFingerprint(manifest);
   if(!manifest.complete||manifest.identity.synthetic!==true||manifest.identity.version!==VERSION||fingerprint!==expectedFingerprint)throw new Error('Explicit synthetic fixture fingerprint required');
   if(!database.endsWith('.classes-fixture.sqlite'))throw new Error('Only dedicated local .classes-fixture.sqlite files are permitted');
   if(manifest.counts.teachers>50||manifest.counts.students>3000||manifest.counts.classes>3150||manifest.counts.items>252000||manifest.counts.events>45000||manifest.counts.memberships>189000||manifest.teachers.length!==manifest.counts.teachers)throw new Error('Fixture row cap exceeded');
@@ -50,6 +50,8 @@ export async function loadLocal(directory,database,expectedFingerprint,{stopAfte
       if(completed>=stopAfter)return {complete:false,fingerprint};
       if(data.students.length>60||data.workspace.classes.length>63||data.events.length>900||data.memberships.length>3780)throw new Error('Teacher row cap exceeded');
       const seen=new Set(),targets=new Map(),active=new Set();
+      const actualItems=data.workspace.classes.reduce((n,c)=>n+c.units.reduce((m,u)=>m+u.items.length,0),0);
+      if(actualItems>5040||actualItems!==entry.counts.items||data.workspace.classes.some(c=>c.units.length>8||c.units.some(u=>u.items.length>10)))throw new Error('Item row cap or count mismatch');
       db.exec('BEGIN IMMEDIATE');
       try{
         p.teacher.run(t,entry.raw_sha256);

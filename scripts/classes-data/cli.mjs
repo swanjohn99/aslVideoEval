@@ -1,14 +1,13 @@
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {generateArtifacts} from './artifacts.mjs';
-import {hash,json} from './generate.mjs';
+import {generateArtifacts,fixtureFingerprint} from './artifacts.mjs';
 import {loadLocal} from './load-local.mjs';
 import {measure} from './measure.mjs';
 const [command,...args]=process.argv.slice(2);
 let result;
 if(command==='generate'&&args.length>=1&&args.length<=3){
   const [out,mode='smoke',seed='20261204']=args;
-  const manifest=await generateArtifacts(out,{mode,seed});result={counts:manifest.counts,identity:manifest.identity,fingerprint:hash(json(manifest.identity)),complete:manifest.complete};
+  const manifest=await generateArtifacts(out,{mode,seed});result={counts:manifest.counts,identity:manifest.identity,fingerprint:fixtureFingerprint(manifest),complete:manifest.complete};
 }else if(command==='load-local'&&args.length===3){
   result=await loadLocal(...args);
 }else if(command==='measure'&&args.length===5){

@@ -1,18 +1,23 @@
 import {gzipSync} from 'node:zlib';
-import {encodeDocument,splitDescriptor,joinDescriptor,decodeDocument,readUtf8} from '../../shared/classes-data/codec.js';
+import {encodeDocument,splitDescriptor,joinDescriptor,decodeDocument,readUtf8,pageReferences} from '../../shared/classes-data/codec.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
-import {entropy,hash} from './generate.mjs';
+import {entropy,hash,generate} from './generate.mjs';
 
 const bytes=value=>Buffer.from(canonicalJson(value));
 export async function* stressCases(seed){
   const prefix='{"text":"';
   const text='a'.repeat(999999-Buffer.byteLength(prefix))+'🤟'+'z'.repeat(1000000);
+  const {value:fixture}=await generate({seed}).next();
+  const course=structuredClone(fixture.workspace.classes[0]);
+  // First lesson can grow without changing any assignment definition hash.
+  course.units[0].items[1].description={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:entropy(seed+':class',2400000)}]}]};
   const valid=[
+    ['large-class','working-class',bytes(course)],
     ['utf8-boundary','working-class',Buffer.from(prefix+text+'"}')],
     ['repetitive','working-class',bytes({description:'repeat '.repeat(350000)})],
     ['entropy','working-class',bytes({description:entropy(seed,2600000)})],
     ['growing-archive','archived-class',bytes({classes:Array.from({length:300},(_,i)=>({id:'archive-'+i,title:'Archive '+i,description:'a'.repeat(5000)}))})],
-    ['oversized-catalog','catalog',bytes({references:Array.from({length:12000},(_,i)=>({id:'class-'+i,title:'Synthetic '+i+' '+entropy(seed+':'+i,100)}))})]
+    ['oversized-catalog','catalog',bytes({pages:pageReferences(Array.from({length:12000},(_,i)=>({id:'class-'+i,title:'Synthetic '+i+' '+entropy(seed+':'+i,100)})))})]
   ];
   for(const [name,kind,raw] of valid){
     const encoded=await encodeDocument(raw,{teacher_id:'synthetic-'+seed,doc_id:name,kind});
@@ -33,6 +38,7 @@ export async function* stressCases(seed){
   const gzip=gzipSync(raw);
   if(gzip.length<1800000)throw new Error('Oversize recipe did not exceed transport bound');
   yield {name:'oversized-transport',valid:false,raw_bytes:raw.length,raw_sha256:hash(raw),gzip_bytes:gzip.length,files:[{name:'0.gz',bytes:gzip}]};
-  yield {name:'duplicate-ids',valid:false,files:[{name:'data.json',bytes:Buffer.from('[{"id":"duplicate"},{"id":"duplicate"}]')}]};
+  const duplicate=structuredClone(fixture.workspace.classes[0]);duplicate.units[0].items[1].id=duplicate.units[0].items[0].id;
+  yield {name:'duplicate-ids',valid:false,files:[{name:'data.json',bytes:bytes(duplicate)}]};
   yield {name:'depth-overflow',valid:false,files:[{name:'data.json',bytes:Buffer.from('['.repeat(80)+'0'+']'.repeat(80))}]};
 }

@@ -45,6 +45,7 @@ export async function generateArtifacts(directory,{seed='20261204',mode='smoke',
   }
   manifest.complete=true;await atomic(manifestPath,json(manifest));return manifest;
 }
+export const fixtureFingerprint=manifest=>hash(json(manifest));
 export async function readTeacher(root,entry){
   const raw=gunzipSync(await verified(root,entry),{maxOutputLength:128*1024*1024});
   if(hash(raw)!==entry.raw_sha256)throw new Error('Teacher raw digest mismatch');

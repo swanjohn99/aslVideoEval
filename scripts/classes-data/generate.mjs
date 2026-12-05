@@ -62,16 +62,22 @@ export async function* generate({seed='20261204',profile=SMOKE}={}){
       classes.push(course);
     }
     // Do not seed any activity in the named first-participation race class.
-    const eligible=[];
+    const eligibleByClass=new Map();
     for(const course of classes)for(const unit of course.units)for(const item of unit.items){
       if(course.id===scenarios.race.class_id||!isPublished(course,unit,item)||item.type!=='assignment')continue;
       const accepted_at=Math.min(CLOCK,item.closes_at-1);
       if(!canParticipate({course,unit,item,membership:true,eligible:true,now:accepted_at}))continue;
-      for(const student_id of item.submission_student_ids)eligible.push({course,item,student_id,accepted_at});
+      if(!eligibleByClass.has(course.id))eligibleByClass.set(course.id,[]);
+      for(const student_id of item.submission_student_ids)eligibleByClass.get(course.id).push({course,item,student_id,accepted_at});
     }
-    if(eligible.length<profile.events)throw new Error('Not enough distinct eligible activity targets');
+    const selected=[],buckets=[...eligibleByClass.values()];
+    for(let offset=0;selected.length<profile.events;offset++){
+      let added=0;for(const bucket of buckets){if(bucket[offset]){selected.push(bucket[offset]);added++;if(selected.length===profile.events)break;}}
+      if(!added)throw new Error('Not enough distinct eligible activity targets');
+    }
+    selected.sort((a,b)=>a.accepted_at-b.accepted_at);
     for(let n=0;n<profile.events;n++){
-      const {course,item,student_id,accepted_at}=eligible[n];
+      const {course,item,student_id,accepted_at}=selected[n];
       const event_id=id(seed,'event',t,n);
       const command={client_event_id:event_id,class_id:course.id,assignment_id:item.id,version:item.version,definition_revision:item.definition_revision,kind:n%5===0?'started':'submitted',expected_policy_revision:1};
       events.push(validateActivityRecord({student_id,command,acceptance:{event_id,accepted_at,definition_revision:item.definition_revision,activity_epoch:n+1}}));
