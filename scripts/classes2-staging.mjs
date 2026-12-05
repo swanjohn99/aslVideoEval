@@ -29,7 +29,7 @@ if(!teacher||teacher.studio_view!=='teaching'||teacher.onboarding_pending)throw 
 if(process.argv[2]==='configure'){
   cfg.d1_databases=cfg.d1_databases.slice(0,1);
   cfg.d1_databases.push({binding:'CLASSES_DATA_DB',database_name:name,database_id:id,migrations_dir:'migrations-classes-data'});
-  cfg.vars.CLASSES_DATA_ENABLED='1';cfg.vars.CLASSES_DATA_TEACHER_IDS=owner;
+  cfg.vars.CLASSES_DATA_ENABLED='1';cfg.vars.CLASSES_DATA_TEACHER_IDS=owner;cfg.vars.CLASSES_DATA_BINARY_ENABLED='1';
   assertStaging(cfg,resourceNames(cfg.vars.LIFECYCLE_RESOURCE_FINGERPRINT));
   await writeFile(cfgPath,JSON.stringify(cfg,null,2)+'\n');
   console.log('Verified isolated Classes2 binding and existing staging teacher.');
@@ -37,11 +37,12 @@ if(process.argv[2]==='configure'){
   const settings=await cf('/workers/scripts/clipresponse-staging/settings');
   const binding=n=>settings.bindings?.find(b=>b.name===n);
   if((binding('DB')?.id??binding('DB')?.database_id)!==authId||(binding('CLASSES_DATA_DB')?.id??binding('CLASSES_DATA_DB')?.database_id)!==id||
-    binding('CLASSES_DATA_ENABLED')?.text!=='1'||binding('CLASSES_DATA_TEACHER_IDS')?.text!==owner)throw Error('Deployed binding differs from verified configuration');
+    binding('CLASSES_DATA_ENABLED')?.text!=='1'||binding('CLASSES_DATA_BINARY_ENABLED')?.text!=='1'||binding('CLASSES_DATA_TEACHER_IDS')?.text!==owner)throw Error('Deployed binding differs from verified configuration');
   const page=await fetch(origin+'/classes2',{redirect:'manual',signal:AbortSignal.timeout(15000)});
   if(page.status!==200)throw Error('Public Classes2 page unavailable');
   const denied=await fetch(origin+'/api/classes-data/status',{signal:AbortSignal.timeout(15000)});
-  if(denied.status!==200||(await denied.json()).account_id!==owner)throw Error('Public Classes2 API unavailable');
+  const deployedStatus=await denied.json();
+  if(denied.status!==200||deployedStatus.account_id!==owner||deployedStatus.binary_workspace!==true)throw Error('Public Classes2 API unavailable');
   // Direct D1 administration adapter: only the verified new database is used.
   // Serialize values as SQLite literals, including BLOBs; no credentials or
   // untrusted SQL are taken from requests. Batch uses D1's atomic API.
@@ -66,11 +67,22 @@ if(process.argv[2]==='configure'){
     const req=new Request(origin+'/api/classes-data'+route,body===undefined?{}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
     const r=await handleClasses2(req,env,{id:owner},'/api/classes-data'+route);const j=await r.json();if(!r.ok)throw Error(route+': '+JSON.stringify(j));return j;
   }
-  const wasWritable=state.writes_available===1;
+  const wasWritable=state.writes_available===1;let returnFromActivation=false;
   try{
     if(!wasWritable)await query(id,{sql:"UPDATE experiment_state SET writes_available=1 WHERE singleton=1 AND lifecycle_mode='preview'"});
     let s=await call('/status');
     if(!s.initialized)await call('/bootstrap',{});
+    // The activation adapter uses the legacy fixture seed only before any
+    // binary save. Never seed or replace a workspace after binary cutover.
+    const binary=await query(id,{sql:'SELECT revision FROM workspace_v2_generations WHERE teacher_id=? ORDER BY revision DESC LIMIT 1',params:[owner]});
+    if(binary[0].results.length){
+      const head=await fetch(origin+'/api/classes-data/workspace-v2/manifest',{signal:AbortSignal.timeout(15000)});
+      const value=await head.json();
+      if(!head.ok||value.binary_v2!==true||value.revision!==binary[0].results[0].revision)throw Error('Binary workspace head verification failed');
+      console.log('Existing binary workspace retained and verified.');
+      returnFromActivation=true;
+    }
+    if(!returnFromActivation){
     const head=await call('/teacher/manifest');
     const current=await call('/teacher/generation/'+head.generation_id);
     if(current.workspace.classes.length===0&&current.workspace.archive_catalog.length===0&&head.revision===1){
@@ -89,6 +101,7 @@ if(process.argv[2]==='configure'){
       if(saved.workspace.classes[0]?.id!=='classes2-fixture-course')throw Error('Synthetic fixture was not committed');
       console.log('Synthetic class, unit, lesson and assignment committed; verified receipt replay.');
     }else console.log('Existing workspace retained; no fixture overwrite.');
+    }
     const final=await status();if(final.writes_available!==1)throw Error('Write activation not acknowledged');
     console.log('Classes2 route, authorization boundary, D1 binding and teacher workspace verified.');
   }catch(e){if(!wasWritable)await query(id,{sql:"UPDATE experiment_state SET writes_available=0 WHERE singleton=1"});throw e;}
