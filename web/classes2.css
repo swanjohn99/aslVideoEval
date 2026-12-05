@@ -11,3 +11,7 @@
 .classes2-preview .classes2-save-status[data-tone=success]{color:#166534}
 .classes2-preview .classes2-save-status[data-tone=warning]{color:#92400e}
 @media(max-width:680px){.classes2-preview .account-actions{flex-wrap:wrap}.classes2-preview .classes2-save-status{text-align:left;max-width:100%}}
+
+/* Renaming remains available on expanded branches as well as collapsed ones.
+   The button's disabled state still follows the adapter's editing safeguards. */
+body.cloud-classes-mode.classes2-preview .browser-expanded-row .rename-trigger{display:inline-flex;align-items:center;justify-content:center}
