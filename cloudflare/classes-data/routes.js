@@ -75,7 +75,7 @@ export function stagedReader(d,actor,request,pages){
 }
 export async function handleClasses2(req,env,user,path){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
-  if(!eligible(env,user))return error('FORBIDDEN','This preview requires an allowlisted synthetic teacher account.',403);
+  if(!eligible(env,user))return error('FORBIDDEN','This preview requires an allowlisted staging teacher account.',403);
   if(env.CLASSES_DATA_ENABLED!=='1'||!env.CLASSES_DATA_DB||env.CLASSES_DATA_DB===env.DB)return error('RETRYABLE','The isolated Classes2 database is not configured or enabled.',503);
   if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==ORIGIN)return error('FORBIDDEN','Same-origin requests required.',403);
   try{

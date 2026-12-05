@@ -25,11 +25,18 @@ export function resourceNames(fingerprint) {
   return {database: baseDb + '-' + fingerprint, bucket: baseBucket + '-' + fingerprint};
 }
 
+export function validClasses2Binding(config) {
+  const dbs=config.d1_databases??[];
+  if(dbs.length===1)return true;
+  const extra=dbs[1];
+  return dbs.length===2&&extra.binding==='CLASSES_DATA_DB'&&extra.database_id==='c328f590-25c9-4497-9eac-c57f86f40d4f'&&extra.database_name==='clipresponse-classes-data-staging-data'&&extra.migrations_dir==='migrations-classes-data'&&extra.database_id!==dbs[0]?.database_id&&config.vars?.CLASSES_DATA_ENABLED==='1';
+}
+
 export function assertStaging(config, names = {database: baseDb, bucket: baseBucket}) {
   const db = config.d1_databases?.[0];
   const bucket = config.r2_buckets?.[0];
   if (config.name !== baseDb || config.vars?.APP_ORIGIN !== stagingOrigin ||
-      config.d1_databases.length !== 1 || config.r2_buckets.length !== 1 ||
+      !validClasses2Binding(config) || config.r2_buckets.length !== 1 ||
       db?.binding !== 'DB' || db.database_name !== names.database ||
       !uuid.test(db.database_id) || db.migrations_dir !== 'migrations-personal' ||
       bucket?.binding !== 'VIDEOS' || bucket.bucket_name !== names.bucket)
