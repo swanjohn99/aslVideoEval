@@ -14,9 +14,9 @@ export function createInstructionalEditor(item){
   const root=el('section');root.className='classes2-instructional-editor';
   root.append(el('h3','Instructional content'));
   const video=el('input');video.value=item.asset_id??'';video.placeholder='Existing synthetic asset ID';
-  root.append(field('Video reference (optional)',video),el('p','form-note: Classes 2 uses synthetic asset references only. Actual media upload/playback is not connected.'));
+  root.append(field('Video reference (optional)',video),el('p','Classes 2 uses synthetic asset references only. Actual media upload/playback is not connected.'));
   const original=item.description??null;
-  if(original!==null&&typeof original!=='string'&&original.type!=='doc'){
+  if(original!==null&&typeof original!=='string'&&(original.type!=='doc'||!Array.isArray(original.content))){
     root.append(el('p','Legacy formatted content is retained unchanged. Conversion to the structured document is not connected.'));
     return {element:root,changedPatch:()=>videoPatch()};
   }
@@ -33,14 +33,14 @@ export function createInstructionalEditor(item){
     token.textContent='['+node.type+': '+label+']';tokens.set(token,structuredClone(node));return token;
   }
   function render(node){
-    if(!node||typeof node!=='object')return chip({type:'unknown'});
+    if(!node||typeof node!=='object'||Array.isArray(node))return chip({type:'unknown'});
     if(node.type==='text'){
-      if(typeof node.text!=='string'||(node.marks||[]).some(m=>!tagForMark[m.type]||Object.keys(m).some(k=>k!=='type'))||Object.keys(node).some(k=>!['type','text','marks'].includes(k)))return chip(node);
+      if(typeof node.text!=='string'||(node.marks!=null&&!Array.isArray(node.marks))||(node.marks||[]).some(m=>!m||!Object.hasOwn(tagForMark,m.type)||Object.keys(m).some(k=>k!=='type'))||Object.keys(node).some(k=>!['type','text','marks'].includes(k)))return chip(node);
       let result=document.createTextNode(node.text);
       for(const mark of node.marks||[]){const wrap=el(tagForMark[mark.type]);wrap.append(result);result=wrap;}return result;
     }
-    const tag=node.type==='heading'&&Number.isInteger(node.attrs?.level)&&node.attrs.level>=1&&node.attrs.level<=6?'h'+node.attrs.level:tagFor[node.type];
-    if(!tag)return chip(node);
+    const tag=node.type==='heading'&&Number.isInteger(node.attrs?.level)&&node.attrs.level>=1&&node.attrs.level<=6?'h'+node.attrs.level:Object.hasOwn(tagFor,node.type)?tagFor[node.type]:null;
+    if(!tag||(node.content!=null&&!Array.isArray(node.content)))return chip(node);
     const element=el(tag);originalNodes.set(element,structuredClone(node));
     if(node.type==='orderedList'&&Number.isSafeInteger(node.attrs?.start))element.start=node.attrs.start;
     for(const child of node.content||[])element.append(render(child));
