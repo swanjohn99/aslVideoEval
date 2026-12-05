@@ -64,3 +64,37 @@ test('teacher edit first rejects stale definition even with current policy revis
   const result=await h.save.acceptActivity(student,{...h.event('event:new',1),definition_revision:desc.definition_revision});
   assert.equal(result.definition_revision,desc.definition_revision);
 });
+
+test('archive reconciliation advances head and leaves dirty draft unapplied',async()=>{
+  const e=await createExamples();e.workspace.classes[0].ends_at=e.now+1000;
+  const storage=await createMemoryStorage({examples:e}),views=createMemoryViews(storage);
+  const draft=structuredClone(e.workspace);draft.classes[0].title='Unsaved local edit';
+  const save=createTeacherSave({storage,views,readSubmittedSnapshot:async()=>{
+    const {classes,...metadata}=draft;return {metadata,classes:candidateClasses({classes})};
+  }});
+  const head=await storage.readHead(teacher),root=await storage.readRoot(teacher,head.generation_id);
+  const request={protocol_version:1,save_id:'save:archive',base_revision:head.revision,reviewed_revision:null,
+    root_descriptor:root,actions:[],request_hash:'0'.repeat(64)};
+  request.request_hash=await requestHash(request);
+  await storage.advanceClock(fixtureActors.admin,e.now+1000);
+  const response=await save.save(teacher,request);
+  assert.equal(response.code,'WORKSPACE_CHANGED');
+  const current=storage.inspect();
+  assert.equal(current.head.revision,2);
+  assert.equal(current.workspace.classes.length,0);
+  assert.equal(current.archived.find(c=>c.id===e.course.id).title,e.course.title);
+});
+test('simultaneous different saves from one base cannot both commit',async()=>{
+  const h=await harness();h.edit(w=>w.classes[0].title='Updated');
+  const a=await h.request('save:a'),b=await h.request('save:b');
+  const results=await Promise.all([h.save.save(teacher,a),h.save.save(teacher,b)]);
+  assert.equal(results.filter(x=>x.committed_revision===2).length,1);
+  assert.equal(results.filter(x=>x.code==='WORKSPACE_CHANGED').length,1);
+});
+test('membership revocation and exact cutoff reject new events',async()=>{
+  const h=await harness();
+  await h.storage.changeMembership(fixtureActors.admin,{client_operation_id:'membership:one',class_id:h.e.course.id,student_id:student.id,active:false,expected_policy_revision:0});
+  await assert.rejects(h.save.acceptActivity(student,h.event('event:revoked',1)),{code:'FORBIDDEN'});
+  await h.storage.advanceClock(fixtureActors.admin,h.e.assignment.closes_at);
+  await assert.rejects(h.save.acceptActivity(fixtureActors.other,h.event('event:cutoff',1)),{code:'STATE_CHANGED'});
+});

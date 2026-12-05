@@ -43,10 +43,19 @@ export async function readCommittedSnapshot(storage,actor,root,{maxDocumentBytes
 // replayable manifest/record spool rather than the in-memory class map here.
 async function collect(snapshot,teacher){
   if(snapshot?.metadata?.teacher_id!==teacher||snapshot.metadata.schema_version!==1)fail('Workspace owner mismatch','FORBIDDEN');
-  const map=new Map(),seen=new Set();
+  const map=new Map(),seen=new Set();let bytes=0;
+  // Explicit fixture cap until a streaming spool replaces this collector.
+  const encoder=new TextEncoder();
   for await(const entry of snapshot.classes){
     if(!['working','archived'].includes(entry.scope))fail('Invalid class scope');
-    const course=await materializeClass(entry.records);
+    const bounded={async *[Symbol.asyncIterator](){
+      for await(const record of entry.records){
+        bytes+=encoder.encode(canonicalJson(record)).length;
+        if(bytes>16_000_000)fail('Fixture workspace exceeds planner budget','CHUNK_TOO_LARGE');
+        yield record;
+      }
+    }};
+    const course=await materializeClass(bounded);
     for(const id of ids(course)){if(seen.has(id))fail('Duplicate workspace identity');seen.add(id);}
     map.set(course.id,{scope:entry.scope,course});
   }
@@ -77,7 +86,10 @@ export function createTeacherSave({storage,views,readSubmittedSnapshot,
     for(let attempt=0;attempt<=2;attempt++){
       const head=await storage.readHead(actor);
       if(head.revision!==expected(request))return conflict({head,root:await storage.readRoot(actor,head.generation_id)});
-      const current=await collect(await readCurrentSnapshot(actor,await storage.readRoot(actor,head.generation_id)),actor.id);
+      const root=await storage.readRoot(actor,head.generation_id);
+      const snapshot=await readCurrentSnapshot(actor,root);
+      if(snapshot.metadata.revision!==head.revision||snapshot.metadata.archive_catalog_revision!==head.archive_catalog_revision)fail('Committed manifest does not match head');
+      const current=await collect(snapshot,actor.id);
       if(!submitted&&!archiveOnly)submitted=await collect(await readSubmittedSnapshot(actor,request),actor.id);
       const target=archiveOnly?current:submitted;
       const affected=[...new Set([...current.keys(),...target.keys()])];
@@ -107,7 +119,7 @@ export function createTeacherSave({storage,views,readSubmittedSnapshot,
       }
       const planned=new Map(),reconciliations=[];
       let validUntil=null;
-      for(const classId of [...target.keys(),...current.keys()].filter((v,i,a)=>a.indexOf(v)===i)){
+      for(const classId of new Set([...target.keys(),...current.keys()])){
         const old=current.get(classId),next=target.get(classId);
         let result;
         if(old?.scope==='archived'||archiveOnly){
@@ -134,7 +146,11 @@ export function createTeacherSave({storage,views,readSubmittedSnapshot,
         const projected=await views.buildClassView(classRecords(result.course),await viewPolicy(actor,classId,state));
         for await(const record of projected){canonicalJson(record);}
       }
-      const oldEntries=[...current.values()],newEntries=[...planned.values()];
+      const ordered=new Map();
+      for(const [id,entry] of planned)if(entry.scope==='working')ordered.set(id,entry);
+      for(const [id,entry] of current)if(entry.scope==='archived'&&planned.has(id))ordered.set(id,planned.get(id));
+      for(const [id,entry] of planned)if(entry.scope==='archived'&&!ordered.has(id))ordered.set(id,entry);
+      const oldEntries=[...current.values()],newEntries=[...ordered.values()];
       const archiveChanged=!equal(oldEntries.filter(x=>x.scope==='archived'),newEntries.filter(x=>x.scope==='archived'));
       const changed=!equal(oldEntries.filter(x=>x.scope==='working'),newEntries.filter(x=>x.scope==='working'))||archiveChanged;
       const fences={revision:head.revision,activity_epoch:state.head.activity_epoch,policy_epoch:state.head.policy_epoch,
@@ -142,7 +158,7 @@ export function createTeacherSave({storage,views,readSubmittedSnapshot,
       const records=validateCandidateRecords({request,workspace:{schema_version:1,teacher_id:actor.id,
         revision:head.revision+(changed?1:0),archive_catalog_revision:head.archive_catalog_revision+(archiveChanged?1:0)},
         fences,classes:{async *[Symbol.asyncIterator](){
-          for(const scope of ['working','archived'])for(const entry of planned.values())if(entry.scope===scope)
+          for(const scope of ['working','archived'])for(const entry of ordered.values())if(entry.scope===scope)
             yield {scope,records:classRecords(entry.course)};
         }}});
       let reconciliationOutput=reconciliations;

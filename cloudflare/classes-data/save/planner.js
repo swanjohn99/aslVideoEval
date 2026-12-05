@@ -131,6 +131,7 @@ export async function reconcileClass(old,next,state,saveId,actions=[]){
     if(next&&!equal(strip(old),strip(next))||actions.length)error('Ended class is read-only',[classId],'INVALID_SCHEDULE');
     return {course:old,retained_ids:[],replacements:[]};
   }
+  const deletingClass=!next;
   if(!next){
     if(!byAssignment.size)return {course:null,retained_ids:[],replacements:[]};
     next={...old,units:[]};retained.push(classId);
@@ -139,10 +140,16 @@ export async function reconcileClass(old,next,state,saveId,actions=[]){
     const prior=original.get(r.value.id);
     if(prior&&(prior.parent_id!==r.parent_id || prior.kind!==r.kind ||
       prior.value.type!==r.value.type))error('Moving existing entities is unsupported',[r.value.id]);
-    rebaseDates(r.value,prior?.value,next.timezone,old?.timezone,now);
+  }
+  if(old){
+    rebaseDates(next,old,next.timezone,old.timezone,now);
+    for(const u of next.units){
+      rebaseDates(u,original.get(u.id)?.value,next.timezone,old.timezone,now);
+      for(const item of u.items)rebaseDates(item,original.get(item.id)?.value,next.timezone,old.timezone,now);
+    }
   }
   // Apply explicit intentions before preservation so a delete cannot erase work.
-  applyActions(next,old,actions,now);
+  applyActions(next,old,deletingClass?actions.filter(a=>a.kind!=='delete'||a.entity_id!==classId):actions,now);
   for(const oldUnit of old?.units??[]){
     let unit=next.units.find(u=>u.id===oldUnit.id);
     for(const item of oldUnit.items){
@@ -164,7 +171,12 @@ export async function reconcileClass(old,next,state,saveId,actions=[]){
       retained.push(item.id);replacements.push(replacement.id);
     }
   }
-  for(const u of next.units)for(const item of u.items)if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+  const versions=new Set();
+  for(const u of next.units)for(const item of u.items)if(item.type==='assignment'){
+    const key=JSON.stringify([item.group_id,item.version]);
+    if(versions.has(key))error('Duplicate assignment group version',[item.id]);
+    versions.add(key);item.definition_revision=await definitionRevision(item);
+  }
   next.revision=old?old.revision+(equal(strip(old),strip(next))?0:1):1;
   for await(const ignored of validateClass(classRecords(next))){void ignored;}
   return {course:next,retained_ids:[...new Set(retained)],replacements};
