@@ -10,14 +10,14 @@ test('Classes2 is restricted to the expected staging origin',async()=>{
   const req=new Request('https://clipresponse.example/classes2');
   assert.equal((await classes2Page(req,env,async()=>null)).status,404);
 });
-test('unauthenticated deep link preserves the destination',async()=>{
-  const r=await classes2Page(new Request(origin+'/classes2'),env,async()=>null);
-  assert.equal(r.status,302);assert.equal(new URL(r.headers.get('Location')).searchParams.get('next'),'/classes2');
+test('anonymous page does not consult authentication',async()=>{
+  const r=await classes2Page(new Request(origin+'/classes2'),{...env,ASSETS:{fetch:async()=>new Response('preview')}},async()=>{throw Error('auth called');});
+  assert.equal(r.status,200);
 });
-test('API fails closed for nonallowlisted users and missing binding',async()=>{
+test('anonymous API fails closed without isolated binding or on another host',async()=>{
   const req=new Request(origin+'/api/classes-data/status');
-  assert.equal((await handleClasses2(req,env,{id:'real-user'},'/api/classes-data/status')).status,403);
-  assert.equal((await handleClasses2(req,env,{id:'fixture-teacher'},'/api/classes-data/status')).status,503);
+  assert.equal((await handleClasses2(req,env,null,'/api/classes-data/status')).status,503);
+  assert.equal((await handleClasses2(new Request('https://example.com/api/classes-data/status'),env,null,'/api/classes-data/status')).status,404);
 });
 test('preview encoder produces a genuine hashed wire request and compressed chunks',async()=>{
   const frozen=await preparePreviewSave({schema_version:1,teacher_id:'fixture-teacher',revision:1,archive_catalog_revision:0,classes:[],archive_catalog:[]},{base_revision:1,reviewed_revision:null,actions:[]});

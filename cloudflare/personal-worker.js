@@ -62,7 +62,6 @@ async function handleApi(req, env, path) {
     }
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
-    if (path === '/api/classes-data' || path.startsWith('/api/classes-data/')) return await handleClasses2(req,env,user,path);
     const invitation=await classInvitationRoute(req,env,user,path);
     if(invitation)return invitation;
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
@@ -84,6 +83,7 @@ async function handleApi(req, env, path) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) return handleClasses2(request,env,null,url.pathname);
     if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
     if (url.pathname === '/feedback') {
       const params = new URLSearchParams();
