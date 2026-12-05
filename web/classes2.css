@@ -15,3 +15,6 @@
 /* Renaming remains available on expanded branches as well as collapsed ones.
    The button's disabled state still follows the adapter's editing safeguards. */
 body.cloud-classes-mode.classes2-preview .browser-expanded-row .rename-trigger{display:inline-flex;align-items:center;justify-content:center}
+
+/* Keep the current date range visible when the teacher expands a branch. */
+body.cloud-classes-mode.classes2-preview .browser-expanded-row>.browser-end-cell{display:block}

@@ -6,7 +6,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {createSliderPeriod} from '../schedule-period-fields.js';
 import {scheduleDate,scheduleTimestamp} from '../schedule-dates.js';
-import {lifecycleDate} from '../schedule-summary.js';
+import {classes2ScheduleFields,classes2ScheduleRange} from '../schedule-summary.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -103,8 +103,9 @@ function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind
 ],'hierarchy-add-menu');}
 function lifecycle(kind,item,course,enabled){
   const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
-  const dateLabel=kind==='assignment'?'Due: '+lifecycleDate(item.due_at,course.timezone,'No due date'):lifecycleDate(item.ends_at,course.timezone,'No end date');
+  const dateLabel=classes2ScheduleRange(kind,item,course.timezone);
   const date=button(dateLabel,()=>editDialog({kind,item,course}),'schedule-date-button browser-text-target',!enabled);
+  date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+dateLabel);
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published'],
     ['Draft',()=>command({type:'lifecycle',target_id:item.id,operation:'draft'}),!enabled||item.publication_state==='draft']
@@ -142,7 +143,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled){
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled));
   const meta=el('div',kind==='class'?'class-row-metadata':'schedule-controls');
-  if(kind==='class'){meta.append(button('Set dates',()=>editDialog({kind,item,course}),'secondary',!enabled));if(!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));}
+  if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
 }
 function contentRow(item,course,enabled,match){
@@ -180,7 +181,7 @@ function renderClass(match){
 function renderRows(){
   if(!organizerReady||!latest?.dashboard)return;
   const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
-  renderBrowserRows($('teaching-classes'),results,renderClass);
+  renderBrowserRows($('teaching-classes'),results,renderClass,{preserveScheduleLabels:true});
   for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
@@ -191,11 +192,11 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
   const dialog=el('dialog','class-settings-dialog'+(kind==='unit'?' unit-settings-dialog':'')),form=el('form'),body=el('div','class-settings-body'),fields=el('section','class-settings-section classes2-edit-fields'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   dialog.setAttribute('aria-label',(item?'Edit ':'Create ')+kind);msg.setAttribute('role','alert');
   const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';fields.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
-  let start,period,grace,description,zone,deadline,originalDescription;
+  let start,period,grace,description,schedule,zone,deadline,originalDescription;
   if(item&&!renameOnly){
-    zone=item.timezone||course?.timezone||'UTC';deadline=item.deadline_time||course?.deadline_time||'23:59';
-    start=el('input');start.type='date';start.value=scheduleDate(item.starts_at,zone);
-    period=createSliderPeriod({kind,start:item.starts_at,end:kind==='assignment'?item.due_at:item.ends_at,timezone:zone,deadlineTime:deadline,startInput:start,endLabel:kind==='assignment'?'Due date':'End date'});
+    schedule=classes2ScheduleFields(kind,item,course);zone=schedule.timezone;deadline=schedule.deadlineTime;
+    start=el('input');start.type='date';start.value=scheduleDate(schedule.start,zone);
+    period=createSliderPeriod({...schedule,kind,startInput:start});
     fields.append(period.group);
     if(kind==='assignment'){grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.value=item.grace_days||0;fields.append(field('Grace period (days)',grace));}
     if(kind==='lesson'||kind==='assignment'){
@@ -221,7 +222,7 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
         const patch={};if(name!==item.title)patch.title=name;
         if(period){if(!period.valid())throw Error('Choose a valid schedule.');
           if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,zone);
-          const end=period.changedEnd();if('end' in end)patch[kind==='assignment'?'due_at':'ends_at']=scheduleTimestamp(end.end,zone,true,deadline);
+          const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,zone,true,deadline);
           if(grace&&Number(grace.value)!==item.grace_days)patch.grace_days=Number(grace.value);
           if(description&&!description.disabled&&description.value!==originalDescription)patch.description=description.value||null;
         }
