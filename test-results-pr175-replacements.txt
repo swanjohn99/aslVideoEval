@@ -1,0 +1,20 @@
+
+> still-asl-review@1.0.0 test:replacements
+> node --test tests/assignment-replacements.test.js tests/written-responses.test.js
+
+✔ mandatory floor survives a subsequent accept-existing replacement (6189.4266ms)
+✔ written draft CAS, retry receipts, submitted snapshots and private feedback (11956.2541ms)
+✔ replacement release preserves started writing, mandatory moves everyone and copies remain singular (11914.4754ms)
+✔ scheduled replacement stays inactive, source races have one winner and membership rejoin retains eligibility (10552.4875ms)
+✔ deadline-closed writing remains reviewable and the lock survives reopening (10305.0114ms)
+✔ first save versus release chooses one valid destination atomically (7981.056ms)
+✔ mandatory replacement permits exact pending-media materialization but rejects new historical intents (7997.2997ms)
+✔ video review source fencing includes submitted writing and rejects a stale bundle before locking (7026.2079ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 69971.6261

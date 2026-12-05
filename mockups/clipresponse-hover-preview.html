@@ -1,0 +1,127 @@
+<section id="clipresponse-hover-preview" aria-label="ClipResponse tooltip preview">
+  <style>
+    #clipresponse-hover-preview{color-scheme:light dark;--ink:light-dark(#18283b,#ecf0f8);--paper:light-dark(#fff,#19222d);--quiet:light-dark(#526379,#aebdd0);--line:light-dark(#d9e1ec,#425065);--wash:light-dark(#edf3fa,#28374b);--blue:light-dark(#185a9d,#a9d0ff);background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;font:14px/1.45 system-ui,sans-serif;padding:clamp(12px,2.3vw,24px)}
+    #clipresponse-hover-preview *{box-sizing:border-box}
+    #clipresponse-hover-preview h2,#clipresponse-hover-preview h3,#clipresponse-hover-preview p{margin:0}
+    #clipresponse-hover-preview header,#clipresponse-hover-preview .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+    #clipresponse-hover-preview header{justify-content:space-between;margin-bottom:16px}
+    #clipresponse-hover-preview button,#clipresponse-hover-preview input,#clipresponse-hover-preview summary,#clipresponse-hover-preview select{font:inherit;color:inherit}
+    #clipresponse-hover-preview button,#clipresponse-hover-preview input[type=search],#clipresponse-hover-preview select{background:var(--paper);border:1px solid var(--line);border-radius:7px;padding:5px 9px;max-width:100%}
+    #clipresponse-hover-preview button[aria-pressed=true],#clipresponse-hover-preview .main-action{background:var(--wash);border-color:var(--blue);color:var(--blue)}
+    #clipresponse-hover-preview a{color:var(--blue)}
+    #clipresponse-hover-preview .stack>*+*{margin-top:12px}
+    #clipresponse-hover-preview .menus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:8px;align-items:start}
+    #clipresponse-hover-preview details{border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+    #clipresponse-hover-preview details .row{margin-top:7px}
+    #clipresponse-hover-preview summary{font-weight:600}
+    #clipresponse-hover-preview .branch{border-inline-start:2px solid var(--line);padding-inline-start:12px}
+    #clipresponse-hover-preview .kind{color:var(--blue);display:inline-grid;place-items:center;width:26px;height:26px;border-radius:5px;background:var(--wash);font-weight:700}
+    #clipresponse-hover-preview .muted{color:var(--quiet)}
+    #clipresponse-hover-preview .divider{border-top:1px solid var(--line);padding-top:12px}
+    #clipresponse-hover-preview [hidden]{display:none}
+    #clipresponse-hover-preview .result{min-height:1.45em;color:var(--quiet);margin-top:12px}
+    @media(pointer:coarse){#clipresponse-hover-preview button,#clipresponse-hover-preview summary,#clipresponse-hover-preview .kind{min-height:44px}}
+  </style>
+  <header>
+    <h2>ClipResponse</h2>
+    <div class="row" role="group" aria-label="Preview view">
+      <button type="button" data-view="teacher" aria-pressed="true">Teacher · Classes</button>
+      <button type="button" data-view="student" aria-pressed="false">Student · Add to workspace</button>
+    </div>
+  </header>
+  <section class="stack" data-panel="teacher" aria-label="Teacher classes">
+    <div class="row">
+      <input type="search" aria-label="Search classes" placeholder="Search classes, units, lessons…">
+      <button class="main-action">Create class</button><a href="#review">Review</a>
+      <a href="#review" aria-label="Close Classes" data-tooltip="Return to review">×</a>
+    </div>
+    <div class="menus">
+      <details open><summary>More…</summary><nav class="row" aria-label="Teaching tools">
+        <a href="#recorder">Slide Recorder</a><a href="#lesson-library">Lesson Library</a><a href="#assignment-library">Assignment Library</a><a href="#responses">Teacher Response Library</a><a href="#unit-library">Unit Library</a><button>Import from LMS</button>
+      </nav></details>
+      <details open><summary aria-label="Account options" data-tooltip="Account options">JD</summary><div class="row">
+        <button>Switch to Student</button><button>Submission at 5 PM (EST)</button><button>Sign out</button>
+      </div></details>
+    </div>
+    <div class="row divider" aria-label="Class filters and sorting">
+      <button>Published</button><button>Inactive</button><button>Draft</button><button>Favorites</button><button>Tags</button><button>Clear filters</button><button>Title ↑</button><button>Schedule ↑</button>
+      <button data-tooltip="Jump to classes ending in 2026 without changing your filters">2026</button>
+    </div>
+    <div class="row divider">
+      <span class="kind" aria-label="Class" data-tooltip="Class">C</span><h3>ASL 101</h3>
+      <button aria-label="Rename class" data-tooltip="Rename class">✎</button>
+      <button data-favorite aria-label="Add to favorites" data-tooltip="Add to favorites" aria-pressed="false">☆</button>
+      <button data-tooltip="Edit tags">Fall 2026</button><button data-tooltip="Edit class dates">Sep 8 – Dec 18</button>
+      <button data-tooltip="Manage student access">18 students</button><button>Edit</button>
+      <a href="#grant" data-tooltip="Apply for an independent educator grant (opens in a new tab)">Apply for grant</a>
+    </div>
+    <div class="menus">
+      <details open><summary>+ Unit</summary><div class="row"><button>Create new unit</button><button>Add from library</button></div></details>
+      <details open><summary>Class · More</summary><div class="row"><button>Copy class</button><button>Submission at 4 PM (EST)</button><button data-tooltip="Hide this class from your Studio breadcrumb. Student access stays the same.">Hide</button><button data-tooltip="Publish this class and everything inside it. Existing start dates inside it stay the same.">Publish All</button><button>Delete</button></div></details>
+    </div>
+    <section class="branch stack" aria-label="Unit and contents">
+      <div class="row"><span class="kind" aria-label="Unit" data-tooltip="Unit">U</span><h3>Introducing yourself</h3><button aria-label="Rename unit" data-tooltip="Rename unit">✎</button><button data-tooltip="Edit schedule">Ends Oct 9</button><button>Edit</button></div>
+      <div class="menus">
+        <details open><summary>+ Lesson</summary><div class="row"><button>Create new lesson</button><button>Add from library</button></div></details>
+        <details open><summary>+ Assignment</summary><div class="row"><button>Create new assignment</button><button>Add from library</button></div></details>
+        <details open><summary>Unit · More</summary><div class="row"><button data-tooltip="Set when this item starts and ends.">Schedule</button><button data-tooltip="Publish this unit and everything inside it. Existing start dates inside it stay the same.">Publish All</button><button>Delete</button></div></details>
+      </div>
+      <div class="row"><span class="kind" aria-label="Lesson" data-tooltip="Lesson">L</span><a href="#lesson">Greetings and introductions</a><button aria-label="Rename lesson" data-tooltip="Rename lesson">✎</button><button data-tooltip="Edit schedule">Ends Oct 2</button><button>Edit</button><button>Record</button><button>Upload</button></div>
+      <div class="row"><span class="kind" aria-label="Assignment" data-tooltip="Assignment">A</span><a href="#assignment">Introduce yourself on video</a><button aria-label="Rename assignment" data-tooltip="Rename assignment">✎</button><button data-tooltip="Edit schedule">Due Oct 9</button><button>Edit</button></div>
+      <div class="menus">
+        <details open><summary>Publication · Draft</summary><div class="row">
+          <button data-tooltip="Start this item now. Draft items inside it stay in Draft.">Publish</button>
+          <button data-tooltip="End this item’s submission window now.">Close for Submission</button>
+        </div></details>
+        <details open><summary>Publication · Scheduled</summary><div class="row">
+          <button data-tooltip="Start this item now instead of waiting for its scheduled time.">Publish now</button>
+          <button data-tooltip="Remove student online access to this item and its contents.">Move to Draft</button>
+          <button data-tooltip="End this item’s submission window now.">Close for Submission</button>
+        </div></details>
+        <details open><summary>Assignment · More</summary><div class="row"><button data-tooltip="Set when this item starts and ends.">Schedule</button><button>Create replacement</button><button>Delete</button></div></details>
+      </div>
+      <div class="row"><button>Save</button><button>Cancel</button></div>
+    </section>
+  </section>
+  <section class="stack" data-panel="student" aria-label="Student add to workspace" hidden>
+    <div class="row"><h3>Add to workspace</h3><input type="search" placeholder="Search classes, units, lessons…" aria-label="Search classes"></div>
+    <div class="row"><button>Favorites</button><button>Tags</button><button>Clear filters</button></div>
+    <div class="row divider"><h3>ASL 101</h3><span class="muted">Inactive</span><span class="muted">Ended Dec 18</span><label><input type="checkbox"> Show in workspace</label></div>
+    <details open><summary>More</summary><div class="row"><button data-favorite aria-label="Add to favorites" data-tooltip="Add to favorites" aria-pressed="false">☆</button><button>Edit tags</button></div></details>
+    <section class="branch stack" aria-label="Class outline">
+      <h3>Introducing yourself</h3>
+      <div class="row"><span class="kind" aria-label="Lesson" data-tooltip="Lesson">L</span><a href="#student-lesson">Greetings and introductions</a></div>
+      <div class="row"><span class="kind" aria-label="Assignment" data-tooltip="Assignment">A</span><a href="#student-assignment">Introduce yourself on video</a></div>
+    </section>
+  </section>
+  <p class="result" role="status"></p>
+  <script>
+    (() => {
+      const root = document.getElementById('clipresponse-hover-preview');
+      const result = root.querySelector('[role="status"]');
+      root.addEventListener('click', event => {
+        const control = event.target.closest('button, a');
+        if (!control) return;
+        if (control.dataset.view) {
+          const view = control.dataset.view;
+          root.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button === control)));
+          root.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== view; });
+          result.textContent = '';
+          return;
+        }
+        if (control.hasAttribute('data-favorite')) {
+          const favorite = control.getAttribute('aria-pressed') !== 'true';
+          const label = favorite ? 'Remove from favorites' : 'Add to favorites';
+          control.setAttribute('aria-pressed', String(favorite));
+          control.setAttribute('aria-label', label);
+          control.dataset.tooltip = label;
+          control.textContent = favorite ? '★' : '☆';
+          result.textContent = favorite ? 'Added to favorites in this preview.' : 'Removed from favorites in this preview.';
+          return;
+        }
+        event.preventDefault();
+        result.textContent = 'Preview only · ' + (control.getAttribute('aria-label') || control.textContent.trim());
+      });
+    })();
+  </script>
+</section>

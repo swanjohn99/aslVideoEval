@@ -1,0 +1,514 @@
+
+> still-asl-review@1.0.0 test:all
+> npm run test:availability && npm run test:core && npm run test:cloudflare && npm run test:personal && node --test tests/app-auth.test.js tests/microsoft-auth.test.js tests/camera-recorder.test.js && npm run test:shared-content && npm run test:lifecycle && npm run test:lifecycle:integration && npm run test:replacements
+
+
+> still-asl-review@1.0.0 test:availability
+> node --test tests/schedule-dates.test.js tests/content-availability.test.js tests/student-submissions.test.js
+
+✔ class categories use half-open periods and no dates are current (3.3084ms)
+✔ unit and lesson starts inherit their parent hard gate (1.3804ms)
+✔ released assignment cannot open before its class or unit (1.0054ms)
+✔ explicit close cannot extend beyond the class end (2.4755ms)
+✔ fixed class timezone and daylight saving offsets (91.5051ms)
+✔ configurable submission deadlines follow the class timezone and daylight saving (9.919ms)
+✔ Submit before byte completion makes one pending tile, then attaches the same intent ID (58.1736ms)
+✔ committing bytes first stays private until Submit, then attaches immediately (18.0982ms)
+✔ duplicate and simultaneous Submit requests result in one active intent and one submission (13.762ms)
+✔ selected workflow cannot be discarded, and a non-current workflow cannot attach (20.0022ms)
+✔ re-record replaces one visible submission until Done, then fails atomically (27.9092ms)
+✔ guarded begin allows another take after Submit until teacher locks the review (20.6092ms)
+✔ registration strips teacher draft grants and never creates a reviewable submission (9.7829ms)
+✔ retake uses same attempt state, preserves drafts, and increments teacher revision (18.7638ms)
+✔ last allowed timed take is automatically finalized on content-bound registration (48.7505ms)
+✔ early timed Submit forfeits unused attempts and protects chosen bytes (33.827ms)
+✔ concurrent retake and Submit have one winner without deleting the recording (15.6236ms)
+✔ teacher reset invalidates intent and old recovery without deleting media (23.6806ms)
+✔ teacher reset cancels queued publication and rejects retry of previously committed final asset (25.0565ms)
+✔ Submit requires exact generation and rejects missing generation (10.7838ms)
+✔ only assignment owner may reset or play another student draft (6.3797ms)
+✔ closing time blocks new recording and final acceptance (10.2899ms)
+✔ an accepted final intent can finish its frozen upload after close (18.7666ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1100.9319
+
+> still-asl-review@1.0.0 test:core
+> node --test tests/searchable-breadcrumb.test.js tests/browser-storage.test.js tests/browser-media-store.test.js tests/local-video-retention.test.js tests/core.test.js tests/runtime.test.cjs tests/cloud-cache-storage.test.js tests/video-composition.test.js tests/timed-evaluation.test.js tests/timed-playback.test.js tests/feedback-handoff.test.js tests/quiz-core.test.js tests/assignment-lesson-editor.test.js tests/assignment-quiz-controls.test.js tests/media-inspection.test.js tests/video-cache-playback.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/library-preview.test.js tests/teaching-libraries.test.js tests/teaching-rich-description.test.js tests/teaching-library-transfer.test.js tests/teaching-library-api.test.js tests/r2-thumbnails.test.js tests/studio-sidebar-order.test.js tests/unit-lesson-sidebar.test.js tests/cloud-portal-order.test.js tests/breadcrumb-visibility.test.js tests/assignment-media-save.test.js tests/local-first-video-interfaces.test.js tests/uploader-player-actions.test.js tests/student-feedback-panel.test.js tests/teacher-feedback-timestamp.test.js tests/studio-connectivity.test.js tests/offline-media-grants.test.js tests/student-media-prefetch.test.js tests/student-offline-readiness.test.js tests/review-local-store.test.js tests/recorder-countdown.test.js tests/shared-recorder-integration.test.js tests/ui-contrast.test.js
+
+✔ description-only, video-only and linked pending media are valid assignment lessons (3.9932ms)
+✔ one shared content editor drives both the Unit and single-lesson Assignment forms (2.602ms)
+✔ structured inline images are stored intact, and plain text remains a fallback (1.6944ms)
+✔ record/upload is local-first; imported media and Library save do not duplicate R2 (0.6546ms)
+✔ assignment options remain underneath one lesson editor with lock protections (0.9809ms)
+✔ both editors expose the same library actions; each saves to its own library (0.8706ms)
+✔ new assignment and lesson editors hide library imports without removing edit or dropdown actions (0.7684ms)
+✔ library selection preserves lesson routing across close and imports direct lesson content (0.9805ms)
+✔ single lesson authoring hides unit management and uses compact shared action styles (0.7954ms)
+✔ teacher class hierarchy uses mixed ordered content rows and deletes inside editors (1.9778ms)
+✔ teacher Classes page is setup-only, searchable, compact and archives without hiding access (1.8792ms)
+✔ classes header exposes compact back and account controls (0.6118ms)
+✔ class and unit names use explicit rename controls (2.9383ms)
+✔ assignment editor is reused non-modally in an inline host (0.903ms)
+✔ assignment Save waits for IndexedDB acceptance, never for R2 completion (5.6813ms)
+✔ Save rejects unavailable durable storage instead of falling back to synchronous R2 (2.2584ms)
+✔ Save surfaces local queue write failure (2.3431ms)
+✔ quiz button stays disabled without a completed or uploaded video (2.9726ms)
+✔ unverified replacement cannot use saved-video readiness (0.735ms)
+✔ quizzes are unavailable for units and timed assignments (0.5715ms)
+✔ Create quiz sits below Record and Upload inside assignment video actions (136.3335ms)
+✔ timed attempt limit sits below the toggle and restores saved settings (11.4284ms)
+✔ hidden teaching classes and units are excluded without altering the hierarchy (5.3591ms)
+✔ student navigation and legacy records are unaffected (0.8991ms)
+✔ unhiding a class restores only units that were not independently hidden (52.9157ms)
+✔ acknowledged Done can advance to a new immutable action and cancelled Publish unfreezes acceptance (55.6632ms)
+✔ blob and job commit atomically; failed write leaves neither record (7.6766ms)
+✔ reopening preserves local media and unsynced uploads across accounts (20.5312ms)
+✔ quota cleanup skips unsynced, pinned, and standalone local recordings (92.864ms)
+✔ queue lease expires for a second tab and does not cross account boundaries (187.6272ms)
+✔ legacy Cache Storage pending entries are imported before removal and only once (174.9208ms)
+✔ attempt, source, local final intent and all distinct pins survive an atomic reload (12.0078ms)
+✔ lease takeover rejects stale mutation even if its network response arrives later (61.4153ms)
+✔ downloaded disposable bytes are evicted, but not pinned or standalone recordings (46.7137ms)
+✔ legacy migration preserves timed manifest and attempt metadata before deletion (15.2806ms)
+✔ database v2 upgrades v1 records in place and exposes account-scoped drafts and aliases (11.7915ms)
+✔ local media acceptance journals attachment and job atomically without modifying bytes (45.9836ms)
+✔ student final intent pins media and job in a single durable and idempotent transaction (146.6785ms)
+✔ action requests are durably frozen and canonical asset aliases commit together (46.2907ms)
+✔ explicit cleanup removes completed recordings and expired downloads but protects every unfinished upload (139.696ms)
+✔ hosted workspace discovers existing exports without changing review status or notes (11.3182ms)
+✔ missing evaluated folder clears saved export indicators (1.3587ms)
+✔ folder permission errors remain visible (2.2858ms)
+✔ a restored source file clears persisted missing-file errors (49.7995ms)
+✔ player waits for the complete local file before assigning a video source (118.5104ms)
+✔ clearing during a download never installs the stale source (2.2778ms)
+✔ revocation stops playback immediately and prevents a cached URL from lingering (3.6002ms)
+✔ account switch cancels a playing video and its lease (1.6995ms)
+✔ failed loads can retry without importing upload or Cloudflare modules (3.5467ms)
+Could not create local thumbnail asset-1: ReferenceError: document is not defined
+    at renderThumbnailSizes (file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:27:17)
+    at renderThumbnail (file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:73:17)
+    at file:///C:/Users/borai/work/aslVideoEval/web/local-thumbnails.js:99:33
+✔ cloud video URLs are exposed only after the media is stored in Cache Storage (116.9642ms)
+✔ classes are ordered by creation time, not alphabetically (6.5756ms)
+✔ newly added units and assignments appear first in each class (2.9067ms)
+✔ missing timestamps and equal positions keep a stable order (0.8995ms)
+✔ the teacher mixed lesson and assignment sequence is preserved (0.6696ms)
+✔ class period preferences keep valid saved choices and allow all toggles off (0.7659ms)
+✔ nested search matches archived content only when archived is selected (1.6491ms)
+✔ search expansion is temporary and independent ordinary branches survive it (0.6614ms)
+✔ evaluated folders are read-only across platform paths and nested folders (6.6735ms)
+✔ multiword queries match across metadata and rank exact title ahead of recent clips (5.8428ms)
+✔ favorites stay separate, all clips include inbox and archive, and tags match any selected tag (40.3992ms)
+✔ only a video directly inside the selected folder is included (2.6137ms)
+✔ folder matching handles Windows shares and preserves POSIX case (0.8846ms)
+✔ a selected folder hides demo videos stored outside it (0.7376ms)
+✔ missing source videos disappear while cleaned reviews remain available (0.4945ms)
+✔ header path keeps only the hierarchy under the video folder (1.0886ms)
+✔ feedback text stays up for at least two seconds (9.7433ms)
+✔ preview timestamps match export minutes, seconds, and ranges (26.3063ms)
+✔ student preview starts three seconds before completed feedback and ends with it (6.8526ms)
+✔ written-only preview uses the marked range or two seconds and stops with the note (13.85ms)
+✔ final written feedback follows an earlier response hold in preview (0.5711ms)
+✔ student preview pauses the student frame while a long correction finishes (0.4886ms)
+✔ point feedback at the student end plays the full clip after the final three seconds (0.5287ms)
+✔ student preview replays nearby context after a response hold (0.7722ms)
+✔ final point feedback stops before the remaining student footage (0.4837ms)
+✔ preview skips gaps and tail footage in timestamp order like export (0.7403ms)
+✔ overlapping feedback gets full independent responses and repeated context (0.6058ms)
+✔ a feedback section keeps only its latest clip (0.5629ms)
+✔ signed feedback can complete a review without typing, empty feedback cannot (0.4451ms)
+✔ export needs a note, clip, or untimed correction (0.4949ms)
+✔ signed feedback plays separately and resumes the main video on natural end (10.7641ms)
+✔ manual pause or manual main play cancels automatic continuation (3.1187ms)
+✔ a manually played feedback clip pauses an already playing main video (0.7139ms)
+✔ seeking away prevents a delayed cache fetch from starting an old clip (0.6602ms)
+✔ clip fetch failure keeps main paused for the written response (3.6965ms)
+✔ opening or rendering a library does not download any video; Preview initiates loading (20.7949ms)
+✔ closing a preview prevents a late download from resuming playback (2.4915ms)
+✔ Library Preview and attached feedback share one in-flight download and cached media (102.7796ms)
+✔ attached feedback, Library Preview and timestamp handoff share the same versioned local media (9.8136ms)
+✔ loading an assignment does not prefetch unrelated Library or feedback clips (7.6872ms)
+✔ attaching pending Library feedback reuses its local media without requesting R2 (1.2554ms)
+✔ ordinary record interfaces use the shared generic recorder (46.5011ms)
+✔ record and upload entry points save locally without awaiting R2 (13.3984ms)
+✔ safely queued uploads have no progress, manual retry, or close-warning UI (19.328ms)
+✔ a 30-day retention window prevents old automatic downloads but does not protect expired R2 copies (5.6904ms)
+✔ server expiration, missing D1 metadata, and unknown R2 status never block cleanup of completed media (0.5875ms)
+✔ only unsynced user-created media has permanent cleanup protection (0.582ms)
+✔ Forever is default for fresh accounts; explicit 7/15/30-day choices remain available (1.3198ms)
+✔ Clear now removes recent and server-expired completed copies even under Forever (0.5317ms)
+✔ local cleanup does not contact R2 and can delete a completed file when D1 no longer lists it (52.2926ms)
+✔ one account uses one session, and logout discards it (29.9178ms)
+✔ queue receipts are pending until acknowledged; retry and discard remain available (4.2156ms)
+✔ legacy uploads are tracked rather than silently claiming a pending save succeeded (1.3463ms)
+✔ safely persisted uploads do not block leaving the page (1.5608ms)
+✔ playback lease is released for stale results and account invalidation (3.5056ms)
+✔ local library changes survive background server commits (2.1067ms)
+✔ workflow receipts reject stale revisions and conflicting foreground edits (0.956ms)
+✔ feedback media can wait for durable completion without losing its file (1.2736ms)
+✔ studio does not mount synchronization progress or manual upload retry controls (41.2301ms)
+✔ legacy asynchronous upload progress is inline with cancel and verification states (3.0574ms)
+✔ media session exposes local acceptance and final-action journals without waiting for uploads (100.3463ms)
+✔ v2 startup retains legacy upload bytes and recovers them as a private manifested draft (60.4075ms)
+✔ video inspection returns callback results and disposes its input (5.1008ms)
+▶ video inspection disposes its input when loading or validation fails
+  ✔ track lookup fails (2.3904ms)
+  ✔ consumer validation fails (3.6108ms)
+✔ video inspection disposes its input when loading or validation fails (8.4188ms)
+✔ server signs grants and offline browser independently verifies the persisted signature (152.5214ms)
+✔ offline grant fails closed without an online-pinned public key (14.982ms)
+✔ offline grant cannot be replayed across accounts or immutable video versions (48.8193ms)
+✔ complete local files are authorized and used before any download (11.3516ms)
+✔ concurrent readers share one download and cancellation only removes its own reader (92.3814ms)
+✔ download queue has a concurrency limit and skips abandoned queued requests (1.999ms)
+✔ source-version changes reject a late old response and never store it (4.2597ms)
+✔ URL leases are reference counted and held until the last consumer releases (8.8972ms)
+✔ revocation invalidates the source and forcibly revokes active URLs (3.2203ms)
+✔ account change cancels playback, removes leases, and isolates cached media (8.2666ms)
+✔ offline grants are bound to account, asset, version, and a maximum 24 hours (2.7756ms)
+✔ offline grants must be independently verified and cannot fetch missing files (2.2872ms)
+✔ offline access is revoked when the 24-hour grant timer expires during playback (1.3406ms)
+✔ wrong byte count never becomes a playable or persisted file (2.0265ms)
+✔ Play downloads a deleted local video again when its server asset remains available (4.5633ms)
+✔ an expired R2 asset still plays a complete cached copy without downloading (1.9441ms)
+✔ expired R2 asset without local bytes says video no longer available and never downloads (0.654ms)
+✔ actual permission revocation still denies locally cached media (1.2526ms)
+✔ quiz requires earliest unanswered question, including same-timestamp questions (2.8628ms)
+✔ seeking cannot jump over an unanswered checkpoint (0.6839ms)
+✔ the Library can render small thumbnails without downloading any video (18.1896ms)
+✔ a normal new upload creates two thumbnail objects from one browser decode (98.5226ms)
+✔ existing Library Preview backfills only the missing resolution, once (2.4705ms)
+✔ Preview cancellation cannot trigger thumbnail backfill (3.2827ms)
+✔ a thumbnail upload fails closed when the active account changes (6.5647ms)
+✔ three full seconds elapse before capture begins (5.376ms)
+✔ canceled countdown does not call onComplete; retake restarts (1.0159ms)
+✔ zero seconds starts capture immediately (0.904ms)
+✔ Done persists the entire review and first-review lock without a network (43.5744ms)
+✔ newer D1 replaces the whole document, but older D1 cannot merge in a timestamp (25.8497ms)
+✔ acknowledgement of an earlier Save never clears later local work (45.0402ms)
+✔ offline publication remains queued across reopening and account boundaries (28.0584ms)
+✔ UI tests use Playwright bundled Chromium without a machine-specific path (4.4244ms)
+✔ breadcrumb search matches case-insensitive substrings in original order (7.7699ms)
+✔ empty search retains all available choices and no match is empty (2.4626ms)
+✔ other breadcrumb selectors retain the native select (1.1362ms)
+✔ both studio paths and the legacy student path use the shared component (6.8982ms)
+✔ teacher, library and student entries share the same recorder (43.8505ms)
+✔ timed evaluation and standalone Slide Recorder remain separate capture interfaces (36.3883ms)
+✔ startup event registrations refer to existing elements and handlers (8.1014ms)
+✔ failed save retry reuses the same upload (22.0762ms)
+✔ failed save then retake uploads the new file (28.9778ms)
+✔ teacher feedback Record opens the student recorder UI (29.2511ms)
+✔ teacher feedback Replace recording opens the student recorder UI (8.1058ms)
+✔ teacher tile sync keeps published status when the stored review says In progress (3.1615ms)
+✔ student feedback panel requires a published submission with feedback (1.4092ms)
+✔ switching to assignment details or an empty submission clears old feedback (2.5088ms)
+✔ published review playback is shared by teacher and student, never drafts (0.8283ms)
+✔ collect all authorized linked videos, never unpublished feedback or unknown assets (8.8393ms)
+✔ skip missing assets and local-only IDs (2.1877ms)
+✔ prefetch deduplicates, renews cached media grants, skips old media and limits workers (11.1503ms)
+✔ offline queue resumes, but never transfers into another account (1.523ms)
+✔ manual-only mode aborts an in-flight background download and prevents refilling (1.8546ms)
+✔ badge stays hidden until every eligible student video is cached and authorized (5.0427ms)
+✔ badge never claims readiness for zero eligible videos or expired grants (0.638ms)
+✔ retention-excluded older videos do not block eligible student media (2.6366ms)
+✔ a grant that expires during a readiness check cannot enable the badge (0.7246ms)
+✔ offline event updates header state without separate Online/Offline text (3.9595ms)
+✔ network failure enters offline mode, online event probes and restores (1.5644ms)
+✔ the student header has only one readiness indicator with orange offline styling (17.3927ms)
+✔ HTTP or abort errors do not misreport offline (3.8178ms)
+✔ quiz and video assignment groups share latest-activity order (5.3966ms)
+✔ breadcrumb selection promotes quiz and video assignments without splitting groups (0.8171ms)
+✔ unanswered quizzes have deterministic assignment-label fallback order (45.956ms)
+✔ quiz entry and legacy submission of one assignment are kept together (0.9794ms)
+✔ not-submitted entries and non-quiz assignments stay in the same ordering model (0.6905ms)
+✔ selecting a timestamp directly opens existing feedback without Done, closing or staging edits (4.556ms)
+✔ timestamp navigation preserves an unsaved first feedback draft locally, without Done (0.6674ms)
+✔ timestamp navigation discards blank draft placeholders rather than storing empty feedback (0.4023ms)
+✔ timestamp navigation does nothing when a marker no longer belongs to this submission (0.5813ms)
+✔ switching timestamps never duplicates a locally staged feedback section (0.642ms)
+Video retention lookup failed; using default 60-day playback deadline: Error: D1_ERROR: too many terms in compound SELECT: SQLITE_ERROR
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async videoRetentionStatus (file:///C:/Users/borai/work/aslVideoEval/cloudflare/video-retention.js:77:20)
+    at async TestContext.<anonymous> (file:///C:/Users/borai/work/aslVideoEval/tests/teaching-libraries.test.js:21:17)
+    at async Test.run (node:internal/test_runner/test:1404:7)
+    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+  [cause]: Error: too many terms in compound SELECT: SQLITE_ERROR
+      at D1DatabaseSessionAlwaysPrimary._sendOrThrow (cloudflare-internal:d1-api:194:24)
+      at async cloudflare-internal:d1-api:417:19 {
+    [cause]: undefined
+  }
+}
+✔ saved lesson and assignment libraries permanently retain the same R2 object despite class expiry (7253.6066ms)
+✔ a single asset can back multiple uniquely titled lessons without allowing duplicate names or empty entries (15643.9629ms)
+✔ both libraries persist favorites, preserve edits, and enforce owner isolation (12100.3903ms)
+✔ assignment text uses the existing permanent lock, including a lock racing a PATCH (18039.6785ms)
+✔ unit export/import preserves formatting and favorites and excludes embedded images (12.2612ms)
+✔ assignment export/import preserves formatting and favorites and excludes embedded images (1.2745ms)
+✔ assignment library v2 carries reusable settings and quiz definitions while accepting v1 defaults (1.2189ms)
+✔ imports reject mismatched types, malformed formatting and unsafe media paths (2.1334ms)
+✔ empty/image-only entries and invalid titles/tags are skipped after image extraction (1.1745ms)
+✔ favorites combine with search across structured description text (1.1003ms)
+✔ portable folder deduplicates videos and imports them in another account (40.6121ms)
+✔ failed video export does not publish a catalog claiming success (1.248ms)
+✔ pending local videos export from local storage and retain usable media paths (1.4943ms)
+✔ library ranks exact titles, partial titles and description-only matches; tags are separate filters (2.7815ms)
+✔ empty formatted document does not qualify as a Library description (3.1701ms)
+✔ formatted text qualifies without a video (0.4272ms)
+✔ an inline image qualifies without a video or text (0.3735ms)
+✔ malformed nodes do not falsely count as description content (0.398ms)
+✔ teaching Libraries use a navigable full page instead of a modal (17.7556ms)
+✔ lesson editing requires explicit Save or Copy and offers duplicate-title recovery (9.6935ms)
+✔ shared rich-text controls preserve focus, dispatch changes and respect locks (3.6711ms)
+✔ all teaching rich-text editors delegate toolbar commands to the common editor (12.5026ms)
+✔ timed recording links one teacher asset without baking teacher frames into student media (6.1311ms)
+✔ invalid synchronization offsets are rejected instead of storing an unusable pair (1.1134ms)
+✔ only new separate format enables dual playback (2.5313ms)
+✔ student controls the combined clock, including an initial offset and extra time (2.7748ms)
+✔ video recorder and popup share a readable independent light palette (49.2273ms)
+✔ slide-recorder interactive text and help labels meet 4.5:1 contrast (49.8844ms)
+✔ light homepage icons and sign-in glyph have readable colors (7.4676ms)
+✔ text-only and video lessons remain ordered together within their parent unit (45.2214ms)
+✔ legacy unit discussion tiles are ignored (0.6612ms)
+✔ empty draft lessons do not generate tiles; a pending video does (0.8157ms)
+✔ closed player uses neutral default tooltip and hides only record/upload (3.9699ms)
+✔ interface tooltip override persists across ordinary refreshes and can reset (3.0641ms)
+✔ toolbar visibility remains controlled by uploader permission (0.9504ms)
+✔ new player selection reads D1 once and hides Record/Upload on a lock (4.2415ms)
+✔ late D1 response from previous video never locks the newly selected video (8.7391ms)
+✔ click refreshes D1 without cancelling user activation; offline and unconfigured skip (1.6466ms)
+✔ all players use the same encoded, authenticated lookup endpoint (1.4773ms)
+✔ uploads wait for module initialization rather than selecting legacy transport (77.6285ms)
+✔ account changes during media initialization abort the upload (1.9867ms)
+✔ all user-facing video players avoid direct /media streaming URLs (13.1509ms)
+✔ concurrent playback requests share a single local download (3.2944ms)
+✔ media assets preserve trim ranges and pinned subtitles; private notes stay out of downloads (4.6682ms)
+✔ all of the original footage survives; feedback adds time instead of trimming or replaying context (4.1034ms)
+✔ feedback videos are shown beside a frozen original frame with subtitles for at least two seconds (1.2246ms)
+✔ text-only feedback inserts a readable hold without losing subsequent original footage (0.972ms)
+✔ nearby and identical feedback positions produce stable, ordered exported timestamps (1.0232ms)
+✔ feedback at the beginning or end includes all original frames (0.8294ms)
+✔ a final correction follows all source frames and gets an exported chapter marker (0.7619ms)
+✔ a review with no feedback preserves the full video and has no index overlay (0.554ms)
+✔ output timecodes use the expanded video clock, including fractional seconds and hours (0.6886ms)
+✔ Feedback at is burned in as outlined text without reserving a panel or canvas space (1.985ms)
+✔ source footage keeps its full canvas when teacher video or correction has a different aspect ratio (0.7786ms)
+✔ the cloud download hook renders locally and does not trigger a cloud upload or replace the source (7.1335ms)
+✔ caption wrapping preserves paragraphs and breaks oversized words within the measured width (1.1557ms)
+ℹ tests 242
+ℹ suites 0
+ℹ pass 242
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 36790.1477
+
+> still-asl-review@1.0.0 test:cloudflare
+> node --test tests/cloudflare-worker.test.js tests/slide-recorder-route.test.js tests/session.test.js
+
+✔ both public hostnames serve the homepage at root and retain direct studio access (210.6261ms)
+✔ administrator setup stays within the Cloudflare PBKDF2 limit and creates a usable session (20.5558ms)
+✔ concurrent setup requests create exactly one administrator (3.4799ms)
+✔ a failed setup batch rolls back the lock and permits retry (4.4141ms)
+✔ login, account creation, password changes, resets, and duplicate usernames use the shared hash settings (68.5606ms)
+✔ configuration, schema, and hashing failures return distinct actionable errors (6.2992ms)
+✔ shared sessions preserve cookie attributes and parse valid session tokens (158.367ms)
+✔ shared sessions load active actors and delete the request session (6.2241ms)
+✔ shared sessions skip database work when no token is present (1.0101ms)
+✔ unsigned slide pages redirect to login but assets reject anonymous requests (131.2837ms)
+✔ signed-in users can load local slide recorder and bundled static assets (42.9571ms)
+✔ slide recorder rejects uploads and other mutation requests (4.0966ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1415.4197
+
+> still-asl-review@1.0.0 test:personal
+> node --test tests/google-auth.test.js
+
+✔ Google sign-in creates a verified account, links pending classes, and starts a revocable session (17430.6334ms)
+✔ Google sign-in retains existing users and ownership, and binds later logins to Google subject (14126.8381ms)
+✔ Google sign-in rejects incorrect, missing, expired, and replayed browser state before exchanging codes (43065.899ms)
+▶ Google sign-in rejects forged tokens and invalid identity claims without creating sessions
+  ✔ bad signature (518.7593ms)
+  ✔ wrong algorithm (193.3533ms)
+  ✔ unknown key (283.9137ms)
+  ✔ wrong issuer (500.7529ms)
+  ✔ wrong audience (481.5325ms)
+  ✔ wrong authorized party (699.3527ms)
+  ✔ expired token (2037.0358ms)
+  ✔ future token (1510.2696ms)
+  ✔ wrong nonce (190.6887ms)
+  ✔ missing subject (217.4962ms)
+  ✔ unverified email (129.8833ms)
+  ✔ malformed email (125.889ms)
+  ✔ failed exchange (125.1651ms)
+✔ Google sign-in rejects forged tokens and invalid identity claims without creating sessions (36376.2287ms)
+✔ external email cannot claim an existing account, legacy password endpoints are disabled, and cross-origin writes are denied (10962.4524ms)
+✔ missing Google configuration prevents sign-in with a clear status (8033.7512ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 132945.9696
+✔ app paths match only the exact registered segment (4.7573ms)
+✔ login destination cannot become an external redirect (5.1697ms)
+✔ application assertions are signed and bound to the app, path, method and expiry (201.0329ms)
+✔ shared recorder pauses, resumes and stops without counting paused time (25.0285ms)
+✔ shared recorder can stop while paused and still produce a clip (6.2547ms)
+✔ Microsoft sign-in issues reusable, revocable sessions and does not interfere with Google sign-in (14807.5827ms)
+✔ Microsoft rejects replay, forged tokens, invalid identity and email collisions (14795.3374ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34892.8824
+
+> still-asl-review@1.0.0 test:shared-content
+> node --test tests/shared-content-migrations.test.js tests/shared-content-api.test.js
+
+✔ effective revisions, cross-type contracts, atomic creation retries and destination ownership (30498.9699ms)
+✔ quiz response fences roll back failures, accepted answers lock links, Save pins only locked assignments (14877.4636ms)
+✔ Library deletion pins locked placements, deletes linked lessons and discussions, and returns actual counts (12707.6181ms)
+✔ Unit Library and class copies share revisions, documents, questions and media with independent placements (17907.7214ms)
+✔ timed start rejects stale revisions without a lock or attempt and locks successful acceptance (29003.6104ms)
+✔ resolved dashboard, Studio, attachment authorization and retention follow heads and preserve copies (30423.6492ms)
+✔ simultaneous creation retries make one placement and response versus Library Save has one revision winner (22609.5418ms)
+✔ direct assignment content saves quiz settings atomically and media attachments advance revision under the lock fence (18328.8255ms)
+✔ teacher-imported response insertion locks only a successful revision-fenced acceptance (16664.9165ms)
+✔ unchanged normalized descriptions reuse documents across title, settings and undone edits; quizzes allow twelve choices (10426.4468ms)
+✔ reset migration is last and refuses populated targets before changing schema (9145.295ms)
+✔ fresh schema shares immutable authored content with owner-scoped live and pinned placements (23602.9647ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 207528.5081
+
+> still-asl-review@1.0.0 test:lifecycle
+> node --test tests/class-availability-api.test.js tests/class-video-retention.test.js tests/class-video-retention-integration.test.js tests/lifecycle-contracts.test.js tests/lifecycle-migrations.test.js tests/lifecycle-services.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js tests/unit-lessons.test.js tests/unit-content-reset.test.js
+
+✔ release, projection, outline and class copy preserve availability rules (57730.6545ms)
+✔ normal class videos expire at 60 days, longer class policies protect them (10.5223ms)
+✔ Library R2 assets never expire under class retention policy (1.1627ms)
+✔ assignment and lesson instructional videos are permanent (1.044ms)
+✔ cleanup deletes bytes, not the video asset or the text feedback (4.9384ms)
+✔ class video retention is 60 days by default and validates overrides (17.4379ms)
+✔ retention is based on last media update, never view/play activity (1.9751ms)
+✔ a D1 retention lookup error does not break playback or permit cleanup to delete R2 bytes (18.3459ms)
+✔ application paths reject protocol one and missing capability endpoints (15.8442ms)
+✔ v2 blocks duplicate Studio across teacher/student routes and Retry transfers ownership (172.3366ms)
+✔ v2 without Web Locks fails closed and never starts controllers (2.3826ms)
+✔ maintenance does not boot or acquire a lock (1.5835ms)
+✔ Classes ownership is exclusive while Studio and Library remain independent (8.2798ms)
+✔ Classes fails closed without Web Locks; maintenance still precedes ownership (2.223ms)
+✔ library URLs are independently bookmarkable and map to the existing library types (1.5459ms)
+✔ missing or expired session redirects to login before checking protected policy (28.1318ms)
+✔ session revoked during startup redirects instead of showing a lifecycle error (2.2449ms)
+✔ real policy failures remain blocking for authenticated users (2.994ms)
+✔ mutations demand protocol 2, a stable key and an explicit edit revision (23.7812ms)
+✔ one 10 MiB part at a time, with verified immutable SHA-256 (642.6194ms)
+✔ canonical fingerprint includes manifest bytes independent of key insertion order (32.1664ms)
+✔ durable media references reject local browser jobs and missing attachment tokens (5.2512ms)
+✔ accepted pending final Submit is non-playable (2.2837ms)
+✔ schedule migration resets active content while preserving archived schedules and guards (27068.3796ms)
+✔ fresh D1 installs lifecycle v2 active, including final 9999 migration (17626.6114ms)
+✔ legacy submissions, feedback, locks, publications and timed takes survive migration (15993.5805ms)
+✔ pending final intents do not create invalid submissions; waiting publications are unique (20373.7887ms)
+✔ v2 bytes, part receipts and protocol activation cannot silently change (16433.7725ms)
+✔ universal video replacement locks are durable, idempotent and irreversible (22852.2608ms)
+✔ capabilities use v2 on a fresh database and obsolete writes are rejected (22773.8894ms)
+✔ future v2 activation fences every obsolete mutation path, not only known review endpoints (20649.3654ms)
+✔ activated teacher review reads retain owner authorization and canonical revision (16797.7155ms)
+✔ teacher tile GET reports D1 last-updated timestamp and Save replaces the review (21947.2876ms)
+✔ injected authorization, asset lookup, revision fingerprint and D1 are testable (25266.9243ms)
+✔ missing injected dependencies are rejected (50.8796ms)
+✔ reset archives existing children and preserves submissions and class structure (30089.6112ms)
+✔ unit lessons reject direct Library links until linking is introduced (26143.8336ms)
+✔ unit lessons reject assignment Library links (19054.8094ms)
+✔ pending local-first media attaches after upload without changing the source object (16947.5415ms)
+✔ legacy unit videos appear in the new editor and can be removed without deleting media (20886.5864ms)
+✔ rich descriptions reject scriptable or external image content (25.1305ms)
+✔ enrolled students cannot see library-linked lessons before linking is enabled (14830.7864ms)
+✔ hidden legacy posts remain hidden from students while preserving original media (19582.5431ms)
+✔ Studio rejects inherited library asset references before linking is enabled (20748.3466ms)
+✔ a concurrent Unit Save cannot overwrite newer lessons after its initial read (15722.6916ms)
+✔ a locally queued lesson video binds only to its job and accepts exact retries (16337.5238ms)
+ℹ tests 46
+ℹ suites 0
+ℹ pass 46
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 181902.6672
+
+> still-asl-review@1.0.0 test:lifecycle:integration
+> node --test --test-timeout=180000 tests/lifecycle-integration.test.js
+
+✔ cutover adopts submissions written after the foundation migration and preserves publications (31258.691ms)
+✔ archived assignments disappear from class trees and reject direct writes (24248.6761ms)
+✔ class setup supports archive, bulk access removal, partial renames, and mixed unit creation order (29186.2953ms)
+✔ shared player lock endpoint authorizes each destination and isolates locks (29636.2597ms)
+✔ first student UPLOAD_STARTED permanently locks teacher assignment video without waiting for R2 (34443.5774ms)
+✔ student upload and replacement produce four durable, idempotent D1 media events (22726.9232ms)
+✔ private assignment uploads attach once while unit video attachments stay archived (25398.7279ms)
+✔ timed retakes keep earlier takes private and final take auto-submits; reset fences old takes (18965.1225ms)
+✔ activated lifecycle keeps drafts private, verifies bytes and finalizes Submit/Done/Publish (11843.7478ms)
+Video retention lookup failed; using default 60-day playback deadline: Error: D1_ERROR: too many terms in compound SELECT: SQLITE_ERROR
+    at D1DatabaseSessionAlwaysPrimary._sendOrThrow (cloudflare-internal:d1-api:193:19)
+    at async cloudflare-internal:d1-api:417:19
+    ... 2 lines matching cause stack trace ...
+    at async handleApi (file:///C:/Users/borai/work/aslVideoEval/script-0.mjs:7247:44) {
+  [cause]: Error: too many terms in compound SELECT: SQLITE_ERROR
+      at D1DatabaseSessionAlwaysPrimary._sendOrThrow (cloudflare-internal:d1-api:194:24)
+      at async cloudflare-internal:d1-api:417:19
+      at async videoRetentionStatus (file:///C:/Users/borai/work/aslVideoEval/script-0.mjs:2937:20)
+      at async serveMedia (file:///C:/Users/borai/work/aslVideoEval/script-0.mjs:5427:8)
+      at async handleApi (file:///C:/Users/borai/work/aslVideoEval/script-0.mjs:7247:44)
+}
+✔ queued publication survives the client and resolves media without another Publish (16035.3776ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 254217.1039
+
+> still-asl-review@1.0.0 test:replacements
+> node --test tests/assignment-replacements.test.js tests/written-responses.test.js
+
+✔ mandatory floor survives a subsequent accept-existing replacement (16717.4259ms)
+✔ written draft CAS, retry receipts, submitted snapshots and private feedback (21974.0576ms)
+✔ replacement release preserves started writing, mandatory moves everyone and copies remain singular (30526.7306ms)
+✔ scheduled replacement stays inactive, source races have one winner and membership rejoin retains eligibility (11552.595ms)
+✔ deadline-closed writing remains reviewable and the lock survives reopening (8283.4572ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 82530.5413

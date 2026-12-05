@@ -114,11 +114,13 @@ real UI. Invite both students, use two browser profiles/devices, and retain an
 old tab/offline queue across activation. Do not seed fabricated OAuth sessions
 or commit student/private response content as evidence.
 
-Use every scenario in [PRD 7](lifecycle-prds/07-integration-activation-rollout.md#integrated-manual-acceptance),
-plus PRDs 1–6 completion criteria. The JSON scenario IDs correspond in order to
+Use every scenario in the [integrated manual acceptance checklist](#integrated-manual-acceptance). The JSON scenario IDs correspond in order to
 the integrated checklist; `accessibility_layout` adds keyboard, screen-reader,
-narrow viewport and dirty-navigation checks from PRD 5. Evidence should record
+narrow viewport and dirty-navigation checks. Evidence should record
 observed behavior, non-private entity/operation IDs, date/tester and outcome.
+
+The existing production rollout also requires the completion criteria from [legacy PRDs 1–6 at the pre-cleanup revision](https://github.com/swanjohn99/aslVideoEval/tree/614f618621e445b5019a32de15b212b6e5040b6a/docs/lifecycle-prds). Their removal from the current tree does not mark those criteria complete or waive that rollout gate.
+
 For stale tabs verify actual `CLIENT_UPDATE_REQUIRED`, immutable recovery and
 that unrelated feedback Done/Publish and browser-folder work still behave as
 before. Test publication/deletion against saved API, attachment, media,
@@ -249,3 +251,22 @@ suites are not run. Staging deploys through **Deploy Still to staging** with
 Worker/browser release identity and active capabilities with `writes_available=1`.
 Staging observations do not constitute owner acceptance. Production activation
 continues to require the completed owner acceptance record for that exact release.
+
+## Integrated manual acceptance
+
+This retained checklist belongs to the existing lifecycle rollout and its acceptance JSON. The current database experiment has a separate [evaluation checklist](classes-data-prds/07-evaluation.md).
+
+- Create/publish all hierarchy types, an ordinary assignment, standalone video quiz, and timed assignment.
+- Draft an ancestor and try saved URL/API/media/attachment/thumbnail paths. Republish without exposing independent drafts.
+- Move class/unit start across DST; inspect offsets, unit ends, leaf duration, due/grace, infinity, and protected closure rejection.
+- Close a parent while an already-started independent assignment stays open; reject a future-child conflict.
+- Save private text/video, submit atomically, resubmit before evaluation, and race evaluation from another device.
+- Accept A, save draft B, close assignment, finish A after cutoff; accepted source remains stable.
+- Submit offline work too late: preserve recovery without claiming on-time acceptance.
+- Let cutoff expire with maintenance delayed, then extend repeatedly: prior cohorts remain locked.
+- Complete quiz as one student and leave another incomplete. Only submitter gets corrections after closure. Reopen and repeat with a reused video in another cohort.
+- Reset timed work before versus after closure; preserve limits/history.
+- Exercise synced labels, category tabs, date/semester filters, breadcrumbs, and deletion.
+- Verify shared-object survival, server expiry versus authorized local cache, and another device's uncached behavior.
+- Keep an old tab/offline queue through activation; verify safe gates/recovery.
+- Manually check browser-folder and unrelated feedback Done/Publish behavior.

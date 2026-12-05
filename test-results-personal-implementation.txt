@@ -1,0 +1,32 @@
+
+> still-asl-review@1.0.0 test:personal
+> node --test tests/google-auth.test.js
+
+✔ Google sign-in creates a verified account, links pending classes, and starts a revocable session (7952.6691ms)
+✔ Google sign-in retains existing users and ownership, and binds later logins to Google subject (5131.9616ms)
+✔ Google sign-in rejects incorrect, missing, expired, and replayed browser state before exchanging codes (5381.0569ms)
+▶ Google sign-in rejects forged tokens and invalid identity claims without creating sessions
+  ✔ bad signature (77.3909ms)
+  ✔ wrong algorithm (48.4538ms)
+  ✔ unknown key (53.6082ms)
+  ✔ wrong issuer (62.0373ms)
+  ✔ wrong audience (52.8367ms)
+  ✔ wrong authorized party (67.4954ms)
+  ✔ expired token (64.136ms)
+  ✔ future token (55.0421ms)
+  ✔ wrong nonce (64.8101ms)
+  ✔ missing subject (60.6469ms)
+  ✔ unverified email (69.4741ms)
+  ✔ malformed email (84.7757ms)
+  ✔ failed exchange (59.5484ms)
+✔ Google sign-in rejects forged tokens and invalid identity claims without creating sessions (6111.4589ms)
+✔ external email cannot claim an existing account, legacy password endpoints are disabled, and cross-origin writes are denied (6348.1494ms)
+✔ missing Google configuration prevents sign-in with a clear status (5090.4404ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 38922.6461
