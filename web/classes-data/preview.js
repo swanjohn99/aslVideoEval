@@ -60,7 +60,7 @@ async function run(fn){
   if(busy)return;
   error('');try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
 }
-async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;}}
+async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;renderControls();renderRows();}}
 function renderSaveStatus(){
   const s=latest,confirmed=s?.serverConfirmed,last=s?.lastServerSave;
   let label='',tone='neutral';
