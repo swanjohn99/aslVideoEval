@@ -13,13 +13,14 @@ CREATE TABLE IF NOT EXISTS workspace_v2_generations (
   PRIMARY KEY(teacher_id,save_id),
   UNIQUE(teacher_id,revision)
 );
-CREATE TABLE IF NOT EXISTS workspace_v2_parts (
+CREATE TABLE IF NOT EXISTS teacher_workspaces (
   teacher_id TEXT NOT NULL,
-  save_id TEXT NOT NULL,
-  ordinal INTEGER NOT NULL CHECK(ordinal>=0),
-  gzip BLOB NOT NULL CHECK(typeof(gzip)='blob' AND length(gzip) BETWEEN 1 AND 1800000),
-  PRIMARY KEY(teacher_id,save_id,ordinal),
-  FOREIGN KEY(teacher_id,save_id) REFERENCES workspace_v2_generations(teacher_id,save_id)
+  part_number INTEGER NOT NULL,
+  total_parts INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  compressed_data BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(teacher_id,part_number)
 );
 -- Evaluated inside the same D1 batch as the generation, receipt, and parts.
 CREATE TRIGGER IF NOT EXISTS workspace_v2_revision_guard
@@ -30,8 +31,9 @@ BEGIN
   SELECT CASE WHEN COALESCE(
     (SELECT MAX(revision) FROM workspace_v2_generations WHERE teacher_id=NEW.teacher_id),
     (SELECT revision FROM teacher_heads WHERE teacher_id=NEW.teacher_id),0
-  )<>COALESCE(NEW.reviewed_revision,NEW.base_revision)
-  OR NEW.revision<>COALESCE(NEW.reviewed_revision,NEW.base_revision)+1
+  )<>NEW.base_revision
+  OR NEW.reviewed_revision IS NOT NULL
+  OR NEW.revision<>NEW.base_revision+1
     THEN RAISE(ABORT,'workspace revision changed') END;
 END;
 -- Once a teacher uses the binary path, stale legacy clients cannot advance
