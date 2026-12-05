@@ -1,6 +1,10 @@
 name: Deploy Still to staging
 
 on:
+  # One-time explicit Classes2 setup; ordinary changes still require manual dispatch.
+  push:
+    branches: [main]
+    paths: ['docs/classes2-staging-activation.md']
   workflow_dispatch:
     inputs:
       lifecycle_mode:
@@ -35,6 +39,8 @@ jobs:
             package-lock.json
             slide-recorder/package-lock.json
       - run: npm ci
+      - name: Test Classes2 preview route and codec
+        run: node --test tests/classes-data/integration/classes2-route.test.js
       - run: npm run build:cloudflare
         env:
           CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
@@ -55,10 +61,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/select-staging-schema.mjs
+      - name: Verify and bind isolated Classes2 data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/classes2-staging.mjs configure
       # Idempotent one-time migration on push. Only the obsolete Archive/
       # lifecycle rule may be removed; no unrelated bucket setting is changed.
       - name: Retire obsolete seven-day Archive R2 lifecycle
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ false }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -141,3 +152,10 @@ jobs:
           }
           throw new Error('Staging Google sign-in configuration could not be verified.');
           NODE
+
+      - name: Verify Classes2 binding and seed synthetic teacher workspace
+        if: ${{ inputs.lifecycle_mode != 'maintenance' && inputs.lifecycle_mode != 'status' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/classes2-staging.mjs activate
