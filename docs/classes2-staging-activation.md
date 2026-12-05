@@ -6,3 +6,7 @@ The activation script verifies the exact staging account, host, binding, teacher
 
 ## Deployment repair
 Run 47459398330 successfully deployed the Worker and its isolated binding, but post-deploy release verification attempted to fetch authenticated `/classes2.html` anonymously. Add the HTML to the existing shared protected-asset registry, verify its actual SHA-256 from the Worker release endpoint, and preserve the login redirect. This marker requests a corrected staging deployment. Keep all release/schema and maintenance gates intact.
+
+## Explicit Classes2 UI repair deployment
+
+Owner requested staging deployment of merged PR #246 (163d15a). Use the existing staging-only activation trigger for this specific Classes2 repair because the connected GitHub client cannot dispatch workflows directly. Preserve the existing staging preview, isolated database, synthetic workspace and release verification gates. No production deployment or permanent workflow trigger changes are requested.
