@@ -2,6 +2,12 @@
 
 These instructions apply only to this repository and its subdirectories.
 
+## Prefer the simplest sufficient solution
+
+- Implement the simplest solution that satisfies the current confirmed requirements first. Add complexity gradually when a concrete need, observed failure, or measured limit justifies it.
+- Do not add speculative abstractions, extra storage tables, version history, hashes, recovery systems, or compatibility layers for hypothetical future needs. Reuse existing data and mechanisms when they are sufficient.
+- Simplicity must preserve correctness, authorization, atomic writes, and protection against data loss required by the task. Explain any material tradeoff before implementing extra guarantees beyond the agreed scope.
+
 ## Application business rules
 
 - Review [docs/business-rules.md](docs/business-rules.md) when discussing, planning, or changing product behavior.

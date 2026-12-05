@@ -1,93 +1,91 @@
-# Classes2 workspace versioning migration
+# Classes2 workspace versioning
 
-Apply `migrations-personal/0124_teacher_workspace_versioning.sql` to the main
-application `DB` binding. This is a fresh start using `teacher_workspaces`, with
-no dependency on the former Classes Data experiment or its database. It creates
-the payload table if absent and adds metadata and retry receipts for full
-compressed workspace replacements. It does not add a
-save route, change browser behavior, or activate concurrency protection by itself.
+The main application `DB` stores each teacher's complete compressed workspace
+in `teacher_workspaces`. The browser serializes, compresses, and splits the JSON;
+the Worker stores opaque bytes. Each save replaces the full workspace.
 
-## Stored data
+## Single-table design
 
-- `teacher_workspaces` continues to hold the complete compressed JSON, split into
-  zero-indexed parts. No deltas or historical payloads are stored.
-- `teacher_workspace_heads` holds one authoritative revision and part count per
-  teacher. Revision zero with zero parts represents a workspace not yet saved.
-- `teacher_workspace_saves` retains successful save IDs, SHA-256 request hashes,
-  base/result revisions, and server timestamps. Keep receipts while retries are
-  accepted; this migration defines no automatic expiry or history UI.
+Part zero holds the authoritative `revision`, `last_save_id`, `total_parts`, and
+server `updated_at`. Other parts have the same revision and part count, with a
+null save ID. There are no hashes, separate head tables, receipts, or historical
+payloads in the current schema.
 
-The migration backfills heads without touching payload bytes. It fails if an
-existing workspace has mixed revisions, inconsistent part counts, missing parts,
-or invalid metadata. Inspect and repair those rows before retrying.
+`cloudflare/teacher-workspaces.js` exports `loadTeacherWorkspace(database,
+teacherId)` and `saveTeacherWorkspace(database, teacherId, request)`. Its caller
+must authenticate the teacher and enforce access before supplying that ID.
+This module is not wired into the old Classes Data routes or deployed as a new
+HTTP endpoint by this schema PR.
 
-## Contract for the later save implementation
+A request contains `base_revision`, a fresh `save_id`, and ordered nonempty
+`Uint8Array` parts. Parts are at most 1,800,000 bytes to leave metadata room
+below D1's row limit. Revision zero means no saved workspace. A new request
+must use a new save ID; retries must keep the exact ID, base revision, and bytes.
+Content mismatch detection for a reused ID is intentionally outside this scope.
 
-The browser serializes, compresses, and splits the whole workspace. The Worker
-authenticates the teacher, validates request limits/part metadata, and computes
-the request hash over a defined encoding of the base revision, part boundaries,
-and compressed bytes. It does not decompress, compare, or merge JSON. Never trust
-a browser-provided hash as the sole verification of request contents.
+The save executes one D1 batch:
 
-First look up `(teacher_id, save_id)`. A matching hash returns the original saved
-revision even if newer saves exist. A different hash rejects reuse of that ID.
+1. UPSERT part zero with `base_revision + 1`, compressed bytes, save ID, time,
+   and part count. Database triggers raise `WORKSPACE_CHANGED` unless this is
+   revision one of a new workspace or exactly the next revision of an existing
+   workspace. A new revision must have a different save ID.
+2. UPSERT every remaining part with the same revision and count.
+3. Delete only surplus parts. Part zero is never deleted by the save operation.
 
-Execute the following in **one `DB.batch()` transaction**, on the main `DB` binding:
+The first statement aborts stale batches; a later failure rolls back everything.
+A successful save requires no separate revision SELECT, receipt INSERT, or head
+UPDATE. A one-part save uses one UPSERT plus one surplus DELETE, which normally
+matches no rows. Each overlapping part is updated rather than deleted/reinserted.
 
-1. Insert an initial head `(teacher_id, 0, 0, server_time)` with `ON CONFLICT DO
-   NOTHING`. Existing heads must never be reset.
-2. Insert a plain receipt with `base_revision`, `revision = base_revision + 1`,
-   `save_id`, verified hash, and server time. The revision guard aborts the whole
-   batch on a stale revision. Do not use `INSERT OR IGNORE` or `REPLACE` here.
-3. Delete all existing parts for this teacher and insert every replacement part,
-   each with the resulting revision, identical total part count, and server time.
-4. Update the teacher's head to the resulting revision, part count, and time.
+On an error or ambiguous response, read part zero from the primary. If its save
+ID and revision match the submitted ID and `base_revision + 1`, return success.
+If another save has replaced it, return a conflict rather than claim to know the
+older request's outcome. No historical retry receipts are retained. Other
+database errors remain errors. Load all parts with one SELECT and verify common
+revision/count and contiguous numbering before returning bytes to the browser.
 
-Validate a positive part count and complete numbering before submitting the batch.
-Do not split these steps across requests or independently committed batches.
-Receipts become durable only when all parts and the head commit. A later failure
-must roll back the initial receipt and every payload change.
+## Conflict behavior
 
-On any ambiguous response or duplicate-ID race, recheck the receipt and its hash
-before returning a conflict or retrying. Retries reuse the exact frozen request
-and save ID. Never automatically rebase an outdated full replacement.
+Only one tab per browser profile edits. Other tabs display saved server data
+read-only; no transfer of an unsaved draft is required. Web Locks and
+BroadcastChannel coordination belong in the browser integration.
 
-Read the head and ordered parts in one consistent database snapshot. Verify the
-part count and common revision before returning data. The browser decompresses
-the payload. `409 WORKSPACE_CHANGED` preserves the editor contents for copying
-and offers **Discard local changes and load latest**; fetch successfully before
-discarding. Same-browser extra tabs display the server version read-only, using
-Web Locks for exclusive editing and BroadcastChannel for saved-version notices.
+An outdated save returns `409 WORKSPACE_CHANGED`. Keep the existing editor
+contents available for ordinary copying and offer **Discard local changes and
+load latest**. Fetch successfully before discarding. There is no merge UI or
+automatic retry against a newer revision. This module does not implement that UI.
 
-## Applying and verifying staging
+## Migrations and direct staging changes
 
-Resolve the deployed `clipresponse-staging` Worker's main `DB` binding;
-ignore `CLASSES_DATA_DB` and do not select a database only by name. Apply
-the complete SQL file in one transactional D1 query. Read back both table schemas
-and the guard trigger, and check `PRAGMA foreign_key_check`. Compare pre/post part
-counts. Verify the main database's `lifecycle_policy.writes_available=1` and
-`lifecycle_rollout.stage='preview'`.
+`0124_teacher_workspace_versioning.sql` is historical: it was already applied
+to staging. Do not edit it or remove its ledger entry. The ordered follow-up
+`0125_simplify_teacher_workspace_versioning.sql` adds `last_save_id`, carries
+over the latest receipt ID where one exists, drops the obsolete guard and two
+tables, and installs the part-zero revision guards. Payload bytes are preserved.
 
-This is a one-time ordered migration, not an idempotent setup script. After an
-uncertain result, inspect the schema before retrying. No Worker deployment or
-maintenance mode is required for this additive migration. When applying directly
-through the connector, record `0124_teacher_workspace_versioning.sql` in the
-existing `d1_migrations` ledger in the same transaction, after the schema SQL.
+Fresh databases apply both migrations and finish with one table. Existing
+staging databases apply only 0125. A direct connector application must apply its
+SQL and insert the exact filename in `d1_migrations` in one transaction. Normal
+deployment then skips it; no repeated ALTER or DROP occurs. After an uncertain
+result, inspect the ledger and schema before retrying.
+
+Resolve the deployed `clipresponse-staging` Worker's main `DB` binding and ignore
+`CLASSES_DATA_DB`. Verify table/trigger definitions, migration ledger, payload
+count, and foreign keys afterward. Staging must remain
+`lifecycle_rollout.stage='preview'` and `lifecycle_policy.writes_available=1`.
+This additive-column/removal migration needs no Worker deployment or maintenance
+mode because the existing routes do not use these obsolete metadata tables.
 
 ## Validation
 
-Run `node --test tests/teacher-workspace-versioning.test.js`. The four D1 tests
-cover fresh installation, complete replacement with fewer parts, stale-save and
-later-error rollback, retry receipt lookup, teacher isolation, existing payload
-backfill, and rejection of incomplete existing parts.
+Run `node --test tests/teacher-workspace-versioning.test.js`. Tests exercise the
+actual storage functions against Miniflare D1: full replacement and surplus
+cleanup, concurrent saves, stale and ambiguous retries, later-error rollback,
+upgrade from the former schema, invalid input, snapshot validation, and the
+absence of extra application read/metadata statements on successful saves.
 
-Applied through the Cloudflare connector on December 5, 2026 to the deployed
-staging `DB`: `3ed72422-476b-4ec5-9a74-1ddf60867ac5`. Schema and migration ledger
-readback passed; foreign-key checks were clean; stage remained `preview` with
-writes enabled. A direct stale-save probe rolled back its head, parts, and receipt,
-leaving no probe rows.
-
-The broader `tests/lifecycle-migrations.test.js` suite returned two passes and six
-failures involving a missing `effective_assignments` view. The fresh-install
-failure was also reproduced with this migration removed, confirming a baseline
-fixture issue; it is outside this schema-only change.
+On December 5, 2026, 0125 was applied through the connector to staging's main DB
+(`3ed72422-476b-4ec5-9a74-1ddf60867ac5`) with its migration ledger entry. Readback
+confirmed one workspace table, both revision guards, no obsolete metadata
+tables, and clean foreign keys. A remote stale-save probe rolled back all its
+parts, leaving no probe data. Staging remained in preview with writes enabled.
