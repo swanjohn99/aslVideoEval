@@ -39,9 +39,9 @@ if(process.argv[2]==='configure'){
   if((binding('DB')?.id??binding('DB')?.database_id)!==authId||(binding('CLASSES_DATA_DB')?.id??binding('CLASSES_DATA_DB')?.database_id)!==id||
     binding('CLASSES_DATA_ENABLED')?.text!=='1'||binding('CLASSES_DATA_TEACHER_IDS')?.text!==owner)throw Error('Deployed binding differs from verified configuration');
   const page=await fetch(origin+'/classes2',{redirect:'manual',signal:AbortSignal.timeout(15000)});
-  if(page.status!==302||new URL(page.headers.get('Location'),origin).searchParams.get('next')!=='/classes2')throw Error('Unauthenticated Classes2 route did not preserve login destination');
+  if(page.status!==200)throw Error('Public Classes2 page unavailable');
   const denied=await fetch(origin+'/api/classes-data/status',{signal:AbortSignal.timeout(15000)});
-  if(denied.status!==401)throw Error('Unauthenticated Classes2 API did not reject access');
+  if(denied.status!==200||(await denied.json()).account_id!==owner)throw Error('Public Classes2 API unavailable');
   // Direct D1 administration adapter: only the verified new database is used.
   // Serialize values as SQLite literals, including BLOBs; no credentials or
   // untrusted SQL are taken from requests. Batch uses D1's atomic API.
