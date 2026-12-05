@@ -20,7 +20,7 @@ function rebaseDates(next,old,zone,previousZone,now) {
   }
 }
 
-function applyActions(course,old,actions,now){
+function applyActions(course,old,actions,now,members){
   const current=index(course), previous=index(old);
   const targets=new Map();
   for(const a of actions){
@@ -52,9 +52,16 @@ function applyActions(course,old,actions,now){
     }
     if(v.type==='assignment'&&!before && (v.version!==1||v.predecessor_id!==null))
       error('New assignment must begin at version one',[v.id]);
+    if(v.type==='assignment'&&!before){
+      if(members===undefined)error('Authoritative membership required for new assignments',[v.id],'RETRYABLE');
+      v.submission_student_ids=clone(members);
+    }
     let publishAll=inheritedPublish;
-    if(inheritedPublish && v.publication_state==='published' && v.starts_at===null) {
-      v.starts_at=parent?.starts_at??now;v.start_origin='publish';
+    if(inheritedPublish){
+      v.publication_state='published';
+      if(before?.publication_state!=='published'||v.starts_at===null){
+        v.starts_at=Math.max(parent?.starts_at??now,now);v.start_origin='publish';
+      }
     }
     for(const a of list){
       switch(a.kind){
@@ -85,7 +92,7 @@ function applyActions(course,old,actions,now){
             }
           if(v.type==='assignment'&&!Object.hasOwn(a,'closes_at')&&v.close_origin!=='manual_close'&&
             (Object.hasOwn(a,'due_at')||Object.hasOwn(a,'grace_days'))){
-            v.closes_at=shiftCalendarDays(v.due_at,v.grace_days,course.timezone);
+            v.closes_at=v.due_at===null?null:shiftCalendarDays(v.due_at,v.grace_days,course.timezone);
             v.close_origin='scheduled';
           }
           break;
@@ -149,7 +156,7 @@ export async function reconcileClass(old,next,state,saveId,actions=[]){
     }
   }
   // Apply explicit intentions before preservation so a delete cannot erase work.
-  applyActions(next,old,deletingClass?actions.filter(a=>a.kind!=='delete'||a.entity_id!==classId):actions,now);
+  applyActions(next,old,deletingClass?actions.filter(a=>a.kind!=='delete'||a.entity_id!==classId):actions,now,state.members);
   for(const oldUnit of old?.units??[]){
     let unit=next.units.find(u=>u.id===oldUnit.id);
     for(const item of oldUnit.items){
@@ -164,7 +171,8 @@ export async function reconcileClass(old,next,state,saveId,actions=[]){
       const version=(highest.get(item.group_id)??item.version)+1;highest.set(item.group_id,version);
       const replacement={...edited,id:'replacement:'+await hashJson([saveId,item.id]),version,
         group_id:item.group_id,predecessor_id:item.id,publication_state:'draft',
-        submission_student_ids:edited.submission_student_ids.filter(s=>!group.has(s))};
+        submission_student_ids:edited.submission_student_ids.filter(s=>!group.has(s)||
+          actions.some(a=>a.kind==='roster'&&a.entity_id===item.id&&a.student_ids.includes(s)))};
       replacement.definition_revision=await definitionRevision(replacement);
       unit.items.splice(pos,1,{...item,closes_at:cutoff(item,now),close_origin:'manual_close',
         submission_student_ids:[...submitted]},replacement);
