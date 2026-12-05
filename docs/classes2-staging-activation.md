@@ -14,3 +14,6 @@ Owner requested staging deployment of merged PR #246 (163d15a). Use the existing
 ## Explicit Classes2 save acknowledgment deployment
 
 Owner requested deployment of the server-confirmed save acknowledgment to staging. Use the existing staging-only activation trigger for this explicit release because the GitHub connector does not expose workflow dispatch. Preserve the isolated database, synthetic workspace, preview mode and all release verification gates. No production deployment or permanent trigger changes requested.
+
+## Public testing
+Classes2 now exposes the existing synthetic workspace anonymously on the exact staging host. All visitors share it; do not enter real data. Ordinary authentication remains unchanged. This marker requests staging deployment for the public testing change.
