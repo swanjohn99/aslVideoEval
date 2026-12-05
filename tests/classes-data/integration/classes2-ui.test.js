@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {classes2ScheduleRange} from '../../../web/schedule-summary.js';
+import {classes2ScheduleFields,classes2ScheduleRange} from '../../../web/schedule-summary.js';
+import {browserScheduleCell} from '../../../web/class-browser.js';
+import {scheduleDate} from '../../../web/schedule-dates.js';
 import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
 const html=readFileSync(new URL('../../../web/classes2.html',import.meta.url),'utf8');
 const entry=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
@@ -55,6 +57,11 @@ test('Classes2 outer schedule labels use the published start immediately, includ
     const row=kind==='class'?c:kind==='unit'?u:u.content_items.find(i=>i.id===id);
     assert.equal(classes2ScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='assignment'?'No due date':'No end date'));
     assert.equal(row.starts_at,now);
+    const fields=classes2ScheduleFields(kind,row,c);
+    assert.equal(fields.start,now);
+    assert.equal(fields.timezone,timezone);
+    assert.equal(scheduleDate(fields.start,fields.timezone),'2026-12-04');
+    assert.equal(fields.endKey,kind==='assignment'?'due_at':'ends_at');
     assert.equal(classes2ScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
   }
   const end=Date.UTC(2026,11,12,5);
@@ -62,7 +69,26 @@ test('Classes2 outer schedule labels use the published start immediately, includ
   assert.equal(classes2ScheduleRange('assignment',{starts_at:now,due_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
   assert.match(entry,/renderBrowserRows\([^\n]+preserveScheduleLabels:true/);
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
-  assert.match(browser,/if\(preserveScheduleLabels&&!student&&period\)/);
+  assert.match(browser,/preserveScheduleLabels\?lifecycle\?\.querySelector\('\.schedule-date-button'\)/);
+  assert.match(browser,/browserScheduleCell\(date\)/);
+  assert.match(browser,/browserScheduleCell\(preserveScheduleLabels&&!student\?period:null\)/);
+  assert.equal([...entry.matchAll(/classes2ScheduleRange\(/g)].length,1,'one schedule formatter call for every node');
+  assert.match(entry,/schedule=classes2ScheduleFields\(kind,item,course\)/);
   const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
   assert.match(css,/\.classes2-preview \.browser-expanded-row>\.browser-end-cell\{display:block\}/);
+});
+
+test('shared schedule cell preserves the original clickable control and label',()=>{
+  const previous=globalThis.document;
+  try{
+    globalThis.document={createElement:tag=>({tagName:tag,children:[],append(node){this.children.push(node);}})};
+    for(const kind of ['class','unit','lesson','assignment']){
+      const date={textContent:classes2ScheduleRange(kind,{starts_at:Date.UTC(2026,11,5)},'UTC','en-US'),disabled:false,onclick:()=>kind};
+      const cell=browserScheduleCell(date);
+      assert.equal(cell.className,'browser-end-cell');
+      assert.equal(cell.children.length,1);
+      assert.equal(cell.children[0],date);
+      assert.equal(cell.children[0].onclick(),kind);
+    }
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
