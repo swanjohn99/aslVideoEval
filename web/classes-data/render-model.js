@@ -1,0 +1,145 @@
+import {searchTeachingClasses} from '../cloud-portal-order.js';
+import {organizerSelection} from '../class-organization.js';
+import {validateAction} from '../../shared/classes-data/contracts.js';
+import {workspaceError} from './workspace-store.js';
+
+const copy=structuredClone;
+const fail=(code,message)=>{throw workspaceError(code,message);};
+const arrays=v=>Array.isArray(v)?v:[];
+const title=v=>v.title??v.name??'';
+function aliases(value,position){
+  return {...copy(value),title:title(value),name:title(value),position,
+    publication_state:value.publication_state??'draft'};
+}
+function renderItem(item,position){
+  const result=aliases(item,position);
+  result.kind=item.type;result.content_type=item.type;
+  result.replacement_children=arrays(item.replacement_children).map(renderItem);
+  return result;
+}
+function renderUnit(unit,position){
+  const items=arrays(unit.items).map(renderItem);
+  return {...aliases(unit,position),content_items:items,
+    lessons:items.filter(i=>i.type==='lesson'),assignments:items.filter(i=>i.type==='assignment'),
+    lessons_revision:unit.lessons_revision??unit.revision??0};
+}
+export function renderClass(course,position,now=Date.now()){
+  const status=course.archived_at?'archived':course.publication_state==='draft'?'draft':
+    course.starts_at!=null&&course.starts_at>now?'future':course.ends_at!=null&&course.ends_at<=now?'past':'current';
+  return {...aliases(course,position),status,timing_revision:course.timing_revision??course.revision??0,
+    units:arrays(course.units).map(renderUnit),tag_names:arrays(course.tags).map(t=>typeof t==='string'?t:t.name),
+    submission_timezone:course.timezone,submission_deadline_time:course.deadline_time};
+}
+export function renderWorkspace(workspace,dashboard={}){
+  const classes=arrays(workspace.classes);
+  const ids=new Set(classes.map(c=>c.id));
+  const archived=arrays(workspace.archive_catalog?.classes??workspace.archive_catalog).filter(c=>!ids.has(c.id));
+  return {...copy(dashboard),content_lifecycle_active:true,classes_teaching:[...classes,...archived].map((c,i)=>renderClass(c,i)),
+    classes_participating:copy(dashboard.classes_participating||[]),revision:workspace.revision};
+}
+export function searchWorkspace(courses,query,periods=new Set(['current','past','future','archived','draft','inactive'])){
+  return searchTeachingClasses(courses,periods,query,c=>c.tag_names||[]);
+}
+export function organizerData(courses,preferences=null,view='teaching'){
+  const labels=new Map(),memberships=[],favorites=[];
+  for(const c of courses){
+    if(c.favorite)favorites.push(c.id);
+    for(const raw of arrays(c.tags)){
+      const label=typeof raw==='string'?{id:raw,name:raw,revision:0}:raw;
+      labels.set(label.id,copy(label));memberships.push({class_id:c.id,label_id:label.id});
+    }
+  }
+  const list=[...labels.values()];
+  return {labels:list,memberships,favorites,selection:organizerSelection(preferences,list,view)};
+}
+function locate(workspace,id){
+  function walk(records,kind,parent){
+    for(let i=0;i<records.length;i++){
+      const entity=records[i];
+      if(entity.id===id)return {entity,records,index:i,kind:entity.type||kind,parent};
+      const nested=walk(arrays(entity.units),'unit',entity)||walk(arrays(entity.items),'item',entity);
+      if(nested)return nested;
+    }
+    return null;
+  }
+  return walk(arrays(workspace.classes),'class',null);
+}
+export const findEntity=(workspace,id)=>locate(workspace,id)?.entity;
+const newId=()=>globalThis.crypto.randomUUID();
+const protectedFields=new Set(['id','type','revision','teacher_id','publication_state','units','items','submission_student_ids','definition_revision','group_id','version','predecessor_id','replacement_children']);
+function patch(entity,fields){
+  for(const [key,value] of Object.entries(fields||{})){
+    if(protectedFields.has(key))fail('INVALID_EDIT','Protected field: '+key);
+    entity[key]=copy(value);
+  }
+}
+function copyClass(source,id,name,allocate){
+  const result=copy(source);
+  const scrub=(record,nextId)=>{
+    record.id=nextId;record.publication_state='draft';
+    for(const key of ['revision','definition_revision','group_id','predecessor_id','replacement_children','submission_student_ids','archived_at','deleted_at','closes_at','close_origin'])
+      delete record[key];
+    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.closes_at=null;record.close_origin=null;}
+    for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
+  };
+  scrub(result,id);result.title=name;delete result.name;result.revision=0;result.favorite=false;return result;
+}
+// Explicit commands are the only teacher mutation seam. Unknown operations
+// fail closed rather than allowing an accidental legacy API write.
+export function applyCommand(input,command,{allocate=newId}={}){
+  const workspace=copy(input), actions=[];
+  const hit=command.target_id?locate(workspace,command.target_id):null;
+  if(command.target_id&&!hit)fail('TARGET_DELETED','Item no longer exists.');
+  const entity=hit?.entity;
+  const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
+  const action=(kind,extra={})=>actions.push(validateAction({...extra,kind,entity_id:entity.id,entity_type:hit.kind}));
+  switch(command.type){
+    case 'patch':need();patch(entity,command.fields);
+      {const schedule=Object.fromEntries(Object.entries(command.fields||{}).filter(([key])=>['starts_at','ends_at','due_at','grace_days','closes_at'].includes(key)));
+      if(Object.keys(schedule).length)action('schedule',schedule);}break;
+    case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
+    case 'favorite':need();if(hit.kind!=='class')fail('INVALID_EDIT','Favorite requires a class.');entity.favorite=!!command.favorite;break;
+    case 'tags':need();if(hit.kind!=='class'||!Array.isArray(command.tags))fail('INVALID_EDIT','Invalid class tags.');entity.tags=copy(command.tags);break;
+    case 'create':{
+      const value=copy(command.entity||{}),kind=command.kind;
+      if(!['class','unit','lesson','assignment'].includes(kind))fail('INVALID_EDIT','Unknown content kind.');
+      const id=value.id||allocate();
+      if(locate(workspace,id))fail('INVALID_EDIT','Duplicate entity ID.');
+      const record={starts_at:null,ends_at:null,...value,id,title:title(value),publication_state:'draft'};
+      delete record.type;
+      if(!record.title.trim())fail('INVALID_EDIT','Title is required.');
+      if(kind==='class'){
+        if(entity)fail('INVALID_EDIT','Class cannot have a parent.');
+        workspace.classes.push({timezone:'UTC',deadline_time:'23:59',...record,revision:0,units:[],tags:[],favorite:false});
+      }else if(kind==='unit'){
+        if(hit?.kind!=='class')fail('INVALID_EDIT','Unit requires a class.');
+        entity.units.push({...record,items:[]});
+      }else{
+        if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
+        entity.items.push({description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})});
+      }
+      break;
+    }
+    case 'copy':need();if(hit.kind!=='class')fail('INVALID_EDIT','Copy requires a class.');
+      {const id=command.new_id||allocate();if(locate(workspace,id))fail('INVALID_EDIT','Duplicate copy ID.');
+      workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',allocate));}break;
+    case 'delete':need();action('delete');hit.records.splice(hit.index,1);break;
+    case 'lifecycle':{
+      need();const operation=command.operation;
+      if(!['draft','publish','publish_all','close'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
+      action(operation,command.fields||{});
+      if(operation==='draft')entity.publication_state='draft';
+      if(operation==='publish'||operation==='publish_all')entity.publication_state='published';
+      // Descendant dates, closures and protected work are reconciled by the server.
+      break;
+    }
+    case 'roster':need();if(hit.kind!=='assignment')fail('INVALID_EDIT','Roster requires an assignment.');action('roster',copy(command.fields||{}));break;
+    case 'reorder':{
+      need();const records=hit.kind==='class'?entity.units:hit.kind==='unit'?entity.items:null;
+      if(!records||!Array.isArray(command.ids)||records.length!==command.ids.length||new Set(command.ids).size!==records.length||command.ids.some(id=>!records.some(r=>r.id===id)))fail('INVALID_EDIT','Reorder must include all siblings exactly once.');
+      const map=new Map(records.map(r=>[r.id,r]));records.splice(0,records.length,...command.ids.map(id=>map.get(id)));break;
+    }
+    default:fail('UNSUPPORTED_COMMAND','No experimental mapping for '+command.type);
+  }
+  return {workspace,actions};
+}
