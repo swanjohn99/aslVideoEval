@@ -1,3 +1,4 @@
+import {handleClasses2, classes2Page} from './classes-data/routes.js';
 import {handleGrant} from './grant.js';
 import {classInvitationRoute} from './class-invitations.js';
 import {PROTECTED_RELEASE_ASSETS} from './protected-release-assets.js';
@@ -61,6 +62,7 @@ async function handleApi(req, env, path) {
     }
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
+    if (path === '/api/classes-data' || path.startsWith('/api/classes-data/')) return await handleClasses2(req,env,user,path);
     const invitation=await classInvitationRoute(req,env,user,path);
     if(invitation)return invitation;
     if (path.startsWith('/media/')) return await serveMedia(req, env, user);
@@ -82,6 +84,7 @@ async function handleApi(req, env, path) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
     if (url.pathname === '/feedback') {
       const params = new URLSearchParams();
       for (const key of ['view','class','unit']) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));
