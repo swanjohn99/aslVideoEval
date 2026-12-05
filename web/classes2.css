@@ -5,3 +5,9 @@
 .classes2-preview #error{color:#a12b2b;margin:6px 0}
 .classes2-preview .classes2-edit-fields textarea{min-height:110px;resize:vertical}
 .classes2-preview .classes2-notice [hidden],.classes2-preview [hidden]{display:none!important}
+
+.classes2-preview .classes2-save-status{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:245px;font-size:.82rem;line-height:1.25;text-align:right;font-weight:600}
+.classes2-preview .classes2-save-status small{font-size:.72rem;font-weight:400;color:var(--muted,#536273)}
+.classes2-preview .classes2-save-status[data-tone=success]{color:#166534}
+.classes2-preview .classes2-save-status[data-tone=warning]{color:#92400e}
+@media(max-width:680px){.classes2-preview .account-actions{flex-wrap:wrap}.classes2-preview .classes2-save-status{text-align:left;max-width:100%}}
