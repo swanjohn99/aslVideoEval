@@ -73,7 +73,7 @@ test('publish_all publishes draft descendants and respects explicit child draft'
   ]);
   assert.equal(result.course.units[1].publication_state,'published');
   assert.equal(result.course.units[1].items[0].publication_state,'published');
-  assert.equal(result.course.units[1].starts_at,e.now);
+  assert.equal(result.course.units[1].starts_at,e.course.units[1].starts_at);
   assert.equal(result.course.units[1].items[0].starts_at,e.course.units[1].items[0].starts_at);
   assert.equal(result.course.units[0].items[0].publication_state,'draft');
 });
@@ -108,4 +108,21 @@ test('clearing a scheduled due date clears the derived cutoff',async()=>{
   ]);
   assert.equal(result.course.units[0].items[1].closes_at,null);
   assert.equal(result.course.units[0].items[1].due_at,null);
+});
+
+test('publish initializes only missing starts for every node and preserves scheduled starts on republish',async()=>{
+  const e=await createExamples();
+  for(const kind of ['class','unit','lesson','assignment']){
+    const old=clone(e.course);
+    const select=c=>kind==='class'?c:kind==='unit'?c.units[0]:c.units[0].items[kind==='lesson'?0:1];
+    for(const start of [null,e.now-12345,e.now+12345]){
+      const base=clone(old),node=select(base);node.publication_state='draft';node.starts_at=start;
+      const result=await reconcileClass(base,base,state(e),'save:publish',[{kind:'publish',entity_id:node.id}]);
+      assert.equal(select(result.course).starts_at,start??e.now);
+      assert.equal(select(result.course).publication_state,'published');
+      const draft=await reconcileClass(result.course,result.course,state(e),'save:draft',[{kind:'draft',entity_id:node.id}]);
+      const again=await reconcileClass(draft.course,draft.course,{...state(e),clock:{now:e.now+500}},'save:again',[{kind:'publish',entity_id:node.id}]);
+      assert.equal(select(again.course).starts_at,start??e.now);
+    }
+  }
 });
