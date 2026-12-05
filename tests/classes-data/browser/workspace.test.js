@@ -214,3 +214,21 @@ test('server confirmation is published before snapshot refresh and survives relo
   assert.equal(reopened.adapter.snapshot().lastServerSave.accepted_at,1796438266277);
   await reopened.adapter.edit(rename('New draft'));assert.equal(reopened.adapter.snapshot().dirty,true);assert.equal(reopened.adapter.snapshot().serverConfirmed,false);
 });
+
+test('publish immediately initializes missing start timestamps and never resets existing starts',()=>{
+  const now=Date.UTC(2026,11,4,23,11,42,123);
+  for(const id of ['c','u','l','a']){
+    const select=w=>id==='c'?w.classes[0]:id==='u'?w.classes[0].units[0]:w.classes[0].units[0].items[id==='l'?0:1];
+    const original=base();
+    const published=applyCommand(original,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
+    assert.equal(select(published).starts_at,now);
+    const draft=applyCommand(published,{type:'lifecycle',target_id:id,operation:'draft'}).workspace;
+    const republished=applyCommand(draft,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now+60000}).workspace;
+    assert.equal(select(republished).starts_at,now);
+    select(original).starts_at=now+86400000;
+    assert.equal(select(applyCommand(original,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace).starts_at,now+86400000);
+  }
+  const w=applyCommand(base(),{type:'lifecycle',target_id:'c',operation:'publish_all'},{now:()=>now}).workspace;
+  const c=w.classes[0],u=c.units[0];
+  assert.ok([c,u,...u.items].every(n=>n.starts_at===now));
+});
