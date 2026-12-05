@@ -10,10 +10,14 @@ import {el,field,button,section} from './controls.js';
 export function composeNodeSections({kind,item,course,renameOnly=false},factories={}){
   if(!item||renameOnly)return [];
   const classSettings=kind==='class'?(factories.classSettings||createClassSettingsSection)(item):null;
-  const sections=[(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{})];
+  const schedule=(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{});
+  const sections=[schedule];
   if(classSettings)sections.push(classSettings);
   if(isInstructionalContent(kind))sections.push((factories.instructional||createInstructionalEditor)(item));
-  if(kind==='assignment')sections.push((factories.assessment||createAssessmentEditor)(item));
+  if(kind==='assignment'){
+    sections.push((factories.assessment||createAssessmentEditor)(item));
+    sections.push(schedule.assignmentDeadline);
+  }
   return sections;
 }
 export function openNodeEditor({kind,item,course,renameOnly=false,canEdit,onDone}){

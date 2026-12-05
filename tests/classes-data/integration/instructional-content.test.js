@@ -79,5 +79,6 @@ test('assessment change with existing accepted student activity produces a draft
 test('Classes2 authoring uses one instructional editor and assignment-only assessment editor',()=>{
   const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
   assert.match(source,/if\(isInstructionalContent\(kind\)\)/);
-  assert.match(source,/if\(kind==='assignment'\)sections\.push/);
+  assert.match(source,/if\(kind==='assignment'\)\{/);
+  assert.match(source,/sections\.push\(schedule\.assignmentDeadline\)/);
 });
