@@ -6,7 +6,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {createSliderPeriod} from '../schedule-period-fields.js';
 import {scheduleDate,scheduleTimestamp} from '../schedule-dates.js';
-import {lifecycleDate} from '../schedule-summary.js';
+import {classes2ScheduleRange} from '../schedule-summary.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -103,7 +103,7 @@ function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind
 ],'hierarchy-add-menu');}
 function lifecycle(kind,item,course,enabled){
   const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
-  const dateLabel=kind==='assignment'?'Due: '+lifecycleDate(item.due_at,course.timezone,'No due date'):lifecycleDate(item.ends_at,course.timezone,'No end date');
+  const dateLabel=classes2ScheduleRange(kind,item,course.timezone);
   const date=button(dateLabel,()=>editDialog({kind,item,course}),'schedule-date-button browser-text-target',!enabled);
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published'],
@@ -142,7 +142,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled){
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled));
   const meta=el('div',kind==='class'?'class-row-metadata':'schedule-controls');
-  if(kind==='class'){meta.append(button('Set dates',()=>editDialog({kind,item,course}),'secondary',!enabled));if(!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));}
+  if(kind==='class'){meta.append(button(classes2ScheduleRange(kind,item,course.timezone),()=>editDialog({kind,item,course}),'secondary',!enabled));if(!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));}
   meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
 }
 function contentRow(item,course,enabled,match){
@@ -180,7 +180,7 @@ function renderClass(match){
 function renderRows(){
   if(!organizerReady||!latest?.dashboard)return;
   const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
-  renderBrowserRows($('teaching-classes'),results,renderClass);
+  renderBrowserRows($('teaching-classes'),results,renderClass,{preserveScheduleLabels:true});
   for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
