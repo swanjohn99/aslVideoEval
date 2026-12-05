@@ -17,3 +17,7 @@ Owner requested deployment of the server-confirmed save acknowledgment to stagin
 
 ## Public testing
 Classes2 now exposes the existing synthetic workspace anonymously on the exact staging host. All visitors share it; do not enter real data. Ordinary authentication remains unchanged. This marker requests staging deployment for the public testing change.
+
+## Explicit Classes2 rename-control deployment
+
+Owner requested staging deployment of merged PR #249 (460b37e). Use the existing staging-only activation trigger for this specific Classes2 fix because the connected GitHub client cannot dispatch workflows directly. Preserve the isolated database, public synthetic workspace, preview mode and release verification gates. No production deployment or permanent trigger change is requested.
