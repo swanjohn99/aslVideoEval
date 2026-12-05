@@ -80,14 +80,22 @@ export function createCandidateStore(d,docs){
         if(v.type!=='assignment'){addPolicy(pick(v,['id','publication_state','starts_at','ends_at']));continue;}
         const effective={state:isPublished(course,unit,v)?'published':'draft',starts_at:Math.max(course.starts_at??0,unit.starts_at??0,v.starts_at??0),closes_at:v.closes_at};
         addPolicy({id:v.id,version:v.version,definition_revision:v.definition_revision,...effective,roster:[...v.submission_student_ids].sort()});
-        const old=await one('SELECT class_id,group_id FROM assignment_versions WHERE teacher_id=? AND assignment_id=? AND version=? AND definition_revision=?',t,v.id,v.version,v.definition_revision);
+        const accepted=await one('SELECT 1 AS found FROM activity WHERE teacher_id=? AND class_id=? AND assignment_id=? AND version=? AND definition_revision<>? LIMIT 1',t,course.id,v.id,v.version,v.definition_revision);
+        if(accepted)C.fail('Accepted definition cannot be changed in place','PROTECTED_DELETION',{entity_ids:[v.id]});
+        const old=await one('SELECT class_id,group_id,document_id FROM assignment_versions WHERE teacher_id=? AND assignment_id=? AND version=? AND definition_revision=?',t,v.id,v.version,v.definition_revision);
         if(old&&(old.class_id!==course.id||old.group_id!==v.group_id))C.fail('Assignment definition identity reused');
         if(!old){
           const def=uid()+':definition';
           // The first accepted definition document is immutable and private.
           await writeValue(a,s,g,def,'definition',v);
           await run('INSERT INTO assignment_versions VALUES(?,?,?,?,?,?,?) ON CONFLICT(teacher_id,assignment_id,version,definition_revision) DO NOTHING',t,v.id,v.version,v.definition_revision,course.id,v.group_id,def);
+        }else{
+          // An abandoned candidate may have prepared this immutable definition.
+          // Retain its bytes and publish a descriptor page under this candidate.
+          await docs.root(t,old.document_id,g,{persist:true});
         }
+        const stable=await one('SELECT class_id,group_id FROM assignment_versions WHERE teacher_id=? AND assignment_id=? AND version=? AND definition_revision=?',t,v.id,v.version,v.definition_revision);
+        if(stable.class_id!==course.id||stable.group_id!==v.group_id)C.fail('Assignment definition identity reused');
         await run('INSERT INTO version_states VALUES(?,?,?,?,?,?,?,?,?)',t,cg,course.id,v.id,v.version,v.definition_revision,effective.state,effective.starts_at,effective.closes_at);
         for(let i=0;i<v.submission_student_ids.length;i+=40)await batch(v.submission_student_ids.slice(i,i+40).map(student=>sql('INSERT INTO version_rosters VALUES(?,?,?,?,?,1,0)',t,cg,v.id,v.version,student)));
       }
@@ -191,5 +199,27 @@ export function createCandidateStore(d,docs){
     if(result.meta.changes!==1)changed();
     return {candidate_id:g,root:parse(c.root_json),fences:expected.fences};
   }
-  return {stageCandidate,sealCandidate,readCandidate,get,fences};
+  // Trusted planner helper: stage large reconciliation results before sealing.
+  // Each page is limited to 256 result records, with a linked root.
+  async function stageReconciliations(a,g,source){
+    const t=teacher(a),c=await get(t,g);
+    if(!c||c.state!=='staging'||!c.root_json)changed();
+    C.validateRecordSource(source);
+    const pageIds=[];let page=[],count=0;
+    async function flush(){
+      if(!page.length)return;
+      const descriptor=await writeValue(a,c.save_id,g,g+':reconciliation:'+pageIds.length,'reconciliations',page);
+      pageIds.push(descriptor);page=[];
+    }
+    for await(const record of source){C.validateReconciliations([record]);page.push(record);count++;if(page.length===256)await flush();}
+    await flush();
+    let next=null;
+    for(let offset=Math.floor((pageIds.length-1)/256)*256;offset>=0;offset-=256)
+      next=await writeValue(a,c.save_id,g,g+':reconciliation-index:'+offset,'reconciliations',{pages:pageIds.slice(offset,offset+256),next});
+    const root=await writeValue(a,c.save_id,g,g+':reconciliation-root','reconciliations',{count,first:next});
+    const n=await one('SELECT COUNT(*) AS n FROM documents WHERE teacher_id=? AND candidate_id=?',t,g);
+    await run("UPDATE generation_candidates SET document_count=? WHERE teacher_id=? AND candidate_id=? AND state='staging'",n.n,t,g);
+    return {result_descriptor:root};
+  }
+  return {stageCandidate,sealCandidate,readCandidate,stageReconciliations,get,fences};
 }
