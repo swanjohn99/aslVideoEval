@@ -1,6 +1,6 @@
 # Application business rules
 
-This file records agreed product behavior across ClipResponse. It applies wherever the app offers the related workflow. Implementation specifications describe how that behavior is delivered.
+This file records agreed product behavior across ClipResponse. It applies wherever the app offers the related workflow. This is the canonical, technology- and implementation-independent record of how ClipResponse must operate. Record agreed business rules here as they are established or changed. Describe required behavior, permissions, constraints, and outcomes, not database schemas, storage technologies, APIs, frameworks, or implementation algorithms. Implementation specifications describe how that behavior is delivered and must conform to these rules.
 
 ## Conflicting edits and recovery
 

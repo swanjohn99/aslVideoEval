@@ -104,10 +104,10 @@ test('both editors expose the same library actions; each saves to its own librar
   assert.match(portal,/onSaveLibrary:async\(\)=>\{[\s\S]*?type=form\.elements\.action\.value==='unit'\?'unit':'assignment'/);
 });
 
-test('new assignment and lesson editors hide library imports without removing edit or dropdown actions',()=>{
+test('assignment and lesson editors keep library imports in item-level dropdown actions',()=>{
   assert.match(shared,/function setLibraryImportVisible\(visible\)\{\s*f\(libraryKind==='unit'\?'from-unit':'from-assignment'\)\.hidden=!visible;/);
-  assert.match(portal,/assignmentLessonContent\.setLibraryImportVisible\(!assignment \|\| !!current\?\.id\)/);
-  assert.match(unit,/lessonContent\.setLibraryImportVisible\(!addNew\)/);
+  assert.match(portal,/assignmentLessonContent\.setLibraryImportVisible\(false\)/);
+  assert.match(unit,/lessonContent\.setLibraryImportVisible\(false\)/);
   assert.match(portal,/kind==='Assignment'\?'assignment':'lesson'/);
   assert.match(portal,/library\(kind==='Assignment'\?'assignment':'unit'\)/);
 });

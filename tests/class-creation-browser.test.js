@@ -401,6 +401,17 @@ test('teacher unit and content rows share class-style actions and closed status'
   assert.equal(await direct.locator('.browser-actions > summary').innerText(),'More ▾');
   await page.getByRole('button',{name:'Practice unit',exact:true}).click();
   assert.equal(await direct.locator(':scope > .hierarchy-add-menu').count(),2);
+  for(const kind of ['class','unit','lesson','assignment']){
+    const label=kind[0].toUpperCase()+kind.slice(1);
+    const scope=kind==='class'?page.locator('.class-accordion-row').filter({hasText:'Current class'}):kind==='unit'?unit:page.locator('.teacher-content-outline').filter({hasText:label+' one'});
+    const icon=scope.locator('.content-kind');
+    assert.equal(await icon.count(),1);
+    const state=await icon.evaluate((node,type)=>{
+      const css=getComputedStyle(node),svg=node.querySelector('svg');
+      return {modifier:node.classList.contains('content-kind-'+type),bare:node.classList.contains(type),title:node.title,role:node.getAttribute('role'),label:node.getAttribute('aria-label'),background:css.backgroundColor,padding:css.padding,border:css.borderTopWidth,svgWidth:svg?.getBoundingClientRect().width,fill:svg?.getAttribute('fill')};
+    },kind);
+    assert.deepEqual(state,{modifier:true,bare:false,title:label,role:'img',label,background:'rgba(0, 0, 0, 0)',padding:'0px',border:'0px',svgWidth:kind==='class'||kind==='unit'?16:18,fill:'none'},kind+' icon must not inherit legacy container styling');
+  }
   for(const title of ['Lesson one','Assignment one']){
     const row=page.locator('.teacher-content-outline').filter({hasText:title});
     const status=row.locator('.publication-status-menu > summary');

@@ -507,6 +507,10 @@ test('server scheduling preserves starts, independent unit ends and academic cut
   assert.equal((await classRow()).starts_at,coursePublish.result.accepted_at);
   assert.equal((await unitRow()).starts_at,storedStart);
   assert.equal((await assignmentRow('scheduled-assignment')).publication_state,'draft');
+  // Incomplete assignments remain drafts even during Publish All.
+  await assert.rejects(()=>command('class','schedule-class','publish',{recursive:true}),{code:'ASSIGNMENT_CONTENT_REQUIRED'});
+  assert.equal((await assignmentRow('missing-assignment')).publication_state,'draft');
+  await run("UPDATE assignments SET instructions='Record your response' WHERE unit_id=?",unit);
   // Publish All sets publication states without rewriting descendant starts.
   const recursive=await command('class','schedule-class','publish',{recursive:true});
   assert.equal((await classRow()).starts_at,recursive.result.accepted_at);
@@ -639,7 +643,7 @@ test('lifecycle reads only the requested branch and batches pending assignment w
   for(const id of ['scope-unit','other-unit']){
     await run('INSERT INTO units(id,class_id,title,position) VALUES(?,?,?,?)',id,'scope-class',id,0);
     await run('INSERT INTO unit_lessons(id,unit_id,base_title,created_at,updated_at) VALUES(?,?,?,?,?)',id+'-lesson',id,'Lesson',now,now);
-    for(const suffix of ['-a','-b'])await run('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)',id+suffix,id,'Assignment',0);
+    for(const suffix of ['-a','-b'])await run('INSERT INTO assignments(id,unit_id,title,position,instructions) VALUES(?,?,?,?,?)',id+suffix,id,'Assignment',0,'Record your response');
   }
   const queries=[];
   const env={DB:{prepare(sql){queries.push(sql);return db.prepare(sql);},batch:statements=>db.batch(statements)}};

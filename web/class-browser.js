@@ -28,7 +28,8 @@ export function contentKindIcon(kind){
   const hierarchy=kind==='class'||kind==='unit';
   const type=hierarchy||kind==='lesson'?kind:'assignment';
   const label=type[0].toUpperCase()+type.slice(1);
-  const icon=el('span','content-kind '+type);
+  // Namespace the modifier to avoid legacy container classes such as .unit.
+  const icon=el('span','content-kind content-kind-'+type);
   icon.title=label;icon.setAttribute('role','img');icon.setAttribute('aria-label',label);
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',hierarchy?'16':'18');svg.setAttribute('height',hierarchy?'16':'18');

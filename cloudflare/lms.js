@@ -591,16 +591,33 @@ async function classTree(env, user, view) {
       }
     }
   }
+  // Project replacement and historical-review state once across the visible tree,
+  // not once per unit. Only IDs already selected by this view are requested.
+  const projectedUnits=classes.flatMap(course=>course.units);
+  const studentAssignments=env.sharedContent&&view==='participating'
+    ?projectedUnits.flatMap(unit=>unit.assignments):[];
   const replacementPolicies=env.sharedContent&&view==='participating'
-    ?await projectReplacementPolicies(env,classes.flatMap(course=>course.units.flatMap(unit=>unit.assignments.map(a=>a.id))),user.id)
+    ?await projectReplacementPolicies(env,studentAssignments.map(a=>a.id),user.id)
     :null;
-  if(env.sharedContent)for(const course of classes)for(const unit of course.units){
-    if(view==='teaching'){
-      const heads=await rows(statement(env,"SELECT h.id,COALESCE(h.replacement_group_id,h.id) AS group_id,h.replacement_sequence,COALESCE((SELECT MAX(b.replacement_sequence) FROM assignments b WHERE b.replacement_group_id=h.replacement_group_id AND b.replacement_policy='require_updated' AND b.replacement_sequence<=h.replacement_sequence),0) AS mandatory_floor FROM assignment_active_heads h WHERE h.unit_id=?",unit.id));
-      const active=new Set(heads.map(a=>a.id));
-      for(const assignment of unit.assignments){assignment.group_revision=assignment.replacement_group_revision||0;const group=assignment.replacement_group_id||assignment.id;const head=heads.find(h=>h.group_id===group);assignment.participation_status=!assignment.release_at?'draft':assignment.replacement_effective_at>Date.now()?'scheduled':head&&assignment.replacement_sequence<head.mandatory_floor?'fully_closed':head&&assignment.replacement_sequence<head.replacement_sequence?'closed_to_new_participants':'open';assignment.can_create_replacement=!!assignment.replacement_not_allowed&&active.has(assignment.id)&&!unit.assignments.some(a=>a.replacement_group_id===group&&(a.release_at===null||a.replacement_effective_at>Date.now()));}
+  if(env.sharedContent&&view==='participating')await projectStudentHistoricalReview(env,studentAssignments,user.id);
+  const headsByUnit=new Map();
+  if(env.sharedContent&&view==='teaching'&&projectedUnits.length){
+    const heads=await rows(statement(env,`SELECT h.unit_id,h.id,COALESCE(h.replacement_group_id,h.id) AS group_id,h.replacement_sequence,
+      COALESCE((SELECT MAX(b.replacement_sequence) FROM assignments b WHERE b.replacement_group_id=h.replacement_group_id AND b.replacement_policy='require_updated' AND b.replacement_sequence<=h.replacement_sequence),0) AS mandatory_floor
+      FROM assignment_active_heads h WHERE h.unit_id IN (SELECT value FROM json_each(?))`,JSON.stringify(projectedUnits.map(unit=>unit.id))));
+    for(const head of heads){
+      if(!headsByUnit.has(head.unit_id))headsByUnit.set(head.unit_id,[]);
+      headsByUnit.get(head.unit_id).push(head);
     }
-    if(view==='participating'){for(const assignment of unit.assignments){assignment.response_policy=replacementPolicies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}await projectStudentHistoricalReview(env,unit.assignments,user.id);}
+  }
+  if(env.sharedContent)for(const unit of projectedUnits){
+    if(view==='teaching'){
+      const heads=headsByUnit.get(unit.id)||[];
+      const active=new Set(heads.map(a=>a.id));
+      const now=Date.now();
+      for(const assignment of unit.assignments){assignment.group_revision=assignment.replacement_group_revision||0;const group=assignment.replacement_group_id||assignment.id;const head=heads.find(h=>h.group_id===group);assignment.participation_status=!assignment.release_at?'draft':assignment.replacement_effective_at>now?'scheduled':head&&assignment.replacement_sequence<head.mandatory_floor?'fully_closed':head&&assignment.replacement_sequence<head.replacement_sequence?'closed_to_new_participants':'open';assignment.can_create_replacement=!!assignment.replacement_not_allowed&&active.has(assignment.id)&&!unit.assignments.some(a=>a.replacement_group_id===group&&(a.release_at===null||a.replacement_effective_at>now));}
+    }
+    if(view==='participating'){for(const assignment of unit.assignments){assignment.response_policy=replacementPolicies.get(assignment.id);assignment.can_submit=assignment.can_submit&&assignment.response_policy?.can_respond!==false;}}
     if(view==='teaching'){
       const children=unit.assignments.filter(a=>a.replaces_assignment_id);
       unit.content_items=unit.content_items.filter(a=>!a.replaces_assignment_id).map(item=>item.kind==='assignment'?{...item,...unit.assignments.find(a=>a.id===item.id),replacement_children:children.filter(a=>a.replacement_group_id===item.id).sort((a,b)=>a.replacement_sequence-b.replacement_sequence).map(a=>({...a,kind:'assignment'}))}:item);
@@ -2757,7 +2774,7 @@ async function handleLmsRequest(req, env, user, path, ctx) {
         : Number(current.video_response_required??1);
       if(extraTime!==null)videoRequired=1;
       if(hasQuiz)videoRequired=0;
-      const continuous = Object.hasOwn(body,'continuous_recording_only') ? (!!body.continuous_recording_only && extraTime===null && !hasQuiz ? 1 : 0) : current.continuous_recording_only;
+      const continuous = !hasQuiz && videoRequired ? Number(!!(Object.hasOwn(body,'continuous_recording_only') ? body.continuous_recording_only : current.continuous_recording_only)) : 0;
       // Check inside the D1 write, not only in the preliminary read: a lock can win while Save is in flight.
       const guard = '(?=0 OR '+replacementAllowedSQL('?')+')';
       const guardArgs = [Number(contentRequested),destinationKey];
