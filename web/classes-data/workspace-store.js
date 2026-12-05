@@ -91,6 +91,7 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
     state.server_base={snapshot:copy(snapshot),head:copy(head)};
     state.working=copy(snapshot);state.journal=[];state.archive_cache={};
     state.meta.dirty=false;state.meta.needs_freshness_check=false;state.meta.generation++;
+    delete state.meta.review;
   };
   return {
     hydrate:read,
@@ -115,12 +116,14 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
       const state=await read();
       if(state.outbox)return state;
       if(!state.meta.dirty)return state;
+      if(state.meta.review && reviewed_revision!==state.meta.review.revision)
+        throw workspaceError('REVIEW_REQUIRED','Explicitly confirm the reviewed revision.');
       const frozen=await prepare(copy(state.working),{
         base_revision:state.server_base.head.revision,reviewed_revision,
         actions:state.journal.flatMap(entry=>entry.actions||[])
       });
       const request=frozen?.request;
-      if(!request?.save_id||!request?.request_hash||!request.root_descriptor||
+      if(!request?.save_id||request.save_id===state.meta.review?.previous_save_id||!request?.request_hash||!request.root_descriptor||
         request.base_revision!==state.server_base.head.revision||request.reviewed_revision!==reviewed_revision)
         throw workspaceError('INVALID_SAVE','Encoder returned an invalid frozen command.');
       return update(next=>{
@@ -149,6 +152,14 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
         if(state.outbox?.request.save_id!==saveId||state.outbox.status!=='conflict'||
           state.outbox.conflict?.current_revision!==reviewedRevision)
           throw workspaceError('REVIEW_REQUIRED','Review the current saved revision before retrying.');
+        state.meta.review={revision:reviewedRevision,previous_save_id:saveId,conflict:copy(state.outbox.conflict)};
+        state.outbox=null;
+      },serial);
+    },
+    async releaseRejected(saveId,serial){
+      return update(state=>{
+        if(state.outbox?.request.save_id!==saveId||state.outbox.status!=='rejected'||state.outbox.failure?.code==='SAVE_ID_REUSED')
+          throw workspaceError('SAVE_PENDING','This save cannot safely be released.');
         state.outbox=null;
       },serial);
     },
