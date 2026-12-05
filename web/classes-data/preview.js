@@ -1,6 +1,7 @@
 import {createWorkspaceStore} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
+import {createBinaryWorkspaceTransport,prepareBinarySave} from './workspace-binary-transport.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
@@ -215,7 +216,7 @@ async function start(){
   $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
   if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
   const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
-  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
+  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:status.binary_workspace?createBinaryWorkspaceTransport():createPreviewTransport(),prepareSave:status.binary_workspace?prepareBinarySave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
   await adapter.load();
 }
 $('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',{});await start();}));
