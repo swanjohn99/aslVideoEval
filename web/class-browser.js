@@ -95,10 +95,10 @@ export function decorateMenuIcons(root){
   }
 }
 
-export function renderBrowserRows(host,results,renderRow){
+export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels=false}={}){
   host.classList.toggle('student-browser',results.some(match=>!!match.course.student_organization));
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course);return row;}));
+  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course,{preserveScheduleLabels});return row;}));
   decorateMenuIcons(host);
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
 }
@@ -138,7 +138,7 @@ export function decorateTeacherContentRow(row,item,name,open){
 }
 // Shared presentation only. Commands retain their existing permission checks,
 // revision fences and handlers in the teacher/student adapters.
-export function decorateBrowserBranch(card,course){
+export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}={}){
   const decorate=(box,item,kind)=>{
     const row=box.querySelector(':scope > .accordion-row');if(!row)return;
     const title=row.querySelector('.accordion-name-button');
@@ -159,7 +159,8 @@ export function decorateBrowserBranch(card,course){
     const end=el('div','browser-end-cell');
     const value=classEndDate({...item,schedule_timezone:course.schedule_timezone});
     const date=value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'No end date';
-    if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
+    if(preserveScheduleLabels&&!student&&period){period.classList.add('browser-text-target');period.setAttribute('aria-label','Edit schedule for '+(item.name||item.title)+', currently '+period.textContent);end.append(period);}
+    else if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
     else if(!student&&period){period.textContent=date;period.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(period);}
     else end.textContent=date;
     const status=el('div','browser-status-cell');
