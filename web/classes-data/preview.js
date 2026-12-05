@@ -5,7 +5,8 @@ import {createClassOrganizer} from '../class-organizer-ui.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {createSliderPeriod} from '../schedule-period-fields.js';
-import {scheduleDate,scheduleTimestamp,displayScheduleDate} from '../schedule-dates.js';
+import {scheduleDate,scheduleTimestamp} from '../schedule-dates.js';
+import {lifecycleDate} from '../schedule-summary.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -78,12 +79,14 @@ function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind
   ['Add from '+(kind==='unit'?'unit':kind)+' library',()=>{},true]
 ],'hierarchy-add-menu');}
 function lifecycle(kind,item,course,enabled){
-  const host=el('div','content-lifecycle-controls'),primary=el('div','lifecycle-primary-actions');
-  const date=button('Set dates',()=>editDialog({kind,item,course}),'schedule-date-button',!enabled);
+  const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
+  const dateLabel=kind==='assignment'?'Due: '+lifecycleDate(item.due_at,course.timezone,'No due date'):lifecycleDate(item.ends_at,course.timezone,'No end date');
+  const date=button(dateLabel,()=>editDialog({kind,item,course}),'schedule-date-button browser-text-target',!enabled);
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published'],
     ['Draft',()=>command({type:'lifecycle',target_id:item.id,operation:'draft'}),!enabled||item.publication_state==='draft']
   ],'publication-status-menu');
+  const target=status.querySelector('summary');target.className='browser-status-target';target.dataset.publicationState=item.publication_state;target.setAttribute('aria-label','Publication options for '+item.title+', currently '+item.publication_state);
   primary.append(status);
   if(kind==='class'||kind==='unit')primary.append(button('Publish All',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'publish_all'})),'secondary',!enabled));
   primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
@@ -107,7 +110,7 @@ function nameControl(kind,item,open,enabled,branch=false,expanded=false){
 }
 function branchRow(kind,item,course,expanded,toggle,enabled){
   const row=el('div','accordion-row '+kind+'-accordion-row');row.dataset.accordionId=item.id;
-  const expander=button('›',toggle,'accordion-toggle');expander.dataset.classFocusKey=kind+':'+item.id;expander.setAttribute('aria-expanded',String(expanded));expander.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+item.title);
+  const expander=button('',toggle,'accordion-toggle');expander.append(el('span','chevron','›'));expander.dataset.classFocusKey=kind+':'+item.id;expander.setAttribute('aria-expanded',String(expanded));if(kind==='class')expander.setAttribute('aria-controls','class-panel-'+item.id);expander.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+item.title);
   const name=nameControl(kind,item,toggle,enabled,true,expanded);
   const actions=el('div','hierarchy-row-actions');actions.append(button('Edit',()=>editDialog({kind,item,course}),'primary',!enabled));
   if(kind==='class'){
@@ -136,7 +139,8 @@ function renderClass(match){
   const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
   const row=branchRow('class',c,c,expanded,toggle,enabled);marked(row,match.title);card.append(row);
   if(expanded){
-    const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');
+    const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');panel.id='class-panel-'+c.id;
+    const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.append(fullTitle);
     if(c.units.length)units.append(browserSortHeader(organizer,'units'));
     for(const u of organizer.sortItems(c.units,'units')){
       const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=el('section','teaching-unit');
@@ -154,13 +158,14 @@ function renderRows(){
   if(!organizerReady||!latest?.dashboard)return;
   const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
   renderBrowserRows($('teaching-classes'),results,renderClass);
+  for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
 }
 function field(label,input){const l=el('label','',label);l.append(input);return l;}
 function editDialog({kind,item,parent,course,renameOnly=false}){
   if(!canEdit())return;
-  const dialog=el('dialog','class-settings-dialog'+(kind==='unit'?' unit-settings-dialog':'')),form=el('form'),body=el('div','class-settings-body'),fields=el('div','classes2-edit-fields'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
+  const dialog=el('dialog','class-settings-dialog'+(kind==='unit'?' unit-settings-dialog':'')),form=el('form'),body=el('div','class-settings-body'),fields=el('section','class-settings-section classes2-edit-fields'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   dialog.setAttribute('aria-label',(item?'Edit ':'Create ')+kind);msg.setAttribute('role','alert');
   const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';fields.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
   let start,period,grace,description,zone,deadline,originalDescription;
@@ -178,7 +183,7 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
     }
   }
   const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
-  footer.append(button('Cancel',()=>dialog.close()),save);body.append(el('h2','',(renameOnly?'Rename ':item?'Edit ':'Create ')+kind),fields,msg);form.append(body,footer);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
+  footer.append(button('Cancel',()=>dialog.close()),save);const header=el('header','class-settings-head'),heading=el('div');heading.append(el('p','eyebrow',kind.toUpperCase()),el('h2','',(renameOnly?'Rename ':item?'Edit ':'Create ')+kind));header.append(heading,button('×',()=>dialog.close(),'quiet'));body.append(fields,msg);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
     const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}

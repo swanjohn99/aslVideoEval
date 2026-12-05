@@ -28,7 +28,7 @@ export function renderClass(course,position,now=Date.now()){
     course.starts_at!=null&&course.starts_at>now?'future':course.ends_at!=null&&course.ends_at<=now?'past':'current';
   return {...aliases(course,position),status,timing_revision:course.timing_revision??course.revision??0,
     units:arrays(course.units).map(renderUnit),tag_names:arrays(course.tags).map(t=>typeof t==='string'?t:t.name),
-    submission_timezone:course.timezone,submission_deadline_time:course.deadline_time};
+    schedule_timezone:course.timezone,submission_timezone:course.timezone,submission_deadline_time:course.deadline_time};
 }
 export function renderWorkspace(workspace,dashboard={}){
   const classes=arrays(workspace.classes);
