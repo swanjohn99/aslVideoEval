@@ -45,3 +45,10 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Across browsers or devices, compare the draft's saved version with the current saved version when saving. If they match, save normally. On a mismatch, preserve the local draft and let the teacher open the newer saved workspace in a read-only tab, manually merge the desired changes into the draft, and choose **Save anyway**.
 - **Save anyway** applies to the saved version the teacher reviewed. Save the merged workspace as the next version. If another save lands before replacement commits, show the newer conflict and preserve the draft.
 - Preserve accepted student work and protected assignment versions when saving teacher changes. Retrying an already accepted save returns its original result and preserves any later save.
+
+## Instructional content and assessment
+
+- A lesson provides instructional video and/or formatted text. An assignment specializes the same instructional content with an assessment and submission schedule.
+- An assignment is either a video quiz with timestamped questions, or a submission assignment with response requirements; it cannot have both assessment definitions. Submission requirements may permit video, written work, or both. Continuous and timed video recording are independently configurable and do not apply to written-only responses.
+- Correct quiz answers and private evaluation material must not be included in student-facing instructional content before authorized release. Student responses, attempts, and evaluations are separate from the editable definition and remain attached to their accepted definition version.
+- Formatted text includes references to embedded images, videos and attachments. Files are independently authorized; references alone do not grant access.
