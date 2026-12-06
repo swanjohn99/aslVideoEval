@@ -43,7 +43,7 @@ export async function handleClasses2(req,env,user,path){
   if(req.method==='POST'&&req.headers.get('Origin')!==ORIGIN)return error('FORBIDDEN','Same-origin requests required.',403);
   try{
     if(req.method==='GET'){
-      const result=await loadTeacherWorkspace(env.DB,owner);
+      const result=await loadTeacherWorkspace(env.DB,owner,1);
       const headers={'Cache-Control':'private, no-store','X-Workspace-Revision':String(result.revision)};
       if(!result.parts.length)return new Response(null,{status:204,headers});
       return new Response(new Blob(result.parts),{headers:{...headers,'Content-Type':'application/octet-stream'}});
@@ -53,7 +53,7 @@ export async function handleClasses2(req,env,user,path){
       const raw=req.headers.get('X-Base-Revision'),save_id=req.headers.get('X-Save-Id');
       if(raw===null||!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)>=Number.MAX_SAFE_INTEGER||!save_id||!/^[a-zA-Z0-9_-]{1,128}$/.test(save_id))return error('INVALID_DOCUMENT','Invalid revision or save ID',400);
       const parts=await readParts(req);
-      return reply(await saveTeacherWorkspace(env.DB,owner,{base_revision:Number(raw),save_id,parts}));
+      return reply(await saveTeacherWorkspace(env.DB,owner,1,{base_revision:Number(raw),save_id,parts}));
     }
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }catch(e){

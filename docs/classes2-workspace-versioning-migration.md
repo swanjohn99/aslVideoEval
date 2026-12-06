@@ -12,9 +12,9 @@ null save ID. There are no hashes, separate head tables, receipts, or historical
 payloads in the current schema.
 
 `cloudflare/teacher-workspaces.js` exports `loadTeacherWorkspace(database,
-teacherId)` and `saveTeacherWorkspace(database, teacherId, request)`. Its caller
+teacherId, active)` and `saveTeacherWorkspace(database, teacherId, active, request)`. Its caller
 must authenticate the teacher and enforce access before supplying that ID.
-The staging-only `/api/classes-data/teacher/workspace` GET/POST route uses this module directly. The fixed synthetic teacher ID replaces authentication only in staging.
+The staging-only `/api/classes-data/teacher/workspace` GET/POST route uses this module directly with `active=1`. The mandatory numeric flag selects an independently revisioned workspace: 1 for editable classes, 0 for past read-only classes. Every storage query and conflict target includes the flag. Inactive transfers, revision-only HTTP checks, and separate browser caches are follow-up work. The fixed synthetic teacher ID replaces authentication only in staging.
 
 A request contains `base_revision`, a fresh `save_id`, and ordered nonempty
 `Uint8Array` parts. Parts are at most 1,800,000 bytes to leave metadata room
@@ -74,6 +74,8 @@ count, and foreign keys afterward. Staging must remain
 `lifecycle_rollout.stage='preview'` and `lifecycle_policy.writes_available=1`.
 This additive-column/removal migration needs no Worker deployment or maintenance
 mode because the existing routes do not use these obsolete metadata tables.
+
+The staging table was subsequently changed directly to use PRIMARY KEY (teacher_id, active, part_number), with a scoped first-revision guard. The storage functions now require that schema. The tests mirror the deployed schema; recording a new repository migration and reconciling its staging ledger entry remain separate deployment work. Do not replay the old schema over the updated staging table.
 
 ## Validation
 
