@@ -26,10 +26,7 @@ export function resourceNames(fingerprint) {
 }
 
 export function validClasses2Binding(config) {
-  const dbs=config.d1_databases??[];
-  if(dbs.length===1)return true;
-  const extra=dbs[1];
-  return dbs.length===2&&extra.binding==='CLASSES_DATA_DB'&&extra.database_id==='c328f590-25c9-4497-9eac-c57f86f40d4f'&&extra.database_name==='clipresponse-classes-data-staging-data'&&extra.migrations_dir==='migrations-classes-data'&&extra.database_id!==dbs[0]?.database_id&&config.vars?.CLASSES_DATA_ENABLED==='1';
+  return config.d1_databases?.length===1;
 }
 
 export function assertStaging(config, names = {database: baseDb, bucket: baseBucket}) {

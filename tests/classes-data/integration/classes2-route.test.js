@@ -1,26 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classes2Page,handleClasses2,isClasses2Host} from '../../../cloudflare/classes-data/routes.js';
-import {preparePreviewSave} from '../../../web/classes-data/preview-transport.js';
-import {verifyCommitRequest} from '../../../shared/classes-data/contracts.js';
+import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
-const env={APP_ORIGIN:origin,DB:{},CLASSES_DATA_TEACHER_IDS:'fixture-teacher'};
-test('Classes2 is restricted to the expected staging origin',async()=>{
-  assert.equal(isClasses2Host(new Request(origin+'/classes2'),env),true);
-  const req=new Request('https://clipresponse.example/classes2');
-  assert.equal((await classes2Page(req,env,async()=>null)).status,404);
+const prefix='/api/classes-data';
+const env={APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',CLASSES_DATA_TEACHER_IDS:'teacher',DB:{}};
+const call=(path,options={},context=env)=>handleClasses2(new Request(origin+prefix+path,options),context,null,prefix+path);
+test('synthetic staging status does not read DB; old endpoints no longer exist',async()=>{
+  const r=await call('/status');assert.equal(r.status,200);assert.equal((await r.json()).account_id,'teacher');
+  for(const path of ['/bootstrap','/teacher/manifest','/teacher/generation/old','/teacher/save/old','/teacher/commit'])assert.equal((await call(path)).status,404);
+  assert.equal((await call('/status',{}, {...env,APP_ORIGIN:'https://production.example'})).status,404);
 });
-test('anonymous page does not consult authentication',async()=>{
-  const r=await classes2Page(new Request(origin+'/classes2'),{...env,ASSETS:{fetch:async()=>new Response('preview')}},async()=>{throw Error('auth called');});
-  assert.equal(r.status,200);
-});
-test('anonymous API fails closed without isolated binding or on another host',async()=>{
-  const req=new Request(origin+'/api/classes-data/status');
-  assert.equal((await handleClasses2(req,env,null,'/api/classes-data/status')).status,503);
-  assert.equal((await handleClasses2(new Request('https://example.com/api/classes-data/status'),env,null,'/api/classes-data/status')).status,404);
-});
-test('preview encoder produces a genuine hashed wire request and compressed chunks',async()=>{
-  const frozen=await preparePreviewSave({schema_version:1,teacher_id:'fixture-teacher',revision:1,archive_catalog_revision:0,classes:[],archive_catalog:[]},{base_revision:1,reviewed_revision:null,actions:[]});
-  const {pages,...wire}=frozen.request;await verifyCommitRequest(wire);
-  assert.ok(pages.length);assert.ok(frozen.chunks.length);
+test('save route rejects cross-origin, invalid revision and mismatched byte counts before D1',async()=>{
+  assert.equal((await call('/teacher/workspace',{method:'POST'})).status,403);
+  const headers={Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'id','X-Workspace-Part-Sizes':'4'};
+  assert.equal((await call('/teacher/workspace',{method:'POST',headers:{...headers,'X-Base-Revision':'-1'},body:new Uint8Array([31,139,8])})).status,400);
+  assert.equal((await call('/teacher/workspace',{method:'POST',headers,body:new Uint8Array([31,139,8])})).status,400);
 });

@@ -14,8 +14,7 @@ payloads in the current schema.
 `cloudflare/teacher-workspaces.js` exports `loadTeacherWorkspace(database,
 teacherId)` and `saveTeacherWorkspace(database, teacherId, request)`. Its caller
 must authenticate the teacher and enforce access before supplying that ID.
-This module is not wired into the old Classes Data routes or deployed as a new
-HTTP endpoint by this schema PR.
+The staging-only `/api/classes-data/teacher/workspace` GET/POST route uses this module directly. The fixed synthetic teacher ID replaces authentication only in staging.
 
 A request contains `base_revision`, a fresh `save_id`, and ordered nonempty
 `Uint8Array` parts. Parts are at most 1,800,000 bytes to leave metadata room
@@ -53,7 +52,7 @@ BroadcastChannel coordination belong in the browser integration.
 An outdated save returns `409 WORKSPACE_CHANGED`. Keep the existing editor
 contents available for ordinary copying and offer **Discard local changes and
 load latest**. Fetch successfully before discarding. There is no merge UI or
-automatic retry against a newer revision. This module does not implement that UI.
+automatic retry against a newer revision. The browser adapter implements that UI; no comparison or save-anyway operation remains.
 
 ## Migrations and direct staging changes
 
@@ -89,3 +88,7 @@ On December 5, 2026, 0125 was applied through the connector to staging's main DB
 confirmed one workspace table, both revision guards, no obsolete metadata
 tables, and clean foreign keys. A remote stale-save probe rolled back all its
 parts, leaving no probe data. Staging remained in preview with writes enabled.
+
+## Browser transport
+
+A dedicated Web Worker validates, serializes and compresses the JSON. The HTTP body is one binary gzip stream with browser-defined part lengths in `X-Workspace-Part-Sizes`, `X-Base-Revision`, and `X-Save-Id` headers. The route bounds the byte lengths and checks gzip framing without decompressing or inspecting business data. The temporary envelope is 3.6 MB compressed / 16 MB JSON. GET returns the entire compressed snapshot and its revision (204 at revision zero). An acknowledged save advances the local revision without a second download. Dirty and pending workspaces skip ordinary refresh. A new IndexedDB namespace isolates the incompatible former document-protocol outbox; no automatic migration of synthetic legacy drafts is attempted. Historical applied main-DB migrations 0124 and 0125 remain intact; the old isolated storage migration is removed. The original Classes page is unchanged.
