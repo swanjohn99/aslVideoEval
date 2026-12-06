@@ -53,3 +53,12 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - An assignment is either a video quiz with timestamped questions, or a submission assignment with response requirements; it cannot have both assessment definitions. Submission requirements may permit video, written work, or both. Continuous and timed video recording are independently configurable and do not apply to written-only responses.
 - Correct quiz answers and private evaluation material must not be included in student-facing instructional content before authorized release. Student responses, attempts, and evaluations are separate from the editable definition and remain attached to their accepted definition version.
 - Formatted text includes references to embedded images, videos and attachments. Files are independently authorized; references alone do not grant access.
+
+## Class invitations and enrollment
+
+- Each saved class has one stable, unique invitation link backed by an independent invitation code. Copied classes receive their own distinct invitation links.
+- Invitation links use the active site origin and must not hardcode a specific host or worker URL.
+- Only the class owner can retrieve a class's invitation link through teacher tools. Teachers can copy the link while a class is a draft and share it directly; enrollment opens once the class is published, and the same link continues to work.
+- Students join a published class by opening its invitation link, signing in (or completing onboarding), and completing enrollment. Repeated or concurrent enrollment attempts enroll the account at most once, and existing members return directly to the class.
+- Class rows display the current number of students who have accepted the invitation, and teachers manage class access from a removal-only student list (no manual add-by-email).
+- Removing a student revokes class access and prevents that account from rejoining via the class's invitation link while preserving their past submissions and feedback. Other students can still join using the same invitation link.

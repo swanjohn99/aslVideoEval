@@ -107,3 +107,20 @@ One row per `class_id`:
   overwrites or retries against a newer version), preserves the local draft, and
   offers per-class **Discard local changes and load latest** (which downloads
   the latest class first before replacing the local draft).
+
+## Class invitations and student roster
+
+- **D1 tables (`migrations-personal/0128_class_blob_invitations.sql`):**
+  - `class_blob_invitations(class_id PRIMARY KEY REFERENCES class_blobs(class_id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))))` — backfilled for existing rows and auto-populated by an `AFTER INSERT ON class_blobs` trigger so every saved or copied class gets a stable, unique 32-hex code while keeping credentials out of ordinary class metadata responses.
+  - `class_blob_memberships(id, class_id, email, user_id, created_at)` with `UNIQUE(class_id, user_id)` and `UNIQUE(class_id, email)` and indexes on `(class_id)` and `(user_id)`.
+  - `class_blob_invitation_removals(class_id, user_id)` with `PRIMARY KEY (class_id, user_id)`.
+  - Deleting a class from `class_blobs` cascades cleanup across all three tables.
+- **Dynamic invitation links (no hardcoded worker origin):**
+  - `GET /api/classes-data/teacher/classes/:classId/invitation` returns `{url, path}` with `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`. The server derives `url` from `new URL(path, req.url)` rather than hardcoding a worker hostname, and the browser resolves relative `path` (`/invite?code=...`) against `location.origin` when copying to the clipboard.
+  - Draft saved classes can copy their invitation link immediately; students see the draft state until the class is published (`student_data IS NOT NULL`), at which point the same link opens enrollment.
+- **Shared student acceptance flow (`cloudflare/class-invitations.js`):**
+  - `GET`/`POST /api/class-invitations/:code` checks `class_invitations` first and falls back to `class_blob_invitations JOIN class_blobs`, decompressing the single class blob to display its title and enforcing publication (`student_data IS NOT NULL`), non-owner check, `lifecycle_policy`, coupon validation, idempotent enrollment, and `class_blob_invitation_removals` blocks.
+- **Live accepted student counts and removal-only roster:**
+  - `GET /api/classes-data/teacher/classes/revisions` includes an indexed `member_count` per class (zero BLOB reads) so collapsed class rows display live `N student(s)` counts on load and refresh without extra requests.
+  - `GET /api/classes-data/teacher/classes/:classId/members` loads the accepted student list for the **Student access** section in the class editor (`web/classes-data/views/class-settings-section.js`).
+  - `DELETE /api/classes-data/teacher/classes/:classId/members` (same-origin checked) atomically records removed `user_id`s in `class_blob_invitation_removals`, deletes their `class_blob_memberships` rows, and returns the updated `members` list so the UI count updates immediately.
