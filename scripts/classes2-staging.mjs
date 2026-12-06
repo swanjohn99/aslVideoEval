@@ -74,7 +74,7 @@ if(process.argv[2]==='configure'){
     if(!s.initialized)await call('/bootstrap',{});
     // The activation adapter uses the legacy fixture seed only before any
     // binary save. Never seed or replace a workspace after binary cutover.
-    const binary=await query(id,{sql:'SELECT revision FROM workspace_v2_generations WHERE teacher_id=? ORDER BY revision DESC LIMIT 1',params:[owner]});
+    const binary=await query(id,{sql:'SELECT revision FROM teacher_workspaces WHERE teacher_id=? AND part_number=0',params:[owner]});
     if(binary[0].results.length){
       const head=await fetch(origin+'/api/classes-data/workspace-v2/manifest',{signal:AbortSignal.timeout(15000)});
       const value=await head.json();
