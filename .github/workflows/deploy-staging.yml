@@ -60,8 +60,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/select-staging-schema.mjs
       - name: Enable authenticated Classes2 and staging test auth on staging main DB
+        env:
+          STAGING_TEST_TEACHER_EMAIL: ${{ vars.STAGING_TEST_TEACHER_EMAIL || 'bronxfragrance@gmail.com' }}
         run: |
-          node -e 'const fs=require("node:fs"); const p=".wrangler.deploy.jsonc"; const c=JSON.parse(fs.readFileSync(p)); c.vars.CLASSES_DATA_ENABLED="1"; c.vars.CLASSES_DATA_TEACHER_IDS="6362dc12-1eb7-46ed-96bd-1ba7cc472cb9"; c.vars.STAGING_TEST_AUTH_ENABLED="1"; fs.writeFileSync(p,JSON.stringify(c,null,2));'
+          node -e 'const fs=require("node:fs"); const p=".wrangler.deploy.jsonc"; const c=JSON.parse(fs.readFileSync(p)); c.vars.CLASSES_DATA_ENABLED="1"; c.vars.STAGING_TEST_AUTH_ENABLED="1"; c.vars.STAGING_TEST_TEACHER_EMAIL=process.env.STAGING_TEST_TEACHER_EMAIL; fs.writeFileSync(p,JSON.stringify(c,null,2));'
       # Idempotent one-time migration on push. Only the obsolete Archive/
       # lifecycle rule may be removed; no unrelated bucket setting is changed.
       - name: Retire obsolete seven-day Archive R2 lifecycle

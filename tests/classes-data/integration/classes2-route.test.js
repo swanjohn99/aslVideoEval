@@ -12,7 +12,7 @@ import {definitionRevision} from '../../../shared/classes-data/model.js';
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
 const prefix='/api/classes-data';
 const defaultTeacher={id:'teacher',email:'prof@example.edu',display_name:'Prof Rivera',studio_view:'teaching',onboarding_pending:0};
-const env={APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',CLASSES_DATA_TEACHER_IDS:'teacher',DB:{}};
+const env={APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',DB:{}};
 const call=(path,options={},context=env,user=defaultTeacher)=>{
   const full=new URL(prefix+path,origin);
   return handleClasses2(new Request(full,options),context,user,full.pathname);
@@ -395,9 +395,9 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   const stagingEnv={
     APP_ORIGIN:origin,
     CLASSES_DATA_ENABLED:'1',
-    CLASSES_DATA_TEACHER_IDS:'6362dc12-1eb7-46ed-96bd-1ba7cc472cb9',
     STAGING_TEST_AUTH_ENABLED:'1',
     STAGING_TEST_AUTH_SECRET:secret,
+    STAGING_TEST_TEACHER_EMAIL:'test-teacher@example.edu',
     DB:d1,
     ASSETS:assets
   };
@@ -409,9 +409,10 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   }),{...stagingEnv,APP_ORIGIN:'https://clipresponse.com'});
   assert.equal(prodRes.status,404);
 
-  // Disabled or missing/short secret on staging also gets 404
+  // Disabled, missing/short secret, or missing email on staging also gets 404
   assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'POST',headers:{Authorization:'Bearer '+secret}}),{...stagingEnv,STAGING_TEST_AUTH_ENABLED:'0'})).status,404);
   assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'POST',headers:{Authorization:'Bearer short'}}),{...stagingEnv,STAGING_TEST_AUTH_SECRET:'short'})).status,404);
+  assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'POST',headers:{Authorization:'Bearer '+secret}}),{...stagingEnv,STAGING_TEST_TEACHER_EMAIL:''})).status,404);
 
   // Method, secret, and user validation on staging
   assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'GET',headers:{Authorization:'Bearer '+secret}}),stagingEnv)).status,405);
@@ -423,13 +424,16 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   assert.equal((await worker.fetch(new Request(origin+'/classes2'),stagingEnv)).status,302);
   assert.equal((await worker.fetch(new Request(origin+'/api/classes-data/status'),stagingEnv)).status,401);
 
-  // Valid staging test-session request mints a real session cookie
+  // 1. Fresh DB: valid staging test-session creates the email user and mints a real session cookie
   const loginRes=await worker.fetch(new Request(origin+'/api/auth/test-session',{
     method:'POST',
     headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},
     body:JSON.stringify({user:'teacher'})
   }),stagingEnv);
   assert.equal(loginRes.status,200);
+  const loginJson=await loginRes.json();
+  assert.equal(loginJson.user.email,'test-teacher@example.edu');
+  const createdId=loginJson.user.id;
   const cookie=loginRes.headers.get('Set-Cookie');
   assert.match(cookie,/^still_session=[a-f0-9-]+; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=3600$/);
   const sessionHeader=cookie.split(';')[0];
@@ -437,11 +441,24 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   // Cookie authenticates both /classes2 HTML shell and /api/classes-data/status
   const pageRes=await worker.fetch(new Request(origin+'/classes2',{headers:{Cookie:sessionHeader}}),stagingEnv);
   assert.equal(pageRes.status,200);
-  assert.match(await pageRes.text(),/name="classes2-account" content="6362dc12-1eb7-46ed-96bd-1ba7cc472cb9"/);
+  assert.match(await pageRes.text(),new RegExp(`name="classes2-account" content="${createdId}"`));
 
   const statusRes=await worker.fetch(new Request(origin+'/api/classes-data/status',{headers:{Cookie:sessionHeader}}),stagingEnv);
   assert.equal(statusRes.status,200);
   const statusJson=await statusRes.json();
-  assert.equal(statusJson.account_id,'6362dc12-1eb7-46ed-96bd-1ba7cc472cb9');
+  assert.equal(statusJson.account_id,createdId);
   assert.equal(statusJson.user.display_name,'Staging Test Teacher');
+
+  // 2. Existing user (e.g. already signed in via Google): reuses the exact same user ID and display name
+  db.prepare('UPDATE users SET display_name=?,onboarding_pending=1 WHERE id=?').run('Real Google Name',createdId);
+  const repeatRes=await worker.fetch(new Request(origin+'/api/auth/test-session',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},
+    body:JSON.stringify({user:'teacher'})
+  }),stagingEnv);
+  assert.equal(repeatRes.status,200);
+  const repeatJson=await repeatRes.json();
+  assert.equal(repeatJson.user.id,createdId);
+  assert.equal(repeatJson.user.display_name,'Real Google Name');
+  assert.equal(db.prepare('SELECT onboarding_pending FROM users WHERE id=?').get(createdId).onboarding_pending,0);
 });
