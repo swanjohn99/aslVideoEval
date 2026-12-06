@@ -9,7 +9,7 @@ import {handleBinaryWorkspace} from '../../../cloudflare/classes-data/workspace-
 import {createWorkspaceStore} from '../../../web/classes-data/workspace-store.js';
 import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
 
-const schema=readFileSync(new URL('../../../migrations-classes-data/0002_workspace_binary.sql',import.meta.url),'utf8');
+const schema=readFileSync(new URL('../../../migrations-classes-data/0003_teacher_workspace_receipts.sql',import.meta.url),'utf8');
 const actor={id:'teacher',role:'teacher'};
 function harness(){
   const db=new DatabaseSync(':memory:');
@@ -57,7 +57,7 @@ test('exact compressed limit: two binary rows, one atomic batch, one receipt, fu
   const result=await h.save(bytes,1,id);assert.equal(result.status,200);
   const receipt=await result.json();assert.equal(receipt.committed_revision,2);
   assert.equal(h.batches(),1);
-  assert.deepEqual(h.db.prepare('SELECT length(gzip) AS size FROM workspace_v2_parts ORDER BY ordinal').all().map(r=>r.size),[MAX_PART_SIZE,MAX_PART_SIZE]);
+  assert.deepEqual(h.db.prepare('SELECT length(compressed_data) AS size FROM teacher_workspaces ORDER BY part_number').all().map(r=>r.size),[MAX_PART_SIZE,MAX_PART_SIZE]);
   const replay=await h.save(bytes,1,id);assert.deepEqual(await replay.json(),receipt);assert.equal(h.batches(),1);
   const lookup=await h.call('/workspace-v2/save/'+id);assert.deepEqual((await lookup.json()).receipt,receipt);
   const raw=await h.call('/workspace-v2/generation/'+id+'/body');
@@ -72,11 +72,11 @@ test('stale revision in the batch and injected part failure leave no partial gen
   const h=harness(),bytes=gzipSync('{"classes":[]}');
   h.injectRace(()=>h.db.exec("UPDATE teacher_heads SET revision=2 WHERE teacher_id='teacher'"));
   assert.equal((await h.save(bytes,1)).status,409);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspace_receipts').get().n,0);
   h.failPart();
   await assert.rejects(h.save(bytes,2),/injected failure/);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_parts').get().n,0);
-  assert.equal(h.db.prepare('SELECT count(*) AS n FROM workspace_v2_generations').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces').get().n,0);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspace_receipts').get().n,0);
 });
 test('checksum mismatch rejects before storage; reviewed revision remains guarded',async()=>{
   const h=harness(),bytes=gzipSync('{"classes":[]}');
@@ -151,4 +151,30 @@ test('actual adapter Save Workspace persists binary outbox and synchronizes from
   assert.equal(result.meta.dirty,false);assert.equal(result.meta.needs_freshness_check,true);
   assert.equal(commits,1);assert.equal(downloads,0);
   adapter.close();
+});
+
+test('replacement shrinks and grows current parts; old payloads cannot be read but receipts replay',async()=>{
+  const h=harness(),big=gzipSync(JSON.stringify({text:'x'.repeat(2_000_000)}),{level:0}),small=gzipSync('{"classes":[]}');
+  const oldId=crypto.randomUUID(),newId=crypto.randomUUID(),thirdId=crypto.randomUUID();
+  const first=await h.save(big,1,oldId);assert.equal(first.status,200);const oldReceipt=await first.json();
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspaces').get().n,2);
+  assert.equal((await h.save(small,2,newId)).status,200);
+  const parts=h.db.prepare('SELECT part_number,total_parts,revision,compressed_data FROM teacher_workspaces').all();
+  assert.equal(parts.length,1);assert.equal(parts[0].part_number,0);assert.equal(parts[0].total_parts,1);assert.equal(parts[0].revision,3);
+  assert.deepEqual(Buffer.from(parts[0].compressed_data),small);
+  assert.equal((await h.call('/workspace-v2/generation/'+oldId+'/body')).status,409);
+  assert.deepEqual(await (await h.save(big,1,oldId)).json(),oldReceipt);
+  assert.equal((await h.save(big,3,thirdId)).status,200);
+  assert.deepEqual(h.db.prepare('SELECT part_number,total_parts,revision FROM teacher_workspaces ORDER BY part_number').all().map(r=>[r.part_number,r.total_parts,r.revision]),[[0,2,4],[1,2,4]]);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspace_receipts').get().n,3);
+});
+test('failed replacement leaves the previous complete payload and revision intact',async()=>{
+  const h=harness(),before=gzipSync('{"classes":[],"old":true}'),after=gzipSync('{"classes":[],"old":false}');
+  const id=crypto.randomUUID();
+  assert.equal((await h.save(before,1,id)).status,200);
+  h.failPart();
+  await assert.rejects(h.save(after,2),/injected failure/);
+  const current=h.db.prepare('SELECT revision,compressed_data FROM teacher_workspaces').get();
+  assert.equal(current.revision,2);assert.deepEqual(Buffer.from(current.compressed_data),before);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM teacher_workspace_receipts').get().n,1);
 });
