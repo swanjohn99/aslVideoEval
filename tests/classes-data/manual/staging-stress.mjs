@@ -1,10 +1,13 @@
-// Manual, destructive browser test for the public synthetic Classes2 staging workspace.
-// Every setup, edit, deletion, and assertion goes through the rendered UI.
+// Manual, destructive browser test for the dedicated staging Classes2 test teacher.
+// Authenticates via the staging-only test-session endpoint, then performs all
+// setup, edits, deletions, and assertions through the rendered UI.
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {chromium} from 'playwright';
 
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
+const secret=String(process.env.STAGING_TEST_AUTH_SECRET||'').trim();
+if(!secret)throw Error('Missing STAGING_TEST_AUTH_SECRET environment variable.');
 const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
 const groups=[
   {name:'Draft',count:6},
@@ -116,10 +119,16 @@ async function verify(){
   log('verified',{all:30,inactive:12,apiRequests:api.length,reads:api.filter(r=>r.method==='GET').length,writes:api.filter(r=>r.method==='POST'||r.method==='DELETE').length});
 }
 try{
+  const auth=await context.request.post(origin+'/api/auth/test-session',{
+    headers:{Authorization:'Bearer '+secret},
+    data:{user:'teacher'}
+  });
+  assert.equal(auth.status(),200,`Staging test sign-in failed (${auth.status()}): ${await auth.text()}`);
   await page.goto(origin+'/classes2');
   assert.equal(new URL(page.url()).origin,origin);
+  assert.equal(new URL(page.url()).pathname,'/classes2');
+  await page.locator('#account-menu-host').waitFor({state:'visible',timeout:30000});
   await page.getByText('Ready for offline workspace editing (page and assets cached).').waitFor({timeout:30000});
-  assert.match(await page.locator('.classes2-notice').innerText(),/Public shared test workspace/);
   await waitClean();
   await clearExisting();
   for(const group of groups){
@@ -135,4 +144,7 @@ try{
 }catch(error){
   log('failed',{message:error.message,visibleClasses:await rows().count(),pageErrors,apiRequests:api.length});
   process.exitCode=1;
-}finally{await browser.close();}
+}finally{
+  await context.request.post(origin+'/api/auth/logout').catch(()=>{});
+  await browser.close();
+}

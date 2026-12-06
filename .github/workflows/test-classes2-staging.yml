@@ -1,0 +1,35 @@
+name: Test Classes2 on staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classes2-staging-stress
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            slide-recorder/package-lock.json
+      - run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run authenticated Classes2 staging stress test
+        env:
+          STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
+        run: |
+          test -n "$STAGING_TEST_AUTH_SECRET" || { echo "Missing staging STAGING_TEST_AUTH_SECRET"; exit 1; }
+          npm run test:classes2:staging

@@ -1,6 +1,6 @@
 # Classes2 local-first startup and offline shell
 
-- The public staging test identity is embedded in the `/classes2` HTML shell (`<meta name="classes2-account">`) without D1 reads. Replace with real authentication before production.
+- The authenticated account identity is embedded in the `/classes2` HTML shell (`<meta name="classes2-account">` and `<meta name="classes2-user">`) after session verification so IndexedDB and the shared account header hydrate before any workspace API request. Unauthenticated requests redirect to `/login?next=%2Fclasses2`.
 - Independent IndexedDB records (`state` for active `active=1`, `inactive` for past `active=0`) are hydrated and rendered before contacting the server.
 - Dirty or pending startup and ordinary refresh make zero workspace API requests (no `/status`, no `/revisions`, no workspace `GET`, and no automatic save retries).
 - Offline startup makes zero server requests and renders locally cached active and inactive workspaces.

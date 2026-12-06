@@ -9,6 +9,7 @@ import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassN
 import {classes2ScheduleRange} from '../schedule-summary.js';
 import {openNodeEditor} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
+import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -18,6 +19,16 @@ saveStatus.setAttribute('role','status');saveStatus.setAttribute('aria-live','po
 $('save').before(saveStatus);
 const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,saveTime);
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
+const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host'),{
+  onSignOut:async()=>{
+    try{
+      if('caches' in window){
+        for(const key of await caches.keys())if(key.startsWith('clipresponse-classes2-shell-'))await caches.delete(key);
+      }
+    }catch{}
+    await signOutAccount();
+  }
+}):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
@@ -283,7 +294,7 @@ function renderRows(){
   renderBrowserRows($('teaching-classes'),results,renderClass,{preserveScheduleLabels:true});
   if(results.length)$('teaching-classes').prepend(browserSortHeader(organizer,'classes'));
   for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
-  if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
+  if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
 }
 function editDialog({kind,item,parent,course,renameOnly=false,focus='details'}){
@@ -313,21 +324,41 @@ function editDialog({kind,item,parent,course,renameOnly=false,focus='details'}){
     refreshOrganizer();return true;
   }});
 }
+async function readStatusOrRedirect(){
+  try{
+    return await request('/status');
+  }catch(e){
+    if(e?.status===401){
+      location.assign('/login?next='+encodeURIComponent('/classes2'+location.search));
+      return null;
+    }
+    throw e;
+  }
+}
 async function start(){
-  // Public synthetic staging identity is embedded in the cacheable shell so
-  // IndexedDB hydrates before any server request. Replace with real auth before production.
+  // Authenticated account identity is embedded in the shell so IndexedDB and
+  // the account menu hydrate before any workspace API request.
   account=document.querySelector('meta[name="classes2-account"]')?.content||'';
+  const rawUser=document.querySelector('meta[name="classes2-user"]')?.content||'';
+  if(rawUser&&accountMenu){
+    try{accountMenu.setUser(JSON.parse(rawUser),{teacher:true});}catch{}
+  }
   let initialStatus=null;
   if(!account){
     if(navigator.onLine===false){notice('Open Classes 2 online once before using this workspace offline.');return;}
-    initialStatus=await request('/status');account=initialStatus.account_id;
+    initialStatus=await readStatusOrRedirect();
+    if(!initialStatus)return;
+    account=initialStatus.account_id;
+    if(initialStatus.user&&accountMenu)accountMenu.setUser(initialStatus.user,{teacher:true});
   }
   writes=true;
   $('tools').hidden=false;
   const beforeFresh=async()=>{
-    const status=initialStatus||await request('/status');initialStatus=null;
+    const status=initialStatus||await readStatusOrRedirect();initialStatus=null;
+    if(!status)return false;
+    if(status.user&&accountMenu)accountMenu.setUser(status.user,{teacher:true});
     if(status.account_id!==account){
-      writes=false;renderControls();throw Error('Configured test workspace changed. Reload online to open the new workspace.');
+      writes=false;renderControls();throw Error('Signed-in account changed. Reload online to open your workspace.');
     }
     writes=status.writes_available===true;
     return true;

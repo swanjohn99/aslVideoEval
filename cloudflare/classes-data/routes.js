@@ -1,4 +1,5 @@
 import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
+import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {validateSingleClass} from '../../shared/classes-data/model.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
@@ -9,21 +10,33 @@ const PREFIX='/api/classes-data';
 const CLASS_LIMIT=MAX_PART_SIZE;
 const reply=(value,status=200,extraHeaders={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extraHeaders}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
-const publicOwner=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
-const escapeHtml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const publicClasses2User=user=>({
+  id:user.id,
+  email:user.email,
+  display_name:user.display_name,
+  studio_view:user.studio_view,
+  onboarding_pending:Boolean(user.onboarding_pending),
+  ...submissionDefaults(user)
+});
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
 
-export async function classes2Page(req,env){
+export async function classes2Page(req,env,resolveActor){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
   if(!['GET','HEAD'].includes(req.method))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  if(!env.DB)return error('RETRYABLE','Database unavailable.',503);
+  const url=new URL(req.url);
+  const user=typeof resolveActor==='function'?await resolveActor(req,env.DB):null;
+  if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/classes2'+url.search),url.origin),302);
+  if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
   const response=await env.ASSETS.fetch(new Request(new URL('/classes2.html',req.url),req));
   const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');
-  // Embed the configured synthetic staging owner in the cacheable shell so
-  // IndexedDB hydrates before any server request (no D1 read).
+  // Embed the authenticated account identity in the shell so IndexedDB and the
+  // shared account header hydrate before any workspace API request.
   if(req.method==='GET'&&response.ok){
-    const owner=publicOwner(env);
-    const value=owner&&!owner.includes(',')?escapeHtml(owner):'';
-    const html=(await response.text()).replace('name="classes2-account" content=""',()=>'name="classes2-account" content="'+value+'"');
+    const html=(await response.text())
+      .replace('name="classes2-account" content=""',()=>'name="classes2-account" content="'+escapeHtml(user.id)+'"')
+      .replace('name="classes2-user" content=""',()=>'name="classes2-user" content="'+escapeHtml(JSON.stringify(publicClasses2User(user)))+'"');
     for(const name of ['Content-Length','Content-Encoding','ETag','Last-Modified'])headers.delete(name);
     return new Response(html,{status:response.status,headers});
   }
@@ -78,11 +91,12 @@ function decodeClassId(segment){
 
 export async function handleClasses2(req,env,user,path){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
-  // Public synthetic staging only. Authentication must replace this fixed ID before production.
-  const owner=publicOwner(env);
-  if(!owner||owner.includes(',')||!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes2 staging is not enabled.',503);
+  if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes2 staging is not enabled.',503);
+  if(!user?.id)return error('UNAUTHENTICATED','Sign in is required.',401);
+  if(user.onboarding_pending)return error('FORBIDDEN','Complete account setup first.',403);
+  const owner=user.id;
   const route=path.slice(PREFIX.length);
-  if(route==='/status'&&req.method==='GET')return reply({account_id:owner,writes_available:true,initialized:true});
+  if(route==='/status'&&req.method==='GET')return reply({account_id:owner,user:publicClasses2User(user),writes_available:true,initialized:true});
 
   if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);

@@ -51,7 +51,7 @@ export async function buildClasses2Offline(root='dist'){
       urls.add(path);
       if(/\.m?js$/.test(path)){
         const source=await readFile(absInput,'utf8');
-        for(const m of source.matchAll(/new URL\(\s*['"]([^'"]+\.m?js)['"]\s*,\s*import\.meta\.url\s*\)/g))await add(m[1],path);
+        for(const m of source.matchAll(/new URL\(\s*['"]([^'"]+\.(?:m?js|css))['"]\s*,\s*import\.meta\.url\s*\)/g))await add(m[1],path);
       }
     }
   }

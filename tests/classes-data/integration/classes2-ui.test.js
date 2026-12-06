@@ -225,3 +225,15 @@ test('Classes2 enables Delete class for inactive classes while keeping edits and
   assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
 });
 
+test('Classes2 uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
+  assert.match(html,/name="classes2-user" content=""/);
+  assert.match(html,/id="account-actions" class="account-actions" aria-label="Account"/);
+  assert.match(html,/id="account-menu-host"/);
+  assert.match(html,/id="classes-back"[^>]*href="\/studio"/);
+  assert.match(html,/href="\/slide-recorder\/"/);
+  assert.match(html,/href="\/library\?type=lesson"/);
+  assert.doesNotMatch(html,/Public shared test workspace/);
+  assert.match(entry,/mountAccountMenu/);
+  assert.match(entry,/location\.assign\('\/login\?next='\+encodeURIComponent\('\/classes2'\+location\.search\)\)/);
+});
+

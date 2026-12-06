@@ -1,22 +1,22 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="classes2-account" content=""><title>Classes 2 · ClipResponse</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta name="classes2-account" content=""><meta name="classes2-user" content=""><title>Classes 2 · ClipResponse</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261127-visible-select"><link rel="stylesheet" href="/teaching-library.css?v=20261127-visible-select"><link rel="stylesheet" href="/classes-workspace.css?v=20261202-shared-outline"><link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="/video-interface.css"><link rel="stylesheet" href="/lifecycle-ui.css?v=20261201-visible-controls"><link rel="stylesheet" href="/student-workspace.css"><link rel="stylesheet" href="/classes2.css">
 </head>
 <body class="cloud-portal cloud-classes-mode classes2-preview">
 <header class="portal-topbar">
-<a class="brand" href="/classes" aria-label="VisiblyEd ClipResponse original Classes"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
+<a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
 <div id="classes-header-controls" class="classes-toolbar">
 <div class="classes-title"><h1>Classes 2</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
 <button id="add-class" class="primary" disabled>Create class</button>
-<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Experimental tools"><button id="refresh" type="button" disabled>Refresh workspace</button><a href="/classes">Original Classes</a></nav></details>
+<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><button id="refresh" type="button" disabled>Refresh workspace</button><a href="/classes">Original Classes</a></nav></details>
 </div>
-<nav class="account-actions" aria-label="Workspace save"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button></nav>
-<a id="classes-back" class="button secondary" href="/classes" aria-label="Return to original Classes" title="Return to original Classes">×</a>
+<nav id="account-actions" class="account-actions" aria-label="Account"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button><div id="account-menu-host" hidden></div></nav>
+<a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
 </header>
 <main class="cloud-main">
-<section class="classes2-notice" aria-label="Experimental workspace"><span class="form-note">Public shared test workspace · Anyone can edit. Synthetic data only. Original Classes is unaffected.</span><p id="notice" role="status" aria-live="polite">Opening local workspace…</p><div id="tools" hidden><button id="correct" class="secondary" hidden>Correct rejected save</button></div><p id="offline-readiness" class="form-note" role="status" hidden></p><p id="error" role="alert" hidden></p></section>
+<section class="classes2-notice" aria-label="Workspace status"><p id="notice" role="status" aria-live="polite">Opening local workspace…</p><div id="tools" hidden><button id="correct" class="secondary" hidden>Correct rejected save</button></div><p id="offline-readiness" class="form-note" role="status" hidden></p><p id="error" role="alert" hidden></p></section>
 <section id="dashboard" hidden><section id="class-organizer" aria-label="Personal class organization" hidden></section><section class="classes-section" aria-label="Classes you teach"><div id="class-search-status" class="form-note" role="status" aria-live="polite"></div><div id="teaching-classes" class="class-grid"></div></section></section>
 </main><script type="module" src="/classes-data/preview.js"></script></body></html>

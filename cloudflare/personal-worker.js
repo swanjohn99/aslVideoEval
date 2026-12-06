@@ -7,6 +7,7 @@ import {submissionDefaults,persistSubmissionDefaults} from './submission-default
 import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
 import {handleMicrosoftAuth} from './microsoft-auth.js';
+import {handleStagingTestAuth} from './staging-test-auth.js';
 import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 import {actorFor, deleteSession, sessionCookie} from './session.js';
 import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
@@ -60,6 +61,10 @@ async function handleApi(req, env, path) {
       await deleteSession(req, env.DB);
       return new Response(null, {status: 204, headers: {'Set-Cookie': sessionCookie('', 0), 'Cache-Control': 'no-store'}});
     }
+    if (path === '/api/auth/test-session') {
+      const testAuth = await handleStagingTestAuth(req, env);
+      if (testAuth) return testAuth;
+    }
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
     const invitation=await classInvitationRoute(req,env,user,path);
@@ -83,7 +88,10 @@ async function handleApi(req, env, path) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) return handleClasses2(request,env,null,url.pathname);
+    if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) {
+      const user = env.DB ? await actorFor(request, env.DB) : null;
+      return handleClasses2(request, env, user, url.pathname);
+    }
     if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
     if (url.pathname === '/feedback') {
       const params = new URLSearchParams();
