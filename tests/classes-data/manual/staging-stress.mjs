@@ -78,6 +78,33 @@ async function createClass(title){
   await row(title).waitFor();
   await waitClean();
 }
+async function expand(toggle){
+  if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+}
+async function createContent(title){
+  const classCard=row(title),unitTitle=title+' unit',assignmentTitle=title+' assignment',lessonTitle=title+' lesson';
+  await expand(classCard.locator('.class-accordion-row .accordion-toggle'));
+  const unitMenu=classCard.locator('.class-accordion-row .hierarchy-add-menu');
+  await unitMenu.locator('summary').click();
+  await unitMenu.getByRole('button',{name:'Create new unit',exact:true}).click();
+  const unitDialog=page.getByRole('dialog',{name:'Create unit'});
+  await unitDialog.locator('input').first().fill(unitTitle);
+  await waitWrite('POST',()=>unitDialog.getByRole('button',{name:'Create unit',exact:true}).click());
+  await waitClean();
+  const unit=classCard.locator('section.teaching-unit').filter({hasText:unitTitle});
+  await unit.waitFor();
+  await expand(unit.locator('.unit-accordion-row .accordion-toggle'));
+  for(const [kind,itemTitle] of [['assignment',assignmentTitle],['lesson',lessonTitle]]){
+    const menu=unit.locator('.unit-accordion-row .hierarchy-add-menu').filter({hasText:'Create new '+kind});
+    await menu.locator('summary').click();
+    await menu.getByRole('button',{name:'Create new '+kind,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Create '+kind});
+    await dialog.locator('input').first().fill(itemTitle);
+    await waitWrite('POST',()=>dialog.getByRole('button',{name:'Create '+kind,exact:true}).click());
+    await waitClean();
+    await unit.locator('.ordered-content-group').filter({hasText:itemTitle}).waitFor();
+  }
+}
 async function scheduleClass(title,start,end){
   await row(title).getByRole('button',{name:'Edit class '+title}).click();
   const dialog=page.getByRole('dialog'),dates=dialog.locator('input[type=date]');
@@ -109,6 +136,14 @@ async function verify(){
       assert.equal(await card.locator('summary[data-publication-state=published]').count(),group.name==='Draft'?0:1,title);
       assert.equal(await card.evaluate(node=>node.classList.contains('is-archived')),
         group.name.endsWith('inactive'),title);
+      await expand(card.locator('.class-accordion-row .accordion-toggle'));
+      const unit=card.locator('section.teaching-unit').filter({hasText:title+' unit'});
+      assert.equal(await unit.count(),1,`${title}: one unit`);
+      await expand(unit.locator('.unit-accordion-row .accordion-toggle'));
+      assert.equal(await unit.locator('.ordered-content-group').count(),2,`${title}: assignment and lesson`);
+      for(const kind of ['assignment','lesson'])
+        assert.equal(await unit.locator('.ordered-content-group').filter({hasText:title+' '+kind}).count(),1,
+          `${title}: ${kind}`);
     }
   }
   await page.getByRole('button',{name:'Inactive',exact:true}).click();
@@ -116,7 +151,9 @@ async function verify(){
   for(const group of groups.slice(3))
     assert.equal(await rows().filter({hasText:`${prefix} ${group.name} `}).count(),6,group.name);
   assert.deepEqual(pageErrors,[],'No browser page errors');
-  log('verified',{all:30,inactive:12,apiRequests:api.length,reads:api.filter(r=>r.method==='GET').length,writes:api.filter(r=>r.method==='POST'||r.method==='DELETE').length});
+  log('verified',{classes:30,units:30,assignments:30,lessons:30,inactive:12,
+    apiRequests:api.length,reads:api.filter(r=>r.method==='GET').length,
+    writes:api.filter(r=>r.method==='POST'||r.method==='DELETE').length});
 }
 try{
   const auth=await context.request.post(origin+'/api/auth/test-session',{
@@ -135,6 +172,7 @@ try{
     for(let i=1;i<=group.count;i++){
       const title=`${prefix} ${group.name} ${String(i).padStart(2,'0')}`;
       await createClass(title);
+      await createContent(title);
       if(group.start)await scheduleClass(title,group.start,group.end);
       if(group.name!=='Draft')await publishClass(title);
     }
