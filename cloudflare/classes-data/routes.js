@@ -5,12 +5,16 @@ import {createClassesDataStorage} from './storage/index.js';
 import {database} from './storage/database.js';
 import {createTeacherSave,readCommittedSnapshot} from './save/index.js';
 import {buildClassView} from './views/projection.js';
+import {handleBinaryWorkspace,binaryHead,binaryHeadValue} from './workspace-binary.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN && env.APP_ORIGIN===ORIGIN;
+// TEMPORARY synthetic staging-only identity. No session/ownership check is
+// performed here; ignore user and all client-supplied owner IDs. Restore
+// authentication and ownership checks before allowing real teacher data.
 const publicActor=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
 export async function classes2Page(req,env,actorFor){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
@@ -80,8 +84,21 @@ export async function handleClasses2(req,env,user,path){
     const state=await d.one('SELECT lifecycle_mode,writes_available FROM experiment_state WHERE singleton=1');
     if(!state)return error('RETRYABLE','Classes2 migration is missing.',503);
     const route=path.slice(PREFIX.length);
-    if(route==='/status'&&req.method==='GET')return reply({account_id:owner,initialized:Boolean(await d.one('SELECT revision FROM teacher_heads WHERE teacher_id=?',actor.id)),writes_available:state.writes_available===1,lifecycle_mode:state.lifecycle_mode});
+    const binaryEnabled=env.CLASSES_DATA_BINARY_ENABLED==='1'&&state.lifecycle_mode==='preview';
+    if(route.startsWith('/workspace-v2/')){
+      if(!binaryEnabled)return error('NOT_FOUND','Binary workspace path not enabled.',404);
+      if(req.method==='POST'&&state.writes_available!==1)return error('RETRYABLE','Experiment writes disabled.',503);
+      return await handleBinaryWorkspace(req,route,d,storage,actor);
+    }
+    if(route==='/status'&&req.method==='GET')return reply({account_id:owner,initialized:Boolean(await d.one('SELECT revision FROM teacher_heads WHERE teacher_id=?',actor.id)),writes_available:state.writes_available===1,lifecycle_mode:state.lifecycle_mode,binary_workspace:binaryEnabled});
     if(req.method==='POST'&&state.writes_available!==1)return error('RETRYABLE','Experiment writes disabled.',503);
+    if(binaryEnabled&&req.method==='POST'&&(route==='/teacher/commit'||route.endsWith('/chunk'))){
+      const current=await binaryHead(d,actor.id);
+      if(current){
+        const h=binaryHeadValue(current);
+        return reply({error:{code:'WORKSPACE_CHANGED',message:'Reload to use the binary workspace protocol.',current_revision:h.revision,generation_id:h.generation_id}},409);
+      }
+    }
     if(route==='/bootstrap'&&req.method==='POST')return reply(await bootstrap(storage,d,actor));
     if(route==='/teacher/manifest'&&req.method==='GET')return reply(await storage.readHead(actor));
     const generation=/^\/teacher\/generation\/([^/]+)$/.exec(route);

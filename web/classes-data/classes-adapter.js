@@ -140,10 +140,26 @@ export function createClassesAdapter({
       !Number.isSafeInteger(receipt.committed_revision)||receipt.committed_revision<(box.request.reviewed_revision??box.request.base_revision)||
       typeof receipt.generation_id!=='string'||!receipt.generation_id)
       throw workspaceError('INVALID_RECEIPT','Receipt does not match frozen request.');
+    const binary=box.request.protocol_version===2;
+    if(binary&&(receipt.committed_revision!==(box.request.reviewed_revision??box.request.base_revision)+1||
+      receipt.generation_id!==box.request.save_id))
+      throw workspaceError('INVALID_RECEIPT','Binary receipt revision or generation does not match.');
     box=await mark(token,box,'acknowledgment-pending',{receipt});
     // Commit confirmation is independent of fetching the current browser snapshot.
     publish('acknowledgment-pending');
     try{
+      if(binary){
+        // The v2 server stores our exact frozen bytes. A matching receipt is
+        // sufficient to install our locally retained snapshot without downloading it.
+        const head={binary_v2:true,revision:receipt.committed_revision,generation_id:receipt.generation_id,
+          manifest_root_id:receipt.generation_id,archive_catalog_revision:state.working.archive_catalog_revision,
+          activity_epoch:0,policy_epoch:0};
+        const latest={...state.working,revision:head.revision};
+        requireEdit();
+        state=await call(token,()=>store.acknowledge(receipt,latest,head,state.meta.serial));
+        observed=clone(head);
+        return publish('saved');
+      }
       const head=await currentHead(token);
       if(head.revision<receipt.committed_revision)throw workspaceError('INVALID_HEAD','Head predates the receipt.');
       const latest=await call(token,()=>transport.readWorkspace(head));

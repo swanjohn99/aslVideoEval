@@ -126,7 +126,7 @@ export function createWorkspaceStore(namespace, {storage=createIndexedWorkspaceS
         actions:state.journal.flatMap(entry=>entry.actions||[])
       });
       const request=frozen?.request;
-      if(!request?.save_id||request.save_id===state.meta.review?.previous_save_id||!request?.request_hash||!request.root_descriptor||
+      if(!request?.save_id||request.save_id===state.meta.review?.previous_save_id||!request?.request_hash||!(request.protocol_version===2?Array.isArray(request.parts)&&request.parts.length>0:request.root_descriptor)||
         request.base_revision!==state.server_base.head.revision||request.reviewed_revision!==reviewed_revision)
         throw workspaceError('INVALID_SAVE','Encoder returned an invalid frozen command.');
       return update(next=>{

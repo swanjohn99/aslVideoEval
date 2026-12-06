@@ -40,7 +40,7 @@ jobs:
             slide-recorder/package-lock.json
       - run: npm ci
       - name: Test Classes2 preview route and codec
-        run: node --test tests/classes-data/integration/classes2-route.test.js tests/classes-data/integration/classes2-ui.test.js tests/release-verification.test.mjs tests/grant.test.js
+        run: node --test tests/classes-data/integration/workspace-binary.test.js tests/classes-data/integration/classes2-route.test.js tests/classes-data/integration/classes2-ui.test.js tests/release-verification.test.mjs tests/grant.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - run: npm run build:cloudflare
@@ -104,6 +104,12 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply ${{ steps.staging_schema.outputs.database_name }} --remote --config .wrangler.deploy.jsonc
+      - name: Apply isolated Classes2 binary schema
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 execute CLASSES_DATA_DB --remote --config .wrangler.deploy.jsonc --file migrations-classes-data/0003_teacher_workspace_receipts.sql
       - name: Configure shared application signing key (manual only)
         if: ${{ inputs.configure_infrastructure && vars.RECORDER_WORKER_NAME != '' }}
         env:
