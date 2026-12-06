@@ -1,8 +1,9 @@
 import {loadTeacherWorkspace,saveTeacherWorkspace} from '../teacher-workspaces.js';
+import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES} from '../../shared/classes-data/workspace-binary-limits.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
-const PART_LIMIT=1_800_000, TOTAL_LIMIT=3_600_000;
+const PART_LIMIT=MAX_PART_SIZE, TOTAL_LIMIT=MAX_COMPRESSED_WORKSPACE_BYTES;
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
@@ -15,7 +16,7 @@ export async function classes2Page(req,env){
 }
 async function readParts(req){
   const sizes=(req.headers.get('X-Workspace-Part-Sizes')||'').split(',').map(Number);
-  if(!sizes.length||sizes.length>2||sizes.some(n=>!Number.isSafeInteger(n)||n<1||n>PART_LIMIT))
+  if(!sizes.length||sizes.length>Math.ceil(TOTAL_LIMIT/PART_LIMIT)||sizes.some(n=>!Number.isSafeInteger(n)||n<1||n>PART_LIMIT))
     throw Object.assign(new Error('Invalid workspace part sizes'),{status:400});
   const total=sizes.reduce((a,b)=>a+b,0);
   if(total>TOTAL_LIMIT)throw Object.assign(new Error('Workspace too large'),{status:413});

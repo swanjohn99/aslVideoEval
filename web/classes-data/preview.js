@@ -81,6 +81,7 @@ function renderControls(){
   $('add-class').disabled=!canEdit();
   $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected'].includes(latest.status);
   $('refresh').disabled=busy||!latest?.dashboard;
+  $('discard-reload').disabled=busy||!latest?.canDiscard||navigator.onLine===false;
   $('correct').hidden=!writes||latest?.status!=='rejected';
   if(latest)notice('Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
 }
@@ -216,6 +217,10 @@ async function start(){
 $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
+$('discard-reload').onclick=()=>run(()=>{
+  if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved workspace changes and reload the latest saved version from the server? This cannot be undone.'))return;
+  return serverAction(()=>adapter.discardAndReload());
+});
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});

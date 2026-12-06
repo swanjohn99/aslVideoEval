@@ -2,9 +2,7 @@
 export const PROTOCOL_VERSION = 1;
 export const MAX_JSON_DEPTH = 64;
 export const ERROR_STATUS = Object.freeze({
-  WORKSPACE_CHANGED:409, STATE_CHANGED:409, SAVE_ID_REUSED:409,
-  CHUNK_TOO_LARGE:413, INVALID_DOCUMENT:422, INVALID_SCHEDULE:422,
-  PROTECTED_DELETION:422, FORBIDDEN:403, RETRYABLE:503
+  CHUNK_TOO_LARGE:413, INVALID_DOCUMENT:422, INVALID_SCHEDULE:422
 });
 export class ContractError extends Error {
   constructor(code, message, details={}) {
@@ -14,7 +12,7 @@ export class ContractError extends Error {
   }
   toJSON() {
     const error={code:this.code,message:this.message};
-    for(const key of ['entity_ids','current_revision','retryable','comparison'])
+    for(const key of ['entity_ids'])
       if(this.details[key]!==undefined) error[key]=this.details[key];
     return {error};
   }

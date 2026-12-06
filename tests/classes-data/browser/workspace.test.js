@@ -7,13 +7,13 @@ import {applyCommand} from '../../../web/classes-data/render-model.js';
 const namespace={environment:'test',origin:'test',accountId:'teacher',fixture:'basic',schema:2};
 const empty=()=>({schema_version:1,teacher_id:'teacher',revision:0,classes:[],archive_catalog:[]});
 function setup(){
-  let durable,reads=0,sends=[],remote=empty(),failure=null;
+  let durable,reads=0,sends=[],remote=empty(),failure=null,readFailure=null;
   const storage={read:async()=>structuredClone(durable),update:async fn=>{durable=structuredClone(fn(durable));return structuredClone(durable);}};
-  const transport={readWorkspace:async()=>{reads++;return structuredClone(remote);},commit:async req=>{sends.push(structuredClone(req));if(failure)throw failure;return {save_id:req.save_id,revision:req.base_revision+1};}};
+  const transport={readWorkspace:async()=>{reads++;if(readFailure)throw readFailure;return structuredClone(remote);},commit:async req=>{sends.push(structuredClone(req));if(failure)throw failure;return {save_id:req.save_id,revision:req.base_revision+1};}};
   const make=()=>createClassesAdapter({namespace,store:createWorkspaceStore(namespace,{storage}),transport,
     prepareSave:async(ws,{base_revision})=>({save_id:'save-id',base_revision,parts:await encodeWorkspace(ws)}),
     gate:{acquire:async()=>true,snapshot:()=>({active:true}),release(){}},online:()=>true});
-  return {make,reads:()=>reads,sends,remote:ws=>{remote=ws;},fail:e=>{failure=e;}};
+  return {make,reads:()=>reads,sends,remote:ws=>{remote=ws;},fail:e=>{failure=e;},failRead:e=>{readFailure=e;}};
 }
 const create={type:'create',kind:'class',entity:{id:'c',title:'Example'}};
 test('dirty refresh and reopen never fetch a workspace; acknowledgement does not fetch either',async()=>{
@@ -42,4 +42,9 @@ test('close and assignment cutoff are applied locally',()=>{
   ws=applyCommand(ws,{type:'lifecycle',target_id:'a',operation:'close'},{now:()=>100}).workspace;
   assert.equal(ws.classes[0].units[0].items[0].closes_at,100);
   assert.equal(ws.classes[0].units[0].items[0].close_origin,'manual_close');
+});
+
+test('failed discard never erases a local draft',async()=>{
+  const f=setup(),a=f.make();await a.load();await a.edit(create);f.failRead(Error('offline'));
+  await assert.rejects(a.discardAndReload(),/offline/);assert.equal(a.snapshot().dirty,true);assert.equal(a.snapshot().dashboard.classes_teaching.length,1);
 });

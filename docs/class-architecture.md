@@ -110,7 +110,6 @@ The persisted workspace is a logical tree, not a table per logical entity. Stabl
   "schema_version": 1,
   "teacher_id": "teacher:example",
   "revision": 1,
-  "archive_catalog_revision": 0,
   "classes": [
     {
       "id": "class:asl",
@@ -228,7 +227,7 @@ Quiz assessment example (an alternative value of the same field):
 }
 ```
 
-Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key is not included in the student projection. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
+Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes2 projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
 
 The common instructional description may still contain general explanatory instructions for either assessment type. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
 

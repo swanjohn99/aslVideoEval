@@ -30,7 +30,8 @@ export function createPreviewTransport(account){
       if(r.status===204){if(revision!==0)throw Error('Invalid empty workspace');return {schema_version:1,teacher_id:String(account),revision:0,classes:[],archive_catalog:[]};}
       const bytes=await readBounded(r.body,MAX_COMPRESSED_WORKSPACE_BYTES);
       const ws=await inWorker({operation:'decode',bytes},[bytes.buffer]);
-      if(ws.teacher_id!==String(account)||ws.revision!==revision-1)throw Error('Saved workspace does not match its revision or teacher');
+      if(ws.teacher_id!==String(account))throw Error('Saved workspace does not match its teacher');
+      // D1 row metadata is authoritative; the gzip payload was encoded before the revision advanced.
       return {...ws,revision};
     },
     async commit({save_id,base_revision,parts}){

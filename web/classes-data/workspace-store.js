@@ -10,10 +10,7 @@ export function namespaceKey(namespace) {
     throw workspaceError('INVALID_NAMESPACE','An authenticated, fully scoped workspace is required.');
   return JSON.stringify(values.map(String));
 }
-const empty = () => ({
-  server_base:null, working:null, journal:[], outbox:null, archive_cache:{},
-  meta:{generation:0, serial:0, dirty:false, needs_freshness_check:false}
-});
+const empty = () => ({working:null,saved:null,outbox:null,meta:{serial:0,dirty:false}});
 
 // One record is deliberately used: workspace and pending save commit together.
 // IndexedDB transaction completion, not put success, is the durability boundary.
