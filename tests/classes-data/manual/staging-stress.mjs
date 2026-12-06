@@ -114,11 +114,11 @@ async function scheduleClass(title,start,end){
   await waitClean();
 }
 async function publishClass(title){
-  const card=row(title),menu=card.locator('details.publication-status-menu');
+  const card=row(title),menu=card.locator('.class-accordion-row details.publication-status-menu');
   await menu.locator('summary').click();
   await waitWrite('POST',()=>menu.getByRole('button',{name:'Publish',exact:true}).click());
   await selectAll();
-  await row(title).locator('summary[data-publication-state=published]').waitFor();
+  await row(title).locator('.class-accordion-row summary[data-publication-state=published]').waitFor();
   await waitClean();
 }
 async function verify(){
@@ -133,7 +133,7 @@ async function verify(){
       const title=`${prefix} ${group.name} ${String(i).padStart(2,'0')}`;
       const card=row(title);
       assert.equal(await card.count(),1,title);
-      assert.equal(await card.locator('summary[data-publication-state=published]').count(),group.name==='Draft'?0:1,title);
+      assert.equal(await card.locator('.class-accordion-row summary[data-publication-state=published]').count(),group.name==='Draft'?0:1,title);
       assert.equal(await card.evaluate(node=>node.classList.contains('is-archived')),
         group.name.endsWith('inactive'),title);
       await expand(card.locator('.class-accordion-row .accordion-toggle'));
