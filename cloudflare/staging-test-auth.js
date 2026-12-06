@@ -12,12 +12,15 @@ function testTeacherEmail(env) {
   return email && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 }
 
+function configuredSecret(env) {
+  return String(env.STAGING_TEST_AUTH_SECRET || '').trim();
+}
+
 export function isStagingTestAuthEnabled(req, env) {
   return new URL(req.url).origin === STAGING_TEST_AUTH_ORIGIN
     && env.APP_ORIGIN === STAGING_TEST_AUTH_ORIGIN
     && env.STAGING_TEST_AUTH_ENABLED === '1'
-    && typeof env.STAGING_TEST_AUTH_SECRET === 'string'
-    && env.STAGING_TEST_AUTH_SECRET.length >= 32
+    && configuredSecret(env).length >= 32
     && Boolean(testTeacherEmail(env));
 }
 
@@ -35,7 +38,7 @@ export async function handleStagingTestAuth(req, env) {
 
   const auth = req.headers.get('Authorization') || '';
   const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
-  if (!match || !await secretMatches(env.STAGING_TEST_AUTH_SECRET, match[1])) {
+  if (!match || !await secretMatches(configuredSecret(env), match[1].trim())) {
     return json({error: 'Invalid test authentication credentials.'}, 401);
   }
 

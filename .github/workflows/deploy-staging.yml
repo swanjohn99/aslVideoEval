@@ -122,14 +122,15 @@ jobs:
           STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
         run: |
           test -n "$GOOGLE_CLIENT_SECRET" || { echo "Missing staging GOOGLE_CLIENT_SECRET"; exit 1; }
-          if [ -n "$STAGING_TEST_AUTH_SECRET" ] && [ "${#STAGING_TEST_AUTH_SECRET}" -lt 32 ]; then
+          trimmed_test_secret="$(printf '%s' "$STAGING_TEST_AUTH_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -n "$trimmed_test_secret" ] && [ "${#trimmed_test_secret}" -lt 32 ]; then
             echo "STAGING_TEST_AUTH_SECRET must be at least 32 characters"
             exit 1
           fi
           umask 077
           secret_file="$(mktemp "$RUNNER_TEMP/clipresponse-oauth.XXXXXX.json")"
           trap 'rm -f "$secret_file"' EXIT
-          node -e 'const s={GOOGLE_CLIENT_SECRET:process.env.GOOGLE_CLIENT_SECRET}; if(process.env.STAGING_TEST_AUTH_SECRET)s.STAGING_TEST_AUTH_SECRET=process.env.STAGING_TEST_AUTH_SECRET; require("node:fs").writeFileSync(process.argv[1], JSON.stringify(s))' "$secret_file"
+          node -e 'const s={GOOGLE_CLIENT_SECRET:process.env.GOOGLE_CLIENT_SECRET}; const t=(process.env.STAGING_TEST_AUTH_SECRET||"").trim(); if(t)s.STAGING_TEST_AUTH_SECRET=t; require("node:fs").writeFileSync(process.argv[1], JSON.stringify(s))' "$secret_file"
           npx --no-install wrangler deploy --config .wrangler.deploy.jsonc --secrets-file "$secret_file"
       - name: Verify complete staging schema and deployed release
         env:
