@@ -24,19 +24,38 @@ function renderUnit(unit,position){
     lessons:items.filter(i=>i.type==='lesson'),assignments:items.filter(i=>i.type==='assignment'),
     lessons_revision:unit.lessons_revision??unit.revision??0};
 }
-export function renderClass(course,position,now=Date.now()){
+export function isInactiveClass(course,now=Date.now()){
+  return Boolean(course&&course.publication_state!=='draft'&&course.ends_at!=null&&course.ends_at<=now);
+}
+export function partitionWorkspaceClasses(classes,now=Date.now()){
+  const active=[],inactive=[];
+  for(const course of arrays(classes)){
+    if(isInactiveClass(course,now))inactive.push(course);
+    else active.push(course);
+  }
+  return {active,inactive};
+}
+export function renderClass(course,position,now=Date.now(),{readOnly=false}={}){
+  const past=readOnly||isInactiveClass(course,now);
   const status=course.archived_at?'archived':course.publication_state==='draft'?'draft':
-    course.starts_at!=null&&course.starts_at>now?'future':course.ends_at!=null&&course.ends_at<=now?'past':'current';
-  return {...aliases(course,position),status,timing_revision:course.timing_revision??course.revision??0,
+    course.starts_at!=null&&course.starts_at>now?'future':past?'past':'current';
+  return {...aliases(course,position),status,read_only:past,inactive:past,timing_revision:course.timing_revision??course.revision??0,
     units:arrays(course.units).map(renderUnit),tag_names:arrays(course.tags).map(t=>typeof t==='string'?t:t.name),
     schedule_timezone:course.timezone,submission_timezone:course.timezone,submission_deadline_time:course.deadline_time};
 }
-export function renderWorkspace(workspace,dashboard={}){
-  const classes=arrays(workspace.classes);
-  const ids=new Set(classes.map(c=>c.id));
-  const archived=arrays(workspace.archive_catalog?.classes??workspace.archive_catalog).filter(c=>!ids.has(c.id));
-  return {...copy(dashboard),content_lifecycle_active:true,classes_teaching:[...classes,...archived].map((c,i)=>renderClass(c,i)),
-    classes_participating:copy(dashboard.classes_participating||[]),revision:workspace.revision};
+export function renderWorkspace(workspace,dashboard={},inactiveWorkspace=null,now=Date.now()){
+  const inactiveList=arrays(inactiveWorkspace?.classes);
+  const inactiveIds=new Set(inactiveList.map(c=>c.id));
+  const activeList=arrays(workspace.classes).filter(c=>!inactiveIds.has(c.id));
+  const legacyArchived=arrays(workspace.archive_catalog?.classes??workspace.archive_catalog)
+    .filter(c=>!inactiveIds.has(c.id)&&!activeList.some(a=>a.id===c.id));
+  const rendered=[
+    ...activeList.map((c,i)=>renderClass(c,i,now,{readOnly:false})),
+    ...[...inactiveList,...legacyArchived].map((c,i)=>renderClass(c,activeList.length+i,now,{readOnly:true}))
+  ];
+  return {...copy(dashboard),content_lifecycle_active:true,classes_teaching:rendered,
+    classes_participating:copy(dashboard.classes_participating||[]),
+    revision:workspace.revision,inactive_revision:inactiveWorkspace?.revision??0};
 }
 export function searchWorkspace(courses,query,periods=new Set(['current','past','future','archived','draft','inactive'])){
   return searchTeachingClasses(courses,periods,query,c=>c.tag_names||[]);
@@ -53,18 +72,19 @@ export function organizerData(courses,preferences=null,view='teaching'){
   const list=[...labels.values()];
   return {labels:list,memberships,favorites,selection:organizerSelection(preferences,list,view)};
 }
-function locate(workspace,id){
-  function walk(records,kind,parent){
+function locateInClasses(classes,id){
+  function walk(records,kind,parent,course){
     for(let i=0;i<records.length;i++){
-      const entity=records[i];
-      if(entity.id===id)return {entity,records,index:i,kind:entity.type||kind,parent};
-      const nested=walk(arrays(entity.units),'unit',entity)||walk(arrays(entity.items),'item',entity);
+      const entity=records[i], owner=course||(kind==='class'?entity:null);
+      if(entity.id===id)return {entity,records,index:i,kind:entity.type||kind,parent,course:owner};
+      const nested=walk(arrays(entity.units),'unit',entity,owner)||walk(arrays(entity.items),'item',entity,owner);
       if(nested)return nested;
     }
     return null;
   }
-  return walk(arrays(workspace.classes),'class',null);
+  return walk(arrays(classes),'class',null,null);
 }
+function locate(workspace,id){return locateInClasses(workspace.classes,id);}
 export const findEntity=(workspace,id)=>locate(workspace,id)?.entity;
 const newId=()=>globalThis.crypto.randomUUID();
 const protectedFields=new Set(['id','type','revision','teacher_id','publication_state','units','items','submission_student_ids','definition_revision','group_id','version','predecessor_id','replacement_children']);
@@ -87,10 +107,17 @@ function copyClass(source,id,name,allocate){
 }
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
-export function applyCommand(input,command,{allocate=newId,now=Date.now}={}){
+export function applyCommand(input,command,{allocate=newId,now=Date.now,inactiveClasses=[]}={}){
   const workspace=copy(input);
-  const hit=command.target_id?locate(workspace,command.target_id):null;
-  if(command.target_id&&!hit)fail('TARGET_DELETED','Item no longer exists.');
+  let hit=command.target_id?locate(workspace,command.target_id):null;
+  const inactiveHit=!hit&&command.target_id?locateInClasses(inactiveClasses,command.target_id):null;
+  if(command.target_id&&!hit){
+    if(inactiveHit){
+      if(command.type==='copy'&&inactiveHit.kind==='class')hit=inactiveHit;
+      else fail('READ_ONLY','Past classes are read-only.');
+    }else fail('TARGET_DELETED','Item no longer exists.');
+  }
+  if(hit&&command.type!=='copy'&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   switch(command.type){

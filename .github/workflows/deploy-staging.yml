@@ -36,7 +36,7 @@ jobs:
             slide-recorder/package-lock.json
       - run: npm ci
       - name: Test Classes2 workspace and browser domain
-        run: npm run test:classes-data && node --test tests/release-verification.test.mjs tests/grant.test.js
+        run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/reconcile-teacher-workspaces-migration.test.js tests/release-verification.test.mjs tests/grant.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - run: npm run build:cloudflare
@@ -92,6 +92,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/lifecycle-rollout.mjs prepare --environment staging
+      - name: Reconcile directly applied teacher_workspaces active schema ledger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/reconcile-teacher-workspaces-migration.mjs
       - name: Apply staging D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:

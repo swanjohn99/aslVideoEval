@@ -2,35 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {loadTeacherWorkspace,saveTeacherWorkspace} from '../cloudflare/teacher-workspaces.js';
+import {loadTeacherWorkspace,loadTeacherWorkspaceRevisions,saveTeacherWorkspace} from '../cloudflare/teacher-workspaces.js';
 
-const names=['0124_teacher_workspace_versioning.sql','0125_simplify_teacher_workspace_versioning.sql'];
+const names=['0124_teacher_workspace_versioning.sql','0125_simplify_teacher_workspace_versioning.sql','0126_teacher_workspaces_active.sql'];
 const migrations=await Promise.all(names.map(name=>readFile(new URL('../migrations-personal/'+name,import.meta.url),'utf8')));
 const compact=sql=>sql.replace(/--[^\n]*/g,'').replace(/\n/g,' ');
-// Mirror the active/inactive schema already applied directly to staging.
-// A deployment migration and its staging ledger entry are separate work.
-async function installActiveSchema(db){
-  await db.exec(compact(`
-    DROP TRIGGER teacher_workspaces_first_revision;
-    DROP TRIGGER teacher_workspaces_next_revision;
-    ALTER TABLE teacher_workspaces RENAME TO teacher_workspaces_previous;
-    CREATE TABLE teacher_workspaces (
-      teacher_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
-      part_number INTEGER NOT NULL, total_parts INTEGER NOT NULL, revision INTEGER NOT NULL,
-      compressed_data BLOB NOT NULL, updated_at INTEGER NOT NULL, last_save_id TEXT,
-      PRIMARY KEY(teacher_id,active,part_number)
-    );
-    INSERT INTO teacher_workspaces(teacher_id,active,part_number,total_parts,revision,compressed_data,updated_at,last_save_id)
-      SELECT teacher_id,1,part_number,total_parts,revision,compressed_data,updated_at,last_save_id FROM teacher_workspaces_previous;
-    DROP TABLE teacher_workspaces_previous;
-    CREATE TRIGGER teacher_workspaces_first_revision BEFORE INSERT ON teacher_workspaces
-    WHEN NEW.part_number=0 AND NOT EXISTS(SELECT 1 FROM teacher_workspaces WHERE teacher_id=NEW.teacher_id AND active=NEW.active AND part_number=0) AND NEW.revision<>1
-    BEGIN SELECT RAISE(ABORT,'WORKSPACE_CHANGED'); END;
-    CREATE TRIGGER teacher_workspaces_next_revision BEFORE UPDATE ON teacher_workspaces
-    WHEN OLD.part_number=0 AND (NEW.revision<>OLD.revision+1 OR NEW.last_save_id=OLD.last_save_id)
-    BEGIN SELECT RAISE(ABORT,'WORKSPACE_CHANGED'); END;
-  `));
-}
 async function fixture(t,{simplified=true}={}){
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,
     script:'export default {async fetch(){return new Response("ok");}}',
@@ -38,7 +14,7 @@ async function fixture(t,{simplified=true}={}){
   t.after(()=>mf.dispose());
   const db=await mf.getD1Database('DB');
   await db.exec(compact(migrations[0]));
-  if(simplified){await db.exec(compact(migrations[1]));await installActiveSchema(db);}
+  if(simplified){await db.exec(compact(migrations[1]));await db.exec(compact(migrations[2]));}
   return db;
 }
 const bytes=(...values)=>new Uint8Array(values);
@@ -113,7 +89,7 @@ test('follow-up migration preserves payload and transfers only the current save 
   const trigger=migrations[0].slice(migrations[0].indexOf('CREATE TRIGGER'));
   await db.exec(compact(trigger));
   await db.exec(compact(migrations[1]));
-  await installActiveSchema(db);
+  await db.exec(compact(migrations[2]));
   assert.deepEqual(await loadTeacherWorkspace(db,'teacher',1),{revision:2,last_save_id:'latest',updated_at:20,parts:[bytes(1,2)]});
   await saveTeacherWorkspace(db,'teacher',1,request(2,'next'));
   assert.equal((await loadTeacherWorkspace(db,'teacher',1)).revision,3);
@@ -153,6 +129,26 @@ test('active and inactive workspaces have independent revisions, parts, and retr
   await saveTeacherWorkspace(db,'teacher',0,request(1,'archive-next',bytes(4)),40);
   assert.deepEqual((await loadTeacherWorkspace(db,'teacher',1)).parts,[bytes(3)]);
   assert.deepEqual((await loadTeacherWorkspace(db,'teacher',0)).parts,[bytes(4)]);
+});
+
+test('loadTeacherWorkspaceRevisions reads only part-zero metadata without compressed BLOBs',async t=>{
+  const db=await fixture(t),queries=[];
+  const measured={prepare:sql=>{queries.push(sql);return db.prepare(sql);}};
+  assert.deepEqual(await loadTeacherWorkspaceRevisions(measured,'teacher'),{
+    active:{revision:0,updated_at:null,last_save_id:null},
+    inactive:{revision:0,updated_at:null,last_save_id:null}
+  });
+  await saveTeacherWorkspace(db,'teacher',1,request(0,'a1',bytes(1),bytes(2)),100);
+  await saveTeacherWorkspace(db,'teacher',0,request(0,'i1',bytes(3)),200);
+  await saveTeacherWorkspace(db,'teacher',1,request(1,'a2',bytes(4)),300);
+  queries.length=0;
+  assert.deepEqual(await loadTeacherWorkspaceRevisions(measured,'teacher'),{
+    active:{revision:2,updated_at:300,last_save_id:'a2'},
+    inactive:{revision:1,updated_at:200,last_save_id:'i1'}
+  });
+  assert.equal(queries.length,1);
+  assert.ok(!queries[0].includes('compressed_data'));
+  assert.ok(queries[0].includes('part_number=0'));
 });
 
 test('workspace active flag is required and must be the integer 0 or 1',async t=>{

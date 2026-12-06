@@ -6,6 +6,20 @@ const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
 const primary=db=>db.withSession?.('first-primary')??db;
 
+export async function loadTeacherWorkspaceRevisions(database,teacherId){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  // Read only part-zero metadata (no BLOBs) for both active and inactive workspaces.
+  const {results}=await db.prepare('SELECT active,revision,updated_at,last_save_id FROM teacher_workspaces WHERE teacher_id=? AND part_number=0').bind(teacherId).all();
+  const active={revision:0,updated_at:null,last_save_id:null};
+  const inactive={revision:0,updated_at:null,last_save_id:null};
+  for(const row of results||[]){
+    const target=row.active===1?active:row.active===0?inactive:null;
+    if(target){target.revision=row.revision;target.updated_at=row.updated_at;target.last_save_id=row.last_save_id;}
+  }
+  return {active,inactive};
+}
+
 export async function loadTeacherWorkspace(database,teacherId,active){
   if(!validId(teacherId)||!validActive(active))throw new TypeError('Invalid teacher ID or workspace active flag');
   const db=primary(database);

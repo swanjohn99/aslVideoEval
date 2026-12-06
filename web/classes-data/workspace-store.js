@@ -1,4 +1,6 @@
 // Browser-only durable workspace. No network or application startup side effects.
+// Both active (recordKey='state') and inactive (recordKey='inactive') workspaces
+// share this exact IndexedDB storage and store implementation.
 const copy = value => structuredClone(value);
 export function workspaceError(code, message) {
   return Object.assign(new Error(message), {code});
@@ -12,9 +14,19 @@ export function namespaceKey(namespace) {
 }
 const empty = () => ({working:null,saved:null,outbox:null,meta:{serial:0,dirty:false}});
 
-// One record is deliberately used: workspace and pending save commit together.
-// IndexedDB transaction completion, not put success, is the durability boundary.
-export function createIndexedWorkspaceStorage(namespace, indexedDB = globalThis.indexedDB) {
+export function createMemoryWorkspaceStorage() {
+  let current;
+  return {
+    read: async () => copy(current || empty()),
+    update: async change => { current = copy(change(copy(current || empty()))); return copy(current); },
+    close() {}
+  };
+}
+
+// One record per workspace scope is deliberately used: workspace and pending save
+// commit together. IndexedDB transaction completion, not put success, is the
+// durability boundary.
+export function createIndexedWorkspaceStorage(namespace, indexedDB = globalThis.indexedDB, recordKey = 'state') {
   const name = 'clipresponse:classes-data:' + namespaceKey(namespace);
   let opening, closed = false;
   function open() {
@@ -43,13 +55,13 @@ export function createIndexedWorkspaceStorage(namespace, indexedDB = globalThis.
       tx.oncomplete=()=>resolve(copy(result));
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{}; // transaction abort reports the failure
-      const request=store.get('state');
+      const request=store.get(recordKey);
       request.onsuccess=()=>{
         try {
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
           const current=request.result||empty();
           result=change(current);
-          if(mode==='readwrite')store.put(result,'state');
+          if(mode==='readwrite')store.put(result,recordKey);
         } catch(error){failure=error;tx.abort();}
       };
     });
@@ -61,7 +73,7 @@ export function createIndexedWorkspaceStorage(namespace, indexedDB = globalThis.
   };
 }
 
-export function createWorkspaceStore(namespace,{storage=createIndexedWorkspaceStorage(namespace)}={}){
+export function createWorkspaceStore(namespace,{recordKey='state',storage=createIndexedWorkspaceStorage(namespace,globalThis.indexedDB,recordKey)}={}){
   namespaceKey(namespace);
   let closed=false;
   const check=()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');};
@@ -85,6 +97,11 @@ export function createWorkspaceStore(namespace,{storage=createIndexedWorkspaceSt
       if(s.outbox||!s.working)throw workspaceError('SAVE_PENDING','Workspace is not editable.');
       if(ws.teacher_id!==s.working.teacher_id||ws.revision!==s.working.revision)throw workspaceError('INVALID_EDIT','Workspace identity changed.');
       s.working=copy(ws);s.meta.dirty=true;
+    },serial),
+    stageWorking:(ws,serial,{dirty=true}={})=>update(s=>{
+      if(s.outbox||!s.saved)throw workspaceError('SAVE_PENDING','Workspace is not ready to stage changes.');
+      if(ws.teacher_id!==s.saved.teacher_id||ws.revision!==s.saved.revision)throw workspaceError('INVALID_EDIT','Workspace identity changed.');
+      s.working=copy(ws);s.meta.dirty=Boolean(dirty);
     },serial),
     freezeSave:async prepare=>{
       const s=await read();if(s.outbox||!s.meta.dirty)return s;

@@ -2,7 +2,7 @@
 
 ## Current data-structure rebuild scope
 
-The current implementation plan is the [Classes data rebuild PRD set](classes-data-prds/README.md). Use its contracts, ownership and merge sequence for the new work. The earlier stages below describe prior UI work.
+The current Classes2 local-first implementation is documented in [classes2-workspace-versioning-migration.md](classes2-workspace-versioning-migration.md) and [classes2-local-first-startup.md](classes2-local-first-startup.md). The earlier stages below describe prior UI work.
 
 The current Classes data-structure rebuild preserves the existing UI and workflow. Use the current application as the reference for screens, controls, search results, navigation, and user actions. Change the underlying representation, storage, retrieval, and reconciliation behind those interactions. Previously discussed UI or workflow additions remain deferred for this rebuild. Earlier UI redesign stages below describe their own work.
 
