@@ -139,9 +139,28 @@ function lifecycle(kind,item,course,enabled){
   primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
   host.append(date,primary);return host;
 }
-function options(kind,item,enabled,canCopy=enabled){
+async function copyClassInvitation(course){
+  const cs=classState(course.id);
+  if(navigator.onLine===false){error('Go online to copy the invitation link.');return;}
+  if(!cs||cs.revision<1){error('Save this class before copying its invitation link.');return;}
+  let invitation;
+  try{invitation=await adapter.readInvitation(course.id);}
+  catch(e){error(e.message||'Could not load the invitation link.');return;}
+  const inviteUrl=invitation?.path?new URL(invitation.path,location.origin).href:invitation?.url;
+  if(!inviteUrl){error('Could not load the invitation link.');return;}
+  try{
+    if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(inviteUrl);
+    notice('Invitation link copied. Share it with your students by email.');
+  }catch{error('Could not copy the invitation link. Allow clipboard access and try again.');}
+}
+function options(kind,item,enabled,canCopy=enabled,cs=null){
   const choices=[];
-  if(kind==='class')choices.push(['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],['Download class outline',()=>downloadOutline(item),false]);
+  if(kind==='class')choices.push(
+    ['Copy invitation link',()=>copyClassInvitation(item),!cs||cs.revision<1||navigator.onLine===false],
+    ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
+    ['Download class outline',()=>downloadOutline(item),false]
+  );
   choices.push(['Delete '+kind,()=>{if(confirm('Delete '+item.title+' and its descendants from this experiment?'))return command({type:'delete',target_id:item.id});},!enabled]);
   return menu('More options ⌄',choices);
 }
@@ -179,9 +198,15 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     actions.append(addMenu('unit',item,enabled));
     const badge=classStatusBadge(cs);
     if(badge)name.append(badge);
-    if(!expanded){const favorite=organizer.favorite(item);favorite.disabled=!enabled;name.append(favorite,el('span','browser-text-target',String(item.members?.length||0)+' students'));}
+    if(!expanded){
+      const favorite=organizer.favorite(item);favorite.disabled=!enabled;
+      const count=cs?.memberCount??item.members?.length??0;
+      const students=button(`${count} student${count===1?'':'s'}`,()=>{if(enabled)editDialog({kind:'class',item,course,focus:'roster'});},'browser-text-target',!enabled);
+      students.setAttribute('aria-label',`Manage student access for ${item.title||item.name}`);
+      name.append(favorite,students);
+    }
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
-  actions.append(options(kind,item,enabled,canCopy));
+  actions.append(options(kind,item,enabled,canCopy,cs));
   const meta=el('div',kind==='class'?'class-row-metadata':'schedule-controls');
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
@@ -260,9 +285,15 @@ function renderRows(){
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
 }
-function editDialog({kind,item,parent,course,renameOnly=false}){
+function editDialog({kind,item,parent,course,renameOnly=false,focus='details'}){
   if(!canEdit())return;
-  openNodeEditor({kind,item,course,renameOnly,canEdit,onDone:async ({name,patch})=>{
+  const cs=kind==='class'&&item?classState(item.id):null;
+  const classOptions=kind==='class'&&item?{
+    saved:(cs?.revision??0)>=1,
+    memberCount:cs?.memberCount??0,
+    loadMembers:()=>adapter.loadMembers(item.id)
+  }:undefined;
+  openNodeEditor({kind,item,course,renameOnly,focus,classOptions,canEdit,onDone:async ({name,patch,removeMemberIds=[]})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
@@ -274,6 +305,9 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(Object.keys(patch).length){
       await command({type:'patch',target_id:item.id,fields:patch});
+    }
+    if(kind==='class'&&item&&removeMemberIds.length){
+      await adapter.removeMembers(item.id,removeMemberIds);
     }
     refreshOrganizer();return true;
   }});

@@ -48,7 +48,8 @@ export function createPreviewTransport(){
           active:item.active===0?0:1,
           revision:item.revision,
           student_revision:validRevision(item.student_revision)?item.student_revision:0,
-          updated_at:item.updated_at??null
+          updated_at:item.updated_at??null,
+          member_count:validRevision(item.member_count)?item.member_count:0
         };
       });
     },
@@ -67,6 +68,19 @@ export function createPreviewTransport(){
       const course=await inWorker({operation:'decodeClass',bytes},[bytes.buffer]);
       if(course.id!==classId)throw Error('Downloaded class ID mismatch');
       return {class_id:classId,active:active===0?0:1,revision,student_revision:validRevision(student_revision)?student_revision:0,course:{...course,revision}};
+    },
+    async readInvitation(classId){
+      return request('/teacher/classes/'+encodeURIComponent(classId)+'/invitation');
+    },
+    async readMembers(classId){
+      return request('/teacher/classes/'+encodeURIComponent(classId)+'/members');
+    },
+    async removeMembers(classId,membershipIds){
+      return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/members',{
+        method:'DELETE',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({membership_ids:membershipIds})
+      })).json();
     },
     async commitClass(req){
       const path='/teacher/classes/'+encodeURIComponent(req.class_id);

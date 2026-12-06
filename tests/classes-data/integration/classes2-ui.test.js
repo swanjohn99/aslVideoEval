@@ -187,3 +187,18 @@ test('Classes2 renders a single top-level sort header and applies that sort to e
   assert.deepEqual(sortBrowserItems(units,def,'units').map(x=>x.id),['u2','u1']);
   assert.deepEqual(sortBrowserItems(items,def,'content').map(x=>x.id),['l1','a1','l2']);
 });
+
+test('Classes2 exposes Copy invitation link without hardcoding worker origin and renders live student count and roster',()=>{
+  assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\)/);
+  assert.match(entry,/new URL\(invitation\.path,location\.origin\)\.href/);
+  assert.doesNotMatch(entry,/workers\.dev/);
+  assert.match(entry,/const count=cs\?\.memberCount\?\?item\.members\?\.length\?\?0/);
+  assert.match(entry,/Manage student access for /);
+  assert.match(entry,/focus:'roster'/);
+  const settingsView=readFileSync(new URL('../../../web/classes-data/views/class-settings-section.js',import.meta.url),'utf8');
+  assert.doesNotMatch(settingsView,/not connected to this isolated workspace/i);
+  assert.match(settingsView,/class-settings-roster-head/);
+  assert.match(settingsView,/class-settings-roster-list/);
+  assert.match(settingsView,/Accepted invitation/);
+  assert.match(settingsView,/selectedRemovalIds/);
+});

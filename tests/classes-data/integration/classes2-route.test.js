@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 import {classes2Page,handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {classInvitationRoute} from '../../../cloudflare/class-invitations.js';
 import {loadStudentClassRevisions} from '../../../cloudflare/class-blobs.js';
 import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
@@ -16,11 +17,14 @@ const call=(path,options={},context=env)=>{
 };
 
 const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
+const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
+  db.exec('PRAGMA foreign_keys = ON;');
   db.exec(m0127);
+  db.exec(m0128);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -240,4 +244,109 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
     headers:{Origin:origin,'X-Base-Revision':'4','X-Save-Id':'d2'}
   },context);
   assert.equal(delRetry.status,200);
+});
+
+test('Classes 2 generates unique stable invitation links, enrolls students, tracks member_count, and blocks removed students',async t=>{
+  const {context,db,d1}=sqliteEnv(t);
+  // Minimal legacy tables required by classInvitationRoute lookup/policy checks
+  db.exec(`
+    CREATE TABLE classes (id TEXT PRIMARY KEY, name TEXT, publication_state TEXT, owner_id TEXT, deleted_at INTEGER);
+    CREATE TABLE class_invitations (class_id TEXT PRIMARY KEY, code TEXT UNIQUE);
+    CREATE TABLE class_memberships (id TEXT PRIMARY KEY, class_id TEXT, email TEXT, user_id TEXT, created_at INTEGER);
+    CREATE TABLE class_invitation_removals (class_id TEXT, user_id TEXT, PRIMARY KEY(class_id, user_id));
+    CREATE TABLE lifecycle_policy (singleton INTEGER PRIMARY KEY, active_protocol INTEGER, writes_available INTEGER);
+    INSERT INTO lifecycle_policy(singleton, active_protocol, writes_available) VALUES(1, 2, 1);
+  `);
+
+  // Save two draft classes: each gets its own unique, stable 32-hex invitation code
+  for(const [id,title] of [['c1','ASL 101'],['c2','ASL 102']]){
+    const res=await call('/teacher/classes/'+id,{
+      method:'POST',
+      headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s-'+id},
+      body:await encodeClass(baseClass(id,{title}))
+    },context);
+    assert.equal(res.status,200);
+  }
+
+  const inv1Res=await call('/teacher/classes/c1/invitation',{},context);
+  assert.equal(inv1Res.status,200);
+  assert.equal(inv1Res.headers.get('Referrer-Policy'),'no-referrer');
+  const inv1=await inv1Res.json();
+  const inv1Again=await (await call('/teacher/classes/c1/invitation',{},context)).json();
+  const inv2=await (await call('/teacher/classes/c2/invitation',{},context)).json();
+  assert.deepEqual(inv1,inv1Again);
+  assert.match(inv1.path,/^\/invite\?code=[0-9a-f]{32}$/);
+  assert.equal(inv1.url,origin+inv1.path);
+  assert.notEqual(inv1.path,inv2.path);
+
+  // Verify routes.js constructs invitation URLs from req.url, not a hardcoded worker ORIGIN
+  const routesSource=await readFile(new URL('../../../cloudflare/classes-data/routes.js',import.meta.url),'utf8');
+  assert.match(routesSource,/new URL\(invitePath,req\.url\)/);
+
+  const code1=new URL(inv1.url).searchParams.get('code');
+  const inviteApi='/api/class-invitations/'+code1;
+  const student1={id:'stu-1',email:'alice@example.edu',onboarding_pending:false};
+  const student2={id:'stu-2',email:'bob@example.edu',onboarding_pending:false};
+  const teacherUser={id:'teacher',email:'prof@example.edu',onboarding_pending:false};
+  const inviteCall=(user,method='GET',body=null)=>classInvitationRoute(
+    new Request('https://school.example'+inviteApi,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}),
+    {DB:d1},
+    user,
+    inviteApi
+  );
+
+  // Draft class: student sees draft and cannot enroll yet
+  assert.deepEqual(await (await inviteCall(student1)).json(),{state:'draft',class_name:'ASL 101'});
+  assert.deepEqual(await (await inviteCall(student1,'POST',{coupon:'123'})).json(),{state:'draft',class_name:'ASL 101'});
+  assert.equal((await (await call('/teacher/classes/revisions',{},context)).json()).classes.find(c=>c.class_id==='c1').member_count,0);
+
+  // Publish c1 -> same invitation link now allows enrollment
+  const pub=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'pub-c1'},
+    body:await encodeClass(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:1000}))
+  },context);
+  assert.equal(pub.status,200);
+  assert.deepEqual(await (await inviteCall(student1)).json(),{state:'enroll',class_name:'ASL 101'});
+  assert.deepEqual(await (await inviteCall(teacherUser)).json(),{state:'owner',class_name:'ASL 101'});
+  assert.equal((await inviteCall(student1,'POST',{coupon:'wrong'})).status,400);
+
+  // Concurrent redemptions enroll student1 exactly once
+  const joined=await Promise.all([1,2,3].map(()=>inviteCall(student1,'POST',{coupon:'123'}).then(r=>r.json())));
+  for(const res of joined)assert.deepEqual(res,{state:'member',class_name:'ASL 101',class_id:'c1'});
+  assert.deepEqual(await (await inviteCall(student2,'POST',{coupon:'123'})).json(),{state:'member',class_name:'ASL 101',class_id:'c1'});
+
+  // Revisions report updated member_count=2 for c1 and 0 for c2
+  const revs=await (await call('/teacher/classes/revisions',{},context)).json();
+  assert.equal(revs.classes.find(c=>c.class_id==='c1').member_count,2);
+  assert.equal(revs.classes.find(c=>c.class_id==='c2').member_count,0);
+
+  // Teacher reads student list
+  const membersRes=await call('/teacher/classes/c1/members',{},context);
+  assert.equal(membersRes.status,200);
+  const {members}=await membersRes.json();
+  assert.deepEqual(members.map(m=>m.email),['alice@example.edu','bob@example.edu']);
+
+  // Remove student1 -> count drops to 1, student1 is blocked from rejoining, student2 remains
+  assert.equal((await call('/teacher/classes/c1/members',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({membership_ids:[members[0].id]})},context)).status,403);
+  const removedRes=await call('/teacher/classes/c1/members',{
+    method:'DELETE',
+    headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({membership_ids:[members[0].id]})
+  },context);
+  assert.equal(removedRes.status,200);
+  const removedJson=await removedRes.json();
+  assert.equal(removedJson.removed,1);
+  assert.deepEqual(removedJson.members.map(m=>m.email),['bob@example.edu']);
+  assert.equal((await (await call('/teacher/classes/revisions',{},context)).json()).classes.find(c=>c.class_id==='c1').member_count,1);
+  assert.deepEqual(await (await inviteCall(student1,'POST',{coupon:'123'})).json(),{state:'removed',class_name:'ASL 101'});
+
+  // Deleting class c1 cascades and makes its invitation unavailable
+  const delC1=await call('/teacher/classes/c1',{
+    method:'DELETE',
+    headers:{Origin:origin,'X-Base-Revision':'2','X-Save-Id':'del-c1'}
+  },context);
+  assert.equal(delC1.status,200);
+  assert.equal((await call('/teacher/classes/c1/invitation',{},context)).status,404);
+  assert.equal((await inviteCall(student2)).status,404);
 });

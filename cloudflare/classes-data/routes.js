@@ -1,4 +1,4 @@
-import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass} from '../class-blobs.js';
+import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
 import {MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {validateSingleClass} from '../../shared/classes-data/model.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
@@ -7,7 +7,7 @@ import {isInactiveClass,projectStudentClass} from '../../shared/classes-data/cla
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
 const CLASS_LIMIT=MAX_PART_SIZE;
-const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
+const reply=(value,status=200,extraHeaders={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extraHeaders}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 const publicOwner=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
 const escapeHtml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -94,7 +94,8 @@ export async function handleClasses2(req,env,user,path){
           active:c.active,
           revision:c.revision,
           student_revision:c.student_revision,
-          updated_at:c.updated_at
+          updated_at:c.updated_at,
+          member_count:c.member_count
         }))
       });
     }catch(e){
@@ -125,12 +126,64 @@ export async function handleClasses2(req,env,user,path){
     }
   }
 
+  const invitationMatch=/^\/teacher\/classes\/([^/]+)\/invitation$/.exec(route);
+  if(invitationMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const classId=decodeClassId(invitationMatch[1]);
+    if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
+    try{
+      const code=await loadTeacherClassInvitation(env.DB,owner,classId);
+      if(!code)return error('NOT_FOUND','This class invitation is unavailable.',404);
+      // Derive the invitation URL from the incoming request origin rather than
+      // hardcoding a worker hostname.
+      const invitePath='/invite?'+new URLSearchParams({code});
+      const inviteUrl=new URL(invitePath,req.url).href;
+      return reply({url:inviteUrl,path:invitePath},200,{'Referrer-Policy':'no-referrer'});
+    }catch(e){
+      console.error('Classes2 invitation load failed',e);
+      return error('RETRYABLE','Invitation request failed.',503);
+    }
+  }
+
+  const membersMatch=/^\/teacher\/classes\/([^/]+)\/members$/.exec(route);
+  if(membersMatch){
+    const classId=decodeClassId(membersMatch[1]);
+    if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
+    if(req.method==='GET'){
+      try{
+        const result=await loadTeacherClassMembers(env.DB,owner,classId);
+        if(!result)return error('NOT_FOUND','Class not found.',404);
+        return reply({class_id:classId,members:result.members});
+      }catch(e){
+        console.error('Classes2 class members load failed',e);
+        return error('RETRYABLE','Student list request failed.',503);
+      }
+    }
+    if(req.method==='DELETE'){
+      if(req.headers.get('Origin')!==new URL(req.url).origin){
+        return error('FORBIDDEN','Same-origin requests required.',403);
+      }
+      let body;
+      try{body=await req.json();}catch{return error('INVALID_DOCUMENT','Invalid JSON body',400);}
+      if(!Array.isArray(body?.membership_ids))return error('INVALID_DOCUMENT','membership_ids must be an array',400);
+      try{
+        const result=await removeTeacherClassMembers(env.DB,owner,classId,body.membership_ids);
+        if(!result)return error('NOT_FOUND','Class not found.',404);
+        return reply({class_id:classId,removed:result.removed,members:result.members});
+      }catch(e){
+        console.error('Classes2 class member removal failed',e);
+        return error('RETRYABLE','Student removal failed.',503);
+      }
+    }
+    return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  }
+
   const teacherMatch=/^\/teacher\/classes\/([^/]+)$/.exec(route);
   if(!teacherMatch)return error('NOT_FOUND','Classes2 endpoint unavailable.',404);
   const classId=decodeClassId(teacherMatch[1]);
   if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
 
-  if((req.method==='POST'||req.method==='DELETE')&&req.headers.get('Origin')!==ORIGIN){
+  if((req.method==='POST'||req.method==='DELETE')&&req.headers.get('Origin')!==new URL(req.url).origin){
     return error('FORBIDDEN','Same-origin requests required.',403);
   }
 

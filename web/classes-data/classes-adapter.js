@@ -22,6 +22,7 @@ export function createClassesAdapter({
   });
   let records={},meta={organizer_preferences:{}},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
   const sendingClasses=new Set();
+  const memberCounts=new Map();
 
   const owns=()=>!closed&&editable&&gate.snapshot().active;
   const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
@@ -69,6 +70,7 @@ export function createClassesAdapter({
         canDiscard,
         revision:rec.revision,
         active:rec.active,
+        memberCount:memberCounts.get(id)??0,
         lastServerSave:rec.last_server_save||null
       };
     }
@@ -242,12 +244,16 @@ export function createClassesAdapter({
         if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
           if(owns())await classStore.removeCleanClass(id,rec.serial);
           delete records[id];
+          memberCounts.delete(id);
         }
       }
 
       // Download only clean classes whose revision changed (or new remote classes).
       // Dirty / outbox classes are preserved untouched.
       for(const item of remoteList){
+        if(Number.isSafeInteger(item.member_count)&&item.member_count>=0){
+          memberCounts.set(item.class_id,item.member_count);
+        }
         const local=records[item.class_id];
         if(local&&(local.dirty||local.outbox))continue;
         if(!local||local.revision!==item.revision||local.active!==item.active){
@@ -419,6 +425,32 @@ export function createClassesAdapter({
     return publish(deriveOverallStatus('dirty'));
   });}
 
+  async function readInvitation(classId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!transport.readInvitation)throw workspaceError('UNSUPPORTED','Invitations are unavailable.');
+    return transport.readInvitation(classId);
+  }
+
+  async function loadMembers(classId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!transport.readMembers)throw workspaceError('UNSUPPORTED','Student list is unavailable.');
+    const result=await transport.readMembers(classId);
+    const members=Array.isArray(result?.members)?result.members:[];
+    memberCounts.set(classId,members.length);
+    publish();
+    return members;
+  }
+
+  async function removeMembers(classId,membershipIds){
+    requireEdit();
+    if(!transport.removeMembers)throw workspaceError('UNSUPPORTED','Student removal is unavailable.');
+    const result=await transport.removeMembers(classId,membershipIds);
+    const members=Array.isArray(result?.members)?result.members:[];
+    memberCounts.set(classId,members.length);
+    publish();
+    return {removed:Number(result?.removed||0),members};
+  }
+
   return {
     load,
     refresh:options=>serial(()=>fresh(options)),
@@ -426,6 +458,9 @@ export function createClassesAdapter({
     save,
     discardAndReload,
     correctRejected,
+    readInvitation,
+    loadMembers,
+    removeMembers,
     snapshot,
     organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],meta.organizer_preferences?.[view]||null,view),
     setOrganizerPreferences:(view,value)=>serial(async()=>{

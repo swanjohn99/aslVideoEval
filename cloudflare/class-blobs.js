@@ -20,16 +20,21 @@ export async function loadTeacherClassRevisions(database,teacherId){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
   // Read only metadata (zero BLOB reads) for all non-deleted classes of this teacher.
-  const {results}=await db.prepare(
-    'SELECT class_id,active,teacher_revision,student_revision,updated_at,last_save_id FROM class_blobs WHERE teacher_id=? AND marked_for_deletion=0 ORDER BY class_id'
-  ).bind(teacherId).all();
+  const {results}=await db.prepare(`
+    SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,
+      (SELECT COUNT(*) FROM class_blob_memberships m WHERE m.class_id=b.class_id) AS member_count
+    FROM class_blobs b
+    WHERE b.teacher_id=? AND b.marked_for_deletion=0
+    ORDER BY b.class_id
+  `).bind(teacherId).all();
   return (results||[]).map(row=>({
     class_id:row.class_id,
     active:row.active,
     revision:row.teacher_revision,
     student_revision:row.student_revision,
     updated_at:row.updated_at,
-    last_save_id:row.last_save_id
+    last_save_id:row.last_save_id,
+    member_count:Number(row.member_count||0)
   }));
 }
 
@@ -199,4 +204,64 @@ export async function loadStudentClass(database,classId){
     updated_at:row.updated_at,
     data:new Uint8Array(row.student_data)
   };
+}
+
+export async function loadTeacherClassInvitation(database,teacherId,classId){
+  if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
+  const db=primary(database);
+  const row=await db.prepare(`
+    SELECT i.code
+    FROM class_blob_invitations i
+    JOIN class_blobs b ON b.class_id=i.class_id
+    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+  `).bind(classId,teacherId).first();
+  return row?.code||null;
+}
+
+export async function loadTeacherClassMembers(database,teacherId,classId){
+  if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
+  const db=primary(database);
+  const owned=await db.prepare(
+    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+  ).bind(classId,teacherId).first();
+  if(!owned)return null;
+  const {results}=await db.prepare(
+    'SELECT id,email,user_id,created_at FROM class_blob_memberships WHERE class_id=? ORDER BY created_at ASC,email COLLATE NOCASE ASC'
+  ).bind(classId).all();
+  return {
+    members:(results||[]).map(row=>({
+      id:row.id,
+      email:row.email,
+      user_id:row.user_id,
+      created_at:row.created_at
+    }))
+  };
+}
+
+export async function removeTeacherClassMembers(database,teacherId,classId,membershipIds){
+  if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
+  const ids=[...new Set((membershipIds||[]).filter(validId))];
+  const db=primary(database);
+  const owned=await db.prepare(
+    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+  ).bind(classId,teacherId).first();
+  if(!owned)return null;
+  let removed=0;
+  if(ids.length){
+    const placeholders=ids.map(()=>'?').join(',');
+    const results=await db.batch([
+      db.prepare(`
+        INSERT OR IGNORE INTO class_blob_invitation_removals(class_id,user_id)
+        SELECT class_id,user_id FROM class_blob_memberships
+        WHERE class_id=? AND id IN (${placeholders})
+      `).bind(classId,...ids),
+      db.prepare(`
+        DELETE FROM class_blob_memberships
+        WHERE class_id=? AND id IN (${placeholders})
+      `).bind(classId,...ids)
+    ]);
+    removed=results?.[1]?.meta?.changes??results?.[1]?.changes??0;
+  }
+  const latest=await loadTeacherClassMembers(db,teacherId,classId);
+  return {removed,members:latest?.members||[]};
 }

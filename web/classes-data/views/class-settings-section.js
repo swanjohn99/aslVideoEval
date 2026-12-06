@@ -1,6 +1,6 @@
-import {el,field,section} from './controls.js';
+import {el,field,button,section} from './controls.js';
 const zones=[['America/New_York','Eastern Time'],['America/Chicago','Central Time'],['America/Denver','Mountain Time'],['America/Los_Angeles','Pacific Time'],['Europe/London','United Kingdom'],['Asia/Kolkata','India Standard Time'],['UTC','UTC']];
-export function createClassSettingsSection(item){
+export function createClassSettingsSection(item,options={}){
   const root=section('class-settings','Class settings'),pair=el('div','class-settings-pair class-submission-inline');
   const deadline=el('input');deadline.type='time';deadline.required=true;deadline.value=item.deadline_time;
   const zone=el('select');zone.required=true;
@@ -12,13 +12,67 @@ export function createClassSettingsSection(item){
   root.append(el('p','form-note','The class timezone and deadline apply to students regardless of their location. Existing dates are reconciled by the workspace when saved.'));
   const retention=el('select');retention.disabled=true;
   const unavailable=el('option','','Not connected in Classes 2');retention.append(unavailable);
-  root.append(field('Student video retention',retention),el('h3','','Student access'),el('p','form-note','Roster and invitation management are not connected to this isolated workspace. Class tags can be edited from the class outline.'));
-  return {element:root,getTimezone:()=>zone.value,getDeadline:()=>deadline.value,changedPatch(){
-    const patch={};
-    if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(deadline.value))throw Error('Choose a valid submission time.');
-    new Intl.DateTimeFormat('en-US',{timeZone:zone.value});
-    if(zone.value!==item.timezone)patch.timezone=zone.value;
-    if(deadline.value!==item.deadline_time)patch.deadline_time=deadline.value;
-    return patch;
-  }};
+  const rosterHeading=el('h3','','Student access');rosterHeading.tabIndex=-1;
+  const rosterNote=el('p','form-note','Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.');
+  const rosterHead=el('div','class-settings-roster-head');
+  const initialCount=Number.isSafeInteger(options.memberCount)?options.memberCount:0;
+  const rosterCount=el('strong','',`${initialCount} student${initialCount===1?'':'s'} have access`);
+  rosterHead.append(rosterCount,el('span','','Select students to remove when you save.'));
+  const rosterList=el('div','class-settings-roster-list');
+  const removeIds=new Set();
+  function renderRoster(members){
+    rosterList.replaceChildren();
+    rosterCount.textContent=`${members.length} student${members.length===1?'':'s'} have access`;
+    if(!members.length){rosterList.append(el('p','empty-card','No students have access yet.'));return;}
+    for(const member of members){
+      const row=el('div','class-settings-member');
+      const toggle=button('Remove',()=>{
+        if(removeIds.has(member.id))removeIds.delete(member.id);
+        else removeIds.add(member.id);
+        updateRemoval();
+      },'quiet');
+      function updateRemoval(){
+        const selected=removeIds.has(member.id);
+        row.classList.toggle('selected-for-removal',selected);
+        toggle.textContent=selected?'Undo':'Remove';
+        toggle.setAttribute('aria-label',(selected?'Keep access for ':'Remove access for ')+member.email);
+      }
+      const identity=el('span','class-settings-member-identity');
+      identity.append(el('strong','',member.email),el('small','','Accepted invitation'));
+      row.append(identity,toggle);
+      updateRemoval();
+      rosterList.append(row);
+    }
+  }
+  if(options.loadMembers){
+    if(options.saved===false){
+      rosterList.append(el('p','empty-card','Save this class before managing student access.'));
+    }else if(globalThis.navigator?.onLine===false){
+      rosterList.append(el('p','empty-card','Go online to view and manage student access.'));
+    }else{
+      rosterList.append(el('p','form-note','Loading students…'));
+      Promise.resolve().then(()=>options.loadMembers()).then(
+        members=>renderRoster(Array.isArray(members)?members:[]),
+        err=>{rosterList.replaceChildren(el('p','form-note',err?.message||'Could not load students.'));}
+      );
+    }
+  }else{
+    renderRoster(Array.isArray(item.members)?item.members:[]);
+  }
+  root.append(field('Student video retention',retention),rosterHeading,rosterNote,rosterHead,rosterList);
+  return {
+    element:root,
+    rosterHeading,
+    getTimezone:()=>zone.value,
+    getDeadline:()=>deadline.value,
+    selectedRemovalIds:()=>[...removeIds],
+    changedPatch(){
+      const patch={};
+      if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(deadline.value))throw Error('Choose a valid submission time.');
+      new Intl.DateTimeFormat('en-US',{timeZone:zone.value});
+      if(zone.value!==item.timezone)patch.timezone=zone.value;
+      if(deadline.value!==item.deadline_time)patch.deadline_time=deadline.value;
+      return patch;
+    }
+  };
 }

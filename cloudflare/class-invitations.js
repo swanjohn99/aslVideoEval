@@ -5,12 +5,32 @@ const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Cont
 const error=(message,status)=>respond({error:message},status);
 const first=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 const codePattern=/^[0-9a-f]{32}$/;
+async function readBlobTitle(bytes){
+  if(!bytes)return 'Class';
+  try{
+    const data=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
+    const parsed=await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+    return String(parsed?.title||parsed?.name||'').trim()||'Class';
+  }catch{
+    return 'Class';
+  }
+}
 async function lookup(db,code,user){
-  return first(db,`SELECT c.id,c.name,c.publication_state,c.owner_id,
+  const legacy=await first(db,`SELECT c.id,c.name,c.publication_state,c.owner_id,
     EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?) AS member,
     EXISTS(SELECT 1 FROM class_invitation_removals r WHERE r.class_id=c.id AND r.user_id=?) AS removed
     FROM class_invitations i JOIN classes c ON c.id=i.class_id
     WHERE i.code=? AND c.deleted_at IS NULL`,user.id,user.id,code);
+  if(legacy)return {...legacy,source:'legacy'};
+  const blob=await first(db,`SELECT b.class_id AS id,b.teacher_id AS owner_id,b.student_data,b.teacher_data,
+    CASE WHEN b.student_data IS NOT NULL THEN 'published' ELSE 'draft' END AS publication_state,
+    EXISTS(SELECT 1 FROM class_blob_memberships m WHERE m.class_id=b.class_id AND m.user_id=?) AS member,
+    EXISTS(SELECT 1 FROM class_blob_invitation_removals r WHERE r.class_id=b.class_id AND r.user_id=?) AS removed
+    FROM class_blob_invitations i JOIN class_blobs b ON b.class_id=i.class_id
+    WHERE i.code=? AND b.marked_for_deletion=0`,user.id,user.id,code);
+  if(!blob)return null;
+  const name=await readBlobTitle(blob.student_data||blob.teacher_data);
+  return {id:blob.id,name,publication_state:blob.publication_state,owner_id:blob.owner_id,member:blob.member,removed:blob.removed,source:'class_blobs'};
 }
 function state(row,user){
   if(!row)return 'unavailable';
@@ -32,6 +52,10 @@ const eligibility=`c.deleted_at IS NULL AND c.publication_state='published'
   AND c.owner_id<>? AND NOT EXISTS(SELECT 1 FROM class_invitation_removals r WHERE r.class_id=c.id AND r.user_id=?)
   AND EXISTS(SELECT 1 FROM lifecycle_policy WHERE singleton=1 AND active_protocol=2 AND writes_available=1)
   AND NOT EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.user_id=?)`;
+const blobEligibility=`b.marked_for_deletion=0 AND b.student_data IS NOT NULL
+  AND b.teacher_id<>? AND NOT EXISTS(SELECT 1 FROM class_blob_invitation_removals r WHERE r.class_id=b.class_id AND r.user_id=?)
+  AND EXISTS(SELECT 1 FROM lifecycle_policy WHERE singleton=1 AND active_protocol=2 AND writes_available=1)
+  AND NOT EXISTS(SELECT 1 FROM class_blob_memberships m WHERE m.class_id=b.class_id AND m.user_id=?)`;
 export async function classInvitationRoute(req,env,user,path){
   const ownerMatch=/^\/api\/classes\/([^/]+)\/invitation$/.exec(path);
   if(ownerMatch){
@@ -65,16 +89,24 @@ export async function classInvitationRoute(req,env,user,path){
   const email=String(user.email||'').trim().toLowerCase();
   if(!email)return error('Your account does not have an email address.',409);
   const eligibleArgs=[user.id,user.id,user.id];
-  const link=db.prepare(`UPDATE class_memberships SET user_id=?
-    WHERE user_id IS NULL AND email=? COLLATE NOCASE
-    AND class_id IN (SELECT c.id FROM class_invitations i JOIN classes c ON c.id=i.class_id
-      WHERE i.code=? AND ${eligibility})`).bind(user.id,email,code,...eligibleArgs);
-  const insert=db.prepare(`INSERT INTO class_memberships(id,class_id,email,user_id,created_at)
-    SELECT ?,c.id,?,?,? FROM class_invitations i JOIN classes c ON c.id=i.class_id
-    WHERE i.code=? AND ${eligibility}
-    AND NOT EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.email=? COLLATE NOCASE)
-    ON CONFLICT DO NOTHING`).bind(crypto.randomUUID(),email,user.id,Date.now(),code,...eligibleArgs,email);
-  await db.batch([link,insert]);
+  if(row.source==='class_blobs'){
+    await db.prepare(`INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at)
+      SELECT ?,b.class_id,?,?,? FROM class_blob_invitations i JOIN class_blobs b ON b.class_id=i.class_id
+      WHERE i.code=? AND ${blobEligibility}
+      AND NOT EXISTS(SELECT 1 FROM class_blob_memberships m WHERE m.class_id=b.class_id AND m.email=? COLLATE NOCASE)
+      ON CONFLICT DO NOTHING`).bind(crypto.randomUUID(),email,user.id,Date.now(),code,...eligibleArgs,email).run();
+  }else{
+    const link=db.prepare(`UPDATE class_memberships SET user_id=?
+      WHERE user_id IS NULL AND email=? COLLATE NOCASE
+      AND class_id IN (SELECT c.id FROM class_invitations i JOIN classes c ON c.id=i.class_id
+        WHERE i.code=? AND ${eligibility})`).bind(user.id,email,code,...eligibleArgs);
+    const insert=db.prepare(`INSERT INTO class_memberships(id,class_id,email,user_id,created_at)
+      SELECT ?,c.id,?,?,? FROM class_invitations i JOIN classes c ON c.id=i.class_id
+      WHERE i.code=? AND ${eligibility}
+      AND NOT EXISTS(SELECT 1 FROM class_memberships m WHERE m.class_id=c.id AND m.email=? COLLATE NOCASE)
+      ON CONFLICT DO NOTHING`).bind(crypto.randomUUID(),email,user.id,Date.now(),code,...eligibleArgs,email);
+    await db.batch([link,insert]);
+  }
   row=await read();
   const after=state(row,user);
   if(after==='enroll'){

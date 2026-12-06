@@ -298,3 +298,47 @@ test('per-class gzip encodeClass/decodeClass roundtrips losslessly and ambiguous
   assert.equal(srv.rows.get('c1').course.title,'Retry Title');
   adapter.close();
 });
+
+test('adapter tracks accepted student counts across revisions, roster load, and student removal',async()=>{
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([course('c1','ASL 101')]);
+  let members=[{id:'m1',email:'alice@example.edu',user_id:'u1',created_at:10},{id:'m2',email:'bob@example.edu',user_id:'u2',created_at:20}];
+  const transport={
+    ...srv.transport,
+    async readRevisions(){
+      return (await srv.transport.readRevisions()).map(item=>({...item,member_count:members.length}));
+    },
+    async readInvitation(classId){
+      return {path:'/invite?code='+'a'.repeat(32),url:'https://school.example/invite?code='+'a'.repeat(32),class_id:classId};
+    },
+    async readMembers(){return {class_id:'c1',members:[...members]};},
+    async removeMembers(_classId,ids){
+      const drop=new Set(ids);
+      const before=members.length;
+      members=members.filter(m=>!drop.has(m.id));
+      return {class_id:'c1',removed:before-members.length,members:[...members]};
+    }
+  };
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport,prepareSave,
+    gate:memoryGate(true),autosave:true,onError:()=>{}
+  });
+  await adapter.load();
+  assert.equal(adapter.snapshot().classStates.c1.memberCount,2);
+
+  const invitation=await adapter.readInvitation('c1');
+  assert.equal(invitation.path,'/invite?code='+'a'.repeat(32));
+
+  const loaded=await adapter.loadMembers('c1');
+  assert.deepEqual(loaded.map(m=>m.email),['alice@example.edu','bob@example.edu']);
+  assert.equal(adapter.snapshot().classStates.c1.memberCount,2);
+
+  const removal=await adapter.removeMembers('c1',['m1']);
+  assert.equal(removal.removed,1);
+  assert.equal(adapter.snapshot().classStates.c1.memberCount,1);
+
+  members=[...members,{id:'m3',email:'cara@example.edu',user_id:'u3',created_at:30}];
+  await adapter.refresh();
+  assert.equal(adapter.snapshot().classStates.c1.memberCount,2);
+  adapter.close();
+});
