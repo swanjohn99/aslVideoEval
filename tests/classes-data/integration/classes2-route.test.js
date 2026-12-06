@@ -24,3 +24,9 @@ test('preview encoder produces a genuine hashed wire request and compressed chun
   const {pages,...wire}=frozen.request;await verifyCommitRequest(wire);
   assert.ok(pages.length);assert.ok(frozen.chunks.length);
 });
+
+test('public shell embeds configured identity without D1 access',async()=>{
+  const r=await classes2Page(new Request(origin+'/classes2'),{...env,DB:new Proxy({},{get(){throw Error('D1 touched');}}),
+    ASSETS:{fetch:async()=>new Response('<meta name="classes2-account" content="">',{headers:{'Content-Type':'text/html'}})}},async()=>{throw Error('auth called');});
+  assert.match(await r.text(),/name="classes2-account" content="fixture-teacher"/);
+});

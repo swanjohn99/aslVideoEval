@@ -18,6 +18,16 @@ export async function classes2Page(req,env,actorFor){
   const asset=new URL('/classes2.html',req.url);
   const response=await env.ASSETS.fetch(new Request(asset,req));
   const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');
+  // The public staging identity is configuration, not a database lookup.
+  // Embed it in the cacheable application shell so existing IndexedDB drafts
+  // can be opened without contacting /status, including on the first upgrade.
+  if(req.method==='GET'&&response.ok){
+    const owner=publicActor(env);
+    const value=owner&&!owner.includes(',')?owner.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])):'';
+    const html=(await response.text()).replace('name="classes2-account" content=""',()=> 'name="classes2-account" content="'+value+'"');
+    for(const name of ['Content-Length','Content-Encoding','ETag','Last-Modified'])headers.delete(name);
+    return new Response(html,{status:response.status,headers});
+  }
   return new Response(response.body,{status:response.status,headers});
 }
 async function body(req,limit=2_500_000){

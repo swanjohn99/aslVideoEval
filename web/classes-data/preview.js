@@ -1,4 +1,5 @@
 import {createWorkspaceStore} from './workspace-store.js';
+import {registerClasses2Offline} from './offline-shell.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -17,7 +18,7 @@ const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,save
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
 const comparison=new URL(location.href).searchParams.get('comparison');
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
+let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 const query=()=>$('class-search').value.trim();
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy&&!comparison);
@@ -88,8 +89,15 @@ function renderControls(){
   $('correct').hidden=!writes||latest?.status!=='rejected';
   if(latest)notice(latest.serverConfirmed?'Workspace saved on the server. Refreshing the browser copy is a separate step.':'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
 }
+function renderOfflineReadiness(){
+  const label=$('offline-readiness');
+  label.hidden=false;
+  label.textContent=offlineShellReady&&latest?.dashboard&&!comparison
+    ? 'Ready for offline workspace editing (page and assets cached).'
+    : 'Offline workspace not ready yet. Open this page online to cache its assets.';
+}
 function receive(s){
-  latest=s;$('dashboard').hidden=!s.dashboard;renderControls();refreshOrganizer();
+  latest=s;renderOfflineReadiness();$('dashboard').hidden=!s.dashboard;renderControls();refreshOrganizer();
 }
 function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 function menu(label,choices,cls=''){
@@ -211,13 +219,35 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
   }});
 }
 async function start(){
-  const status=await request('/status');account=status.account_id;writes=status.writes_available===true;
+  // Public synthetic staging identity is embedded in the shell. No D1 request
+  // is needed to find the existing namespace. Do not reuse this for real auth.
+  account=document.querySelector('meta[name="classes2-account"]')?.content||'';
+  let initialStatus=null;
+  if(!account){
+    if(navigator.onLine===false){notice('Open Classes 2 online once before using this workspace offline.');return;}
+    initialStatus=await request('/status');account=initialStatus.account_id;
+  }
+  // Local edit permission is independent of server write availability.
+  // The server still enforces its write gate on every save.
+  writes=true;
   $('tools').hidden=false;
-  $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
-  if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
+  const beforeFresh=async()=>{
+    const status=initialStatus||await request('/status');initialStatus=null;
+    if(status.account_id!==account){
+      writes=false;renderControls();throw Error('Configured test workspace changed. Reload online to open the new workspace.');
+    }
+    writes=status.writes_available===true;
+    $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
+    if(!status.initialized){
+      notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');
+      return false;
+    }
+    return true;
+  };
+  adapter?.close();
   const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
   adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
-  await adapter.load();
+  await adapter.load({beforeFresh});
 }
 $('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',{});await start();}));
 $('add-class').onclick=()=>editDialog({kind:'class'});
@@ -233,7 +263,8 @@ $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
 window.addEventListener('offline',renderControls);
-window.addEventListener('online',()=>{if(adapter)run(()=>serverAction(()=>adapter.refresh()));});
+window.addEventListener('online',()=>{renderControls();if(adapter&&!latest?.dirty&&!latest?.pending&&latest?.dashboard)run(()=>serverAction(()=>adapter.refresh()));});
 window.addEventListener('pagehide',()=>{organizer.dispose();adapter?.close();});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 run(start);
+registerClasses2Offline(ready=>{offlineShellReady=ready;renderOfflineReadiness();});

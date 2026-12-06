@@ -87,7 +87,7 @@ export function createClassesAdapter({
       throw error;
     }
   }
-  async function load(){
+  async function load({beforeFresh=async()=>true}={}){
     return serial(async token=>{
       if(comparisonGeneration){
         const pinned=headOf(await call(token,()=>transport.readGeneration(comparisonGeneration)));
@@ -102,11 +102,21 @@ export function createClassesAdapter({
       if(closed||epoch!==token){gate.release();alive(token);}
       editable=acquired;
       state=await call(token,()=>store.hydrate());
+      const hasUnsaved=!!(state?.meta.dirty||state?.outbox);
       // Secondary tabs must not display the editable tab's unsaved draft.
-      if(!owns()&&state.server_base)state={working:state.server_base.snapshot,server_base:state.server_base,meta:{dirty:false}};
-      if(!owns()&&!state.server_base)state=null;
+      if(!owns()&&state?.server_base)state={working:state.server_base.snapshot,server_base:state.server_base,meta:{dirty:false}};
+      if(!owns()&&!state?.server_base)state=null;
       if(state?.working)publish(owns()?(state.outbox?.status||(state.meta.dirty?'dirty':'cached')):'read-only');
-      if(owns()&&state?.outbox&&online())return recover(token);
+      // No status, manifest, download or automatic save retry on dirty startup.
+      if(hasUnsaved)return snapshot();
+      if(!online())return state?.working?publish(owns()?'offline':'read-only'):publish('offline-empty');
+      try{
+        if(!await call(token,beforeFresh))return snapshot();
+      }catch(error){
+        alive(token);
+        if(!state?.working)throw error;
+        onError(error);return publish('offline');
+      }
       return fresh(token,{allowOffline:true});
     }).catch(report);
   }
@@ -115,7 +125,7 @@ export function createClassesAdapter({
       requireEdit();
       if(!state?.working)throw workspaceError('NOT_LOADED','Load Classes first.');
       if(state.outbox)throw workspaceError('SAVE_PENDING','Finish the pending save.');
-      if(!state.meta.dirty&&state.meta.needs_freshness_check)await fresh(token,{allowOffline:true});
+      if(!state.meta.dirty&&state.meta.needs_freshness_check&&online())await fresh(token,{allowOffline:true});
       requireEdit();
       if(command.target_id&&!findEntity(state.working,command.target_id))
         throw workspaceError('TARGET_DELETED','This item no longer exists in the saved workspace.');
