@@ -242,12 +242,11 @@ flowchart TD
     V[View: tree rows and editors] --> C[Controller: explicit commands]
     C --> M[Local workspace model]
     M --> V
-    M --> I[IndexedDB working copy]
+    M --> I[IndexedDB active & inactive stores]
     C --> S[Save / sync adapter]
-    S --> P[Worker revision check and binary persistence]
-    P --> D[D1 immutable documents and head]
-    P --> T[Authorized student projections]
-    T --> SC[Student workspace/cache]
+    S --> W[Web Worker gzip & part split]
+    W --> P[Worker revision check & binary persistence]
+    P --> D[D1 teacher_workspaces active=1 / active=0]
     V --> R[Media service boundary]
     R --> O[R2 assets / local media cache]
 ```
@@ -263,8 +262,9 @@ The media service path is the intended integration boundary; actual R2 authoring
 | Assignment-only editor | [web/classes-data/assessment-editor.js](../web/classes-data/assessment-editor.js) |
 | Preview UI and controller orchestration | [web/classes-data/preview.js](../web/classes-data/preview.js) |
 | Local commands and render-model transformations | [web/classes-data/render-model.js](../web/classes-data/render-model.js) |
-| Workspace state and save orchestration | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
-| Local persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
+| Workspace state, revision sync, and archival | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
+| Local active/inactive persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
+| Offline shell registration and build | [web/classes-data/offline-shell.js](../web/classes-data/offline-shell.js), [scripts/classes2-offline-build.mjs](../scripts/classes2-offline-build.mjs) |
 | Preview network transport and compression | [preview-transport.js](../web/classes-data/preview-transport.js), [workspace-compression-worker.js](../web/classes-data/workspace-compression-worker.js) |
 | Server binary storage | [teacher-workspaces.js](../cloudflare/teacher-workspaces.js) |
 
