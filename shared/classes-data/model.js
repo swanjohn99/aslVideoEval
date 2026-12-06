@@ -3,9 +3,6 @@ import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uni
 import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
 
 export function newEntityId(){return globalThis.crypto.randomUUID();}
-export function fixtureId(namespace,...parts){
-  return [id(namespace),...parts.map(p=>id(String(p)))].map(p=>p.length+':'+p).join(':');
-}
 const state=v=>oneOf(v,['draft','published'],'publication state');
 const timestamp=v=>nullable(v,x=>integer(x,'UTC milliseconds'));
 const required=['id','title','publication_state','starts_at','ends_at'];
@@ -101,21 +98,12 @@ export async function* validateClass(records,{seen=new Set(),verifyDefinitions=t
   if(!course)fail('Missing class root');
 }
 export async function validateWorkspace(v){
-  keys(v,['schema_version','teacher_id','revision','classes','archive_catalog_revision']);
+  keys(v,['schema_version','teacher_id','revision','classes'],['archive_catalog','archive_catalog_revision']);
   if(v.schema_version!==PROTOCOL_VERSION)fail('Unsupported workspace schema');
-  id(v.teacher_id);integer(v.revision);integer(v.archive_catalog_revision);array(v.classes,()=>{});
+  id(v.teacher_id);integer(v.revision);array(v.classes,()=>{});if(own(v,'archive_catalog'))array(v.archive_catalog,()=>{});
   const seen=new Set();
-  for(const course of v.classes)for await(const record of validateClass(classRecords(course),{seen})){void record;}
+  for(const course of [...v.classes,...(v.archive_catalog||[])])for await(const record of validateClass(classRecords(course),{seen})){void record;}
   return JSON.parse(canonicalJson(v));
-}
-export async function materializeClass(records){
-  let course,unit;
-  for await(const r of validateClass(records)){
-    if(r.kind==='class')course={...r.value,units:[]};
-    if(r.kind==='unit'){unit={...r.value,items:[]};course.units.push(unit);}
-    if(r.kind==='item')unit.items.push(r.value);
-  }
-  return course;
 }
 export const isPublished=(...ancestors)=>ancestors.length>0&&ancestors.every(x=>x?.publication_state==='published');
 export function canParticipate({course,unit,item,membership,eligible,now}){

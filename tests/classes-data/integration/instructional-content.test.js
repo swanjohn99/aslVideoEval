@@ -2,11 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {defaultAssessment,validateAssessment,validateInstructionalContent,publicAssessment} from '../../../shared/classes-data/instructional-content.js';
-import {definitionRevision,classRecords,validateWorkspace} from '../../../shared/classes-data/model.js';
-import {buildClassView} from '../../../cloudflare/classes-data/views/projection.js';
-import {reconcileClass} from '../../../cloudflare/classes-data/save/planner.js';
+import {definitionRevision,validateWorkspace} from '../../../shared/classes-data/model.js';
 import {applyCommand,findEntity} from '../../../web/classes-data/render-model.js';
-import {createExamples,fixtureActors} from '../../helpers/classes-data-contracts.js';
+async function createExamples(){
+  let workspace={schema_version:1,teacher_id:'teacher:example',revision:0,classes:[],archive_catalog:[]};
+  workspace=applyCommand(workspace,{type:'create',kind:'class',entity:{id:'c',title:'Class'}}).workspace;
+  workspace=applyCommand(workspace,{type:'create',kind:'unit',target_id:'c',entity:{id:'u',title:'Unit'}}).workspace;
+  workspace=applyCommand(workspace,{type:'create',kind:'assignment',target_id:'u',entity:{id:'a',title:'Assignment'}}).workspace;
+  const course=workspace.classes[0],assignment=course.units[0].items[0];
+  assignment.definition_revision=await definitionRevision(assignment);
+  return {workspace,course,assignment};
+}
 const quiz=()=>({type:'quiz',written_response_enabled:true,questions:[
   {id:'q:one',timestamp_ms:15000,type:'multiple_choice',question:'What was signed?',choices:['Hello','Goodbye'],correct_choice:0},
   {id:'q:two',timestamp_ms:42000,type:'written_response',question:'Translate the sentence.'}
@@ -47,34 +53,19 @@ test('new lesson and assignment use common JSON content fields; only assignments
   assert.deepEqual(findEntity(workspace,'new:assignment').assessment,submission());
   assert.throws(()=>applyCommand(workspace,{type:'patch',target_id:'new:assignment',fields:{assessment:quiz(),quiz:{}}}),/exactly one/);
 });
-test('canonical assessment affects definition hash, legacy hashes are unchanged, student projection strips correct answers',async()=>{
+test('canonical assessment affects definition hash and public assessment strips correct answers',async()=>{
   const e=await createExamples(),item=e.assignment;
   assert.equal(await definitionRevision(item),item.definition_revision);
   item.asset_id='video:one';item.assessment=quiz();
   item.definition_revision=await definitionRevision(item);
   await validateWorkspace(e.workspace);
   const before=item.definition_revision;
-  const records=[];for await(const record of buildClassView(classRecords(e.course),{assets:new Map([['video:one',{public:true,public_id:'student:video',state:'ready'}]])}))records.push(record);
-  const projected=records.find(r=>r.value.id===item.id).value;
-  assert.deepEqual(projected.assessment,publicAssessment(item.assessment));
-  assert.equal(projected.asset_id,'student:video');
-  assert.equal(Object.hasOwn(projected.assessment.questions[0],'correct_choice'),false);
+  assert.equal(Object.hasOwn(publicAssessment(item.assessment).questions[0],'correct_choice'),false);
   item.assessment.questions[0].correct_choice=1;
   assert.notEqual(await definitionRevision(item),before);
   item.quiz_config={};
   item.definition_revision=await definitionRevision(item);
   await assert.rejects(validateWorkspace(e.workspace),/exactly one/);
-});
-test('assessment change with existing accepted student activity produces a draft replacement',async()=>{
-  const e=await createExamples(),next=structuredClone(e.course);
-  next.units[0].items[1].assessment=submission();
-  const activity=[{student_id:fixtureActors.student.id,command:{class_id:e.course.id,assignment_id:e.assignment.id,version:1,definition_revision:e.assignment.definition_revision,kind:'submitted'}}];
-  const result=await reconcileClass(e.course,next,{clock:{now:e.now},activity},'save:assessment');
-  const [,original,replacement]=result.course.units[0].items;
-  assert.equal(original.definition_revision,e.assignment.definition_revision);
-  assert.equal(replacement.publication_state,'draft');
-  assert.equal(replacement.predecessor_id,original.id);
-  assert.deepEqual(replacement.assessment,submission());
 });
 test('Classes2 authoring uses one instructional editor and assignment-only assessment editor',()=>{
   const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');

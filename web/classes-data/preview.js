@@ -15,12 +15,11 @@ saveStatus.setAttribute('role','status');saveStatus.setAttribute('aria-live','po
 $('save').before(saveStatus);
 const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,saveTime);
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
-const comparison=new URL(location.href).searchParams.get('comparison');
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 let adapter,latest=null,account,writes=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 const query=()=>$('class-search').value.trim();
-const canEdit=()=>Boolean(writes&&latest?.editable&&!busy&&!comparison);
+const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
 const courses=()=>latest?.dashboard?.classes_teaching||[];
 const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls,label);b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
 const command=async value=>{if(!canEdit())throw Error('This workspace is read-only.');await adapter.edit(value);};
@@ -61,10 +60,9 @@ async function run(fn){
 }
 async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;renderControls();renderRows();}}
 function renderSaveStatus(){
-  const s=latest,confirmed=s?.serverConfirmed,last=s?.lastServerSave;
+  const s=latest,last=s?.lastServerSave;
   let label='',tone='neutral';
   if(s?.readOnly||!writes){label='';}
-  else if(confirmed){label=busy?'Successfully saved · Syncing…':'Successfully saved · Refresh needed';tone='success';}
   else if(savingWorkspace||s?.status==='sending'){label='Saving workspace…';}
   else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false&&!s.pending)){label='Saved locally · Not synced';tone='warning';}
   else if(s?.status==='pending'||s?.status==='unknown'||s?.pending&&!['conflict','rejected'].includes(s.status)){label='Save not confirmed · Retry to verify';tone='warning';}
@@ -76,16 +74,16 @@ function renderSaveStatus(){
   saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
   saveTime.textContent=label&&Number.isSafeInteger(last?.accepted_at)?'Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · Rev '+last.committed_revision:'';
   saveTime.hidden=!saveTime.textContent;
-  $('save').textContent=confirmed?(busy?'Syncing…':'Sync workspace'):savingWorkspace?'Saving…':'Save workspace';
+  $('save').textContent=savingWorkspace?'Saving…':'Save workspace';
 }
 function renderControls(){
   renderSaveStatus();
   $('add-class').disabled=!canEdit();
-  $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected','reviewing'].includes(latest.status);
+  $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected'].includes(latest.status);
   $('refresh').disabled=busy||!latest?.dashboard;
-  $('compare').hidden=latest?.status!=='conflict';$('review').hidden=!writes||!['conflict','reviewing'].includes(latest?.status);
+  $('discard-reload').disabled=busy||!latest?.canDiscard||navigator.onLine===false;
   $('correct').hidden=!writes||latest?.status!=='rejected';
-  if(latest)notice(latest.serverConfirmed?'Workspace saved on the server. Refreshing the browser copy is a separate step.':'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
+  if(latest)notice('Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
 }
 function receive(s){
   latest=s;$('dashboard').hidden=!s.dashboard;renderControls();refreshOrganizer();
@@ -212,18 +210,17 @@ function editDialog({kind,item,parent,course,renameOnly=false}){
 async function start(){
   const status=await request('/status');account=status.account_id;writes=status.writes_available===true;
   $('tools').hidden=false;
-  $('init').hidden=status.initialized||!!comparison;$('init').disabled=!writes;
-  if(!status.initialized){notice(writes?'No isolated workspace exists yet. Initialize it to start.':'Experiment writes disabled. Initialization is unavailable until the isolated experiment is enabled.');return;}
-  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
-  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
+  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:2};
+  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(account),prepareSave:preparePreviewSave,onChange:receive,onError:e=>error(e.message)});
   await adapter.load();
 }
-$('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',{});await start();}));
 $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
-$('compare').onclick=()=>run(()=>adapter.openComparison());
-$('review').onclick=()=>run(()=>serverAction(async()=>{const revision=latest.conflict?.current_revision;if(Number.isInteger(revision)&&confirm('Have you reviewed the conflicting saved revision? Save against revision '+revision+'?'))await adapter.saveAnyway(revision);},{saving:true}));
+$('discard-reload').onclick=()=>run(()=>{
+  if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved workspace changes and reload the latest saved version from the server? This cannot be undone.'))return;
+  return serverAction(()=>adapter.discardAndReload());
+});
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});

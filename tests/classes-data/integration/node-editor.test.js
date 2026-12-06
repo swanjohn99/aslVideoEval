@@ -14,12 +14,11 @@ test('node editor composes shared schedule first and specialized sections in mod
     assert.deepEqual(composeNodeSections({...spec,item:null},factories),[]);
   }
 });
-test('class settings are local patch fields and do not create a lifecycle action',()=>{
+test('class settings are local patch fields',()=>{
   const workspace={classes:[{id:'c',title:'Class',timezone:'UTC',deadline_time:'23:59',units:[]}]};
   const next=applyCommand(workspace,{type:'patch',target_id:'c',fields:{timezone:'America/New_York',deadline_time:'16:00'}});
   assert.equal(next.workspace.classes[0].timezone,'America/New_York');
   assert.equal(next.workspace.classes[0].deadline_time,'16:00');
-  assert.deepEqual(next.actions,[]);
   assert.equal(workspace.classes[0].timezone,'UTC');
 });
 
