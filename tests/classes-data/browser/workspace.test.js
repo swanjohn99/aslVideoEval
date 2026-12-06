@@ -187,7 +187,8 @@ test('shared chunk uploads skip staged descriptors and preserve a canonical requ
   // Reload to recover the durable command through the adapter's normal seam.
   h.adapter.close();const reopened=harness({storage:h.storage});
   reopened.transport.readSave=h.transport.readSave;reopened.transport.commit=h.transport.commit;
-  await reopened.adapter.load();assert.equal(reopened.counts().stages,0);
+  await reopened.adapter.load();assert.equal(reopened.counts().reads,0);
+  await reopened.adapter.save();assert.equal(reopened.counts().stages,0);
   assert.deepEqual((await reopened.store.hydrate()).outbox.request,request);
 });
 test('student preferences use the separate shared revisioned command',async()=>{
@@ -275,4 +276,26 @@ test('discard protects unresolved saves but allows a definitive conflict',async(
 test('clean ordinary refresh still loads a newer revision',async()=>{
   const h=harness();await h.adapter.load();h.advance(base(2,'Newer'));
   assert.equal((await h.adapter.refresh()).dashboard.classes_teaching[0].name,'Newer');
+});
+
+test('startup hydrates before status and never contacts server for dirty or pending data',async()=>{
+  const h=harness();await h.adapter.load();await h.adapter.edit(rename('Draft'));
+  h.offline(true);await h.adapter.save();h.adapter.close();
+  const reopened=harness({storage:h.storage});let checks=0;
+  const state=await reopened.adapter.load({beforeFresh:async()=>{checks++;return true;}});
+  assert.equal(state.pending,true);assert.equal(state.dashboard.classes_teaching[0].name,'Draft');
+  assert.equal(checks,0);assert.deepEqual(reopened.counts(),{commits:0,reads:0,stages:0});
+  await reopened.adapter.save();assert.equal(reopened.counts().commits,1);
+});
+test('clean cached workspace is rendered before status; offline reload makes no requests',async()=>{
+  const h=harness();await h.adapter.load();h.adapter.close();
+  const events=[];const reopened=harness({storage:h.storage,onChange:s=>events.push(s)});
+  await reopened.adapter.load({beforeFresh:async()=>{
+    assert.equal(events.at(-1).dashboard.classes_teaching[0].name,'Original');return true;
+  }});
+  reopened.adapter.close();
+  const offline=harness({storage:h.storage});offline.offline(true);
+  const state=await offline.adapter.load({beforeFresh:async()=>assert.fail('status called offline')});
+  assert.equal(state.status,'offline');assert.equal(state.dashboard.classes_teaching[0].name,'Original');
+  assert.deepEqual(offline.counts(),{commits:0,reads:0,stages:0});
 });
