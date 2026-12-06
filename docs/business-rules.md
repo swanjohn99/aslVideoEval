@@ -40,10 +40,12 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 ## Teacher saves
 
-- Manual and automatic refresh check for newer saved work and applicable access changes. Apply updates to a clean workspace and preserve unsaved drafts.
+- Teachers save changes per class (including content edits, favorite toggles, and marking a saved class for deletion). Unsaved local changes remain local until that class is saved and can be discarded before saving. Deleting an unsaved new class discards it locally; deleting a saved class marks it for deletion and removes it when saved (subject to protected assignment rules).
+- Manual and automatic refresh check for newer saved work and applicable access changes. Apply updates to clean classes and preserve unsaved drafts on dirty classes.
 - Allow workspace editing in only one tab per browser profile. Other tabs, including comparison views, are read-only.
-- Across browsers or devices, compare the draft's saved version with the current saved version when saving. If they match, save normally. On a mismatch, block the save and preserve the editor contents for ordinary copying between windows or tabs. Provide **Discard local changes and load latest**, loading successfully before discarding. Do not provide a special merge interface, silently overwrite newer work, or automatically retry against a newer version.
-- Preserve accepted student work and protected assignment versions when saving teacher changes. For Classes2, a retry of the latest accepted save returns success without changing saved work. If a later save has replaced it, report a conflict and preserve the draft; confirming the outcome of older saves is outside the current scope.
+- Across browsers or devices, compare the class draft's saved version with the current saved version when saving that class. If they match, save normally. On a mismatch, block that class's save and preserve its editor contents for ordinary copying between windows or tabs. Provide **Discard local changes and load latest** per class, loading successfully before discarding. Do not provide a special merge interface, silently overwrite newer work, or automatically retry against a newer version.
+- Preserve accepted student work and protected assignment versions when saving teacher changes. For Classes2, a retry of a class's latest accepted save returns success without changing saved work. If a later save has replaced it, report a conflict and preserve the draft; confirming the outcome of older saves is outside the current scope.
+- In Studio view, teachers see published and ended (inactive) classes; draft items remain hidden.
 
 ## Instructional content and assessment
 
