@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {classes2ScheduleFields,classes2ScheduleRange} from '../../../web/schedule-summary.js';
 import {browserScheduleCell} from '../../../web/class-browser.js';
 import {scheduleDate} from '../../../web/schedule-dates.js';
+import {sortBrowserItems} from '../../../web/class-organization.js';
 import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
 const html=readFileSync(new URL('../../../web/classes2.html',import.meta.url),'utf8');
 const entry=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
@@ -128,4 +129,56 @@ test('Classes2 names edit while only the dedicated chevrons toggle branch expans
   assert.match(entry,/contents\.id='unit-panel-'\+u\.id/);
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
   assert.match(browser,/expander\?\.getAttribute\('aria-expanded'\)\?\?title\?\.getAttribute\('aria-expanded'\)/);
+});
+
+test('Classes2 renders a single top-level sort header and applies that sort to expanded children',()=>{
+  const headers=[...entry.matchAll(/browserSortHeader\([^)]*\)/g)].map(m=>m[0]);
+  assert.deepEqual(headers,["browserSortHeader(organizer,'classes')"]);
+  assert.match(entry,/const activeSort=organizer\.sortFor\('classes'\)/);
+  assert.match(entry,/sortBrowserItems\(c\.units,activeSort,'units'\)/);
+  assert.match(entry,/sortBrowserItems\(u\.content_items,activeSort,'content'\)/);
+  assert.doesNotMatch(entry,/organizer\.sortItems\(/);
+
+  const rendered=renderWorkspace({
+    classes:[
+      {id:'c2',title:'Zulu Class',publication_state:'published',ends_at:Date.UTC(2026,11,20),units:[
+        {id:'u2',title:'Unit B',publication_state:'published',ends_at:Date.UTC(2026,11,15),items:[
+          {id:'l1',type:'lesson',title:'Lesson B',publication_state:'published',ends_at:Date.UTC(2026,11,12)},
+          {id:'a1',type:'assignment',title:'Assignment A',publication_state:'draft',due_at:Date.UTC(2026,11,10)},
+          {id:'l2',type:'lesson',title:'Lesson C',publication_state:'draft',ends_at:null},
+        ]},
+        {id:'u1',title:'Unit A',publication_state:'draft',ends_at:Date.UTC(2026,11,5),items:[]},
+      ]},
+      {id:'c1',title:'Alpha Class',publication_state:'draft',ends_at:Date.UTC(2026,11,10),units:[]},
+    ]
+  });
+  const classes=rendered.classes_teaching,units=classes[0].units,items=units[0].content_items;
+
+  // Date ascending: classes/units/lessons use ends_at, assignments use due_at, undated last.
+  const dateAsc={key:'date',direction:'asc'};
+  assert.deepEqual(sortBrowserItems(classes,dateAsc,'classes').map(x=>x.id),['c1','c2']);
+  assert.deepEqual(sortBrowserItems(units,dateAsc,'units').map(x=>x.id),['u1','u2']);
+  assert.deepEqual(sortBrowserItems(items,dateAsc,'content').map(x=>x.id),['a1','l1','l2']);
+
+  // Date descending: undated still last.
+  const dateDesc={key:'date',direction:'desc'};
+  assert.deepEqual(sortBrowserItems(classes,dateDesc,'classes').map(x=>x.id),['c2','c1']);
+  assert.deepEqual(sortBrowserItems(units,dateDesc,'units').map(x=>x.id),['u2','u1']);
+  assert.deepEqual(sortBrowserItems(items,dateDesc,'content').map(x=>x.id),['l1','a1','l2']);
+
+  // Status ascending (draft first) and descending (published first).
+  const statusAsc={key:'status',direction:'asc'};
+  assert.deepEqual(sortBrowserItems(classes,statusAsc,'classes').map(x=>x.id),['c1','c2']);
+  assert.deepEqual(sortBrowserItems(units,statusAsc,'units').map(x=>x.id),['u1','u2']);
+  assert.deepEqual(sortBrowserItems(items,statusAsc,'content').map(x=>x.id),['a1','l2','l1']);
+
+  const statusDesc={key:'status',direction:'desc'};
+  assert.deepEqual(sortBrowserItems(classes,statusDesc,'classes').map(x=>x.id),['c2','c1']);
+  assert.deepEqual(sortBrowserItems(units,statusDesc,'units').map(x=>x.id),['u2','u1']);
+  assert.deepEqual(sortBrowserItems(items,statusDesc,'content').map(x=>x.id),['l1','a1','l2']);
+
+  // Default preserves original sibling order.
+  const def={key:'default',direction:'asc'};
+  assert.deepEqual(sortBrowserItems(units,def,'units').map(x=>x.id),['u2','u1']);
+  assert.deepEqual(sortBrowserItems(items,def,'content').map(x=>x.id),['l1','a1','l2']);
 });

@@ -3,6 +3,7 @@ import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
 import {registerClasses2Offline} from './offline-shell.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
+import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classes2ScheduleRange} from '../schedule-summary.js';
@@ -185,12 +186,12 @@ function renderClass(match){
   if(expanded){
     const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');panel.id='class-panel-'+c.id;
     const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.append(fullTitle);
-    if(c.units.length)units.append(browserSortHeader(organizer,'units'));
-    for(const u of organizer.sortItems(c.units,'units')){
+    const activeSort=organizer.sortFor('classes');
+    for(const u of sortBrowserItems(c.units,activeSort,'units')){
       const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=el('section','teaching-unit');
       const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
       const ur=branchRow('unit',u,c,open,toggleUnit,enabled,false);marked(ur,m?.title);box.append(ur);
-      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;if(u.content_items.length)list.append(browserSortHeader(organizer,'content'));for(const item of organizer.sortItems(u.content_items,'content'))list.append(contentRow(item,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
+      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
       units.append(box);
     }
     if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
@@ -202,6 +203,7 @@ function renderRows(){
   if(!organizerReady||!latest?.dashboard)return;
   const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
   renderBrowserRows($('teaching-classes'),results,renderClass,{preserveScheduleLabels:true});
+  if(results.length)$('teaching-classes').prepend(browserSortHeader(organizer,'classes'));
   for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a synthetic class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
