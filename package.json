@@ -25,7 +25,7 @@
     "test:lesson-discussions": "node --test tests/lesson-discussion.test.js",
     "test:replacements": "node --test tests/assignment-replacements.test.js tests/written-responses.test.js",
     "test:replacements:browser": "node --test tests/assignment-replacements-browser.test.js",
-    "test:classes-data": "node --test tests/classes-data/contracts/*.test.js tests/classes-data/browser/*.test.js tests/classes-data/save/*.test.js tests/classes-data/storage/*.test.js tests/classes-data/views/*.test.js tests/classes-data/fixtures/*.test.js tests/classes-data/integration/*.test.js"
+    "test:classes-data": "node --test tests/classes-data/browser/*.test.js tests/classes-data/integration/*.test.js tests/teacher-workspace-versioning.test.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

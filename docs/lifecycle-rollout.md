@@ -254,7 +254,7 @@ continues to require the completed owner acceptance record for that exact releas
 
 ## Integrated manual acceptance
 
-This retained checklist belongs to the existing lifecycle rollout and its acceptance JSON. The current database experiment has a separate [evaluation checklist](classes-data-prds/07-evaluation.md).
+This retained checklist belongs to the existing lifecycle rollout and its acceptance JSON. Classes2 offline verification steps are recorded in [classes2-local-first-startup.md](classes2-local-first-startup.md).
 
 - Create/publish all hierarchy types, an ordinary assignment, standalone video quiz, and timed assignment.
 - Draft an ancestor and try saved URL/API/media/attachment/thumbnail paths. Republish without exposing independent drafts.

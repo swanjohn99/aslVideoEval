@@ -1,10 +1,6 @@
 name: Deploy Still to staging
 
 on:
-  # One-time explicit Classes2 setup; ordinary changes still require manual dispatch.
-  push:
-    branches: [main]
-    paths: ['docs/classes2-staging-activation.md']
   workflow_dispatch:
     inputs:
       lifecycle_mode:
@@ -39,8 +35,8 @@ jobs:
             package-lock.json
             slide-recorder/package-lock.json
       - run: npm ci
-      - name: Test Classes2 preview route and codec
-        run: node --test tests/classes-data/integration/classes2-route.test.js tests/classes-data/integration/classes2-ui.test.js tests/release-verification.test.mjs tests/grant.test.js
+      - name: Test Classes2 workspace and browser domain
+        run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/reconcile-teacher-workspaces-migration.test.js tests/release-verification.test.mjs tests/grant.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - run: npm run build:cloudflare
@@ -63,11 +59,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/select-staging-schema.mjs
-      - name: Verify and bind isolated Classes2 data
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/classes2-staging.mjs configure
+      - name: Enable public synthetic Classes2 workspace on staging main DB
+        run: |
+          node -e 'const fs=require("node:fs"); const p=".wrangler.deploy.jsonc"; const c=JSON.parse(fs.readFileSync(p)); c.vars.CLASSES_DATA_ENABLED="1"; c.vars.CLASSES_DATA_TEACHER_IDS="6362dc12-1eb7-46ed-96bd-1ba7cc472cb9"; fs.writeFileSync(p,JSON.stringify(c,null,2));'
       # Idempotent one-time migration on push. Only the obsolete Archive/
       # lifecycle rule may be removed; no unrelated bucket setting is changed.
       - name: Retire obsolete seven-day Archive R2 lifecycle
@@ -98,6 +92,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/lifecycle-rollout.mjs prepare --environment staging
+      - name: Reconcile directly applied teacher_workspaces active schema ledger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/reconcile-teacher-workspaces-migration.mjs
       - name: Apply staging D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
@@ -155,9 +154,3 @@ jobs:
           throw new Error('Staging Google sign-in configuration could not be verified.');
           NODE
 
-      - name: Verify Classes2 binding and seed synthetic teacher workspace
-        if: ${{ inputs.lifecycle_mode != 'maintenance' && inputs.lifecycle_mode != 'status' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/classes2-staging.mjs activate

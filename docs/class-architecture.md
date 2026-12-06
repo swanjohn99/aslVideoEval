@@ -3,7 +3,7 @@
 **Scope:** Classes 2 (the experimental, offline-first teacher workspace), with guidance for the eventual consolidation of the original Classes interface.  
 **Baseline:** main after [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252), commit `d2b478c`, December 5, 2026.
 
-This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Classes-data contracts](classes-data-prds/00-contracts.md) specify the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
+This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Workspace versioning](classes2-workspace-versioning-migration.md) specify the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
 
 ## 1. Programming paradigm
 
@@ -103,14 +103,13 @@ A shared node component and shared lifecycle engine are the target. Today, the c
 
 ## 3. JSON-native domain model
 
-The persisted workspace is a logical tree, not a table per logical entity. Stable IDs are independent of storage location. Arrays preserve authored order. The server validates the full contract, including class revision, IDs, types, schedules, assignment versions and allowed fields.
+The persisted workspace is a logical tree, not a table per logical entity. Stable IDs are independent of storage location. Arrays preserve authored order. The browser validates the full contract, including class revision, IDs, types, schedules, assignment versions and allowed fields.
 
 ```json
 {
   "schema_version": 1,
   "teacher_id": "teacher:example",
   "revision": 1,
-  "archive_catalog_revision": 0,
   "classes": [
     {
       "id": "class:asl",
@@ -228,7 +227,7 @@ Quiz assessment example (an alternative value of the same field):
 }
 ```
 
-Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key is not included in the student projection. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
+Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes2 projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
 
 The common instructional description may still contain general explanatory instructions for either assessment type. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
 
@@ -236,19 +235,18 @@ See [instructional-content.js](../shared/classes-data/instructional-content.js) 
 
 ## 4. MVC-inspired responsibility boundaries
 
-MVC (Model–View–Controller) separates responsibilities; it is independent of whether code uses inheritance or composition. Classes 2 is MVC-inspired, but also has an offline workspace adapter and a separate server reconciliation/persistence layer.
+MVC (Model–View–Controller) separates responsibilities; it is independent of whether code uses inheritance or composition. Classes 2 is MVC-inspired, but also has an offline workspace adapter and a small opaque binary persistence layer.
 
 ```mermaid
 flowchart TD
     V[View: tree rows and editors] --> C[Controller: explicit commands]
     C --> M[Local workspace model]
     M --> V
-    M --> I[IndexedDB working copy]
+    M --> I[IndexedDB active & inactive stores]
     C --> S[Save / sync adapter]
-    S --> P[Worker validation and reconciliation]
-    P --> D[D1 immutable documents and head]
-    P --> T[Authorized student projections]
-    T --> SC[Student workspace/cache]
+    S --> W[Web Worker gzip & part split]
+    W --> P[Worker revision check & binary persistence]
+    P --> D[D1 teacher_workspaces active=1 / active=0]
     V --> R[Media service boundary]
     R --> O[R2 assets / local media cache]
 ```
@@ -264,11 +262,11 @@ The media service path is the intended integration boundary; actual R2 authoring
 | Assignment-only editor | [web/classes-data/assessment-editor.js](../web/classes-data/assessment-editor.js) |
 | Preview UI and controller orchestration | [web/classes-data/preview.js](../web/classes-data/preview.js) |
 | Local commands and render-model transformations | [web/classes-data/render-model.js](../web/classes-data/render-model.js) |
-| Workspace state and save orchestration | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
-| Local persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
-| Preview network transport and encoding | [web/classes-data/preview-transport.js](../web/classes-data/preview-transport.js), [shared/classes-data/codec.js](../shared/classes-data/codec.js) |
-| Server save and protected-work reconciliation | [cloudflare/classes-data/save/planner.js](../cloudflare/classes-data/save/planner.js) |
-| Public instructional projection | [cloudflare/classes-data/views/projection.js](../cloudflare/classes-data/views/projection.js) |
+| Workspace state, revision sync, and archival | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
+| Local active/inactive persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
+| Offline shell registration and build | [web/classes-data/offline-shell.js](../web/classes-data/offline-shell.js), [scripts/classes2-offline-build.mjs](../scripts/classes2-offline-build.mjs) |
+| Preview network transport and compression | [preview-transport.js](../web/classes-data/preview-transport.js), [workspace-compression-worker.js](../web/classes-data/workspace-compression-worker.js) |
+| Server binary storage | [teacher-workspaces.js](../cloudflare/teacher-workspaces.js) |
 
 ### Dependency rules (target)
 
@@ -278,7 +276,7 @@ The media service path is the intended integration boundary; actual R2 authoring
 - Persistence and transport implement storage, caching, serialization, conflicts and retries. They should not invent academic rules.
 - Server authorization, membership, activity, protected-work checks and commit fences remain authoritative even when pure rules are shared with the browser.
 
-The edit dialog is composed in [views/node-editor.js](../web/classes-data/views/node-editor.js): common details and schedule first, then class settings or shared instructional content, followed by assignment assessment and submission deadline (grace and cutoff). The shared schedule uses Due date rather than End date for assignments; the lower deadline section reflects that same control without duplicating it. Sections return changed patches to the existing controller in `preview.js`; no section calls persistence directly. Creation and pencil rename remain name-only. Real media and roster management remain disconnected in the isolated preview. Outside the edit dialog, `preview.js` still combines view and controller code; `render-model.js` combines rendering projections and mutations. This is an incremental refactoring opportunity, not evidence of a completed MVC reorganization.
+The edit dialog is composed in [views/node-editor.js](../web/classes-data/views/node-editor.js): common details and schedule first, then class settings or shared instructional content, followed by assignment assessment and submission deadline (grace and cutoff). The shared schedule uses Due date rather than End date for assignments; the lower deadline section reflects that same control without duplicating it. Sections return changed patches to the existing controller in `preview.js`; no section calls persistence directly. Creation and pencil rename remain name-only. Real media and roster management remain disconnected in the staging preview. Outside the edit dialog, `preview.js` still combines view and controller code; `render-model.js` combines rendering projections and mutations. This is an incremental refactoring opportunity, not evidence of a completed MVC reorganization.
 
 ## 5. Shared schedule and lifecycle behavior
 
@@ -288,20 +286,20 @@ All four node types use the common lifecycle controls in Classes 2. `classes2Sch
 
 Publication controls visibility through all ancestors. The effective start for participation is constrained by ancestor starts. An assignment can remain independently available for eligible submission after class end, subject to its actual cutoff and protected-work rules. Follow the canonical business rules for the distinction between viewing and participating.
 
-At present, local commands and the server planner both implement some lifecycle logic; in particular, some descendant publication states, closures and protected-work effects are server-reconciled rather than fully mirrored in the browser. The target is a shared deterministic lifecycle engine, while leaving authorization and protected-work reconciliation on the server. Do not describe that engine as already implemented.
+Lifecycle commands now update the local tree. Protected student-work replacement and roster integration are not implemented by the Classes2 staging binary storage path; the original Classes implementation is unaffected.
 
 ## 6. Offline workspace, media and student state
 
 1. A teacher edits a local working tree through explicit commands. Dialog Done updates that working copy; Save Workspace commits the frozen workspace and its explicit lifecycle intentions.
 2. IndexedDB retains the working copy and unsaved draft. The adapter updates the view from local state. Editing one browser tab at a time and cross-device version checks avoid silent loss.
-3. Workspace metadata and class documents are canonical JSON. The storage protocol splits UTF-8 bytes into bounded chunks, compresses each chunk, hashes content and reuses identical chunks within the teacher's scope. A generation head selects a consistent saved snapshot. D1 stores the Classes 2 document/metadata representation; do not assume the whole workspace is one database row or that each node requires a relational row.
-4. The Worker validates, reconciles protected history, checks current access and atomically commits the selected generation. A save receipt acknowledges success. Conflicts preserve local drafts for explicit comparison/review rather than silently overwriting another device's edits.
+3. The browser validates, serializes and compresses the complete workspace once, then slices the compressed bytes into ordered parts of at most 1.8 MB. D1 stores the parts in `teacher_workspaces`.
+4. The Worker persists opaque compressed bytes in one atomic revision-guarded D1 batch. The browser accepts only a matching save ID and next revision. Conflicts retain local drafts until explicit discard and reload; there is no comparison or forced overwrite.
 5. Student-facing documents are separately projected from published teacher content, with per-student access, eligibility and activity kept separate. Do not deliver the full private teacher workspace to students or merely hide answer keys in their UI.
 6. In the intended media integration, binary files are saved locally first, uploaded asynchronously to R2 and resolved through authorized references. A common media service handles caching, upload state, retries, retention, deduplication and access. A text-only edit need not upload a media file. The current isolated preview accepts synthetic references only and does not implement this full upload/playback pipeline.
 
 Assignment attempts, accepted student submissions, membership and teacher feedback are not editable properties of the teacher's instructional definition. They remain independently controlled records, referencing the assignment and version. `definition_revision` hashes instructional content and assessment fields; a meaningful change can require a new immutable definition. The planner preserves existing protected versions and creates a draft replacement when required. Old work remains attached to the original version.
 
-See [Classes-data contracts](classes-data-prds/00-contracts.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
+See [Workspace versioning](classes2-workspace-versioning-migration.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
 
 ## 7. Further consolidation (not yet implemented)
 

@@ -1,306 +1,275 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
-import {validatePreferenceCommand} from '../../shared/classes-data/contracts.js';
-import {namespaceKey, workspaceError, canDiscardOutbox} from './workspace-store.js';
+import {createMemoryWorkspaceStorage,createWorkspaceStore,namespaceKey,workspaceError} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
-import {renderWorkspace, findEntity, applyCommand, organizerData, searchWorkspace} from './render-model.js';
+import {renderWorkspace,applyCommand,isInactiveClass,organizerData,searchWorkspace} from './render-model.js';
 
-const clone=structuredClone;
-const codeOf=error=>error?.code||error?.error?.code;
-const conflictOf=error=>{
-  const source=error?.error||{...error,message:error?.message,...error?.details};
-  return Object.fromEntries(['code','message','entity_ids','current_revision','retryable','generation_id','observed_head','comparison','descriptor'].filter(key=>source[key]!==undefined).map(key=>[key,clone(source[key])]));
-};
-const headOf=value=>value.head||value;
-const isConflict=error=>['WORKSPACE_CHANGED','STATE_CHANGED'].includes(codeOf(error));
-const inaccessible=error=>['FORBIDDEN','UNAUTHORIZED'].includes(codeOf(error))||[401,403].includes(error?.status);
+const emptyWorkspace=accountId=>({schema_version:1,teacher_id:String(accountId),revision:0,classes:[]});
+const cleanPayload=ws=>({schema_version:ws.schema_version,teacher_id:ws.teacher_id,revision:ws.revision,classes:Array.isArray(ws.classes)?ws.classes:[]});
 
-// Transport is injected by the integration owner. prepareSave is the shared
-// codec bridge; it returns {request:CommitRequest,chunks:[{descriptor,gzip}]}.
-// Every network method uses the already-authenticated actor, never body IDs.
-// readWorkspace(head) must decode a complete, pinned logical snapshot.
 export function createClassesAdapter({
-  namespace, store, transport, prepareSave,
-  gate=createActiveAppSession({prefix:'clipresponse:classes-data:workspace:v1:'}),
-  comparisonGeneration=null, dashboard={}, openTab=()=>{}, onChange=()=>{}, onError=()=>{},
-  online=()=>globalThis.navigator?.onLine!==false
+  namespace,
+  store,
+  inactiveStore,
+  transport,
+  prepareSave,
+  gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
+  dashboard={},
+  onChange=()=>{},
+  onError=()=>{},
+  online=()=>globalThis.navigator?.onLine!==false,
+  now=()=>Date.now()
 }){
-  let closed=false, epoch=0, editable=false, comparison=null, observed=null, busy=Promise.resolve();
-  let state=null, status='idle';
-  const key=namespaceKey(namespace);
-  const alive=token=>{if(closed||token!==epoch)throw workspaceError('STALE_SESSION','Workspace session ended.');};
+  const archiveStore=inactiveStore||createWorkspaceStore(namespace,{
+    recordKey:'inactive',
+    ...(globalThis.indexedDB?{}:{storage:createMemoryWorkspaceStorage()})
+  });
+  let state=null,inactiveState=null,editable=false,closed=false,status='idle',queue=Promise.resolve();
+  const owns=()=>!closed&&editable&&gate.snapshot().active;
+  const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
   const serial=fn=>{
-    const token=epoch;
-    const task=busy.then(()=>{alive(token);return fn(token);});
-    busy=task.catch(()=>{});
-    return task;
+    const task=queue.then(()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');return fn();});
+    queue=task.catch(()=>{});return task.catch(e=>{if(!closed)onError(e);throw e;});
   };
-  const call=async(token,fn)=>{alive(token);const result=await fn();alive(token);return result;};
-  const owns=()=>editable&&!comparisonGeneration&&gate.snapshot().active;
-  const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This Classes tab is read-only.');};
-  const publish=(nextStatus, next=state)=>{
-    state=next;status=nextStatus;
-    const result=snapshot();onChange(result);return result;
-  };
+  const inactiveSnapshot=()=>inactiveState?.saved||inactiveState?.working||null;
   function snapshot(){
-    const source=comparisonGeneration?comparison:state?.working;
-    return {status,editable:owns()&&!state?.outbox,readOnly:!owns(),dirty:!!state?.meta.dirty,
-      pending:!!state?.outbox,canDiscard:owns()&&!!state?.working&&canDiscardOutbox(state.outbox),needs_freshness_check:!!state?.meta.needs_freshness_check,
-      serverConfirmed:!!state?.outbox?.receipt,
-      lastServerSave:clone(state?.meta?.last_server_save||null),
-      conflict:clone(state?.outbox?.conflict||state?.meta?.review?.conflict||null),observed:clone(observed),
-      dashboard:source?renderWorkspace(source,dashboard):null};
+    const activeBox=state?.outbox||null, archiveBox=inactiveState?.outbox||null;
+    const pendingBox=activeBox||archiveBox;
+    const canDiscardActive=!activeBox||['conflict','rejected'].includes(activeBox.status);
+    const canDiscardArchive=!archiveBox||['conflict','rejected'].includes(archiveBox.status);
+    return {
+      status,
+      editable:owns()&&!activeBox&&!archiveBox,
+      readOnly:!owns(),
+      dirty:!!state?.meta.dirty||!!inactiveState?.meta.dirty,
+      pending:!!pendingBox,
+      canDiscard:owns()&&!!state?.working&&canDiscardActive&&canDiscardArchive,
+      lastServerSave:state?.meta.last_server_save||null,
+      conflict:activeBox?.status==='conflict'?activeBox.failure:archiveBox?.status==='conflict'?archiveBox.failure:null,
+      inactiveRevision:inactiveSnapshot()?.revision??0,
+      dashboard:state?.working?renderWorkspace(state.working,dashboard,inactiveSnapshot(),now()):null
+    };
   }
-  const report=error=>{if(!closed)onError(error);throw error;};
-  async function currentHead(token){
-    const head=headOf(await call(token,()=>transport.readManifest()));
-    if(!Number.isInteger(head.revision)||!head.generation_id)throw workspaceError('INVALID_HEAD','Invalid workspace head.');
-    observed=clone(head);return head;
-  }
-  async function fresh(token,{allowOffline=false}={}){
-    try{
-      // Check durable local edits before any workspace network read.
-      if(owns()){
-        state=await call(token,()=>store.hydrate());
-        if(state.meta.dirty||state.outbox)
-          return publish(state.outbox?.status||(state.meta.review?'reviewing':'dirty'));
-      }
-      const head=await currentHead(token);
-      if(!owns()){
-        if(!state?.server_base||state.server_base.head.generation_id!==head.generation_id||state.meta.dirty){
-          const remote=await call(token,()=>transport.readWorkspace(head));
-          if(remote.teacher_id!==String(namespace.accountId)||remote.revision!==head.revision)throw workspaceError('INVALID_SNAPSHOT','Invalid snapshot.');
-          state={working:remote,server_base:{head},meta:{dirty:false}};
-        }
-        return publish('read-only');
-      }
-      if(state.server_base?.head.generation_id!==head.generation_id){
-        const remote=await call(token,()=>transport.readWorkspace(head));
-        state=await call(token,()=>store.installClean(remote,head,state.meta.serial));
-      }else if(state.meta.needs_freshness_check){
-        state=await call(token,()=>store.verifyFresh(state.meta.serial));
-      }
-      return publish('clean');
-    }catch(error){
-      alive(token);
-      if(inaccessible(error)){editable=false;gate.release();state=null;publish('access-denied');throw error;}
-      if(allowOffline&&state?.working){onError(error);return publish('offline');}
-      throw error;
+  function publish(next){status=next;const result=snapshot();if(!closed)onChange(result);return result;}
+  async function hydrateLocal(){
+    const [localActive,localInactive]=await Promise.all([store.hydrate(),archiveStore.hydrate()]);
+    if(owns()){
+      state=localActive;
+      inactiveState=localInactive;
+    }else{
+      state=localActive.saved?{working:localActive.saved,saved:localActive.saved,outbox:null,meta:{dirty:false}}:null;
+      inactiveState=localInactive.saved?{working:localInactive.saved,saved:localInactive.saved,outbox:null,meta:{dirty:false}}:null;
     }
   }
-  async function load(){
-    return serial(async token=>{
-      if(comparisonGeneration){
-        const pinned=headOf(await call(token,()=>transport.readGeneration(comparisonGeneration)));
-        if(pinned.generation_id!==comparisonGeneration)throw workspaceError('INVALID_GENERATION','Comparison generation changed.');
-        comparison=await call(token,()=>transport.readWorkspace(pinned));
-        if(comparison.teacher_id!==String(namespace.accountId)||comparison.revision!==pinned.revision)
-          throw workspaceError('INVALID_SNAPSHOT','Invalid comparison snapshot.');
-        observed=clone(pinned);return publish('comparison');
-      }
-      // release() fences any late Web Lock callback in the shared gate.
-      const acquired=await gate.acquire(key);
-      if(closed||epoch!==token){gate.release();alive(token);}
-      editable=acquired;
-      state=await call(token,()=>store.hydrate());
-      // Secondary tabs must not display the editable tab's unsaved draft.
-      if(!owns()&&state.server_base)state={working:state.server_base.snapshot,server_base:state.server_base,meta:{dirty:false}};
-      if(!owns()&&!state.server_base)state=null;
-      if(state?.working)publish(owns()?(state.outbox?.status||(state.meta.dirty?'dirty':'cached')):'read-only');
-      if(owns()&&state?.outbox&&online())return recover(token);
-      return fresh(token,{allowOffline:true});
-    }).catch(report);
-  }
-  async function edit(command){
-    return serial(async token=>{
-      requireEdit();
-      if(!state?.working)throw workspaceError('NOT_LOADED','Load Classes first.');
-      if(state.outbox)throw workspaceError('SAVE_PENDING','Finish the pending save.');
-      if(!state.meta.dirty&&state.meta.needs_freshness_check)await fresh(token,{allowOffline:true});
-      requireEdit();
-      if(command.target_id&&!findEntity(state.working,command.target_id))
-        throw workspaceError('TARGET_DELETED','This item no longer exists in the saved workspace.');
-      const action=applyCommand(state.working,command);
-      for(const course of action.workspace.classes)for(const unit of course.units)for(const item of unit.items){
-        if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
-      }
-      alive(token);
-      state=await call(token,()=>store.edit(()=>action.workspace,{command:clone(command),actions:action.actions},state.meta.serial));
-      return publish('dirty');
-    }).catch(report);
-  }
-  async function mark(token,box,next,extra={}){
-    requireEdit();
-    state=await call(token,()=>store.markOutbox(box.request.save_id,next,extra,state.meta.serial));
-    return state.outbox;
-  }
-  async function finishReceipt(token,receipt){
-    let box=state.outbox;
-    if(receipt?.save_id!==box.request.save_id||receipt.request_hash!==box.request.request_hash||
-      !Number.isSafeInteger(receipt.accepted_at)||receipt.accepted_at<0||
-      !Number.isSafeInteger(receipt.committed_revision)||receipt.committed_revision<(box.request.reviewed_revision??box.request.base_revision)||
-      typeof receipt.generation_id!=='string'||!receipt.generation_id)
-      throw workspaceError('INVALID_RECEIPT','Receipt does not match frozen request.');
-    box=await mark(token,box,'acknowledgment-pending',{receipt});
-    // Commit confirmation is independent of fetching the current browser snapshot.
-    publish('acknowledgment-pending');
-    try{
-      const head=await currentHead(token);
-      if(head.revision<receipt.committed_revision)throw workspaceError('INVALID_HEAD','Head predates the receipt.');
-      const latest=await call(token,()=>transport.readWorkspace(head));
-      requireEdit();
-      state=await call(token,()=>store.acknowledge(receipt,latest,head,state.meta.serial));
-      return publish('saved');
-    }catch(error){
-      alive(token);
-      if(inaccessible(error)){editable=false;gate.release();state=null;publish('access-denied');throw error;}
-      onError(error);
-      return publish('acknowledgment-pending');
-    }
-  }
-  async function recover(token){
-    requireEdit();
-    let box=state.outbox;
-    if(!box)return publish(state.meta.dirty?'dirty':'clean');
-    if(box.receipt)return finishReceipt(token,box.receipt);
-    if(box.status==='conflict')return publish('conflict');
-    if(box.status==='rejected')return publish('rejected');
-    if(!online())return publish('pending-offline');
-    try{
-      // Always look up the frozen ID before any possibly repeated mutation.
-      const lookup=await call(token,()=>transport.readSave(box.request.save_id));
-      const receipt=lookup?.receipt||(lookup?.committed_revision!==undefined?lookup:null);
-      if(receipt)return finishReceipt(token,receipt);
-      const staged=new Set(lookup?.staged_chunk_ids||[]);
-      box=await mark(token,box,'sending');
-      publish('sending');
-      for(const chunk of box.chunks||[]){
+  async function commitInactiveTransfer(newlyInactive){
+    const commitArchiveBox=async()=>{
+      const box=inactiveState.outbox;
+      if(!box)return 'done';
+      try{
+        const receipt=await transport.commit(box.request,0);
         requireEdit();
-        if(!staged.has(chunk.descriptor?.chunk_id??chunk.chunk_id))await call(token,()=>transport.stageChunk(box.request.save_id,clone(chunk)));
+        inactiveState=await archiveStore.acknowledge(receipt,inactiveState.meta.serial);
+        return 'done';
+      }catch(e){
+        requireEdit();
+        if(e.code==='WORKSPACE_CHANGED'){
+          inactiveState=await archiveStore.markOutbox(box.request.save_id,'conflict',{code:e.code,message:e.message},inactiveState.meta.serial);
+          return 'conflict';
+        }
+        const next=[400,413,415,422].includes(e.status)?'rejected':'pending';
+        inactiveState=await archiveStore.markOutbox(box.request.save_id,next,{code:e.code,message:e.message},inactiveState.meta.serial);
+        onError(e);
+        return 'failed';
       }
+    };
+    const reloadRemoteInactive=async()=>{
+      const fresh=await transport.readWorkspace(0);
       requireEdit();
-      const accepted=await call(token,()=>transport.commit(clone(box.request)));
-      return finishReceipt(token,accepted.receipt||accepted);
-    }catch(error){
-      alive(token);requireEdit();
-      if(inaccessible(error)){editable=false;gate.release();state=null;publish('access-denied');throw error;}
-      if(isConflict(error)){
-        await mark(token,box,'conflict',{conflict:clone(conflictOf(error))});
-        return publish('conflict');
+      inactiveState=await archiveStore.discardAndInstall(fresh,inactiveState.meta.serial);
+    };
+    if(inactiveState?.outbox){
+      if(inactiveState.outbox.status==='rejected')return false;
+      const outcome=await commitArchiveBox();
+      if(outcome==='failed')return false;
+      if(outcome==='conflict'){
+        try{await reloadRemoteInactive();}
+        catch(e){onError(e);return false;}
       }
-      if(['INVALID_DOCUMENT','INVALID_SCHEDULE','PROTECTED_DELETION','SAVE_ID_REUSED','CHUNK_TOO_LARGE'].includes(codeOf(error))){
-        await mark(token,box,'rejected',{failure:{code:codeOf(error),message:error.message}});
-        onError(error);return publish('rejected');
+    }
+    if(!inactiveState?.saved){
+      try{
+        const fresh=await transport.readWorkspace(0);
+        requireEdit();
+        inactiveState=await archiveStore.installClean(fresh,inactiveState.meta.serial);
+      }catch(e){onError(e);return false;}
+    }
+    for(let attempt=0;attempt<2;attempt++){
+      const existingIds=new Set((inactiveState.saved?.classes||[]).map(c=>c.id));
+      const missing=newlyInactive.filter(c=>!existingIds.has(c.id));
+      if(!missing.length)return true;
+      const merged={
+        schema_version:1,
+        teacher_id:String(namespace.accountId),
+        revision:inactiveState.saved.revision,
+        classes:[...(inactiveState.saved.classes||[]),...missing]
+      };
+      inactiveState=await archiveStore.stageWorking(merged,inactiveState.meta.serial,{dirty:true});
+      inactiveState=await archiveStore.freezeSave(prepareSave);
+      const outcome=await commitArchiveBox();
+      if(outcome==='done')return true;
+      if(outcome==='failed')return false;
+      if(attempt===0){
+        try{await reloadRemoteInactive();}
+        catch(e){onError(e);return false;}
+      }else{
+        onError(workspaceError('WORKSPACE_CHANGED',inactiveState.outbox?.failure?.message||'Inactive workspace changed during archival.'));
+        return false;
       }
-      await mark(token,box,'unknown');onError(error);return publish('pending');
+    }
+    return false;
+  }
+  async function commitActiveOutbox(){
+    const box=state.outbox;
+    if(!box)return publish('clean');
+    if(['conflict','rejected'].includes(box.status))return publish(box.status);
+    if(!online())return publish('pending-offline');
+    publish('sending');
+    try{
+      const receipt=await transport.commit(box.request,1);
+      requireEdit();
+      state=await store.acknowledge(receipt,state.meta.serial);
+      return publish('saved');
+    }catch(e){
+      requireEdit();
+      const next=e.code==='WORKSPACE_CHANGED'?'conflict':[400,413,415,422].includes(e.status)?'rejected':'pending';
+      state=await store.markOutbox(box.request.save_id,next,{code:e.code,message:e.message},state.meta.serial);
+      onError(e);
+      return publish(next);
     }
   }
-  async function save(){
-    return serial(async token=>{
-      requireEdit();
-      if(state.meta.review&&!state.outbox)throw workspaceError('REVIEW_REQUIRED','Explicitly save against the reviewed revision.');
-      if(!state.outbox&&state.meta.dirty){
-        state=await call(token,()=>store.freezeSave(prepareSave));
+  async function saveInternal(){
+    requireEdit();
+    const newlyInactive=(state?.working?.classes||[]).filter(c=>isInactiveClass(c,now()));
+    const hasInactivePending=Boolean(inactiveState?.outbox);
+    const hasActiveWork=Boolean(state?.meta.dirty||state?.outbox);
+    if(!hasActiveWork&&!hasInactivePending&&!newlyInactive.length)return publish('clean');
+    if(newlyInactive.length||hasInactivePending){
+      if(!online())return publish('pending-offline');
+      publish('sending');
+      // Always persist inactive classes to active=0 and wait for server acknowledgement
+      // BEFORE removing them from the active workspace.
+      const ok=await commitInactiveTransfer(newlyInactive);
+      if(!ok)return publish(inactiveState?.outbox?.status||'pending');
+      const archivedIds=new Set((inactiveState?.saved?.classes||[]).map(c=>c.id));
+      const remaining=(state.working.classes||[]).filter(c=>!archivedIds.has(c.id));
+      if(!state.outbox&&remaining.length!==(state.working.classes||[]).length){
+        state=await store.stageWorking({...cleanPayload(state.working),classes:remaining},state.meta.serial,{dirty:true});
       }
-      return recover(token);
-    }).catch(report);
-  }
-  async function openComparison(){
-    return serial(async token=>{
-      const conflict=state?.outbox?.conflict||state?.meta?.review?.conflict;
-      const generation=conflict?.generation_id||conflict?.observed_head?.generation_id||conflict?.comparison?.generation_id||conflict?.descriptor?.generation_id;
-      if(!generation)throw workspaceError('NO_COMPARISON','No immutable comparison generation supplied.');
-      const pinned=headOf(await call(token,()=>transport.readGeneration(generation)));
-      if(pinned.generation_id!==generation||pinned.revision!==conflict.current_revision)
-        throw workspaceError('INVALID_GENERATION','Comparison revision does not match.');
-      openTab('/classes2?comparison='+encodeURIComponent(generation),{noopener:true});
-      return {generation_id:generation,revision:pinned.revision};
-    }).catch(report);
-  }
-  async function beginReview(reviewedRevision){
-    return serial(async token=>{
-      requireEdit();
-      const box=state.outbox;
-      if(!box||box.status!=='conflict'||box.conflict.current_revision!==reviewedRevision)
-        throw workspaceError('REVIEW_REQUIRED','Review the observed revision.');
-      state=await call(token,()=>store.rejectForReview(box.request.save_id,reviewedRevision,state.meta.serial));
-      return publish('reviewing');
-    }).catch(report);
-  }
-  async function saveAnyway(reviewedRevision){
-    return serial(async token=>{
-      requireEdit();
-      if(state.outbox?.status==='conflict'){
-        state=await call(token,()=>store.rejectForReview(state.outbox.request.save_id,reviewedRevision,state.meta.serial));
+    }
+    if(!state.outbox){
+      if(!state.meta.dirty)return publish('saved');
+      if(state.working?.archive_catalog||state.working?.archive_catalog_revision){
+        state=await store.stageWorking(cleanPayload(state.working),state.meta.serial,{dirty:true});
       }
-      if(state.meta.review?.revision!==reviewedRevision)throw workspaceError('REVIEW_REQUIRED','Review the observed revision.');
-      state=await call(token,()=>store.freezeSave(prepareSave,{reviewed_revision:reviewedRevision}));
-      return recover(token);
-    }).catch(report);
+      state=await store.freezeSave(prepareSave);
+    }
+    return commitActiveOutbox();
   }
-  async function correctRejected(){
-    return serial(async token=>{
-      requireEdit();
-      state=await call(token,()=>store.releaseRejected(state.outbox?.request.save_id,state.meta.serial));
-      return publish('dirty');
-    }).catch(report);
-  }
-  async function setOrganizerPreferences(view,value){
-    return serial(async token=>{
-      requireEdit();
-      const data=organizerData(snapshot().dashboard?.classes_teaching||[],value,view);
-      state=await call(token,()=>store.setOrganizerPreferences(view,data.selection,state.meta.serial));
-      return clone(data.selection);
-    }).catch(report);
-  }
-  async function studentPreferences(command){
-    return serial(async token=>{
-      requireEdit();
-      validatePreferenceCommand(command);
-      return call(token,()=>transport.writeStudentPreferences(clone(command)));
-    }).catch(report);
-  }
-  async function readArchive(classId){
-    return serial(async token=>{
-      const head=comparisonGeneration?observed:state?.server_base?.head;
-      if(!head)throw workspaceError('NOT_LOADED','Workspace has not loaded.');
-      const key=JSON.stringify([head.generation_id,classId]);
-      if(state?.archive_cache?.[key])return clone(state.archive_cache[key]);
-      const result=await call(token,()=>transport.readArchive(head,classId));
-      if(result.id!==classId)throw workspaceError('INVALID_SNAPSHOT','Archive identity changed.');
-      if(owns())state=await call(token,()=>store.cacheArchive(key,result,state.meta.serial));
-      return clone(result);
-    }).catch(report);
-  }
-  async function refresh(){
-    return serial(async token=>{
-      if(comparisonGeneration)return snapshot(); // immutable comparison
-      if(owns()&&state?.outbox&&state.outbox.status!=='conflict'&&state.outbox.status!=='rejected'){
-        if(online())return recover(token);
+  async function fresh({beforeFresh}={}){
+    if(owns()){
+      await hydrateLocal();
+      // Preserve dirty/pending local workspaces with zero network requests.
+      if(state.meta.dirty||state.outbox||inactiveState.outbox){
+        return publish(state.outbox?.status||inactiveState.outbox?.status||'dirty');
       }
-      return fresh(token,{allowOffline:true});
-    }).catch(report);
+    }
+    if(!online()){
+      return publish(state?.working?(owns()?'offline':'read-only'):'offline');
+    }
+    if(beforeFresh){
+      const proceed=await beforeFresh();
+      if(proceed===false||closed)return snapshot();
+    }
+    try{
+      if(typeof transport.readRevisions==='function'){
+        const revisions=await transport.readRevisions();
+        if(closed)throw workspaceError('CLOSED','Workspace closed.');
+        if(!state?.saved||state.saved.revision!==revisions.active.revision){
+          const ws=revisions.active.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(1);
+          if(closed)throw workspaceError('CLOSED','Workspace closed.');
+          if(owns())state=await store.installClean(ws,state.meta.serial);
+          else state={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
+        }
+        if(!inactiveState?.saved||inactiveState.saved.revision!==revisions.inactive.revision){
+          const ws=revisions.inactive.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(0);
+          if(closed)throw workspaceError('CLOSED','Workspace closed.');
+          if(owns())inactiveState=await archiveStore.installClean(ws,inactiveState.meta.serial);
+          else inactiveState={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
+        }
+      }else{
+        const ws=await transport.readWorkspace(1);
+        if(closed)throw workspaceError('CLOSED','Workspace closed.');
+        if(owns())state=await store.installClean(ws,state.meta.serial);
+        else state={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
+      }
+      if(owns()&&(state?.working?.classes||[]).some(c=>isInactiveClass(c,now()))){
+        await saveInternal();
+        if(state.outbox||inactiveState.outbox)return snapshot();
+      }
+      return publish(owns()?'clean':'read-only');
+    }catch(e){
+      if(state?.working&&!closed){onError(e);return publish(owns()?'offline':'read-only');}
+      throw e;
+    }
   }
-  async function discardAndReload(){
-    return serial(async token=>{
-      requireEdit();
-      state=await call(token,()=>store.hydrate());
-      if(!canDiscardOutbox(state.outbox))throw workspaceError('SAVE_PENDING','Resolve the pending save before discarding changes.');
-      if(!online())throw workspaceError('OFFLINE','Connect to the server before discarding changes.');
-      const expectedSerial=state.meta.serial;
-      // Never delete the draft before a complete remote snapshot is available.
-      const head=await currentHead(token);
-      const remote=await call(token,()=>transport.readWorkspace(head));
-      requireEdit();
-      state=await call(token,()=>store.discardAndInstall(remote,head,expectedSerial));
-      return publish('clean');
-    }).catch(report);
-  }
-  function close(){
-    closed=true;epoch++;editable=false;gate.release();store.close();state=null;comparison=null;observed=null;
-  }
-  return {load,edit,save,refresh,discardAndReload,openComparison,beginReview,saveAnyway,correctRejected,readArchive,studentPreferences,setOrganizerPreferences,close,snapshot,
+  async function load(options={}){return serial(async()=>{
+    editable=await gate.acquire(namespaceKey(namespace));
+    if(closed){gate.release();return;}
+    await hydrateLocal();
+    if(state?.working){
+      publish(owns()?(state.outbox?.status||inactiveState?.outbox?.status||(state.meta.dirty?'dirty':'cached')):'read-only');
+    }
+    return fresh(options);
+  });}
+  async function edit(command){return serial(async()=>{
+    requireEdit();
+    if(!state?.working||state.outbox||inactiveState?.outbox)throw workspaceError('SAVE_PENDING','Finish the pending save.');
+    const {workspace}=applyCommand(state.working,command,{now,inactiveClasses:inactiveSnapshot()?.classes||[]});
+    for(const c of workspace.classes)for(const u of c.units)for(const item of u.items)if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+    requireEdit();
+    state=await store.edit(workspace,state.meta.serial);
+    return publish('dirty');
+  });}
+  async function save(){return serial(saveInternal);}
+  async function discardAndReload(){return serial(async()=>{
+    requireEdit();
+    if((state.outbox&&!['conflict','rejected'].includes(state.outbox.status))||(inactiveState?.outbox&&!['conflict','rejected'].includes(inactiveState.outbox.status))){
+      throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
+    }
+    // Download complete server snapshot FIRST; failure leaves local draft intact.
+    const ws=await transport.readWorkspace(1);
+    let nextInactive=null;
+    if(typeof transport.readRevisions==='function'){
+      const revisions=await transport.readRevisions();
+      if(!inactiveState?.saved||inactiveState.saved.revision!==revisions.inactive.revision||inactiveState.outbox){
+        nextInactive=revisions.inactive.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(0);
+      }
+    }
+    requireEdit();
+    state=await store.discardAndInstall(ws,state.meta.serial);
+    if(nextInactive)inactiveState=await archiveStore.discardAndInstall(nextInactive,inactiveState.meta.serial);
+    return publish('clean');
+  });}
+  async function correctRejected(){return serial(async()=>{
+    requireEdit();
+    if(state.outbox?.status==='rejected')state=await store.releaseRejected(state.meta.serial);
+    if(inactiveState?.outbox?.status==='rejected')inactiveState=await archiveStore.releaseRejected(inactiveState.meta.serial);
+    return publish('dirty');
+  });}
+  return {
+    load,edit,save,refresh:(options={})=>serial(()=>fresh(options)),discardAndReload,correctRejected,snapshot,
+    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta.organizer_preferences?.[view],view),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta?.organizer_preferences?.[view],view),
-    async execute(command){await edit(command);return save();}
+    setOrganizerPreferences:(view,value)=>serial(async()=>{requireEdit();state=await store.setOrganizerPreferences(view,value,state.meta.serial);return snapshot();}),
+    close(){closed=true;editable=false;gate.release();store.close();archiveStore.close();}
   };
 }

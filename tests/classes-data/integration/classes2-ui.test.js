@@ -19,7 +19,7 @@ test('Classes 2 loads shared Classes presentation without legacy portal bootstra
   const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
   assert.match(scheduleView,/createSliderPeriod/);
 });
-test('Experimental entry only uses the isolated transport and adapter for writes',()=>{
+test('Experimental entry only uses the binary transport and adapter for writes',()=>{
   assert.doesNotMatch(entry,/\bfetch\s*\(/);
   assert.match(entry,/await adapter\.edit\(value\)/);
   assert.match(entry,/adapter\.save\(\)/);
@@ -45,7 +45,7 @@ test('Classes2 retains the rename pencil on expanded rows and restores controls 
   const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
   assert.match(css,/body\.cloud-classes-mode\.classes2-preview \.browser-expanded-row \.rename-trigger\{display:inline-flex/);
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
-  assert.match(entry,/writes&&latest\?\.editable&&!busy&&!comparison/);
+  assert.match(entry,/writes&&latest\?\.editable&&!busy/);
   assert.match(entry,/'rename-trigger',!enabled/);
 });
 
