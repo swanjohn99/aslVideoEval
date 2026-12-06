@@ -1,308 +1,300 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMemoryWorkspaceStorage,createWorkspaceStore} from '../../../web/classes-data/workspace-store.js';
+import {createClassStore,createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
 import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
-import {encodeWorkspace,decodeWorkspace} from '../../../web/classes-data/workspace-compression-worker.js';
-import {applyCommand} from '../../../web/classes-data/render-model.js';
+import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {isInactiveClass} from '../../../shared/classes-data/class-projection.js';
 
-const namespace={environment:'test',origin:'test',accountId:'teacher',fixture:'basic',schema:2};
-const empty=(revision=0,classes=[])=>({schema_version:1,teacher_id:'teacher',revision,classes});
+const ns={environment:'staging',origin:'https://staging.example',accountId:'teacher-1',fixture:'basic',schema:3};
 
-function setup({initialNow=1_000_000}={}){
-  const activeStorage=createMemoryWorkspaceStorage();
-  const inactiveStorage=createMemoryWorkspaceStorage();
-  let currentNow=initialNow,isOnline=true,seq=0;
-  let remoteActive=empty(),remoteInactive=empty();
-  let revChecks=0,readsActive=0,readsInactive=0;
-  const sendsActive=[],sendsInactive=[],order=[];
-  let failActive=null,failInactive=null,failReadActive=null,failReadInactive=null;
-
-  const transport={
-    readRevisions:async()=>{
-      revChecks++;order.push('revisions');
-      return {
-        active:{revision:remoteActive.revision,updated_at:currentNow},
-        inactive:{revision:remoteInactive.revision,updated_at:currentNow}
-      };
-    },
-    readWorkspace:async(active=1)=>{
-      if(active===1){
-        readsActive++;order.push('read:1');
-        if(failReadActive)throw failReadActive;
-        return structuredClone(remoteActive);
-      }
-      readsInactive++;order.push('read:0');
-      if(failReadInactive)throw failReadInactive;
-      return structuredClone(remoteInactive);
-    },
-    commit:async(req,active=1)=>{
-      order.push('commit:'+active);
-      if(active===1){
-        sendsActive.push(structuredClone(req));
-        const err=typeof failActive==='function'?failActive(req):failActive;
-        if(err)throw err;
-        const decoded=await decodeWorkspace(new Uint8Array(await new Blob(req.parts).arrayBuffer()));
-        remoteActive={...decoded,revision:req.base_revision+1};
-        return {save_id:req.save_id,revision:remoteActive.revision};
-      }
-      sendsInactive.push(structuredClone(req));
-      const err=typeof failInactive==='function'?failInactive(req):failInactive;
-      if(err)throw err;
-      const decoded=await decodeWorkspace(new Uint8Array(await new Blob(req.parts).arrayBuffer()));
-      remoteInactive={...decoded,revision:req.base_revision+1};
-      return {save_id:req.save_id,revision:remoteInactive.revision};
-    }
-  };
-
-  const make=(opts={})=>createClassesAdapter({
-    namespace,
-    store:createWorkspaceStore(namespace,{storage:activeStorage}),
-    inactiveStore:createWorkspaceStore(namespace,{storage:inactiveStorage}),
-    transport,
-    prepareSave:async(ws,{base_revision})=>({
-      save_id:'save-'+(++seq),
-      base_revision,
-      parts:await encodeWorkspace({schema_version:ws.schema_version,teacher_id:ws.teacher_id,revision:ws.revision,classes:ws.classes})
-    }),
-    gate:{acquire:async()=>true,snapshot:()=>({active:true}),release(){}},
-    online:()=>isOnline,
-    now:()=>currentNow,
-    ...opts
-  });
-
+function course(id,title,extra={}){
   return {
-    make,
-    counts:()=>({revChecks,readsActive,readsInactive,sendsActive:sendsActive.length,sendsInactive:sendsInactive.length}),
-    sendsActive,sendsInactive,order,
-    setRemoteActive:ws=>{remoteActive=structuredClone(ws);},
-    setRemoteInactive:ws=>{remoteInactive=structuredClone(ws);},
-    remoteActive:()=>structuredClone(remoteActive),
-    remoteInactive:()=>structuredClone(remoteInactive),
-    setOnline:v=>{isOnline=v;},
-    setNow:v=>{currentNow=v;},
-    failActive:e=>{failActive=e;},
-    failInactive:e=>{failInactive=e;},
-    failReadActive:e=>{failReadActive=e;},
-    failReadInactive:e=>{failReadInactive=e;}
+    id,title,publication_state:'draft',starts_at:null,ends_at:null,
+    revision:1,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[],
+    ...extra
   };
 }
 
-const create=(id='c',title='Example',extra={})=>({type:'create',kind:'class',entity:{id,title,...extra}});
+function memoryGate(active=true){
+  return {acquire:async()=>active,release(){},snapshot:()=>({active})};
+}
 
-test('startup hydrates IndexedDB before server checks, skips unchanged downloads, and skips all network on dirty/pending/offline',async()=>{
-  const f=setup();
-  let a=f.make();
-  await a.load();
-  // Initial empty revision 0 requires only revision metadata check, zero BLOB downloads.
-  assert.deepEqual(f.counts(),{revChecks:1,readsActive:0,readsInactive:0,sendsActive:0,sendsInactive:0});
+async function prepareSave(rec){
+  const save_id=crypto.randomUUID();
+  if(rec.marked_for_deletion){
+    return {class_id:rec.class_id,base_revision:rec.revision,save_id,action:'delete'};
+  }
+  const bytes=await encodeClass(rec.working);
+  return {class_id:rec.class_id,base_revision:rec.revision,save_id,action:'save',bytes};
+}
 
-  await a.edit(create('c1','Class 1'));
-  await a.save();
-  assert.deepEqual(f.counts(),{revChecks:1,readsActive:0,readsInactive:0,sendsActive:1,sendsInactive:0});
-  a.close();
+function fakeServer(initialClasses=[],{now=()=>Date.now()}={}){
+  const rows=new Map();
+  for(const c of initialClasses){
+    const rev=c.revision||1;
+    const active=isInactiveClass(c,now())?0:1;
+    rows.set(c.id,{class_id:c.id,revision:rev,student_revision:c.publication_state==='published'?1:0,active,last_save_id:null,course:structuredClone({...c,revision:rev})});
+  }
+  const calls=[];
+  let nextError=null;
+  const transport={
+    async readRevisions(){
+      calls.push({op:'revisions'});
+      return [...rows.values()].map(r=>({class_id:r.class_id,active:r.active,revision:r.revision,student_revision:r.student_revision,updated_at:now()}));
+    },
+    async readClass(classId){
+      calls.push({op:'get',classId});
+      if(nextError&&nextError.op==='get'){const e=nextError.error;nextError=null;throw e;}
+      const r=rows.get(classId);
+      return r?{class_id:r.class_id,active:r.active,revision:r.revision,student_revision:r.student_revision,course:structuredClone(r.course)}:null;
+    },
+    async commitClass(req){
+      calls.push({op:req.action,classId:req.class_id,base_revision:req.base_revision,save_id:req.save_id});
+      if(nextError&&(!nextError.classId||nextError.classId===req.class_id)){
+        const e=nextError.error;nextError=null;throw e;
+      }
+      const existing=rows.get(req.class_id);
+      if(req.action==='delete'){
+        if(!existing)return {class_id:req.class_id,deleted:true,revision:req.base_revision+1,save_id:req.save_id};
+        if(existing.revision!==req.base_revision)throw Object.assign(new Error('Class changed'),{code:'WORKSPACE_CHANGED',status:409});
+        rows.delete(req.class_id);
+        return {class_id:req.class_id,deleted:true,revision:req.base_revision+1,save_id:req.save_id};
+      }
+      const decoded=await decodeClass(req.bytes);
+      if(existing){
+        if(existing.revision===req.base_revision+1&&existing.last_save_id===req.save_id){
+          return {class_id:req.class_id,revision:existing.revision,student_revision:existing.student_revision,active:existing.active,save_id:req.save_id};
+        }
+        if(existing.revision!==req.base_revision)throw Object.assign(new Error('Class changed'),{code:'WORKSPACE_CHANGED',status:409});
+      }else if(req.base_revision!==0){
+        throw Object.assign(new Error('Class changed'),{code:'WORKSPACE_CHANGED',status:409});
+      }
+      const revision=req.base_revision+1;
+      const active=isInactiveClass(decoded,now())?0:1;
+      const student_revision=decoded.publication_state==='published'?((existing?.student_revision||0)+1):(existing?.student_revision||0);
+      rows.set(req.class_id,{class_id:req.class_id,revision,student_revision,active,last_save_id:req.save_id,course:{...decoded,revision}});
+      return {class_id:req.class_id,revision,student_revision,active,save_id:req.save_id};
+    }
+  };
+  return {rows,calls,transport,failNext:(error,opts={})=>{nextError={error,...opts};}};
+}
 
-  // Clean reopen: hydrates local cached workspace BEFORE beforeFresh/revisions, then skips download because revisions match!
-  const seen=[];
-  let beforeFreshCalls=0;
-  a=f.make({onChange:s=>seen.push(s)});
-  await a.load({beforeFresh:async()=>{
-    beforeFreshCalls++;
-    assert.equal(seen.at(-1).dashboard.classes_teaching[0].title,'Class 1');
-    return true;
-  }});
-  assert.equal(beforeFreshCalls,1);
-  assert.deepEqual(f.counts(),{revChecks:2,readsActive:0,readsInactive:0,sendsActive:1,sendsInactive:0});
+test('startup hydrates local per-class cache before server checks, skips unchanged downloads, and skips all network when offline',async()=>{
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([course('c1','Class 1'),course('c2','Class 2')]);
+  const a1=createClassesAdapter({namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,gate:memoryGate(true)});
+  await a1.load();
+  assert.equal(srv.calls.filter(c=>c.op==='get').length,2);
+  a1.close();
 
-  // Dirty edit + refresh + reopen: ZERO server calls (no beforeFresh, no revisions, no reads)
-  await a.edit({type:'rename',target_id:'c1',title:'Unsaved Draft'});
-  await a.refresh({beforeFresh:async()=>{beforeFreshCalls++;return true;}});
-  a.close();
-  a=f.make();
-  await a.load({beforeFresh:async()=>{beforeFreshCalls++;return true;}});
-  assert.equal(beforeFreshCalls,1);
-  assert.deepEqual(f.counts(),{revChecks:2,readsActive:0,readsInactive:0,sendsActive:1,sendsInactive:0});
-  assert.equal(a.snapshot().dirty,true);
-  assert.equal(a.snapshot().dashboard.classes_teaching[0].title,'Unsaved Draft');
+  // Second startup: clean reload checks revisions only, zero class downloads
+  srv.calls.length=0;
+  const a2=createClassesAdapter({namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,gate:memoryGate(true)});
+  await a2.load();
+  assert.deepEqual(srv.calls,[{op:'revisions'}]);
+  assert.equal(a2.snapshot().dashboard.classes_teaching.length,2);
+  a2.close();
 
-  // Offline save retains pending outbox; reload offline or online does not auto-retry or contact server
-  f.setOnline(false);
-  await a.save();
-  assert.equal(a.snapshot().status,'pending-offline');
-  assert.equal(a.snapshot().pending,true);
-  a.close();
-  f.setOnline(true);
-  a=f.make();
-  await a.load({beforeFresh:async()=>{beforeFreshCalls++;return true;}});
-  assert.equal(beforeFreshCalls,1);
-  assert.equal(a.snapshot().pending,true);
-  assert.equal(f.counts().sendsActive,1);
-  await a.save();
-  assert.equal(f.counts().sendsActive,2);
-  assert.equal(a.snapshot().dirty,false);
-  assert.equal(a.snapshot().dashboard.revision,2);
-  a.close();
-
-  // Clean offline reopen makes zero requests and renders cached workspace
-  f.setOnline(false);
-  a=f.make();
-  await a.load({beforeFresh:async()=>assert.fail('must not call beforeFresh offline')});
-  assert.equal(a.snapshot().status,'offline');
-  assert.equal(a.snapshot().dashboard.classes_teaching[0].title,'Unsaved Draft');
-  assert.equal(f.counts().revChecks,2);
+  // Offline startup: zero network calls, renders cached classes
+  srv.calls.length=0;
+  const a3=createClassesAdapter({namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,gate:memoryGate(true),online:()=>false});
+  await a3.load();
+  assert.deepEqual(srv.calls,[]);
+  assert.equal(a3.snapshot().dashboard.classes_teaching.length,2);
+  a3.close();
 });
 
-test('conditional downloads fetch only the workspace whose revision changed; normal Save Workspace never uploads inactive classes',async()=>{
-  const f=setup();
-  f.setRemoteActive(empty(1,[{id:'a1',title:'Active Class',publication_state:'draft',starts_at:null,ends_at:null,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}]));
-  f.setRemoteInactive(empty(2,[{id:'p1',title:'Past Class',publication_state:'published',starts_at:100,ends_at:200,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}]));
-
-  const a=f.make();
-  await a.load();
-  assert.deepEqual(f.counts(),{revChecks:1,readsActive:1,readsInactive:1,sendsActive:0,sendsInactive:0});
-  assert.equal(a.snapshot().dashboard.classes_teaching.length,2);
-
-  // Refresh when nothing changed: zero BLOB downloads
-  await a.refresh();
-  assert.deepEqual(f.counts(),{revChecks:2,readsActive:1,readsInactive:1,sendsActive:0,sendsInactive:0});
-
-  // Only inactive revision changes on server -> downloads ONLY active=0, skips active=1
-  f.setRemoteInactive(empty(3,[
-    {id:'p1',title:'Past Class',publication_state:'published',starts_at:100,ends_at:200,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]},
-    {id:'p2',title:'Past Class 2',publication_state:'published',starts_at:100,ends_at:300,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}
-  ]));
-  await a.refresh();
-  assert.deepEqual(f.counts(),{revChecks:3,readsActive:1,readsInactive:2,sendsActive:0,sendsInactive:0});
-  assert.equal(a.snapshot().dashboard.classes_teaching.length,3);
-
-  // Normal edit & Save Workspace: exclusively saves active=1, never includes/compresses/uploads inactive classes!
-  await a.edit({type:'rename',target_id:'a1',title:'Active Updated'});
-  await a.save();
-  assert.deepEqual(f.counts(),{revChecks:3,readsActive:1,readsInactive:2,sendsActive:1,sendsInactive:0});
-  const uploadedActive=await decodeWorkspace(f.sendsActive[0].parts[0]);
-  assert.deepEqual(uploadedActive.classes.map(c=>c.id),['a1']);
-  assert.equal(uploadedActive.archive_catalog,undefined);
-  assert.equal(f.remoteInactive().revision,3);
-});
-
-test('browser-controlled archival saves inactive FIRST before removing from active, prevents data loss on failure, and enforces read-only past classes',async()=>{
-  const f=setup({initialNow:10_000});
-  const a=f.make();
-  await a.load();
-  await a.edit(create('c-stay','Current Class'));
-  await a.edit(create('c-end','Ending Class'));
-  await a.edit({type:'lifecycle',target_id:'c-end',operation:'publish'});
-  await a.save();
-  assert.equal(f.counts().sendsActive,1);assert.equal(f.counts().sendsInactive,0);
-
-  // Close the published class (ends_at <= now -> inactive/past)
-  await a.edit({type:'lifecycle',target_id:'c-end',operation:'close'});
-  // Past class immediately becomes read-only for mutations, but copy is still allowed
-  await assert.rejects(a.edit({type:'rename',target_id:'c-end',title:'Should Fail'}),{code:'READ_ONLY'});
-
-  // Simulate failure on inactive upload (active=0): active workspace must NOT be saved or stripped!
-  f.failInactive(Error('temporary D1 error'));
-  f.order.length=0;
-  await a.save();
-  assert.equal(f.counts().sendsInactive,1);
-  assert.equal(f.counts().sendsActive,1); // active NOT saved while inactive failed!
-  assert.equal(f.remoteActive().classes.length,2); // c-end NOT lost!
-  assert.equal(a.snapshot().dashboard.classes_teaching.some(c=>c.id==='c-end'),true);
-
-  // Retry Save Workspace once network recovers: retries exact inactive outbox FIRST, then saves active WITHOUT c-end!
-  f.failInactive(null);
-  f.order.length=0;
-  await a.save();
-  assert.deepEqual(f.order,['commit:0','commit:1']);
-  assert.deepEqual(f.sendsInactive[0],f.sendsInactive[1]); // exact retry save_id & bytes
-  assert.deepEqual(f.remoteInactive().classes.map(c=>c.id),['c-end']);
-  assert.deepEqual(f.remoteActive().classes.map(c=>c.id),['c-stay']);
-  assert.equal(f.remoteInactive().revision,1);
-  assert.equal(f.remoteActive().revision,2);
-
-  // Archived class remains visible, read-only, searchable, and copyable into a new draft active class
-  const pastView=a.snapshot().dashboard.classes_teaching.find(c=>c.id==='c-end');
-  assert.equal(pastView.read_only,true);
-  assert.equal(pastView.status,'past');
-  await assert.rejects(a.edit({type:'delete',target_id:'c-end'}),{code:'READ_ONLY'});
-  await a.edit({type:'copy',target_id:'c-end',new_id:'c-copy',title:'Ending Class Copy'});
-  const copyView=a.snapshot().dashboard.classes_teaching.find(c=>c.id==='c-copy');
-  assert.equal(copyView.publication_state,'draft');
-  assert.equal(copyView.read_only,false);
-  await a.save();
-  // Normal save of the new draft copy never touches inactive!
-  assert.equal(f.counts().sendsInactive,2);
-  assert.deepEqual(f.remoteActive().classes.map(c=>c.id),['c-stay','c-copy']);
-});
-
-test('archival handles inactive 409 conflict by reloading latest inactive and merging without losing remote archived classes',async()=>{
-  const f=setup({initialNow:10_000});
-  const a=f.make();
-  await a.load();
-  await a.edit(create('c-end','Ending Class'));
-  await a.edit({type:'lifecycle',target_id:'c-end',operation:'publish'});
-  await a.save();
-  await a.edit({type:'lifecycle',target_id:'c-end',operation:'close'});
-
-  // Another device archived 'p-other' into inactive revision 1 before our archival attempt
-  let conflictOnce=true;
-  f.setRemoteInactive(empty(1,[{id:'p-other',title:'Remote Past',publication_state:'published',starts_at:10,ends_at:20,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}]));
-  f.failInactive(()=>{
-    if(conflictOnce){conflictOnce=false;return Object.assign(Error('conflict'),{code:'WORKSPACE_CHANGED',status:409});}
-    return null;
+test('per-class autosave on completed actions saves only the modified class; offline edits queue and sync later',async()=>{
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([course('c1','Class 1'),course('c2','Class 2')]);
+  let isOnline=true;
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),online:()=>isOnline
   });
+  await adapter.load();
+  srv.calls.length=0;
 
-  await a.save();
-  assert.deepEqual(f.remoteInactive().classes.map(c=>c.id),['p-other','c-end']);
-  assert.equal(f.remoteInactive().revision,2);
-  assert.deepEqual(f.remoteActive().classes,[]);
-  assert.equal(f.remoteActive().revision,2);
+  // Online rename of c1 autosaves ONLY c1 (revision 1 -> 2), leaving c2 untouched
+  await adapter.edit({type:'rename',target_id:'c1',title:'Class 1 Renamed'});
+  assert.equal(srv.calls.length,1);
+  assert.equal(srv.calls[0].op,'save');
+  assert.equal(srv.calls[0].classId,'c1');
+  assert.equal(srv.rows.get('c1').revision,2);
+  assert.equal(srv.rows.get('c2').revision,1);
+  assert.equal(adapter.snapshot().dirty,false);
+
+  // Offline favorite toggle + edit queues locally with zero network calls
+  isOnline=false;
+  srv.calls.length=0;
+  await adapter.edit({type:'favorite',target_id:'c2',favorite:true});
+  assert.equal(srv.calls.length,0);
+  assert.equal(adapter.snapshot().dirtyCount,1);
+  assert.equal(adapter.snapshot().classStates.c2.dirty,true);
+  assert.equal(adapter.snapshot().classStates.c1.dirty,false);
+
+  // Back online -> save() commits only c2
+  isOnline=true;
+  await adapter.save();
+  assert.equal(srv.calls.length,1);
+  assert.equal(srv.calls[0].classId,'c2');
+  assert.equal(srv.rows.get('c2').course.favorite,true);
+  assert.equal(adapter.snapshot().dirty,false);
+  adapter.close();
 });
 
-test('clean online sync automatically transfers classes that ended by clock progression',async()=>{
-  const f=setup({initialNow:10_000});
-  const a=f.make();
-  await a.load();
-  await a.edit(create('c-timed','Timed Class',{starts_at:5_000,ends_at:20_000}));
-  await a.edit({type:'lifecycle',target_id:'c-timed',operation:'publish'});
-  await a.save();
-  assert.deepEqual(f.remoteActive().classes.map(c=>c.id),['c-timed']);
-  assert.deepEqual(f.remoteInactive().classes,[]);
+test('selective refresh updates clean classes while preserving dirty class drafts; conflict is isolated per class',async()=>{
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([course('c1','Class 1'),course('c2','Class 2')]);
+  let isOnline=true;
+  const errors=[];
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),online:()=>isOnline,onError:e=>errors.push(e)
+  });
+  await adapter.load();
 
-  // Advance clock past ends_at and refresh online cleanly
-  f.setNow(25_000);
-  await a.refresh();
-  assert.deepEqual(f.remoteInactive().classes.map(c=>c.id),['c-timed']);
-  assert.deepEqual(f.remoteActive().classes,[]);
-  assert.equal(a.snapshot().dashboard.classes_teaching[0].read_only,true);
+  // Make c1 dirty offline
+  isOnline=false;
+  await adapter.edit({type:'rename',target_id:'c1',title:'Local c1 edit'});
+
+  // Meanwhile another browser updates both c1 and c2 on the server
+  srv.rows.get('c1').revision=2;
+  srv.rows.get('c1').course.title='Remote c1 edit';
+  srv.rows.get('c2').revision=2;
+  srv.rows.get('c2').course.title='Remote c2 edit';
+
+  // Come back online and refresh: clean c2 updates automatically, dirty c1 stays preserved!
+  isOnline=true;
+  srv.calls.length=0;
+  await adapter.refresh();
+  assert.equal(srv.calls.filter(c=>c.op==='get').map(c=>c.classId).join(','),'c2');
+  const byId=Object.fromEntries(adapter.snapshot().dashboard.classes_teaching.map(c=>[c.id,c]));
+  assert.equal(byId.c1.title,'Local c1 edit');
+  assert.equal(byId.c2.title,'Remote c2 edit');
+
+  // Saving hits 409 on c1 -> conflict isolated to c1; c2 remains editable and autosaveable!
+  await adapter.save();
+  assert.equal(adapter.snapshot().classStates.c1.status,'conflict');
+  assert.equal(adapter.snapshot().classStates.c2.status,'clean');
+
+  // Edit c2 while c1 is in conflict -> succeeds!
+  await adapter.edit({type:'rename',target_id:'c2',title:'Edited c2 while c1 conflicted'});
+  assert.equal(srv.rows.get('c2').course.title,'Edited c2 while c1 conflicted');
+  assert.equal(adapter.snapshot().classStates.c1.status,'conflict');
+
+  // Failed discard of c1 leaves local draft intact
+  srv.failNext(new Error('Network down'),{op:'get'});
+  await assert.rejects(()=>adapter.discardAndReload('c1'));
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.find(c=>c.id==='c1').title,'Local c1 edit');
+
+  // Successful per-class discard of c1 loads remote c1 without touching c2
+  await adapter.discardAndReload('c1');
+  assert.equal(adapter.snapshot().classStates.c1.status,'clean');
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.find(c=>c.id==='c1').title,'Remote c1 edit');
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.find(c=>c.id==='c2').title,'Edited c2 while c1 conflicted');
+  adapter.close();
 });
 
-test('conflict retains draft; only explicit discard loads remote; failed discard never erases draft',async()=>{
-  const f=setup(),a=f.make();await a.load();await a.edit(create());
-  f.failActive(Object.assign(Error('conflict'),{code:'WORKSPACE_CHANGED',status:409}));await a.save();
-  assert.equal(a.snapshot().status,'conflict');assert.equal(a.snapshot().dashboard.classes_teaching.length,1);
-  await a.refresh();assert.equal(f.counts().readsActive,0);
-  f.failReadActive(Error('offline'));
-  await assert.rejects(a.discardAndReload(),/offline/);
-  assert.equal(a.snapshot().dirty,true);assert.equal(a.snapshot().dashboard.classes_teaching.length,1);
-  f.failReadActive(null);f.setRemoteActive(empty(2));
-  await a.discardAndReload();
-  assert.equal(a.snapshot().dashboard.revision,2);assert.equal(a.snapshot().dirty,false);
+test('deleting an unsaved new class discards locally; deleting a saved class marks for deletion and cleans up on server',async()=>{
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([course('c1','Saved Class')]);
+  let isOnline=false;
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),online:()=>isOnline
+  });
+  isOnline=true;
+  await adapter.load();
+
+  // Create new class offline -> unsaved (rev 0), then delete -> discarded locally with zero server calls
+  isOnline=false;
+  srv.calls.length=0;
+  await adapter.edit({type:'create',kind:'class',entity:{id:'new-1',title:'Temp Class'}});
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.length,2);
+  await adapter.edit({type:'delete',target_id:'new-1'});
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.length,1);
+  assert.equal(srv.calls.length,0);
+
+  // Delete saved class offline -> marked for deletion locally, hidden from dashboard, saved on reconnect
+  await adapter.edit({type:'delete',target_id:'c1'});
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.length,0);
+  assert.equal(adapter.snapshot().classStates.c1.marked_for_deletion,true);
+  assert.equal(srv.rows.has('c1'),true);
+
+  isOnline=true;
+  await adapter.save();
+  assert.equal(srv.rows.has('c1'),false);
+  assert.equal(adapter.snapshot().dirty,false);
+  adapter.close();
 });
 
-test('ambiguous save retries exact bytes and ID',async()=>{
-  const f=setup(),a=f.make();await a.load();await a.edit(create());f.failActive(Error('network'));await a.save();
-  assert.equal(a.snapshot().pending,true);f.failActive(null);await a.save();assert.deepEqual(f.sendsActive[0],f.sendsActive[1]);
+test('read-only second tab shows only saved classes and Teacher Studio view hides drafts',async()=>{
+  const storage=createMemoryClassStorage();
+  const pubClass=course('c-pub','Published Class',{
+    publication_state:'published',starts_at:100,
+    units:[
+      {id:'u-pub',title:'Pub Unit',publication_state:'published',starts_at:100,ends_at:null,items:[]},
+      {id:'u-draft',title:'Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[]}
+    ]
+  });
+  const draftClass=course('c-draft','Draft Class');
+  const srv=fakeServer([pubClass,draftClass]);
+  let isOnline=true;
+  const writer=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),online:()=>isOnline
+  });
+  await writer.load();
+
+  // Make an unsaved offline edit in writer
+  isOnline=false;
+  await writer.edit({type:'rename',target_id:'c-pub',title:'Unsaved Title'});
+
+  // Teacher Studio projection uses saved published classes and hides draft classes/units
+  const studio=writer.snapshot().studioClasses;
+  assert.deepEqual(studio.map(c=>c.id),['c-pub']);
+  assert.equal(studio[0].title,'Published Class');
+  assert.deepEqual(studio[0].units.map(u=>u.id),['u-pub']);
+
+  // Second tab (read-only) sees saved title, not unsaved local edit, and rejects edits
+  const reader=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(false),online:()=>false
+  });
+  await reader.load();
+  assert.equal(reader.snapshot().readOnly,true);
+  assert.equal(reader.snapshot().dashboard.classes_teaching.find(c=>c.id==='c-pub').title,'Published Class');
+  await assert.rejects(()=>reader.edit({type:'rename',target_id:'c-pub',title:'Blocked'}),{code:'READ_ONLY'});
+
+  writer.close();
+  reader.close();
 });
 
-test('browser compresses one complete JSON and decodes it losslessly',async()=>{
-  const ws=applyCommand(empty(),create()).workspace;const parts=await encodeWorkspace(ws);
-  assert.equal(parts.length,1);assert.deepEqual(await decodeWorkspace(parts[0]),ws);
-});
+test('per-class gzip encodeClass/decodeClass roundtrips losslessly and ambiguous save retries exact save_id',async()=>{
+  const c=course('c1','Roundtrip Class');
+  const bytes=await encodeClass(c);
+  const decoded=await decodeClass(bytes);
+  assert.deepEqual(decoded,c);
 
-test('close and assignment cutoff are applied locally',()=>{
-  let ws=applyCommand(empty(),create()).workspace;ws=applyCommand(ws,{type:'create',kind:'unit',target_id:'c',entity:{id:'u',title:'Unit'}}).workspace;
-  ws=applyCommand(ws,{type:'create',kind:'assignment',target_id:'u',entity:{id:'a',title:'Assignment'}}).workspace;
-  ws=applyCommand(ws,{type:'lifecycle',target_id:'a',operation:'close'},{now:()=>100}).workspace;
-  assert.equal(ws.classes[0].units[0].items[0].closes_at,100);
-  assert.equal(ws.classes[0].units[0].items[0].close_origin,'manual_close');
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([c]);
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),autosave:false,onError:()=>{}
+  });
+  await adapter.load();
+  await adapter.edit({type:'rename',target_id:'c1',title:'Retry Title'});
+
+  // Fail first commit with network error, then retry with same save_id
+  srv.failNext(new Error('Timeout'));
+  await adapter.save();
+  assert.equal(adapter.snapshot().classStates.c1.status,'pending');
+  const firstSaveId=srv.calls.at(-1).save_id;
+
+  await adapter.save();
+  assert.equal(srv.calls.at(-1).save_id,firstSaveId);
+  assert.equal(adapter.snapshot().classStates.c1.status,'clean');
+  assert.equal(srv.rows.get('c1').course.title,'Retry Title');
+  adapter.close();
 });

@@ -1,14 +1,18 @@
-import {loadTeacherWorkspace,loadTeacherWorkspaceRevisions,saveTeacherWorkspace} from '../teacher-workspaces.js';
-import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES} from '../../shared/classes-data/workspace-binary-limits.js';
+import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass} from '../class-blobs.js';
+import {MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
+import {validateSingleClass} from '../../shared/classes-data/model.js';
+import {canonicalJson} from '../../shared/classes-data/contracts.js';
+import {isInactiveClass,projectStudentClass} from '../../shared/classes-data/class-projection.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
-const PART_LIMIT=MAX_PART_SIZE, TOTAL_LIMIT=MAX_COMPRESSED_WORKSPACE_BYTES;
+const CLASS_LIMIT=MAX_PART_SIZE;
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 const publicOwner=env=>String(env.CLASSES_DATA_TEACHER_IDS||'').trim();
 const escapeHtml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
+
 export async function classes2Page(req,env){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
   if(!['GET','HEAD'].includes(req.method))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
@@ -25,30 +29,53 @@ export async function classes2Page(req,env){
   }
   return new Response(response.body,{status:response.status,headers});
 }
-function parseActiveScope(req){
-  const raw=new URL(req.url).searchParams.get('active');
-  if(raw===null||raw==='1')return 1;
-  if(raw==='0')return 0;
-  throw Object.assign(new Error('Invalid workspace active scope'),{status:400});
+
+function parseRevisionHeaders(req,{minBase=0}={}){
+  const raw=req.headers.get('X-Base-Revision'),save_id=req.headers.get('X-Save-Id');
+  if(raw===null||!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<minBase||Number(raw)>=Number.MAX_SAFE_INTEGER||
+    !save_id||!/^[a-zA-Z0-9_-]{1,128}$/.test(save_id)){
+    throw Object.assign(new Error('Invalid revision or save ID'),{status:400});
+  }
+  return {base_revision:Number(raw),save_id};
 }
-async function readParts(req){
-  const sizes=(req.headers.get('X-Workspace-Part-Sizes')||'').split(',').map(Number);
-  if(!sizes.length||sizes.length>Math.ceil(TOTAL_LIMIT/PART_LIMIT)||sizes.some(n=>!Number.isSafeInteger(n)||n<1||n>PART_LIMIT))
-    throw Object.assign(new Error('Invalid workspace part sizes'),{status:400});
-  const total=sizes.reduce((a,b)=>a+b,0);
-  if(total>TOTAL_LIMIT)throw Object.assign(new Error('Workspace too large'),{status:413});
-  const bytes=new Uint8Array(total),reader=req.body?.getReader();
-  if(!reader)throw Object.assign(new Error('Missing request body'),{status:400});
-  let offset=0;
+
+async function readGzipClassBytes(req){
+  if(!req.body)throw Object.assign(new Error('Missing request body'),{status:400});
+  let bytes;
   try{
-    for(;;){const {done,value}=await reader.read();if(done)break;
-      if(offset+value.byteLength>total){await reader.cancel();throw Object.assign(new Error('Workspace length mismatch'),{status:400});}
-      bytes.set(value,offset);offset+=value.byteLength;
-    }
-  }finally{reader.releaseLock();}
-  if(offset!==total||bytes[0]!==31||bytes[1]!==139||bytes[2]!==8)throw Object.assign(new Error('Invalid gzip workspace body'),{status:400});
-  offset=0;return sizes.map(size=>{const part=bytes.slice(offset,offset+size);offset+=size;return part;});
+    bytes=await readBounded(req.body,CLASS_LIMIT);
+  }catch(e){
+    if(e?.code==='CHUNK_TOO_LARGE')throw Object.assign(new Error('Class exceeds maximum compressed size'),{status:413});
+    throw Object.assign(new Error('Invalid request body'),{status:400});
+  }
+  if(bytes.byteLength<3||bytes[0]!==31||bytes[1]!==139||bytes[2]!==8){
+    throw Object.assign(new Error('Invalid gzip class body'),{status:400});
+  }
+  return bytes;
 }
+
+async function gunzipJson(bytes){
+  try{
+    const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+  }catch(e){
+    if(e?.code==='CHUNK_TOO_LARGE')throw Object.assign(new Error('Class exceeds maximum JSON size'),{status:413});
+    throw Object.assign(new Error('Invalid compressed class JSON'),{status:400});
+  }
+}
+
+async function gzipJson(value){
+  const raw=new TextEncoder().encode(canonicalJson(value));
+  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),CLASS_LIMIT);
+}
+
+function decodeClassId(segment){
+  let id;
+  try{id=decodeURIComponent(segment);}catch{return null;}
+  if(!id||id.length>128||id.includes('/'))return null;
+  return id;
+}
+
 export async function handleClasses2(req,env,user,path){
   if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
   // Public synthetic staging only. Authentication must replace this fixed ID before production.
@@ -56,40 +83,109 @@ export async function handleClasses2(req,env,user,path){
   if(!owner||owner.includes(',')||!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes2 staging is not enabled.',503);
   const route=path.slice(PREFIX.length);
   if(route==='/status'&&req.method==='GET')return reply({account_id:owner,writes_available:true,initialized:true});
-  if(route==='/teacher/workspace/revisions'){
+
+  if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const revisions=await loadTeacherWorkspaceRevisions(env.DB,owner);
+      const classes=await loadTeacherClassRevisions(env.DB,owner);
       return reply({
-        active:{revision:revisions.active.revision,updated_at:revisions.active.updated_at},
-        inactive:{revision:revisions.inactive.revision,updated_at:revisions.inactive.updated_at}
+        classes:classes.map(c=>({
+          class_id:c.class_id,
+          active:c.active,
+          revision:c.revision,
+          student_revision:c.student_revision,
+          updated_at:c.updated_at
+        }))
       });
     }catch(e){
-      console.error('Classes2 workspace revision check failed',e);
-      return error('RETRYABLE','Workspace revision check failed.',503);
+      console.error('Classes2 class revision check failed',e);
+      return error('RETRYABLE','Class revision check failed.',503);
     }
   }
-  if(route!=='/teacher/workspace')return error('NOT_FOUND','Classes2 endpoint unavailable.',404);
-  if(req.method==='POST'&&req.headers.get('Origin')!==ORIGIN)return error('FORBIDDEN','Same-origin requests required.',403);
-  try{
-    const active=parseActiveScope(req);
-    if(req.method==='GET'){
-      const result=await loadTeacherWorkspace(env.DB,owner,active);
-      const headers={'Cache-Control':'private, no-store','X-Workspace-Revision':String(result.revision),'X-Workspace-Active':String(active)};
-      if(!result.parts.length)return new Response(null,{status:204,headers});
-      return new Response(new Blob(result.parts),{headers:{...headers,'Content-Type':'application/octet-stream'}});
+
+  const studentMatch=/^\/student\/classes\/([^/]+)$/.exec(route);
+  if(studentMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const classId=decodeClassId(studentMatch[1]);
+    if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
+    try{
+      const result=await loadStudentClass(env.DB,classId);
+      if(!result)return error('NOT_FOUND','Published class not found.',404);
+      return new Response(result.data,{
+        headers:{
+          'Cache-Control':'private, no-store',
+          'Content-Type':'application/octet-stream',
+          'X-Student-Revision':String(result.revision),
+          'X-Class-Active':String(result.active)
+        }
+      });
+    }catch(e){
+      console.error('Classes2 student class load failed',e);
+      return error('RETRYABLE','Student class request failed.',503);
     }
+  }
+
+  const teacherMatch=/^\/teacher\/classes\/([^/]+)$/.exec(route);
+  if(!teacherMatch)return error('NOT_FOUND','Classes2 endpoint unavailable.',404);
+  const classId=decodeClassId(teacherMatch[1]);
+  if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
+
+  if((req.method==='POST'||req.method==='DELETE')&&req.headers.get('Origin')!==ORIGIN){
+    return error('FORBIDDEN','Same-origin requests required.',403);
+  }
+
+  try{
+    if(req.method==='GET'){
+      const result=await loadTeacherClass(env.DB,owner,classId);
+      if(!result)return error('NOT_FOUND','Class not found.',404);
+      return new Response(result.data,{
+        headers:{
+          'Cache-Control':'private, no-store',
+          'Content-Type':'application/octet-stream',
+          'X-Class-Revision':String(result.revision),
+          'X-Class-Active':String(result.active),
+          'X-Student-Revision':String(result.student_revision)
+        }
+      });
+    }
+
     if(req.method==='POST'){
       if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
-      const raw=req.headers.get('X-Base-Revision'),save_id=req.headers.get('X-Save-Id');
-      if(raw===null||!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)>=Number.MAX_SAFE_INTEGER||!save_id||!/^[a-zA-Z0-9_-]{1,128}$/.test(save_id))return error('INVALID_DOCUMENT','Invalid revision or save ID',400);
-      const parts=await readParts(req);
-      return reply(await saveTeacherWorkspace(env.DB,owner,active,{base_revision:Number(raw),save_id,parts}));
+      const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
+      const teacherBytes=await readGzipClassBytes(req);
+      const parsed=await gunzipJson(teacherBytes);
+      let validated;
+      try{
+        validated=await validateSingleClass(parsed);
+      }catch(e){
+        throw Object.assign(new Error(e.message||'Invalid class document'),{status:400});
+      }
+      if(validated.id!==classId)throw Object.assign(new Error('Class ID does not match route'),{status:400});
+      const now=Date.now();
+      const active=isInactiveClass(validated,now)?0:1;
+      const studentObj=projectStudentClass(validated);
+      const studentBytes=studentObj?await gzipJson(studentObj):null;
+      const receipt=await saveTeacherClass(env.DB,owner,classId,{
+        base_revision,
+        save_id,
+        active,
+        teacher_data:teacherBytes,
+        student_data:studentBytes
+      },now);
+      return reply(receipt);
     }
+
+    if(req.method==='DELETE'){
+      const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:1});
+      const receipt=await deleteTeacherClass(env.DB,owner,classId,{base_revision,save_id});
+      return reply(receipt);
+    }
+
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }catch(e){
     if(e.code==='WORKSPACE_CHANGED')return error(e.code,e.message,409);
     if(e.status===400||e.status===413)return error('INVALID_DOCUMENT',e.message,e.status);
-    console.error('Classes2 workspace request failed',e);return error('RETRYABLE','Workspace request failed.',503);
+    console.error('Classes2 class request failed',e);
+    return error('RETRYABLE','Class request failed.',503);
   }
 }

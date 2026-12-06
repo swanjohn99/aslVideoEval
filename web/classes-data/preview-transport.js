@@ -1,11 +1,18 @@
-import {MAX_COMPRESSED_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
+import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
+
 const api='/api/classes-data';
+
 async function response(path,options={}){
   const r=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});
-  if(!r.ok){const e=(await r.json().catch(()=>({}))).error||{};throw Object.assign(Error(e.message||'Classes2 request failed'),e,{status:r.status});}
+  if(!r.ok){
+    const e=(await r.json().catch(()=>({}))).error||{};
+    throw Object.assign(Error(e.message||'Classes2 request failed'),e,{status:r.status});
+  }
   return r;
 }
+
 export async function request(path){return (await response(path)).json();}
+
 function inWorker(message,transfer=[]){
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./workspace-compression-worker.js',import.meta.url),{type:'module'});
@@ -16,48 +23,68 @@ function inWorker(message,transfer=[]){
     try{worker.postMessage(message,transfer);}catch(e){finish(reject,e);}
   });
 }
-function normalizePayload(workspace){
-  return {
-    schema_version:workspace.schema_version,
-    teacher_id:workspace.teacher_id,
-    revision:workspace.revision,
-    classes:Array.isArray(workspace.classes)?workspace.classes:[]
-  };
+
+export async function prepareClassSave(record){
+  const base_revision=record.revision;
+  const save_id=crypto.randomUUID();
+  if(record.marked_for_deletion){
+    return {class_id:record.class_id,base_revision,save_id,action:'delete'};
+  }
+  const bytes=await inWorker({operation:'encodeClass',course:record.working});
+  return {class_id:record.class_id,base_revision,save_id,action:'save',bytes};
 }
-export async function preparePreviewSave(workspace,{base_revision}){
-  if(workspace.revision!==base_revision)throw Error('Invalid base revision');
-  const payload=normalizePayload(workspace);
-  const parts=await inWorker({operation:'encode',workspace:payload});
-  return {base_revision,save_id:crypto.randomUUID(),parts};
-}
-const scopeQuery=active=>active===0?'?active=0':'?active=1';
+
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
-export function createPreviewTransport(account){
+
+export function createPreviewTransport(){
   return {
     async readRevisions(){
-      const data=await request('/teacher/workspace/revisions');
-      const activeRev=data?.active?.revision, inactiveRev=data?.inactive?.revision;
-      if(!validRevision(activeRev)||!validRevision(inactiveRev))throw Error('Invalid workspace revision metadata');
-      return {
-        active:{revision:activeRev,updated_at:data.active.updated_at??null},
-        inactive:{revision:inactiveRev,updated_at:data.inactive.updated_at??null}
-      };
+      const data=await request('/teacher/classes/revisions');
+      if(!Array.isArray(data?.classes))throw Error('Invalid class revision metadata');
+      return data.classes.map(item=>{
+        if(typeof item?.class_id!=='string'||!validRevision(item.revision))throw Error('Invalid class revision entry');
+        return {
+          class_id:item.class_id,
+          active:item.active===0?0:1,
+          revision:item.revision,
+          student_revision:validRevision(item.student_revision)?item.student_revision:0,
+          updated_at:item.updated_at??null
+        };
+      });
     },
-    async readWorkspace(active=1){
-      if(active!==0&&active!==1)throw TypeError('Invalid workspace active flag');
-      const r=await response('/teacher/workspace'+scopeQuery(active));
-      const revision=Number(r.headers.get('X-Workspace-Revision'));
-      if(!r.headers.has('X-Workspace-Revision')||!validRevision(revision))throw Error('Invalid workspace revision');
-      if(r.status===204){if(revision!==0)throw Error('Invalid empty workspace');return {schema_version:1,teacher_id:String(account),revision:0,classes:[]};}
-      const bytes=await readBounded(r.body,MAX_COMPRESSED_WORKSPACE_BYTES);
-      const ws=await inWorker({operation:'decode',bytes},[bytes.buffer]);
-      if(ws.teacher_id!==String(account))throw Error('Saved workspace does not match its teacher');
-      // D1 row metadata is authoritative; the gzip payload was encoded before the revision advanced.
-      return {...normalizePayload(ws),revision};
+    async readClass(classId){
+      const res=await fetch(api+'/teacher/classes/'+encodeURIComponent(classId),{credentials:'same-origin',cache:'no-store'});
+      if(res.status===404)return null;
+      if(!res.ok){
+        const e=(await res.json().catch(()=>({}))).error||{};
+        throw Object.assign(Error(e.message||'Classes2 class load failed'),e,{status:res.status});
+      }
+      const revision=Number(res.headers.get('X-Class-Revision'));
+      const active=Number(res.headers.get('X-Class-Active')??'1');
+      const student_revision=Number(res.headers.get('X-Student-Revision')??'0');
+      if(!res.headers.has('X-Class-Revision')||!validRevision(revision)||revision<1)throw Error('Invalid class revision');
+      const bytes=await readBounded(res.body,MAX_PART_SIZE);
+      const course=await inWorker({operation:'decodeClass',bytes},[bytes.buffer]);
+      if(course.id!==classId)throw Error('Downloaded class ID mismatch');
+      return {class_id:classId,active:active===0?0:1,revision,student_revision:validRevision(student_revision)?student_revision:0,course:{...course,revision}};
     },
-    async commit({save_id,base_revision,parts},active=1){
-      if(active!==0&&active!==1)throw TypeError('Invalid workspace active flag');
-      return (await response('/teacher/workspace'+scopeQuery(active),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Base-Revision':String(base_revision),'X-Save-Id':save_id,'X-Workspace-Part-Sizes':parts.map(p=>p.byteLength).join(',')},body:new Blob(parts)})).json();
+    async commitClass(req){
+      const path='/teacher/classes/'+encodeURIComponent(req.class_id);
+      if(req.action==='delete'){
+        return (await response(path,{
+          method:'DELETE',
+          headers:{'X-Base-Revision':String(req.base_revision),'X-Save-Id':req.save_id}
+        })).json();
+      }
+      return (await response(path,{
+        method:'POST',
+        headers:{
+          'Content-Type':'application/octet-stream',
+          'X-Base-Revision':String(req.base_revision),
+          'X-Save-Id':req.save_id
+        },
+        body:new Blob([req.bytes])
+      })).json();
     }
   };
 }

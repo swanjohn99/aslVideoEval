@@ -1,6 +1,6 @@
-import {createWorkspaceStore} from './workspace-store.js';
+import {createClassStore} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
-import {request,createPreviewTransport,preparePreviewSave} from './preview-transport.js';
+import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
 import {registerClasses2Offline} from './offline-shell.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
@@ -24,8 +24,10 @@ const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUn
 const query=()=>$('class-search').value.trim();
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
 const courses=()=>latest?.dashboard?.classes_teaching||[];
+const classState=id=>latest?.classStates?.[id]||null;
 const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls,label);b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
 const command=async value=>{if(!canEdit())throw Error('This workspace is read-only.');await adapter.edit(value);};
+
 function refreshOrganizer(){
   if(!adapter||!latest?.dashboard)return;
   loadChain=loadChain.catch(()=>{}).then(async()=>{
@@ -62,22 +64,24 @@ async function run(fn){
   error('');try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
 }
 async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;renderControls();renderRows();}}
+
 function renderSaveStatus(){
   const s=latest,last=s?.lastServerSave;
   let label='',tone='neutral';
   if(s?.readOnly||!writes){label='';}
-  else if(savingWorkspace||s?.status==='sending'){label='Saving workspace…';}
-  else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false&&!s.pending)){label='Saved locally · Not synced';tone='warning';}
-  else if(s?.status==='pending'||s?.status==='unknown'||s?.pending&&!['conflict','rejected'].includes(s.status)){label='Save not confirmed · Retry to verify';tone='warning';}
-  else if(s?.status==='conflict'){label='Save conflict · Local changes retained';tone='warning';}
-  else if(s?.status==='rejected'){label='Save rejected · Local changes retained';tone='warning';}
-  else if(s?.dirty){label='Unsaved changes';tone='warning';}
-  else if(last){label='Successfully saved';tone='success';}
-  else if(s?.dashboard){label='No unsaved changes';}
+  else if(savingWorkspace||s?.sending||s?.status==='sending'){label='Saving changes…';}
+  else if(s?.conflictCount>0){label=`Conflict on ${s.conflictCount} class${s.conflictCount===1?'':'es'} · Local changes retained`;tone='warning';}
+  else if(s?.rejectedCount>0){label=`Save rejected on ${s.rejectedCount} class${s.rejectedCount===1?'':'es'}`;tone='warning';}
+  else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false)){label=`Saved locally (${s.dirtyCount}) · Not synced`;tone='warning';}
+  else if(s?.pending){label='Save not confirmed · Retry to verify';tone='warning';}
+  else if(s?.dirty){label=`${s.dirtyCount} unsaved class${s.dirtyCount===1?'':'es'}`;tone='warning';}
+  else if(last){label='All changes saved';tone='success';}
+  else if(s?.dashboard){label='All changes saved';}
   saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
   saveTime.textContent=label&&Number.isSafeInteger(last?.accepted_at)?'Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · Rev '+last.committed_revision:'';
   saveTime.hidden=!saveTime.textContent;
-  $('save').textContent=savingWorkspace?'Saving…':'Save workspace';
+  const count=s?.saveableCount||0;
+  $('save').textContent=savingWorkspace||s?.sending?'Saving…':count>0?`Save changes (${count})`:'Save changes';
 }
 function renderOfflineReadiness(){
   const label=$('offline-readiness');
@@ -90,15 +94,15 @@ function renderOfflineReadiness(){
 function renderControls(){
   renderSaveStatus();
   $('add-class').disabled=!canEdit();
-  $('save').disabled=!writes||busy||!latest||latest.readOnly||(!latest.dirty&&!latest.pending)||['conflict','rejected'].includes(latest.status);
+  $('save').disabled=!writes||busy||!latest||latest.readOnly||!(latest.saveableCount>0)||navigator.onLine===false;
   $('refresh').disabled=busy||!latest?.dashboard;
   $('discard-reload').disabled=busy||!latest?.canDiscard||navigator.onLine===false;
-  $('correct').hidden=!writes||latest?.status!=='rejected';
+  $('correct').hidden=!writes||!(latest?.rejectedCount>0);
   if(latest){
     const emptyOffline=!latest.dashboard&&latest.status==='offline';
     notice(emptyOffline
       ? 'Offline with no cached local workspace yet. Open Classes 2 online once to sync.'
-      : 'Workspace: '+latest.status+(latest.dirty?' · Unsaved changes':'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
+      : 'Workspace: '+latest.status+(latest.dirtyCount?` · ${latest.dirtyCount} unsaved`:'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
   }
 }
 function receive(s){
@@ -145,7 +149,15 @@ function nameControl(kind,item,open,enabled,branch=false){
   title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));n.append(title);
   const rename=button('✎',()=>editDialog({kind,item,renameOnly:true}),'rename-trigger',!enabled);rename.setAttribute('aria-label','Rename '+item.title);n.append(rename);return n;
 }
-function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled){
+function classStatusBadge(cs){
+  if(!cs||cs.status==='clean')return null;
+  const labels={sending:'Saving…',conflict:'Conflict',rejected:'Save rejected',pending:'Retry save','pending-offline':'Saved locally',dirty:'Unsaved'};
+  const badge=el('span','classes2-class-badge',labels[cs.status]||'Unsaved');
+  if(cs.status==='conflict'||cs.status==='rejected')badge.dataset.tone='error';
+  else if(cs.status==='sending')badge.dataset.tone='neutral';
+  return badge;
+}
+function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null){
   const row=el('div','accordion-row '+kind+'-accordion-row');row.dataset.accordionId=item.id;
   const expander=button('',toggle,'accordion-toggle'),chevron=el('span','chevron','›');
   chevron.setAttribute('aria-hidden','true');expander.append(chevron);
@@ -159,6 +171,8 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled){
   const actions=el('div','hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
   if(kind==='class'){
     actions.append(addMenu('unit',item,enabled));
+    const badge=classStatusBadge(cs);
+    if(badge)name.append(badge);
     if(!expanded){const favorite=organizer.favorite(item);favorite.disabled=!enabled;name.append(favorite,el('span','browser-text-target',String(item.members?.length||0)+' students'));}
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled,canCopy));
@@ -177,12 +191,36 @@ function contentRow(item,course,enabled,match){
   const more=row.querySelector('.browser-actions .row-menu-options');if(more)more.append(button('Delete '+item.kind,()=>run(()=>{if(confirm('Delete '+item.title+'?'))return command({type:'delete',target_id:item.id});}),'secondary',!enabled));
   group.append(row);return group;
 }
+function renderClassAlert(c,cs){
+  if(!cs||(!cs.conflict&&!cs.rejected))return null;
+  const box=el('div','classes2-class-alert');
+  box.setAttribute('role','alert');
+  const msg=el('span','',cs.conflict
+    ? (cs.conflict.message||'A newer version of this class was saved elsewhere. Local changes are preserved.')
+    : (cs.rejected.message||'This class could not be saved.'));
+  const actions=el('div','classes2-class-alert-actions');
+  if(cs.rejected){
+    actions.append(button('Correct rejected save',()=>run(()=>serverAction(()=>adapter.correctRejected(c.id))),'secondary',busy));
+  }
+  if(cs.canDiscard){
+    actions.append(button('Discard local changes and load latest',()=>run(()=>{
+      if(!confirm('Discard unsaved changes for '+c.title+' and load the latest saved version? This cannot be undone.'))return;
+      return serverAction(()=>adapter.discardAndReload(c.id));
+    }),'secondary',busy||navigator.onLine===false));
+  }
+  box.append(msg,actions);
+  return box;
+}
 function renderClass(match){
   const c=match.course,searching=!!query(),expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
-  const readOnlyClass=Boolean(c.read_only||c.archived_at),enabled=canEdit()&&!readOnlyClass;
+  const cs=classState(c.id);
+  const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
+  const readOnlyClass=Boolean(c.read_only||c.archived_at),enabled=canEdit()&&!readOnlyClass&&!blocked;
   const card=el('article','cloud-class teaching-class'+(readOnlyClass?' is-archived':''));
+  const alert=renderClassAlert(c,cs);
+  if(alert)card.append(alert);
   const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
-  const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit());marked(row,match.title);card.append(row);
+  const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit(),cs);marked(row,match.title);card.append(row);
   if(expanded){
     const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');panel.id='class-panel-'+c.id;
     const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.append(fullTitle);
@@ -246,13 +284,12 @@ async function start(){
     return true;
   };
   adapter?.close();
-  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:2};
+  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:3};
   adapter=createClassesAdapter({
     namespace,
-    store:createWorkspaceStore(namespace,{recordKey:'state'}),
-    inactiveStore:createWorkspaceStore(namespace,{recordKey:'inactive'}),
+    store:createClassStore(namespace),
     transport:createPreviewTransport(account),
-    prepareSave:preparePreviewSave,
+    prepareSave:prepareClassSave,
     onChange:receive,
     onError:e=>error(e.message)
   });
@@ -262,14 +299,24 @@ $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
 $('discard-reload').onclick=()=>run(()=>{
-  if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved workspace changes and reload the latest saved version from the server? This cannot be undone.'))return;
+  if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved class changes and reload the latest saved versions from the server? This cannot be undone.'))return;
   return serverAction(()=>adapter.discardAndReload());
 });
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
 window.addEventListener('offline',renderControls);
-window.addEventListener('online',()=>{renderControls();if(adapter&&!latest?.dirty&&!latest?.pending&&latest?.dashboard)run(()=>serverAction(()=>adapter.refresh()));});
+window.addEventListener('online',()=>{
+  renderControls();
+  if(!adapter||!latest?.dashboard)return;
+  run(()=>serverAction(async()=>{
+    if(latest?.saveableCount>0)await adapter.save();
+    await adapter.refresh();
+  }));
+});
+window.addEventListener('beforeunload',e=>{
+  if(latest?.dirty||latest?.pending){e.preventDefault();e.returnValue='';}
+});
 window.addEventListener('pagehide',()=>{organizer.dispose();adapter?.close();});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 run(start);

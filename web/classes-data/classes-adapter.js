@@ -1,17 +1,15 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
-import {createMemoryWorkspaceStorage,createWorkspaceStore,namespaceKey,workspaceError} from './workspace-store.js';
+import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
+import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
-import {renderWorkspace,applyCommand,isInactiveClass,organizerData,searchWorkspace} from './render-model.js';
-
-const emptyWorkspace=accountId=>({schema_version:1,teacher_id:String(accountId),revision:0,classes:[]});
-const cleanPayload=ws=>({schema_version:ws.schema_version,teacher_id:ws.teacher_id,revision:ws.revision,classes:Array.isArray(ws.classes)?ws.classes:[]});
+import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 
 export function createClassesAdapter({
   namespace,
   store,
-  inactiveStore,
   transport,
   prepareSave,
+  autosave=true,
   gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
   dashboard={},
   onChange=()=>{},
@@ -19,257 +17,423 @@ export function createClassesAdapter({
   online=()=>globalThis.navigator?.onLine!==false,
   now=()=>Date.now()
 }){
-  const archiveStore=inactiveStore||createWorkspaceStore(namespace,{
-    recordKey:'inactive',
-    ...(globalThis.indexedDB?{}:{storage:createMemoryWorkspaceStorage()})
+  const classStore=store||createClassStore(namespace,{
+    ...(globalThis.indexedDB?{}:{storage:createMemoryClassStorage()})
   });
-  let state=null,inactiveState=null,editable=false,closed=false,status='idle',queue=Promise.resolve();
+  let records={},meta={organizer_preferences:{}},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
+  const sendingClasses=new Set();
+
   const owns=()=>!closed&&editable&&gate.snapshot().active;
   const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
   const serial=fn=>{
     const task=queue.then(()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');return fn();});
-    queue=task.catch(()=>{});return task.catch(e=>{if(!closed)onError(e);throw e;});
+    queue=task.catch(()=>{});
+    return task.catch(e=>{if(!closed)onError(e);throw e;});
   };
-  const inactiveSnapshot=()=>inactiveState?.saved||inactiveState?.working||null;
+
+  function visibleClasses(useSavedOnly=false){
+    const active=[],inactive=[];
+    for(const rec of Object.values(records)){
+      if(useSavedOnly){
+        if(!rec.saved)continue;
+        if(rec.active===0||isInactiveClass(rec.saved,now()))inactive.push(rec.saved);
+        else active.push(rec.saved);
+      }else{
+        if(rec.marked_for_deletion||!rec.working)continue;
+        if(rec.active===0||isInactiveClass(rec.working,now()))inactive.push(rec.working);
+        else active.push(rec.working);
+      }
+    }
+    return {active,inactive};
+  }
+
+  function buildClassStates(){
+    const states={};
+    for(const [id,rec] of Object.entries(records)){
+      const box=rec.outbox;
+      const sending=sendingClasses.has(id);
+      const conflict=box?.status==='conflict'?box.failure:null;
+      const rejected=box?.status==='rejected'?box.failure:null;
+      const pending=Boolean(box&&!conflict&&!rejected);
+      const classStatus=sending?'sending':conflict?'conflict':rejected?'rejected':pending?(online()?'pending':'pending-offline'):rec.dirty?(online()?'dirty':'pending-offline'):'clean';
+      const canDiscard=owns()&&(rec.dirty||Boolean(box))&&(!box||['conflict','rejected'].includes(box.status));
+      states[id]={
+        class_id:id,
+        status:classStatus,
+        dirty:Boolean(rec.dirty),
+        pending,
+        sending,
+        marked_for_deletion:Boolean(rec.marked_for_deletion),
+        conflict,
+        rejected,
+        canDiscard,
+        revision:rec.revision,
+        active:rec.active,
+        lastServerSave:rec.last_server_save||null
+      };
+    }
+    return states;
+  }
+
   function snapshot(){
-    const activeBox=state?.outbox||null, archiveBox=inactiveState?.outbox||null;
-    const pendingBox=activeBox||archiveBox;
-    const canDiscardActive=!activeBox||['conflict','rejected'].includes(activeBox.status);
-    const canDiscardArchive=!archiveBox||['conflict','rejected'].includes(archiveBox.status);
+    const classStates=buildClassStates();
+    const stateList=Object.values(classStates);
+    const dirtyCount=stateList.filter(s=>s.dirty||s.pending).length;
+    const conflictList=stateList.filter(s=>s.conflict);
+    const rejectedList=stateList.filter(s=>s.rejected);
+    const pendingList=stateList.filter(s=>s.pending||s.sending);
+    const saveableCount=stateList.filter(s=>(s.dirty||s.pending)&&!s.conflict&&!s.rejected).length;
+    const canDiscard=owns()&&stateList.some(s=>s.canDiscard);
+    let lastServerSave=null;
+    for(const s of stateList){
+      if(s.lastServerSave&&(!lastServerSave||s.lastServerSave.accepted_at>lastServerSave.accepted_at)){
+        lastServerSave=s.lastServerSave;
+      }
+    }
+    const useSavedOnly=!owns();
+    const {active,inactive}=visibleClasses(useSavedOnly);
+    const rendered=hydrated?renderWorkspace(
+      {schema_version:1,teacher_id:String(namespace.accountId),revision:0,classes:active},
+      dashboard,
+      {schema_version:1,teacher_id:String(namespace.accountId),revision:0,classes:inactive},
+      now()
+    ):null;
+    const savedAll=Object.values(records).map(r=>r.saved).filter(Boolean);
     return {
       status,
-      editable:owns()&&!activeBox&&!archiveBox,
+      editable:owns(),
       readOnly:!owns(),
-      dirty:!!state?.meta.dirty||!!inactiveState?.meta.dirty,
-      pending:!!pendingBox,
-      canDiscard:owns()&&!!state?.working&&canDiscardActive&&canDiscardArchive,
-      lastServerSave:state?.meta.last_server_save||null,
-      conflict:activeBox?.status==='conflict'?activeBox.failure:archiveBox?.status==='conflict'?archiveBox.failure:null,
-      inactiveRevision:inactiveSnapshot()?.revision??0,
-      dashboard:state?.working?renderWorkspace(state.working,dashboard,inactiveSnapshot(),now()):null
+      dirty:dirtyCount>0,
+      dirtyCount,
+      saveableCount,
+      pending:pendingList.length>0,
+      sending:sendingClasses.size>0,
+      canDiscard,
+      lastServerSave,
+      conflict:conflictList[0]?.conflict||null,
+      conflictCount:conflictList.length,
+      rejectedCount:rejectedList.length,
+      classStates,
+      dashboard:rendered,
+      studioClasses:filterTeacherStudioClasses(savedAll)
     };
   }
-  function publish(next){status=next;const result=snapshot();if(!closed)onChange(result);return result;}
+
+  function deriveOverallStatus(fallback='clean'){
+    if(!owns())return 'read-only';
+    if(sendingClasses.size>0)return 'sending';
+    const list=Object.values(records);
+    if(list.some(r=>r.outbox?.status==='conflict'))return 'conflict';
+    if(list.some(r=>r.outbox?.status==='rejected'))return 'rejected';
+    if(list.some(r=>r.outbox&&!['conflict','rejected'].includes(r.outbox.status)))return online()?'pending':'pending-offline';
+    if(list.some(r=>r.dirty))return online()?'dirty':'pending-offline';
+    return fallback;
+  }
+
+  function publish(next){
+    status=next??deriveOverallStatus();
+    const result=snapshot();
+    if(!closed)onChange(result);
+    return result;
+  }
+
   async function hydrateLocal(){
-    const [localActive,localInactive]=await Promise.all([store.hydrate(),archiveStore.hydrate()]);
+    const data=await classStore.hydrate();
+    meta=data.meta||{organizer_preferences:{}};
     if(owns()){
-      state=localActive;
-      inactiveState=localInactive;
+      records=data.classes||{};
     }else{
-      state=localActive.saved?{working:localActive.saved,saved:localActive.saved,outbox:null,meta:{dirty:false}}:null;
-      inactiveState=localInactive.saved?{working:localInactive.saved,saved:localInactive.saved,outbox:null,meta:{dirty:false}}:null;
-    }
-  }
-  async function commitInactiveTransfer(newlyInactive){
-    const commitArchiveBox=async()=>{
-      const box=inactiveState.outbox;
-      if(!box)return 'done';
-      try{
-        const receipt=await transport.commit(box.request,0);
-        requireEdit();
-        inactiveState=await archiveStore.acknowledge(receipt,inactiveState.meta.serial);
-        return 'done';
-      }catch(e){
-        requireEdit();
-        if(e.code==='WORKSPACE_CHANGED'){
-          inactiveState=await archiveStore.markOutbox(box.request.save_id,'conflict',{code:e.code,message:e.message},inactiveState.meta.serial);
-          return 'conflict';
+      const readOnlyRecords={};
+      for(const [id,rec] of Object.entries(data.classes||{})){
+        if(rec.saved){
+          readOnlyRecords[id]={...rec,working:rec.saved,dirty:false,marked_for_deletion:false,outbox:null};
         }
-        const next=[400,413,415,422].includes(e.status)?'rejected':'pending';
-        inactiveState=await archiveStore.markOutbox(box.request.save_id,next,{code:e.code,message:e.message},inactiveState.meta.serial);
-        onError(e);
-        return 'failed';
       }
-    };
-    const reloadRemoteInactive=async()=>{
-      const fresh=await transport.readWorkspace(0);
-      requireEdit();
-      inactiveState=await archiveStore.discardAndInstall(fresh,inactiveState.meta.serial);
-    };
-    if(inactiveState?.outbox){
-      if(inactiveState.outbox.status==='rejected')return false;
-      const outcome=await commitArchiveBox();
-      if(outcome==='failed')return false;
-      if(outcome==='conflict'){
-        try{await reloadRemoteInactive();}
-        catch(e){onError(e);return false;}
-      }
+      records=readOnlyRecords;
     }
-    if(!inactiveState?.saved){
-      try{
-        const fresh=await transport.readWorkspace(0);
-        requireEdit();
-        inactiveState=await archiveStore.installClean(fresh,inactiveState.meta.serial);
-      }catch(e){onError(e);return false;}
-    }
-    for(let attempt=0;attempt<2;attempt++){
-      const existingIds=new Set((inactiveState.saved?.classes||[]).map(c=>c.id));
-      const missing=newlyInactive.filter(c=>!existingIds.has(c.id));
-      if(!missing.length)return true;
-      const merged={
-        schema_version:1,
-        teacher_id:String(namespace.accountId),
-        revision:inactiveState.saved.revision,
-        classes:[...(inactiveState.saved.classes||[]),...missing]
-      };
-      inactiveState=await archiveStore.stageWorking(merged,inactiveState.meta.serial,{dirty:true});
-      inactiveState=await archiveStore.freezeSave(prepareSave);
-      const outcome=await commitArchiveBox();
-      if(outcome==='done')return true;
-      if(outcome==='failed')return false;
-      if(attempt===0){
-        try{await reloadRemoteInactive();}
-        catch(e){onError(e);return false;}
-      }else{
-        onError(workspaceError('WORKSPACE_CHANGED',inactiveState.outbox?.failure?.message||'Inactive workspace changed during archival.'));
-        return false;
-      }
-    }
-    return false;
+    hydrated=true;
   }
-  async function commitActiveOutbox(){
-    const box=state.outbox;
-    if(!box)return publish('clean');
-    if(['conflict','rejected'].includes(box.status))return publish(box.status);
-    if(!online())return publish('pending-offline');
+
+  function findClassIdForTarget(targetId){
+    if(!targetId)return null;
+    if(records[targetId])return targetId;
+    for(const [id,rec] of Object.entries(records)){
+      const c=rec.working;
+      if(!c)continue;
+      if(c.id===targetId)return id;
+      for(const u of c.units||[]){
+        if(u.id===targetId)return id;
+        for(const item of u.items||[])if(item.id===targetId)return id;
+      }
+    }
+    return null;
+  }
+
+  async function commitClassInternal(classId){
+    requireEdit();
+    let rec=records[classId];
+    if(!rec)return 'clean';
+    if(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status))return rec.outbox.status;
+    if(!rec.dirty&&!rec.outbox)return 'clean';
+    if(!online())return 'pending-offline';
+
+    if(!rec.outbox){
+      rec=await classStore.freezeClassSave(classId,prepareSave);
+      if(!rec)return 'clean';
+      records[classId]=rec;
+    }
+    const box=rec.outbox;
+    if(!box)return 'clean';
+
+    sendingClasses.add(classId);
     publish('sending');
     try{
-      const receipt=await transport.commit(box.request,1);
+      const receipt=await transport.commitClass(box.request);
       requireEdit();
-      state=await store.acknowledge(receipt,state.meta.serial);
-      return publish('saved');
+      const updated=await classStore.acknowledgeClassSave(classId,receipt,rec.serial);
+      if(updated===null)delete records[classId];
+      else records[classId]=updated;
+      sendingClasses.delete(classId);
+      return 'saved';
     }catch(e){
+      sendingClasses.delete(classId);
       requireEdit();
-      const next=e.code==='WORKSPACE_CHANGED'?'conflict':[400,413,415,422].includes(e.status)?'rejected':'pending';
-      state=await store.markOutbox(box.request.save_id,next,{code:e.code,message:e.message},state.meta.serial);
+      const nextStatus=e.code==='WORKSPACE_CHANGED'?'conflict':[400,413,415,422].includes(e.status)?'rejected':'pending';
+      records[classId]=await classStore.markClassOutbox(classId,box.request.save_id,nextStatus,{code:e.code,message:e.message},rec.serial);
       onError(e);
-      return publish(next);
+      return nextStatus;
     }
   }
-  async function saveInternal(){
+
+  async function saveInternal(targetClassId){
     requireEdit();
-    const newlyInactive=(state?.working?.classes||[]).filter(c=>isInactiveClass(c,now()));
-    const hasInactivePending=Boolean(inactiveState?.outbox);
-    const hasActiveWork=Boolean(state?.meta.dirty||state?.outbox);
-    if(!hasActiveWork&&!hasInactivePending&&!newlyInactive.length)return publish('clean');
-    if(newlyInactive.length||hasInactivePending){
-      if(!online())return publish('pending-offline');
-      publish('sending');
-      // Always persist inactive classes to active=0 and wait for server acknowledgement
-      // BEFORE removing them from the active workspace.
-      const ok=await commitInactiveTransfer(newlyInactive);
-      if(!ok)return publish(inactiveState?.outbox?.status||'pending');
-      const archivedIds=new Set((inactiveState?.saved?.classes||[]).map(c=>c.id));
-      const remaining=(state.working.classes||[]).filter(c=>!archivedIds.has(c.id));
-      if(!state.outbox&&remaining.length!==(state.working.classes||[]).length){
-        state=await store.stageWorking({...cleanPayload(state.working),classes:remaining},state.meta.serial,{dirty:true});
-      }
+    const ids=targetClassId
+      ?[targetClassId]
+      :Object.keys(records).filter(id=>{
+        const r=records[id];
+        return (r.dirty||r.outbox)&&!['conflict','rejected'].includes(r.outbox?.status);
+      });
+    if(!ids.length)return publish(deriveOverallStatus('clean'));
+    if(!online())return publish('pending-offline');
+    let anySaved=false;
+    for(const id of ids){
+      const outcome=await commitClassInternal(id);
+      if(outcome==='saved')anySaved=true;
     }
-    if(!state.outbox){
-      if(!state.meta.dirty)return publish('saved');
-      if(state.working?.archive_catalog||state.working?.archive_catalog_revision){
-        state=await store.stageWorking(cleanPayload(state.working),state.meta.serial,{dirty:true});
-      }
-      state=await store.freezeSave(prepareSave);
-    }
-    return commitActiveOutbox();
+    return publish(deriveOverallStatus(anySaved?'saved':'clean'));
   }
+
   async function fresh({beforeFresh}={}){
-    if(owns()){
-      await hydrateLocal();
-      // Preserve dirty/pending local workspaces with zero network requests.
-      if(state.meta.dirty||state.outbox||inactiveState.outbox){
-        return publish(state.outbox?.status||inactiveState.outbox?.status||'dirty');
-      }
-    }
+    if(owns())await hydrateLocal();
     if(!online()){
-      return publish(state?.working?(owns()?'offline':'read-only'):'offline');
+      return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
     }
     if(beforeFresh){
       const proceed=await beforeFresh();
       if(proceed===false||closed)return snapshot();
     }
     try{
-      if(typeof transport.readRevisions==='function'){
-        const revisions=await transport.readRevisions();
-        if(closed)throw workspaceError('CLOSED','Workspace closed.');
-        if(!state?.saved||state.saved.revision!==revisions.active.revision){
-          const ws=revisions.active.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(1);
-          if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          if(owns())state=await store.installClean(ws,state.meta.serial);
-          else state={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
+      const remoteList=await transport.readRevisions();
+      if(closed)throw workspaceError('CLOSED','Workspace closed.');
+      const remoteIds=new Set(remoteList.map(r=>r.class_id));
+
+      // Remove clean local classes that were deleted on the server.
+      for(const [id,rec] of Object.entries(records)){
+        if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
+          if(owns())await classStore.removeCleanClass(id,rec.serial);
+          delete records[id];
         }
-        if(!inactiveState?.saved||inactiveState.saved.revision!==revisions.inactive.revision){
-          const ws=revisions.inactive.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(0);
+      }
+
+      // Download only clean classes whose revision changed (or new remote classes).
+      // Dirty / outbox classes are preserved untouched.
+      for(const item of remoteList){
+        const local=records[item.class_id];
+        if(local&&(local.dirty||local.outbox))continue;
+        if(!local||local.revision!==item.revision||local.active!==item.active){
+          const fetched=await transport.readClass(item.class_id);
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          if(owns())inactiveState=await archiveStore.installClean(ws,inactiveState.meta.serial);
-          else inactiveState={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
+          if(!fetched)continue;
+          if(owns()){
+            records[item.class_id]=await classStore.installCleanClass(item.class_id,fetched.course,{
+              revision:fetched.revision,
+              active:fetched.active,
+              student_revision:fetched.student_revision
+            },local?.serial);
+          }else{
+            records[item.class_id]={
+              class_id:item.class_id,
+              working:fetched.course,
+              saved:fetched.course,
+              revision:fetched.revision,
+              active:fetched.active,
+              student_revision:fetched.student_revision,
+              dirty:false,
+              marked_for_deletion:false,
+              outbox:null,
+              last_server_save:null,
+              serial:0
+            };
+          }
         }
-      }else{
-        const ws=await transport.readWorkspace(1);
-        if(closed)throw workspaceError('CLOSED','Workspace closed.');
-        if(owns())state=await store.installClean(ws,state.meta.serial);
-        else state={working:ws,saved:ws,outbox:null,meta:{dirty:false}};
       }
-      if(owns()&&(state?.working?.classes||[]).some(c=>isInactiveClass(c,now()))){
-        await saveInternal();
-        if(state.outbox||inactiveState.outbox)return snapshot();
+
+      // If any clean class became inactive by clock progression while stored as active=1,
+      // flip it to active=0 cleanly on save if online and editable.
+      if(owns()&&autosave){
+        for(const [id,rec] of Object.entries(records)){
+          if(!rec.dirty&&!rec.outbox&&rec.active===1&&rec.working&&isInactiveClass(rec.working,now())){
+            records[id]=await classStore.editClass(id,rec.working,rec.serial);
+            await commitClassInternal(id);
+          }
+        }
       }
-      return publish(owns()?'clean':'read-only');
+
+      return publish(deriveOverallStatus('clean'));
     }catch(e){
-      if(state?.working&&!closed){onError(e);return publish(owns()?'offline':'read-only');}
+      if(hydrated&&!closed){onError(e);return publish(owns()?deriveOverallStatus('offline'):'read-only');}
       throw e;
     }
   }
+
   async function load(options={}){return serial(async()=>{
     editable=await gate.acquire(namespaceKey(namespace));
     if(closed){gate.release();return;}
     await hydrateLocal();
-    if(state?.working){
-      publish(owns()?(state.outbox?.status||inactiveState?.outbox?.status||(state.meta.dirty?'dirty':'cached')):'read-only');
-    }
+    publish(owns()?deriveOverallStatus('cached'):'read-only');
     return fresh(options);
   });}
+
   async function edit(command){return serial(async()=>{
     requireEdit();
-    if(!state?.working||state.outbox||inactiveState?.outbox)throw workspaceError('SAVE_PENDING','Finish the pending save.');
-    const {workspace}=applyCommand(state.working,command,{now,inactiveClasses:inactiveSnapshot()?.classes||[]});
-    for(const c of workspace.classes)for(const u of c.units)for(const item of u.items)if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
-    requireEdit();
-    state=await store.edit(workspace,state.meta.serial);
-    return publish('dirty');
-  });}
-  async function save(){return serial(saveInternal);}
-  async function discardAndReload(){return serial(async()=>{
-    requireEdit();
-    if((state.outbox&&!['conflict','rejected'].includes(state.outbox.status))||(inactiveState?.outbox&&!['conflict','rejected'].includes(inactiveState.outbox.status))){
-      throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
+    if(!hydrated)throw workspaceError('INVALID_STATE','Workspace is not loaded.');
+
+    const {active,inactive}=visibleClasses(false);
+    const isClassCreate=command.type==='create'&&command.kind==='class';
+    const isClassCopy=command.type==='copy';
+    const targetClassId=isClassCreate?null:findClassIdForTarget(command.target_id);
+    const isClassDelete=command.type==='delete'&&targetClassId&&command.target_id===targetClassId;
+
+    if(!isClassCreate&&!isClassCopy&&targetClassId){
+      const targetRec=records[targetClassId];
+      if(targetRec?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
     }
-    // Download complete server snapshot FIRST; failure leaves local draft intact.
-    const ws=await transport.readWorkspace(1);
-    let nextInactive=null;
-    if(typeof transport.readRevisions==='function'){
-      const revisions=await transport.readRevisions();
-      if(!inactiveState?.saved||inactiveState.saved.revision!==revisions.inactive.revision||inactiveState.outbox){
-        nextInactive=revisions.inactive.revision===0?emptyWorkspace(namespace.accountId):await transport.readWorkspace(0);
+
+    if(isClassDelete){
+      const targetRec=records[targetClassId];
+      if(targetRec.active===0||isInactiveClass(targetRec.working,now()))
+        throw workspaceError('READ_ONLY','Past classes are read-only.');
+      const next=await classStore.markClassForDeletion(targetClassId,targetRec.serial);
+      if(next===null){
+        delete records[targetClassId];
+        return publish(deriveOverallStatus('clean'));
+      }
+      records[targetClassId]=next;
+      publish(deriveOverallStatus('dirty'));
+      if(autosave&&online()){
+        await commitClassInternal(targetClassId);
+        return publish(deriveOverallStatus('saved'));
+      }
+      return snapshot();
+    }
+
+    const existingIds=new Set(Object.keys(records));
+    const currentWorkspace={schema_version:1,teacher_id:String(namespace.accountId),revision:0,classes:active};
+    const {workspace:nextWorkspace}=applyCommand(currentWorkspace,command,{now,inactiveClasses:inactive});
+
+    let affectedClass=null;
+    if(isClassCreate||isClassCopy){
+      affectedClass=nextWorkspace.classes.find(c=>!existingIds.has(c.id));
+    }else if(targetClassId){
+      affectedClass=nextWorkspace.classes.find(c=>c.id===targetClassId);
+    }
+    if(!affectedClass)throw workspaceError('INVALID_EDIT','Could not determine modified class.');
+
+    for(const u of affectedClass.units||[]){
+      for(const item of u.items||[]){
+        if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
       }
     }
+
     requireEdit();
-    state=await store.discardAndInstall(ws,state.meta.serial);
-    if(nextInactive)inactiveState=await archiveStore.discardAndInstall(nextInactive,inactiveState.meta.serial);
-    return publish('clean');
+    const prevRec=records[affectedClass.id];
+    records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);
+    publish(deriveOverallStatus('dirty'));
+
+    if(autosave&&online()){
+      await commitClassInternal(affectedClass.id);
+      return publish(deriveOverallStatus('saved'));
+    }
+    return snapshot();
   });}
-  async function correctRejected(){return serial(async()=>{
+
+  async function save(classId){return serial(()=>saveInternal(classId));}
+
+  async function discardAndReload(classId){return serial(async()=>{
     requireEdit();
-    if(state.outbox?.status==='rejected')state=await store.releaseRejected(state.meta.serial);
-    if(inactiveState?.outbox?.status==='rejected')inactiveState=await archiveStore.releaseRejected(inactiveState.meta.serial);
-    return publish('dirty');
+    const ids=classId
+      ?[classId]
+      :Object.keys(records).filter(id=>records[id].dirty||records[id].outbox);
+    if(!ids.length)return fresh();
+
+    for(const id of ids){
+      const rec=records[id];
+      if(!rec)continue;
+      if(rec.outbox&&!['conflict','rejected'].includes(rec.outbox.status)){
+        throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
+      }
+      if(!rec.saved&&rec.revision===0){
+        // Unsaved new class: remove locally without server call.
+        await classStore.discardAndInstallClass(id,null,{},rec.serial);
+        delete records[id];
+        continue;
+      }
+      // Download latest from server FIRST; failure leaves local draft intact.
+      const fetched=await transport.readClass(id);
+      requireEdit();
+      if(!fetched){
+        await classStore.discardAndInstallClass(id,null,{},rec.serial);
+        delete records[id];
+      }else{
+        records[id]=await classStore.discardAndInstallClass(id,fetched.course,{
+          revision:fetched.revision,
+          active:fetched.active,
+          student_revision:fetched.student_revision
+        },rec.serial);
+      }
+    }
+    return publish(deriveOverallStatus('clean'));
   });}
+
+  async function correctRejected(classId){return serial(async()=>{
+    requireEdit();
+    const ids=classId
+      ?[classId]
+      :Object.keys(records).filter(id=>records[id].outbox?.status==='rejected');
+    for(const id of ids){
+      const rec=records[id];
+      if(rec?.outbox?.status==='rejected'){
+        records[id]=await classStore.releaseRejectedClass(id,rec.serial);
+      }
+    }
+    return publish(deriveOverallStatus('dirty'));
+  });}
+
   return {
-    load,edit,save,refresh:(options={})=>serial(()=>fresh(options)),discardAndReload,correctRejected,snapshot,
-    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],state?.meta.organizer_preferences?.[view],view),
+    load,
+    refresh:options=>serial(()=>fresh(options)),
+    edit,
+    save,
+    discardAndReload,
+    correctRejected,
+    snapshot,
+    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],meta.organizer_preferences?.[view]||null,view),
+    setOrganizerPreferences:(view,value)=>serial(async()=>{
+      requireEdit();
+      meta=await classStore.setOrganizerPreferences(view,value);
+      return snapshot();
+    }),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    setOrganizerPreferences:(view,value)=>serial(async()=>{requireEdit();state=await store.setOrganizerPreferences(view,value,state.meta.serial);return snapshot();}),
-    close(){closed=true;editable=false;gate.release();store.close();archiveStore.close();}
+    close(){closed=true;gate.release();classStore.close?.();}
   };
 }

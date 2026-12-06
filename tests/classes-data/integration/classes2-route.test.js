@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 import {classes2Page,handleClasses2} from '../../../cloudflare/classes-data/routes.js';
-import {encodeWorkspace,decodeWorkspace} from '../../../web/classes-data/workspace-compression-worker.js';
+import {loadStudentClassRevisions} from '../../../cloudflare/class-blobs.js';
+import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {definitionRevision} from '../../../shared/classes-data/model.js';
 
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
 const prefix='/api/classes-data';
@@ -13,14 +15,12 @@ const call=(path,options={},context=env)=>{
   return handleClasses2(new Request(full,options),context,null,full.pathname);
 };
 
-const m0124=await readFile(new URL('../../../migrations-personal/0124_teacher_workspace_versioning.sql',import.meta.url),'utf8');
-const m0125=await readFile(new URL('../../../migrations-personal/0125_simplify_teacher_workspace_versioning.sql',import.meta.url),'utf8');
-const m0126=await readFile(new URL('../../../migrations-personal/0126_teacher_workspaces_active.sql',import.meta.url),'utf8');
+const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  db.exec(m0124);db.exec(m0125);db.exec(m0126);
+  db.exec(m0127);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -45,13 +45,31 @@ function sqliteEnv(t){
       }catch(e){db.exec('ROLLBACK');throw e;}
     }
   };
-  return {context:{...env,DB:d1},db,queries};
+  return {context:{...env,DB:d1},db,d1,queries};
 }
 
-test('synthetic staging status and shell embed identity without D1; old endpoints return 404',async()=>{
+function baseClass(id='c1',overrides={}){
+  return {
+    id,
+    title:'ASL 101',
+    publication_state:'draft',
+    starts_at:null,
+    ends_at:null,
+    revision:0,
+    timezone:'UTC',
+    deadline_time:'23:59',
+    tags:['fall'],
+    favorite:true,
+    units:[],
+    ...overrides
+  };
+}
+
+test('synthetic staging status and shell embed identity without D1; old workspace endpoints return 404',async()=>{
   const r=await call('/status');assert.equal(r.status,200);assert.equal((await r.json()).account_id,'teacher');
-  for(const path of ['/bootstrap','/teacher/manifest','/teacher/generation/old','/teacher/save/old','/teacher/commit'])assert.equal((await call(path)).status,404);
-  assert.equal((await call('/status',{}, {...env,APP_ORIGIN:'https://production.example'})).status,404);
+  for(const path of ['/bootstrap','/teacher/workspace','/teacher/workspace/revisions','/teacher/manifest'])
+    assert.equal((await call(path)).status,404);
+  assert.equal((await call('/status',{},{...env,APP_ORIGIN:'https://production.example'})).status,404);
   const page=await classes2Page(new Request(origin+'/classes2'),{
     ...env,
     DB:new Proxy({},{get(){throw Error('D1 touched');}}),
@@ -61,64 +79,165 @@ test('synthetic staging status and shell embed identity without D1; old endpoint
   assert.match(await page.text(),/name="classes2-account" content="teacher"/);
 });
 
-test('save route rejects cross-origin, invalid active scope, invalid revision and mismatched byte counts before D1',async()=>{
-  assert.equal((await call('/teacher/workspace',{method:'POST'})).status,403);
-  assert.equal((await call('/teacher/workspace?active=2')).status,400);
-  assert.equal((await call('/teacher/workspace?active=abc')).status,400);
-  const headers={Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'id','X-Workspace-Part-Sizes':'4'};
-  assert.equal((await call('/teacher/workspace',{method:'POST',headers:{...headers,'X-Base-Revision':'-1'},body:new Uint8Array([31,139,8])})).status,400);
-  assert.equal((await call('/teacher/workspace',{method:'POST',headers,body:new Uint8Array([31,139,8])})).status,400);
+test('per-class save and delete routes reject cross-origin, invalid revision, invalid gzip, and ID mismatch before D1',async()=>{
+  assert.equal((await call('/teacher/classes/c1',{method:'POST'})).status,403);
+  assert.equal((await call('/teacher/classes/c1',{method:'DELETE'})).status,403);
+  const headers={Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s1'};
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Base-Revision':'-1'},body:new Uint8Array([31,139,8])})).status,400);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers,body:new Uint8Array([1,2,3])})).status,400);
+  const c2Bytes=await encodeClass(baseClass('c2'));
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers,body:c2Bytes})).status,400);
 });
 
-test('active and inactive binary routes persist opaque parts independently, support shrinking and lightweight revision checks',async t=>{
-  const {context,db,queries}=sqliteEnv(t);
-  // Empty initial revisions and 204 responses
-  let rev=await call('/teacher/workspace/revisions',{},context);
+test('per-class routes persist teacher_data and sanitized student_data, isolate student_revision from draft edits, and clean up deletions',async t=>{
+  const {context,db,d1,queries}=sqliteEnv(t);
+
+  // Initial empty revisions
+  let rev=await call('/teacher/classes/revisions',{},context);
   assert.equal(rev.status,200);
-  assert.deepEqual(await rev.json(),{active:{revision:0,updated_at:null},inactive:{revision:0,updated_at:null}});
-  let emptyGet=await call('/teacher/workspace?active=1',{},context);
-  assert.equal(emptyGet.status,204);assert.equal(emptyGet.headers.get('X-Workspace-Revision'),'0');
+  assert.deepEqual(await rev.json(),{classes:[]});
+  assert.equal((await call('/teacher/classes/c1',{},context)).status,404);
 
-  // Save a multipart active workspace (split into 2 parts explicitly)
-  const activeWs={schema_version:1,teacher_id:'teacher',revision:0,classes:[{id:'c1',title:'Active 1',publication_state:'draft',starts_at:null,ends_at:null,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}]};
-  const activeBytes=(await encodeWorkspace(activeWs))[0];
-  const splitAt=Math.floor(activeBytes.byteLength/2);
-  const partSizes=`${splitAt},${activeBytes.byteLength-splitAt}`;
-  let save=await call('/teacher/workspace?active=1',{method:'POST',headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'a1','X-Workspace-Part-Sizes':partSizes},body:activeBytes},context);
-  assert.equal(save.status,200);assert.deepEqual(await save.json(),{revision:1,save_id:'a1'});
-  assert.equal(db.prepare("SELECT count(*) AS n FROM teacher_workspaces WHERE teacher_id='teacher' AND active=1").get().n,2);
+  // 1. Save draft class -> student_data is NULL, student_revision is 0, student GET returns 404
+  const draft=baseClass('c1');
+  const draftBytes=await encodeClass(draft);
+  let save=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s1'},
+    body:draftBytes
+  },context);
+  assert.equal(save.status,200);
+  assert.deepEqual(await save.json(),{class_id:'c1',revision:1,student_revision:0,active:1,save_id:'s1'});
+  assert.equal((await call('/student/classes/c1',{},context)).status,404);
 
-  // Save an independent inactive workspace (active=0)
-  const inactiveWs={schema_version:1,teacher_id:'teacher',revision:0,classes:[{id:'p1',title:'Past 1',publication_state:'published',starts_at:100,ends_at:200,revision:0,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]}]};
-  const inactiveBytes=(await encodeWorkspace(inactiveWs))[0];
-  save=await call('/teacher/workspace?active=0',{method:'POST',headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'i1','X-Workspace-Part-Sizes':String(inactiveBytes.byteLength)},body:inactiveBytes},context);
-  assert.equal(save.status,200);assert.deepEqual(await save.json(),{revision:1,save_id:'i1'});
+  // 2. Publish class with a published quiz (containing answer key + roster) and a draft unit
+  const quizItem={
+    id:'a1',type:'assignment',title:'Quiz 1',publication_state:'published',
+    starts_at:1000,ends_at:null,description:'Watch and answer',asset_id:'vid-1',
+    group_id:'a1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    submission_student_ids:['student-1','student-2'],
+    assessment:{
+      type:'quiz',written_response_enabled:false,
+      questions:[{id:'q1',timestamp_ms:1000,type:'multiple_choice',question:'What sign?',choices:['Hello','Bye'],correct_choice:0}]
+    }
+  };
+  quizItem.definition_revision=await definitionRevision(quizItem);
+  const published=baseClass('c1',{
+    publication_state:'published',
+    starts_at:1000,
+    units:[
+      {id:'u1',title:'Published Unit',publication_state:'published',starts_at:1000,ends_at:null,items:[
+        quizItem,
+        {id:'l-draft',type:'lesson',title:'Secret Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,description:'draft',asset_id:null}
+      ]},
+      {id:'u-draft',title:'Secret Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[]}
+    ]
+  });
+  save=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'s2'},
+    body:await encodeClass(published)
+  },context);
+  assert.equal(save.status,200);
+  assert.deepEqual(await save.json(),{class_id:'c1',revision:2,student_revision:1,active:1,save_id:'s2'});
 
-  // Shrinking active workspace from 2 parts to 1 deletes surplus active part without touching inactive
-  save=await call('/teacher/workspace?active=1',{method:'POST',headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'a2','X-Workspace-Part-Sizes':String(activeBytes.byteLength)},body:activeBytes},context);
-  assert.equal(save.status,200);assert.deepEqual(await save.json(),{revision:2,save_id:'a2'});
-  assert.equal(db.prepare("SELECT count(*) AS n FROM teacher_workspaces WHERE teacher_id='teacher' AND active=1").get().n,1);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM teacher_workspaces WHERE teacher_id='teacher' AND active=0").get().n,1);
+  // Student GET returns sanitized class: no draft unit, no draft lesson, no favorite/tags, no roster, no correct_choice!
+  const studentRes=await call('/student/classes/c1',{},context);
+  assert.equal(studentRes.status,200);
+  assert.equal(studentRes.headers.get('X-Student-Revision'),'1');
+  const rawStudentJson=await new Response(new Blob([await studentRes.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+  assert.equal(rawStudentJson.id,'c1');
+  assert.equal('favorite' in rawStudentJson,false);
+  assert.equal('tags' in rawStudentJson,false);
+  assert.deepEqual(rawStudentJson.units.map(u=>u.id),['u1']);
+  assert.deepEqual(rawStudentJson.units[0].items.map(i=>i.id),['a1']);
+  assert.equal('submission_student_ids' in rawStudentJson.units[0].items[0],false);
+  assert.equal('correct_choice' in rawStudentJson.units[0].items[0].assessment.questions[0],false);
+  assert.deepEqual(rawStudentJson.units[0].items[0].assessment.questions[0].choices,['Hello','Bye']);
 
-  // Latest-save retry returns 200; stale save returns 409
-  const retry=await call('/teacher/workspace?active=1',{method:'POST',headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'a2','X-Workspace-Part-Sizes':String(activeBytes.byteLength)},body:activeBytes},context);
-  assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{revision:2,save_id:'a2'});
-  const stale=await call('/teacher/workspace?active=1',{method:'POST',headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'a3','X-Workspace-Part-Sizes':String(activeBytes.byteLength)},body:activeBytes},context);
+  // 3. Edit ONLY the draft unit + favorite -> teacher_revision bumps to 3, student_revision STAYS 1!
+  const draftOnlyEdit=structuredClone(published);
+  draftOnlyEdit.favorite=false;
+  draftOnlyEdit.units[1].title='Edited Draft Unit';
+  save=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s3'},
+    body:await encodeClass(draftOnlyEdit)
+  },context);
+  assert.equal(save.status,200);
+  assert.deepEqual(await save.json(),{class_id:'c1',revision:3,student_revision:1,active:1,save_id:'s3'});
+
+  // 4. Retry latest save returns 200 idempotently; stale save returns 409
+  const retry=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s3'},
+    body:await encodeClass(draftOnlyEdit)
+  },context);
+  assert.equal(retry.status,200);
+  assert.deepEqual(await retry.json(),{class_id:'c1',revision:3,student_revision:1,active:1,save_id:'s3'});
+
+  const stale=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s4'},
+    body:await encodeClass(draftOnlyEdit)
+  },context);
   assert.equal(stale.status,409);
 
-  // Lightweight revision check reads part zero only without compressed_data
-  queries.length=0;
-  rev=await call('/teacher/workspace/revisions',{},context);
-  assert.equal(rev.status,200);
-  const revs=await rev.json();
-  assert.equal(revs.active.revision,2);assert.equal(revs.inactive.revision,1);
-  assert.equal(queries.length,1);assert.ok(!queries[0].includes('compressed_data'));
+  // 5. Ending the class sets active=0 in place
+  const ended=structuredClone(draftOnlyEdit);
+  ended.ends_at=2000;
+  save=await call('/teacher/classes/c1',{
+    method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'3','X-Save-Id':'s5'},
+    body:await encodeClass(ended)
+  },context);
+  assert.equal(save.status,200);
+  assert.deepEqual(await save.json(),{class_id:'c1',revision:4,student_revision:2,active:0,save_id:'s5'});
 
-  // Round-trip binary GET decodes cleanly for both active and inactive
-  const gotActive=await call('/teacher/workspace?active=1',{},context);
-  assert.equal(gotActive.headers.get('X-Workspace-Revision'),'2');
-  assert.deepEqual((await decodeWorkspace(new Uint8Array(await gotActive.arrayBuffer()))).classes.map(c=>c.id),['c1']);
-  const gotInactive=await call('/teacher/workspace?active=0',{},context);
-  assert.equal(gotInactive.headers.get('X-Workspace-Revision'),'1');
-  assert.deepEqual((await decodeWorkspace(new Uint8Array(await gotInactive.arrayBuffer()))).classes.map(c=>c.id),['p1']);
+  // 6. Lightweight revisions checks read zero BLOBs for both teacher and student
+  queries.length=0;
+  rev=await call('/teacher/classes/revisions',{},context);
+  assert.equal(rev.status,200);
+  const revJson=await rev.json();
+  assert.equal(revJson.classes.length,1);
+  assert.equal(revJson.classes[0].revision,4);
+  assert.equal(revJson.classes[0].student_revision,2);
+  assert.equal(revJson.classes[0].active,0);
+  assert.ok(!queries[0].includes('teacher_data')&&!queries[0].includes('student_data'));
+
+  queries.length=0;
+  const studentRevs=await loadStudentClassRevisions(d1,['c1','nonexistent']);
+  assert.equal(studentRevs.length,1);
+  assert.equal(studentRevs[0].revision,2);
+  assert.ok(!queries[0].includes('teacher_data'));
+
+  // Teacher GET decodes cleanly
+  const gotTeacher=await call('/teacher/classes/c1',{},context);
+  assert.equal(gotTeacher.status,200);
+  assert.equal(gotTeacher.headers.get('X-Class-Revision'),'4');
+  const decodedTeacher=await decodeClass(new Uint8Array(await gotTeacher.arrayBuffer()));
+  assert.equal(decodedTeacher.units.length,2);
+
+  // 7. Delete with stale revision returns 409; valid delete marks and cleans up row
+  const staleDel=await call('/teacher/classes/c1',{
+    method:'DELETE',
+    headers:{Origin:origin,'X-Base-Revision':'3','X-Save-Id':'d1'}
+  },context);
+  assert.equal(staleDel.status,409);
+
+  const del=await call('/teacher/classes/c1',{
+    method:'DELETE',
+    headers:{Origin:origin,'X-Base-Revision':'4','X-Save-Id':'d2'}
+  },context);
+  assert.equal(del.status,200);
+  assert.deepEqual(await del.json(),{class_id:'c1',deleted:true,revision:5,save_id:'d2'});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM class_blobs').get().n,0);
+  assert.equal((await call('/student/classes/c1',{},context)).status,404);
+
+  // Idempotent retry of delete succeeds
+  const delRetry=await call('/teacher/classes/c1',{
+    method:'DELETE',
+    headers:{Origin:origin,'X-Base-Revision':'4','X-Save-Id':'d2'}
+  },context);
+  assert.equal(delRetry.status,200);
 });

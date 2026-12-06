@@ -58,8 +58,9 @@ test('built Classes2 release caches its shell, Web Worker closure, and serves pa
     assert.equal(originalAsset.network,true);
     // API endpoints and /classes navigation must stay network-only.
     assert.equal(dispatchFetch('/api/classes-data/status'),undefined);
-    assert.equal(dispatchFetch('/api/classes-data/teacher/workspace/revisions'),undefined);
-    assert.equal(dispatchFetch('/api/classes-data/teacher/workspace?active=1','cors','POST'),undefined);
+    assert.equal(dispatchFetch('/api/classes-data/teacher/classes/revisions'),undefined);
+    assert.equal(dispatchFetch('/api/classes-data/teacher/classes/c1','cors','POST'),undefined);
+    assert.equal(dispatchFetch('/api/classes-data/student/classes/c1'),undefined);
     assert.equal(dispatchFetch('/classes','navigate'),undefined);
     async function readiness(){
       let result;

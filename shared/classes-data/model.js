@@ -97,6 +97,12 @@ export async function* validateClass(records,{seen=new Set(),verifyDefinitions=t
   }
   if(!course)fail('Missing class root');
 }
+export async function validateSingleClass(course){
+  object(course,'class');
+  const seen=new Set();
+  for await(const record of validateClass(classRecords(course),{seen})){void record;}
+  return JSON.parse(canonicalJson(course));
+}
 export async function validateWorkspace(v){
   keys(v,['schema_version','teacher_id','revision','classes'],['archive_catalog','archive_catalog_revision']);
   if(v.schema_version!==PROTOCOL_VERSION)fail('Unsupported workspace schema');

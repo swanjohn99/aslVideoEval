@@ -1,0 +1,91 @@
+// Pure, JSON-native per-class projections for Student Studio and Teacher Studio.
+// No browser or Worker I/O.
+import {publicAssessment} from './instructional-content.js';
+import {own} from './contracts.js';
+
+const arrays=v=>Array.isArray(v)?v:[];
+
+export function isInactiveClass(course,now=Date.now()){
+  return Boolean(course&&course.publication_state!=='draft'&&course.ends_at!=null&&course.ends_at<=now);
+}
+
+function projectStudentItem(item){
+  if(!item||item.publication_state!=='published')return null;
+  const base={
+    id:item.id,
+    type:item.type,
+    title:item.title,
+    publication_state:'published',
+    starts_at:item.starts_at??null,
+    ends_at:item.ends_at??null,
+    description:item.description??null,
+    asset_id:item.asset_id??null
+  };
+  if(own(item,'start_origin'))base.start_origin=item.start_origin;
+  if(own(item,'end_origin'))base.end_origin=item.end_origin;
+  if(item.type==='assignment'){
+    base.group_id=item.group_id;
+    base.version=item.version;
+    base.predecessor_id=item.predecessor_id??null;
+    base.due_at=item.due_at??null;
+    base.grace_days=item.grace_days??0;
+    base.closes_at=item.closes_at??null;
+    base.close_origin=item.close_origin??null;
+    base.definition_revision=item.definition_revision;
+    if(own(item,'assessment')&&item.assessment!=null){
+      base.assessment=publicAssessment(item.assessment);
+    }
+  }
+  return base;
+}
+
+function projectStudentUnit(unit){
+  if(!unit||unit.publication_state!=='published')return null;
+  const result={
+    id:unit.id,
+    title:unit.title,
+    publication_state:'published',
+    starts_at:unit.starts_at??null,
+    ends_at:unit.ends_at??null,
+    items:arrays(unit.items).map(projectStudentItem).filter(Boolean)
+  };
+  if(own(unit,'start_origin'))result.start_origin=unit.start_origin;
+  if(own(unit,'end_origin'))result.end_origin=unit.end_origin;
+  return result;
+}
+
+// Sanitized student-facing class document.
+// Returns null for draft classes; strips drafts, teacher notes, favorites/tags,
+// rosters (submission_student_ids), and quiz answer keys (correct_choice).
+export function projectStudentClass(course){
+  if(!course||course.publication_state!=='published')return null;
+  const result={
+    id:course.id,
+    title:course.title,
+    publication_state:'published',
+    starts_at:course.starts_at??null,
+    ends_at:course.ends_at??null,
+    timezone:course.timezone,
+    deadline_time:course.deadline_time,
+    units:arrays(course.units).map(projectStudentUnit).filter(Boolean)
+  };
+  if(own(course,'start_origin'))result.start_origin=course.start_origin;
+  if(own(course,'end_origin'))result.end_origin=course.end_origin;
+  return result;
+}
+
+// Teacher Studio view filter: shows published (active and ended/inactive) classes
+// and hides all draft classes, units, and items while keeping teacher fields intact.
+export function filterTeacherStudioClasses(classes){
+  return arrays(classes)
+    .filter(c=>c&&c.publication_state==='published')
+    .map(c=>({
+      ...c,
+      units:arrays(c.units)
+        .filter(u=>u&&u.publication_state==='published')
+        .map(u=>({
+          ...u,
+          items:arrays(u.items).filter(i=>i&&i.publication_state==='published')
+        }))
+    }));
+}
