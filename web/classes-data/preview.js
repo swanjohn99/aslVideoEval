@@ -93,10 +93,16 @@ function renderOfflineReadiness(){
 }
 function renderControls(){
   renderSaveStatus();
+  const offline=navigator.onLine===false;
+  const editableNow=Boolean(writes&&latest&&!latest.readOnly);
+  const showSave=editableNow&&(offline||latest.saveableCount>0);
+  const showDiscard=editableNow&&(offline||latest.canDiscard);
   $('add-class').disabled=!canEdit();
-  $('save').disabled=!writes||busy||!latest||latest.readOnly||!(latest.saveableCount>0)||navigator.onLine===false;
+  $('save').hidden=!showSave;
+  $('save').disabled=!showSave||busy||!(latest?.saveableCount>0)||offline;
   $('refresh').disabled=busy||!latest?.dashboard;
-  $('discard-reload').disabled=busy||!latest?.canDiscard||navigator.onLine===false;
+  $('discard-reload').hidden=!showDiscard;
+  $('discard-reload').disabled=!showDiscard||busy||!latest?.canDiscard||offline;
   $('correct').hidden=!writes||!(latest?.rejectedCount>0);
   if(latest){
     const emptyOffline=!latest.dashboard&&latest.status==='offline';
@@ -192,13 +198,21 @@ function contentRow(item,course,enabled,match){
   group.append(row);return group;
 }
 function renderClassAlert(c,cs){
-  if(!cs||(!cs.conflict&&!cs.rejected))return null;
+  if(!cs||cs.status==='clean'||cs.status==='sending')return null;
   const box=el('div','classes2-class-alert');
   box.setAttribute('role','alert');
-  const msg=el('span','',cs.conflict
+  const msgText=cs.conflict
     ? (cs.conflict.message||'A newer version of this class was saved elsewhere. Local changes are preserved.')
-    : (cs.rejected.message||'This class could not be saved.'));
+    : cs.rejected
+      ? (cs.rejected.message||'This class could not be saved.')
+      : cs.status==='pending-offline'
+        ? 'Changes saved locally while offline.'
+        : 'Unsaved changes for this class.';
+  const msg=el('span','',msgText);
   const actions=el('div','classes2-class-alert-actions');
+  if(!cs.conflict&&!cs.rejected&&(cs.dirty||cs.pending)){
+    actions.append(button('Save class',()=>run(()=>serverAction(()=>adapter.save(c.id),{saving:true})),'primary',busy||navigator.onLine===false));
+  }
   if(cs.rejected){
     actions.append(button('Correct rejected save',()=>run(()=>serverAction(()=>adapter.correctRejected(c.id))),'secondary',busy));
   }

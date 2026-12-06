@@ -48,6 +48,11 @@ test('Classes2 retains the rename pencil on expanded rows and restores controls 
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
   assert.match(entry,/writes&&latest\?\.editable&&!busy/);
   assert.match(entry,/'rename-trigger',!enabled/);
+  assert.match(html,/id="save"[^>]*\bhidden\b/);
+  assert.match(html,/id="discard-reload"[^>]*\bhidden\b/);
+  assert.match(entry,/const showSave=editableNow&&\(offline\|\|latest\.saveableCount>0\)/);
+  assert.match(entry,/const showDiscard=editableNow&&\(offline\|\|latest\.canDiscard\)/);
+  assert.match(entry,/adapter\.save\(c\.id\)/);
 });
 
 test('Classes2 outer schedule labels use the published start immediately, including expanded branches',()=>{
