@@ -15,6 +15,21 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const key of await caches.keys())if(key.startsWith(PREFIX)&&key!==CACHE)await caches.delete(key);
   await self.clients.claim();
 })()));
+self.addEventListener('message',event=>{
+  const port=event.ports[0];
+  if(event.data!=='CHECK_CLASSES2_OFFLINE'||!port)return;
+  event.waitUntil((async()=>{
+    let ready=false;
+    try{
+      if(await caches.has(CACHE)){
+        const cache=await caches.open(CACHE);
+        const entries=await Promise.all(['/classes2',...ASSETS].map(path=>cache.match(path)));
+        ready=entries.every(response=>response?.ok);
+      }
+    }catch{}
+    port.postMessage({ready});
+  })());
+});
 self.addEventListener('fetch',event=>{
   const request=event.request,url=new URL(request.url);
   if(request.method!=='GET'||url.origin!==self.location.origin)return;

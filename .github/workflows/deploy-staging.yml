@@ -43,6 +43,8 @@ jobs:
         run: node --test tests/classes-data/integration/classes2-route.test.js tests/classes-data/integration/classes2-ui.test.js tests/release-verification.test.mjs tests/grant.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
+      - name: Test Classes2 local-first startup and offline cache
+        run: node --test tests/classes-data/browser/workspace.test.js tests/classes-data/integration/classes2-offline-shell.test.js
       - run: npm run build:cloudflare
         env:
           CLIPRESPONSE_MEDIA_V2_ENABLED: '1'

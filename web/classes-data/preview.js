@@ -245,7 +245,8 @@ async function start(){
     return true;
   };
   adapter?.close();
-  adapter=createClassesAdapter({namespace:{environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1},store:createWorkspaceStore({environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1}),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
+  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:1};
+  adapter=createClassesAdapter({namespace,store:createWorkspaceStore(namespace),transport:createPreviewTransport(),prepareSave:preparePreviewSave,comparisonGeneration:comparison,onChange:receive,onError:e=>error(latest?.serverConfirmed?'Saved on server; browser refresh incomplete: '+e.message:e.message),openTab:url=>window.open(url,'_blank','noopener')});
   await adapter.load({beforeFresh});
 }
 $('init').onclick=()=>run(()=>serverAction(async()=>{await request('/bootstrap',{});await start();}));

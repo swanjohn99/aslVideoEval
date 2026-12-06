@@ -1,12 +1,13 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
-import {posix} from 'node:path';
+import {relative,resolve} from 'node:path';
 
 // Derive the exact Classes2 shell dependency closure from the built assets.
 // Preserve query strings used by the HTML/CSS, and include local worker entry
 // points referenced with new URL(..., import.meta.url).
 export async function buildClasses2Offline(root='dist'){
+  root=relative(process.cwd(),resolve(root)).replaceAll('\\','/');
   const origin='https://classes2.invalid', urls=new Set(), scripts=new Set();
   const pathFor=url=>root+new URL(url,origin).pathname;
   async function add(ref,from='/classes2'){
