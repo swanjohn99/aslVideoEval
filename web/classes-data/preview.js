@@ -154,14 +154,14 @@ async function copyClassInvitation(course){
     notice('Invitation link copied. Share it with your students by email.');
   }catch{error('Could not copy the invitation link. Allow clipboard access and try again.');}
 }
-function options(kind,item,enabled,canCopy=enabled,cs=null){
+function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled){
   const choices=[];
   if(kind==='class')choices.push(
     ['Copy invitation link',()=>copyClassInvitation(item),!cs||cs.revision<1||navigator.onLine===false],
     ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
   );
-  choices.push(['Delete '+kind,()=>{if(confirm('Delete '+item.title+' and its descendants from this experiment?'))return command({type:'delete',target_id:item.id});},!enabled]);
+  choices.push(['Delete '+kind,()=>{if(confirm('Delete '+item.title+' and its descendants from this experiment?'))return command({type:'delete',target_id:item.id});},!canDelete]);
   return menu('More options ⌄',choices);
 }
 function downloadOutline(course){
@@ -182,7 +182,7 @@ function classStatusBadge(cs){
   else if(cs.status==='sending')badge.dataset.tone='neutral';
   return badge;
 }
-function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null){
+function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null,canDelete=enabled){
   const row=el('div','accordion-row '+kind+'-accordion-row');row.dataset.accordionId=item.id;
   const expander=button('',toggle,'accordion-toggle'),chevron=el('span','chevron','›');
   chevron.setAttribute('aria-hidden','true');expander.append(chevron);
@@ -206,7 +206,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
       name.append(favorite,students);
     }
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
-  actions.append(options(kind,item,enabled,canCopy,cs));
+  actions.append(options(kind,item,enabled,canCopy,cs,canDelete));
   const meta=el('div',kind==='class'?'class-row-metadata':'schedule-controls');
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
@@ -255,11 +255,12 @@ function renderClass(match){
   const cs=classState(c.id);
   const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
   const readOnlyClass=Boolean(c.read_only||c.archived_at),enabled=canEdit()&&!readOnlyClass&&!blocked;
+  const canDeleteClass=canEdit()&&!blocked&&!c.archived_at;
   const card=el('article','cloud-class teaching-class'+(readOnlyClass?' is-archived':''));
   const alert=renderClassAlert(c,cs);
   if(alert)card.append(alert);
   const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
-  const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit(),cs);marked(row,match.title);card.append(row);
+  const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit(),cs,canDeleteClass);marked(row,match.title);card.append(row);
   if(expanded){
     const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');panel.id='class-panel-'+c.id;
     const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.append(fullTitle);

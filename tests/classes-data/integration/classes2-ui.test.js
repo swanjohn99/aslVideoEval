@@ -202,3 +202,26 @@ test('Classes2 exposes Copy invitation link without hardcoding worker origin and
   assert.match(settingsView,/Accepted invitation/);
   assert.match(settingsView,/selectedRemovalIds/);
 });
+
+test('Classes2 enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{
+  const now=Date.UTC(2026,11,6);
+  const pastClass={
+    id:'c-past',
+    title:'Past Class',
+    publication_state:'published',
+    starts_at:Date.UTC(2026,8,1),
+    ends_at:Date.UTC(2026,10,1),
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:Date.UTC(2026,8,1),ends_at:Date.UTC(2026,10,1),items:[]}]
+  };
+  const workspace={classes:[pastClass]};
+  assert.throws(()=>applyCommand(workspace,{type:'rename',target_id:'c-past',title:'Edited'},{now:()=>now}),{code:'READ_ONLY'});
+  assert.throws(()=>applyCommand(workspace,{type:'delete',target_id:'u1'},{now:()=>now}),{code:'READ_ONLY'});
+  const deleted=applyCommand(workspace,{type:'delete',target_id:'c-past'},{now:()=>now}).workspace;
+  assert.deepEqual(deleted.classes,[]);
+
+  assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled\)/);
+  assert.match(entry,/Delete '\+kind,[^]+?!canDelete\]/);
+  assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
+  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
+});
+

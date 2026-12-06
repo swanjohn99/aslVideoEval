@@ -117,7 +117,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       else fail('READ_ONLY','Past classes are read-only.');
     }else fail('TARGET_DELETED','Item no longer exists.');
   }
-  if(hit&&command.type!=='copy'&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
+  if(hit&&command.type!=='copy'&&!(command.type==='delete'&&hit.kind==='class')&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   switch(command.type){

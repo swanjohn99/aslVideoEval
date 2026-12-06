@@ -327,8 +327,6 @@ export function createClassesAdapter({
 
     if(isClassDelete){
       const targetRec=records[targetClassId];
-      if(targetRec.active===0||isInactiveClass(targetRec.working,now()))
-        throw workspaceError('READ_ONLY','Past classes are read-only.');
       const next=await classStore.markClassForDeletion(targetClassId,targetRec.serial);
       if(next===null){
         delete records[targetClassId];

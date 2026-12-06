@@ -342,3 +342,63 @@ test('adapter tracks accepted student counts across revisions, roster load, and 
   assert.equal(adapter.snapshot().classStates.c1.memberCount,2);
   adapter.close();
 });
+
+test('inactive classes remain read-only for edits and child deletions but can be deleted online and offline',async()=>{
+  const nowValue=1_000_000;
+  const inactiveOnline=course('c-past-1','Past Class Online',{
+    publication_state:'published',
+    starts_at:100_000,
+    ends_at:500_000,
+    units:[{id:'u-past-1',title:'Past Unit',publication_state:'published',starts_at:100_000,ends_at:500_000,items:[]}]
+  });
+  const inactiveOffline=course('c-past-2','Past Class Offline',{
+    publication_state:'published',
+    starts_at:100_000,
+    ends_at:500_000,
+    units:[]
+  });
+  const storage=createMemoryClassStorage();
+  const srv=fakeServer([inactiveOnline,inactiveOffline],()=>nowValue);
+  let isOnline=true;
+  const adapter=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(true),online:()=>isOnline,now:()=>nowValue,onError:()=>{}
+  });
+  await adapter.load();
+
+  const rendered=adapter.snapshot().dashboard.classes_teaching;
+  assert.equal(rendered.find(c=>c.id==='c-past-1').read_only,true);
+  assert.equal(rendered.find(c=>c.id==='c-past-1').inactive,true);
+
+  // Edits and descendant deletions on inactive classes stay blocked
+  await assert.rejects(()=>adapter.edit({type:'rename',target_id:'c-past-1',title:'Blocked'}),{code:'READ_ONLY'});
+  await assert.rejects(()=>adapter.edit({type:'delete',target_id:'u-past-1'}),{code:'READ_ONLY'});
+
+  // Read-only second tab cannot delete an inactive class
+  const reader=createClassesAdapter({
+    namespace:ns,store:createClassStore(ns,{storage}),transport:srv.transport,prepareSave,
+    gate:memoryGate(false),online:()=>true,now:()=>nowValue,onError:()=>{}
+  });
+  await reader.load();
+  await assert.rejects(()=>reader.edit({type:'delete',target_id:'c-past-1'}),{code:'READ_ONLY'});
+  reader.close();
+
+  // Deleting an inactive class online removes it locally and on the server
+  await adapter.edit({type:'delete',target_id:'c-past-1'});
+  assert.equal(srv.rows.has('c-past-1'),false);
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.some(c=>c.id==='c-past-1'),false);
+
+  // Deleting an inactive class offline marks it for deletion and cleans up on reconnect
+  isOnline=false;
+  await adapter.edit({type:'delete',target_id:'c-past-2'});
+  assert.equal(adapter.snapshot().dashboard.classes_teaching.some(c=>c.id==='c-past-2'),false);
+  assert.equal(adapter.snapshot().classStates['c-past-2'].marked_for_deletion,true);
+  assert.equal(srv.rows.has('c-past-2'),true);
+
+  isOnline=true;
+  await adapter.save();
+  assert.equal(srv.rows.has('c-past-2'),false);
+  assert.equal(adapter.snapshot().dirty,false);
+  adapter.close();
+});
+
