@@ -258,8 +258,8 @@ The media service path is the intended integration boundary; actual R2 authoring
 | Shared domain and record validation | [shared/classes-data/model.js](../shared/classes-data/model.js), [contracts.js](../shared/classes-data/contracts.js) |
 | Instructional content and assessment variants | [shared/classes-data/instructional-content.js](../shared/classes-data/instructional-content.js) |
 | Tree browser and schedule rendering | [web/class-browser.js](../web/class-browser.js), [web/schedule-summary.js](../web/schedule-summary.js) |
-| Shared instructional editor | [web/classes-data/instructional-editor.js](../web/classes-data/instructional-editor.js) |
-| Assignment-only editor | [web/classes-data/assessment-editor.js](../web/classes-data/assessment-editor.js) |
+| Node settings dialog & Studio handoff | [web/classes-data/views/node-editor.js](../web/classes-data/views/node-editor.js) |
+| Assignment response configuration | [web/classes-data/assessment-editor.js](../web/classes-data/assessment-editor.js) |
 | Preview UI and controller orchestration | [web/classes-data/preview.js](../web/classes-data/preview.js) |
 | Local commands and render-model transformations | [web/classes-data/render-model.js](../web/classes-data/render-model.js) |
 | Workspace state, revision sync, and archival | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
