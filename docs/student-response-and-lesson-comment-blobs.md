@@ -1,0 +1,160 @@
+# Student Response and Lesson Comment Per-Participant Blobs Design
+
+This document records the agreed technical direction for storing student
+assignment responses, teacher feedback, and lesson comments as strictly
+single-writer per-participant blobs in D1, extending the same local-first
+architecture established in [classes2-per-class-storage.md](classes2-per-class-storage.md).
+
+All behavior conforms to [business-rules.md](business-rules.md).
+
+---
+
+## Core Principle: Strictly Single-Writer Blobs
+
+Every mutable blob in the system has **exactly one writer**:
+
+| Entity | Key | Blob column | Sole writer | Readers |
+|---|---|---|---|---|
+| Class | `class_id` | `teacher_data` / `student_data` | Teacher | Teacher / enrolled students |
+| Assignment response & feedback | `(assignment_id, student_id)` | `submitted_data` | Student | That student + teacher |
+| Assignment response & feedback | `(assignment_id, student_id)` | `teacher_feedback_data` | Teacher | Teacher only (draft/private) |
+| Assignment response & feedback | `(assignment_id, student_id)` | `published_feedback_data` | Teacher | Teacher + that student (once published) |
+| Lesson teacher broadcast | `lesson_id` | `teacher_comments_data` | Teacher | Teacher + enrolled students |
+| Lesson student comments & replies | `(lesson_id, student_id)` | `student_comments_data` | Student | Private: that student + teacher; Public: all enrolled students + teacher |
+| Lesson student comments & replies | `(lesson_id, student_id)` | `teacher_replies_data` | Teacher | Private: that student + teacher; Public: all enrolled students + teacher |
+
+Because no two users ever write to the same blob:
+- There is **zero multi-writer contention**—including on public lesson discussions.
+- Public vs. private lesson discussions use the **exact same storage layout**; privacy is purely a read-scope check, so toggling public ↔ private requires zero data migration.
+- Written responses, video quiz answers, and video submission metadata all live inside one student JSON blob per `(assignment_id, student_id)`, replacing separate D1 tables (`written_responses`, `written_response_reviews`, `quiz_answers`, etc.).
+
+---
+
+## 1. Assignment Responses & Teacher Feedback
+
+### Proposed D1 schema (`assignment_response_blobs`)
+
+One row per participating `(assignment_id, student_id)`:
+
+- `assignment_id TEXT NOT NULL`
+- `student_id TEXT NOT NULL`
+- `class_id TEXT NOT NULL`
+- `assignment_version TEXT NOT NULL` — concrete assignment/content revision the student started on
+- `started_at INTEGER NOT NULL` — set when the student first interacts with the assignment
+- `submitted_at INTEGER` — server-trusted timestamp of the latest accepted submission (`NULL` while only started)
+- `student_revision INTEGER NOT NULL DEFAULT 0` — increments on every accepted student submit/checkpoint update
+- `teacher_revision INTEGER NOT NULL DEFAULT 0` — increments on every teacher feedback save/publish
+- `published_at INTEGER` — set when teacher feedback is published
+- `locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1))` — set once teacher starts evaluating or assignment closes/freezes
+- `submitted_data BLOB` — gzip-compressed JSON of the student's accepted work (`NULL` while only started)
+- `teacher_feedback_data BLOB` — gzip-compressed JSON of teacher draft feedback and private notes (never returned to students)
+- `published_feedback_data BLOB` — gzip-compressed JSON of sanitized student-visible feedback (written on publish)
+- `updated_at INTEGER NOT NULL`
+- `PRIMARY KEY (assignment_id, student_id)`
+- Index on `(class_id, student_id)` for student sync and `(assignment_id, submitted_at)` for teacher inbox/review queries.
+
+### `submitted_data` JSON shape
+
+All student response types for an assignment live inside this single JSON document:
+
+```json
+{
+  "video": {
+    "asset_id": "asset_...",
+    "submitted_at": 1765123456789,
+    "recording_source": "camera"
+  },
+  "written": {
+    "text": "...",
+    "submitted_at": 1765123500000
+  },
+  "quiz": {
+    "answers": [
+      {
+        "question_id": "q_1",
+        "answer": "2",
+        "answered_at": 1765123400000
+      }
+    ],
+    "completed": true
+  }
+}
+```
+
+*(Media binaries stay in R2 and are referenced by `asset_id`, with independent access authorization.)*
+
+### Submission workflows
+
+1. **"Started working" signal (no draft storage on server):**
+   - Clicking into the written response box, starting a video recording, saving/uploading a video, answering a quiz checkpoint, or starting a timed attempt sends a one-time idempotent request (`INSERT OR IGNORE` into `assignment_response_blobs` with `started_at`, `assignment_version`, and `submitted_data = NULL`).
+   - This immediately marks the assignment version as having started student work so teacher edits trigger the versioned replacement flow per [business-rules.md](business-rules.md), without any autosave traffic or server-side draft storage.
+2. **Written responses (local draft + explicit Submit):**
+   - Drafts are saved locally in browser storage only, tagged with `(account_id, assignment_id, assignment_version)`.
+   - Clicking the written **Submit** button updates `written` inside `submitted_data`, stamps `submitted_at`, and increments `student_revision` (guarded by `expected_student_revision`).
+   - On a second device with no local draft, opening an already-submitted assignment loads `submitted_data.written.text` into the editor; editing creates a local draft, and clicking **Submit** checks `student_revision` so a stale device cannot silently overwrite a newer submission.
+3. **Video responses (Save / Upload *is* Submit):**
+   - Clicking **Save / Upload** uploads the video to R2 and submits the video `asset_id` into `submitted_data.video` on `(assignment_id, student_id)`.
+   - On assignments with both video and written responses, video Save/Upload and written Submit operate independently on their respective fields in `submitted_data`.
+4. **Video quizzes (Edpuzzle-style checkpoints):**
+   - Playback pauses at each checkpoint until the student clicks **Submit** for that checkpoint.
+   - Submitting a checkpoint locks that question's answer, appends it to `submitted_data.quiz.answers` on `(assignment_id, student_id)`, increments `student_revision`, and unlocks the next segment of video.
+   - When the final checkpoint is submitted, `submitted_data.quiz.completed` becomes `true`.
+5. **Timed evaluations:**
+   - Starting a timed attempt requires being online and continues to record attempt start time and attempt count server-side so timers and attempt limits cannot be bypassed by clearing local storage or switching browsers.
+6. **Offline drafts & version conflict recovery:**
+   - Ordinary written and quiz work can proceed offline in browser storage.
+   - On reconnect, if the teacher updated or replaced the assignment while the student was offline, the version mismatch is detected via `assignment_version`, the student's local draft is preserved on-device, and the UI prompts the student to review/copy their work into the updated version.
+7. **Teacher feedback & publication:**
+   - Teacher draft feedback and private notes are written only to `teacher_feedback_data` (bumping `teacher_revision`).
+   - Starting evaluation sets `locked = 1` on `(assignment_id, student_id)` so the student can no longer overwrite `submitted_data`.
+   - Publishing copies the sanitized student-visible feedback into `published_feedback_data` and sets `published_at`.
+   - Even if a student is later removed from the class, they retain read access to their own `(assignment_id, student_id)` `submitted_data` and `published_feedback_data`.
+
+---
+
+## 2. Lesson Comments (Public as a Special Case of Private)
+
+### Proposed D1 schema
+
+1. **Teacher class-wide comments (`lesson_teacher_comment_blobs`):**
+   - `lesson_id TEXT PRIMARY KEY`
+   - `class_id TEXT NOT NULL`
+   - `teacher_id TEXT NOT NULL`
+   - `revision INTEGER NOT NULL DEFAULT 0`
+   - `teacher_comments_data BLOB NOT NULL` — gzip-compressed JSON array of class-wide teacher comments (timestamp, text, optional video `asset_id`, created_at)
+   - `updated_at INTEGER NOT NULL`
+
+2. **Per-student comments and attached teacher replies (`lesson_student_comment_blobs`):**
+   - `lesson_id TEXT NOT NULL`
+   - `student_id TEXT NOT NULL`
+   - `class_id TEXT NOT NULL`
+   - `student_revision INTEGER NOT NULL DEFAULT 0`
+   - `teacher_revision INTEGER NOT NULL DEFAULT 0`
+   - `student_comments_data BLOB` — gzip-compressed JSON array of that student's comments
+   - `teacher_replies_data BLOB` — gzip-compressed JSON array of teacher replies attached to specific `comment_id`s in `student_comments_data`
+   - `updated_at INTEGER NOT NULL`
+   - `PRIMARY KEY (lesson_id, student_id)`
+   - Index on `(lesson_id)` for public/teacher fetches and `(class_id, student_id)` for student sync.
+
+### Flat comment & reply rules
+
+- **No multi-level student replies:** Clicking reply on any comment simply positions the student's new comment at that timestamp/spot and appends it to that student's own `student_comments_data` blob.
+- **Attached teacher replies only:** When the teacher replies to a student's comment, the reply is written to `teacher_replies_data` on that student's `(lesson_id, student_id)` row with `target_comment_id`. Because `student_comments_data` and `teacher_replies_data` are separate columns with independent revisions, student and teacher writes never conflict.
+
+### Visibility & toggling public ↔ private
+
+- **Private lesson (`comments_private = 1`):**
+  - Student reads: `lesson_teacher_comment_blobs` for `lesson_id` + their own `(lesson_id, student_id)` row (`student_comments_data` and `teacher_replies_data`).
+  - Teacher reads: `lesson_teacher_comment_blobs` + all `lesson_student_comment_blobs` rows for `lesson_id`.
+- **Public lesson (`comments_private = 0`):**
+  - Enrolled student reads: `lesson_teacher_comment_blobs` + **all** `lesson_student_comment_blobs` rows for `lesson_id`.
+  - Teacher reads: same as private.
+- **Client rendering:** The browser merges the returned blobs, sorts comments by timestamp/created_at, and attaches each entry in `teacher_replies_data` to its matching `target_comment_id`.
+- **Toggling privacy:** Flipping `comments_private` on the lesson immediately changes which rows students are authorized to read—no rows are moved, rewritten, or lost.
+
+---
+
+## 3. Sync & Bandwidth Efficiency
+
+- **Revision-based incremental sync:** Just like `class_blobs`, lightweight metadata endpoints return `(id, student_revision, teacher_revision, published_at)` with zero BLOB reads; clients only download blobs whose revision changed since their last IndexedDB cache update.
+- **Optimistic concurrency per writer:** Every write checks `expected_revision` (and an idempotency `client_request_id` for retries) so a stale tab/device cannot silently overwrite a newer save from the same user on another device.

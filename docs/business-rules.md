@@ -54,6 +54,20 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Correct quiz answers and private evaluation material must not be included in student-facing instructional content before authorized release. Student responses, attempts, and evaluations are separate from the editable definition and remain attached to their accepted definition version.
 - Formatted text includes references to embedded images, videos and attachments. Files are independently authorized; references alone do not grant access.
 
+## Student responses and submission
+
+- Written response drafts remain local on the student's device until the student explicitly submits the written response. Video responses are submitted directly when the student saves or uploads a video. On assignments that include both video and written responses, video and written work are submitted independently.
+- While an assignment is open and not locked by teacher evaluation, students can edit and resubmit their work, including from another device starting from their last accepted submission.
+- Interacting with an assignment response—clicking into the written response, starting a recording, saving or uploading a video, answering a quiz checkpoint, or starting a timed attempt—records that the student has started working on that assignment version so its content is protected.
+- Starting a timed evaluation requires being online so the timer and attempt limit are enforced. Ordinary assignments and video quizzes may be worked on offline; if the teacher updates the assignment before the student reconnects, preserve the student's local draft so they can review and copy their work into the updated version.
+- Video quizzes follow an Edpuzzle-style checkpoint flow: playback pauses at each checkpoint until the student submits an answer for that checkpoint, which locks that checkpoint answer and unlocks the next section of the video.
+
+## Lesson discussions and comment privacy
+
+- Lesson discussions do not have multi-level student reply threads. Clicking reply on a comment only positions the student's new comment at that timestamp/spot.
+- Only teacher replies are attached to a student's comment.
+- In public lesson discussions, all enrolled students and the teacher see class-wide teacher comments, all students' comments, and attached teacher replies. In private lesson discussions, students see class-wide teacher comments plus only their own comments and the teacher's attached replies, while the teacher sees all comments and replies. Toggling a lesson between public and private changes visibility without losing existing comments.
+
 ## Class invitations and enrollment
 
 - Each saved class has one stable, unique invitation link backed by an independent invitation code. Copied classes receive their own distinct invitation links.
