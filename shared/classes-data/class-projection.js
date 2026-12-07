@@ -89,3 +89,56 @@ export function filterTeacherStudioClasses(classes){
         }))
     }));
 }
+
+function collectDescriptionAssetIds(node,out){
+  if(!node||typeof node!=='object')return;
+  if(Array.isArray(node)){
+    for(const child of node)collectDescriptionAssetIds(child,out);
+    return;
+  }
+  if(node.type==='attachment'&&typeof node.id==='string'&&node.id.startsWith('attachment:')){
+    out.add(node.id);
+  }
+  if(typeof node.asset_id==='string'&&node.asset_id.trim()){
+    out.add(node.asset_id.trim());
+  }
+  if(Array.isArray(node.children))collectDescriptionAssetIds(node.children,out);
+}
+
+// Extracts deduplicated, sorted published asset and rich-text attachment IDs
+// from a projected student class document (runs in the browser Web Worker).
+export function collectStudentAssetIds(studentCourse){
+  if(!studentCourse||studentCourse.publication_state!=='published')return [];
+  const ids=new Set();
+  for(const unit of arrays(studentCourse.units)){
+    if(!unit||unit.publication_state!=='published')continue;
+    for(const item of arrays(unit.items)){
+      if(!item||item.publication_state!=='published')continue;
+      if(typeof item.asset_id==='string'&&item.asset_id.trim())ids.add(item.asset_id.trim());
+      if(item.description!=null)collectDescriptionAssetIds(item.description,ids);
+    }
+  }
+  return [...ids].sort();
+}
+
+// Structural validation for a decompressed student_data blob in the browser.
+export function validateStudentClass(course){
+  if(!course||typeof course!=='object'||Array.isArray(course))throw new Error('Invalid student class document');
+  if(typeof course.id!=='string'||!course.id.trim())throw new Error('Invalid student class ID');
+  if(typeof course.title!=='string'||!course.title.trim())throw new Error('Invalid student class title');
+  if(course.publication_state!=='published')throw new Error('Student class must be published');
+  if(!Array.isArray(course.units))throw new Error('Invalid student class units');
+  for(const unit of course.units){
+    if(!unit||typeof unit!=='object'||typeof unit.id!=='string'||!unit.id.trim()||!Array.isArray(unit.items)){
+      throw new Error('Invalid student unit');
+    }
+    for(const item of unit.items){
+      if(!item||typeof item!=='object'||typeof item.id!=='string'||!item.id.trim()||
+        (item.type!=='lesson'&&item.type!=='assignment')){
+        throw new Error('Invalid student item');
+      }
+    }
+  }
+  return course;
+}
+

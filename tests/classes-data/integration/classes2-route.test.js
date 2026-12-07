@@ -20,6 +20,7 @@ const call=(path,options={},context=env,user=defaultTeacher)=>{
 
 const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
 const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
+const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -27,6 +28,32 @@ function sqliteEnv(t){
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(m0127);
   db.exec(m0128);
+  db.exec(m0129);
+  db.exec(`
+    CREATE TABLE assets (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'reference',
+      filename TEXT NOT NULL DEFAULT 'video.mp4',
+      mime TEXT NOT NULL DEFAULT 'video/mp4',
+      size INTEGER NOT NULL DEFAULT 100,
+      duration REAL DEFAULT 10,
+      width INTEGER DEFAULT 640,
+      height INTEGER DEFAULT 480,
+      archive_expires_at INTEGER,
+      archive_deleted_at INTEGER
+    );
+    CREATE TABLE rich_text_attachments (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      ready INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE media_workflows (
+      id TEXT PRIMARY KEY,
+      asset_id TEXT,
+      status TEXT NOT NULL
+    );
+  `);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -99,12 +126,16 @@ test('Classes2 requires authentication, embeds signed-in identity in shell, and 
   assert.match(html,/name="classes2-user" content="[^"]*prof@example\.edu/);
 });
 
-async function buildSaveRequest(course,{baseRevision,saveId,now}={}){
-  const {teacher_bytes,student_bytes,active}=await encodeClass(course,now);
+async function buildSaveRequest(course,{baseRevision,saveId,now,extraAssetIds=[]}={}){
+  const {teacher_bytes,student_bytes,active,student_asset_ids}=await encodeClass(course,now);
+  const allAssets=[...student_asset_ids,...extraAssetIds];
+  const assetBytes=allAssets.length?new TextEncoder().encode(JSON.stringify(allAssets)):null;
   const studentLen=student_bytes?student_bytes.byteLength:0;
-  const body=new Uint8Array(teacher_bytes.byteLength+studentLen);
+  const assetLen=assetBytes?assetBytes.byteLength:0;
+  const body=new Uint8Array(teacher_bytes.byteLength+studentLen+assetLen);
   body.set(teacher_bytes,0);
   if(student_bytes)body.set(student_bytes,teacher_bytes.byteLength);
+  if(assetBytes)body.set(assetBytes,teacher_bytes.byteLength+studentLen);
   return {
     method:'POST',
     headers:{
@@ -114,7 +145,8 @@ async function buildSaveRequest(course,{baseRevision,saveId,now}={}){
       'X-Save-Id':saveId,
       'X-Class-Active':String(active),
       'X-Teacher-Byte-Length':String(teacher_bytes.byteLength),
-      'X-Student-Byte-Length':String(studentLen)
+      'X-Student-Byte-Length':String(studentLen),
+      ...(assetLen?{'X-Student-Assets-Byte-Length':String(assetLen)}:{})
     },
     body
   };
@@ -192,12 +224,25 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
       {id:'u-draft',title:'Secret Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[]}
     ]
   });
-  save=await call('/teacher/classes/c1',await buildSaveRequest(published,{baseRevision:1,saveId:'s2'}),context);
+  // Seed one teacher-owned asset and one foreign asset owned by another teacher
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,mime,size) VALUES('vid-1','teacher','quiz.mp4','video/mp4',512)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,mime,size) VALUES('foreign-vid','other-teacher','secret.mp4','video/mp4',512)`).run();
+
+  save=await call('/teacher/classes/c1',await buildSaveRequest(published,{baseRevision:1,saveId:'s2',extraAssetIds:['foreign-vid']}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:2,student_revision:1,active:1,save_id:'s2'});
 
+  // Unenrolled user cannot fetch student class, revisions, or assets
+  const studentUser={id:'student-1',email:'s1@example.edu',display_name:'Student One',studio_view:'participating',onboarding_pending:0};
+  assert.equal((await call('/student/classes/c1',{},context,studentUser)).status,404);
+  assert.deepEqual((await (await call('/student/classes/revisions',{},context,studentUser)).json()).classes,[]);
+  assert.deepEqual((await (await call('/student/assets',{},context,studentUser)).json()).assets,[]);
+
+  // Enroll student-1 in class_blob_memberships
+  db.prepare(`INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m1','c1','s1@example.edu','student-1',1000)`).run();
+
   // Student GET returns sanitized class: no draft unit, no draft lesson, no favorite/tags, no roster, no correct_choice!
-  const studentRes=await call('/student/classes/c1',{},context);
+  const studentRes=await call('/student/classes/c1',{},context,studentUser);
   assert.equal(studentRes.status,200);
   assert.equal(studentRes.headers.get('X-Student-Revision'),'1');
   const rawStudentJson=await new Response(new Blob([await studentRes.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
@@ -209,6 +254,23 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   assert.equal('submission_student_ids' in rawStudentJson.units[0].items[0],false);
   assert.equal('correct_choice' in rawStudentJson.units[0].items[0].assessment.questions[0],false);
   assert.deepEqual(rawStudentJson.units[0].items[0].assessment.questions[0].choices,['Hello','Bye']);
+
+  // Student revisions endpoint reads zero BLOBs
+  queries.length=0;
+  const studentRevRes=await call('/student/classes/revisions',{},context,studentUser);
+  assert.equal(studentRevRes.status,200);
+  const studentRevJson=await studentRevRes.json();
+  assert.equal(studentRevJson.classes.length,1);
+  assert.equal(studentRevJson.classes[0].class_id,'c1');
+  assert.equal(studentRevJson.classes[0].revision,1);
+  assert.ok(!queries.some(sql=>sql.includes('teacher_data')||/SELECT[^F]*student_data/i.test(sql)));
+
+  // Student assets endpoint returns only teacher-owned published assets (foreign-vid is excluded)
+  const studentAssetsRes=await call('/student/assets',{},context,studentUser);
+  assert.equal(studentAssetsRes.status,200);
+  const studentAssetsJson=await studentAssetsRes.json();
+  assert.deepEqual(studentAssetsJson.assets.map(a=>a.id),['vid-1']);
+  assert.equal(studentAssetsJson.assets[0].filename,'quiz.mp4');
 
   // 3. Edit ONLY the draft unit + favorite -> teacher_revision bumps to 3, student_revision STAYS 1!
   const draftOnlyEdit=structuredClone(published);

@@ -1,10 +1,11 @@
-import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
+import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
 import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
 const CLASS_LIMIT=MAX_PART_SIZE;
+const STUDENT_ASSETS_LIMIT=65_536;
 const reply=(value,status=200,extraHeaders={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extraHeaders}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,9 +50,13 @@ function parseRevisionHeaders(req,{minBase=0}={}){
   return {base_revision:Number(raw),save_id};
 }
 
-function parseByteLengthHeader(req,name,{min=0,max=CLASS_LIMIT}={}){
+function parseByteLengthHeader(req,name,{min=0,max=CLASS_LIMIT,optional=false}={}){
   const raw=req.headers.get(name);
-  if(raw===null||!/^\d+$/.test(raw)){
+  if(raw===null){
+    if(optional)return 0;
+    throw Object.assign(new Error(`Invalid ${name} header`),{status:400});
+  }
+  if(!/^\d+$/.test(raw)){
     throw Object.assign(new Error(`Invalid ${name} header`),{status:400});
   }
   const value=Number(raw);
@@ -71,14 +76,15 @@ function parseClassSaveHeaders(req){
   }
   const teacher_length=parseByteLengthHeader(req,'X-Teacher-Byte-Length',{min:1,max:CLASS_LIMIT});
   const student_length=parseByteLengthHeader(req,'X-Student-Byte-Length',{min:0,max:CLASS_LIMIT});
-  return {active:Number(rawActive),teacher_length,student_length};
+  const assets_length=parseByteLengthHeader(req,'X-Student-Assets-Byte-Length',{min:0,max:STUDENT_ASSETS_LIMIT,optional:true});
+  return {active:Number(rawActive),teacher_length,student_length,assets_length};
 }
 
 const hasGzipHeader=bytes=>bytes.byteLength>=3&&bytes[0]===31&&bytes[1]===139&&bytes[2]===8;
 
-async function readClassBlobs(req,teacherLength,studentLength){
+async function readClassBlobs(req,teacherLength,studentLength,assetsLength=0){
   if(!req.body)throw Object.assign(new Error('Missing request body'),{status:400});
-  const totalLength=teacherLength+studentLength;
+  const totalLength=teacherLength+studentLength+assetsLength;
   let bytes;
   try{
     bytes=await readBounded(req.body,totalLength);
@@ -93,11 +99,23 @@ async function readClassBlobs(req,teacherLength,studentLength){
   if(!hasGzipHeader(teacher_data)){
     throw Object.assign(new Error('Invalid gzip teacher class body'),{status:400});
   }
-  const student_data=studentLength>0?bytes.subarray(teacherLength):null;
+  const student_data=studentLength>0?bytes.subarray(teacherLength,teacherLength+studentLength):null;
   if(student_data&&!hasGzipHeader(student_data)){
     throw Object.assign(new Error('Invalid gzip student class body'),{status:400});
   }
-  return {teacher_data,student_data};
+  let student_asset_ids=[];
+  if(assetsLength>0){
+    try{
+      const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(teacherLength+studentLength)));
+      if(!Array.isArray(parsed)||parsed.length>1000||parsed.some(id=>typeof id!=='string'||!id||id.length>128)){
+        throw new Error('Invalid student asset IDs');
+      }
+      student_asset_ids=parsed;
+    }catch{
+      throw Object.assign(new Error('Invalid student asset ID list'),{status:400});
+    }
+  }
+  return {teacher_data,student_data,student_asset_ids};
 }
 
 function decodeClassId(segment){
@@ -136,13 +154,35 @@ export async function handleClasses2(req,env,user,path){
     }
   }
 
+  if(route==='/student/classes/revisions'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const classes=await loadEnrolledStudentClassRevisions(env.DB,owner);
+      return reply({classes});
+    }catch(e){
+      console.error('Classes2 student revision check failed',e);
+      return error('RETRYABLE','Student class revision check failed.',503);
+    }
+  }
+
+  if(route==='/student/assets'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const assets=await loadEnrolledStudentAssets(env.DB,owner);
+      return reply({assets});
+    }catch(e){
+      console.error('Classes2 student assets load failed',e);
+      return error('RETRYABLE','Student asset metadata request failed.',503);
+    }
+  }
+
   const studentMatch=/^\/student\/classes\/([^/]+)$/.exec(route);
   if(studentMatch){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const classId=decodeClassId(studentMatch[1]);
     if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
     try{
-      const result=await loadStudentClass(env.DB,classId);
+      const result=await loadEnrolledStudentClass(env.DB,owner,classId);
       if(!result)return error('NOT_FOUND','Published class not found.',404);
       return new Response(result.data,{
         headers:{
@@ -237,14 +277,15 @@ export async function handleClasses2(req,env,user,path){
     if(req.method==='POST'){
       if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
       const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
-      const {active,teacher_length,student_length}=parseClassSaveHeaders(req);
-      const {teacher_data,student_data}=await readClassBlobs(req,teacher_length,student_length);
+      const {active,teacher_length,student_length,assets_length}=parseClassSaveHeaders(req);
+      const {teacher_data,student_data,student_asset_ids}=await readClassBlobs(req,teacher_length,student_length,assets_length);
       const receipt=await saveTeacherClass(env.DB,owner,classId,{
         base_revision,
         save_id,
         active,
         teacher_data,
-        student_data
+        student_data,
+        student_asset_ids
       });
       return reply(receipt);
     }

@@ -85,16 +85,31 @@ One row per `class_id`:
 
 ## Student Studio
 
-- **Per-class IndexedDB store:** Keyed by `class_id` across all teachers the
-  student is enrolled with.
-- **Sync flow:** Online startup/refresh checks current enrollments joined with
-  `class_blobs` metadata (`class_id, active, student_revision, updated_at`
-  where `student_data IS NOT NULL AND marked_for_deletion = 0`).
-  - Downloads `student_data` only for classes whose `student_revision` changed.
+- **Per-class IndexedDB store (`web/classes-data/student-studio-store.js`):**
+  Keyed by `class_id` across all teachers the student is enrolled with, reusing
+  `createIndexedClassStorage` and browser Web Worker gunzip (`decodeStudentClass`).
+- **Sync flow:**
+  - Online startup/refresh calls `GET /api/classes-data/student/classes/revisions`,
+    joining `class_blob_memberships` with `class_blobs` metadata
+    (`class_id, active, student_revision, updated_at` where
+    `student_data IS NOT NULL AND marked_for_deletion = 0`, zero BLOB reads).
+  - Downloads `GET /api/classes-data/student/classes/:classId` (enrollment-gated)
+    only for classes whose `student_revision` changed.
   - Evicts from IndexedDB any `class_id` no longer returned (unenrollment,
     unpublish, or class deletion takes effect on reconnect).
   - Archived/inactive classes stop changing `student_revision` and are cached
     locally without repeat downloads.
+- **Browser-offloaded media authorization & metadata (`migrations-personal/0129_class_blob_assets.sql`):**
+  - On teacher save, the browser Web Worker extracts published `asset_id`s and
+    rich-text attachment IDs (`collectStudentAssetIds`) and appends them via
+    `X-Student-Assets-Byte-Length`. The Worker verifies teacher ownership in D1
+    and syncs `class_blob_assets(class_id, asset_id)` without decompressing blobs.
+  - `GET /api/classes-data/student/assets`, `/media/:id`, thumbnails, and
+    rich-text attachments authorize via indexed joins across
+    `class_blob_memberships`, `class_blob_assets`, and published `class_blobs`.
+- **Browser-side projection (`web/classes-data/student-studio-projection.js`):**
+  Computes class/unit/lesson/assignment visibility, schedules, quizzes, and
+  replacement version nesting locally from cached `student_data` blobs.
 - **Per-student operational data stays separate:** Enrollment,
   `submission_student_ids` eligibility, individual extensions, attempts,
   submissions, and returned feedback remain outside `student_data`.

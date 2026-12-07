@@ -56,7 +56,40 @@ export async function loadTeacherClass(database,teacherId,classId){
   };
 }
 
-export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null},now=Date.now()){
+async function verifyOwnedIds(db,table,teacherId,ids){
+  if(!ids.length)return [];
+  const verified=[];
+  for(let i=0;i<ids.length;i+=80){
+    const slice=ids.slice(i,i+80);
+    const placeholders=slice.map(()=>'?').join(',');
+    const {results}=await db.prepare(
+      `SELECT id FROM ${table} WHERE owner_id=? AND id IN (${placeholders})`
+    ).bind(teacherId,...slice).all();
+    for(const row of results||[])verified.push(row.id);
+  }
+  return verified;
+}
+
+async function syncClassBlobAssets(db,teacherId,classId,studentData,studentAssetIds){
+  const raw=studentData&&Array.isArray(studentAssetIds)?[...new Set(studentAssetIds.filter(validId))]:[];
+  let owned=[];
+  if(raw.length){
+    const attachments=raw.filter(id=>id.startsWith('attachment:'));
+    const assets=raw.filter(id=>!id.startsWith('attachment:'));
+    const [verifiedAssets,verifiedAttachments]=await Promise.all([
+      verifyOwnedIds(db,'assets',teacherId,assets),
+      verifyOwnedIds(db,'rich_text_attachments',teacherId,attachments)
+    ]);
+    owned=[...new Set([...verifiedAssets,...verifiedAttachments])];
+  }
+  const statements=[
+    db.prepare('DELETE FROM class_blob_assets WHERE class_id=?').bind(classId),
+    ...owned.map(assetId=>db.prepare('INSERT OR IGNORE INTO class_blob_assets(class_id,asset_id) VALUES(?,?)').bind(classId,assetId))
+  ];
+  await db.batch(statements);
+}
+
+export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[]},now=Date.now()){
   if(!validId(teacherId)||!validId(classId)||!validId(save_id)||!validActive(active)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
     !Number.isSafeInteger(now)||now<0||
@@ -69,12 +102,13 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   if(base_revision===0){
     const studentRevision=student_data?1:0;
+    let receipt=null;
     try{
       await db.prepare(`
         INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
         VALUES(?,?,?,?,?,?,?,?,0,?)
       `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now).run();
-      return {class_id:classId,revision,student_revision:studentRevision,active,save_id};
+      receipt={class_id:classId,revision,student_revision:studentRevision,active,save_id};
     }catch(error){
       const existing=await db.prepare(
         'SELECT teacher_id,teacher_revision,student_revision,active,last_save_id FROM class_blobs WHERE class_id=?'
@@ -85,6 +119,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
       throw error;
     }
+    await syncClassBlobAssets(db,teacherId,classId,student_data,student_asset_ids);
+    return receipt;
   }
 
   const existing=await db.prepare(
@@ -100,6 +136,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const studentChanged=!bytesEqual(oldStudent,student_data);
   const nextStudentRevision=studentChanged?existing.student_revision+1:existing.student_revision;
 
+  let receipt=null;
   try{
     const result=await db.prepare(`
       UPDATE class_blobs
@@ -116,7 +153,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       }
       throw changed();
     }
-    return {class_id:classId,revision,student_revision:nextStudentRevision,active,save_id};
+    receipt={class_id:classId,revision,student_revision:nextStudentRevision,active,save_id};
   }catch(error){
     if(error?.code==='WORKSPACE_CHANGED')throw error;
     const head=await db.prepare(
@@ -128,6 +165,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     if(String(error).includes('WORKSPACE_CHANGED'))throw changed();
     throw error;
   }
+  await syncClassBlobAssets(db,teacherId,classId,student_data,student_asset_ids);
+  return receipt;
 }
 
 export async function deleteTeacherClass(database,teacherId,classId,{base_revision,save_id},now=Date.now()){
@@ -190,6 +229,25 @@ export async function loadStudentClassRevisions(database,classIds){
   }));
 }
 
+export async function loadEnrolledStudentClassRevisions(database,userId){
+  if(!validId(userId))throw new TypeError('Invalid user ID');
+  const db=primary(database);
+  // Zero BLOB reads: only metadata for published, non-deleted classes the student is enrolled in.
+  const {results}=await db.prepare(`
+    SELECT b.class_id,b.active,b.student_revision,b.updated_at
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    ORDER BY b.class_id
+  `).bind(userId).all();
+  return (results||[]).map(row=>({
+    class_id:row.class_id,
+    active:row.active,
+    revision:row.student_revision,
+    updated_at:row.updated_at
+  }));
+}
+
 export async function loadStudentClass(database,classId){
   if(!validId(classId))throw new TypeError('Invalid class ID');
   const db=primary(database);
@@ -204,6 +262,53 @@ export async function loadStudentClass(database,classId){
     updated_at:row.updated_at,
     data:new Uint8Array(row.student_data)
   };
+}
+
+export async function loadEnrolledStudentClass(database,userId,classId){
+  if(!validId(userId)||!validId(classId))throw new TypeError('Invalid user ID or class ID');
+  const db=primary(database);
+  const row=await db.prepare(`
+    SELECT b.class_id,b.active,b.student_revision,b.student_data,b.updated_at
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+  `).bind(userId,classId).first();
+  if(!row)return null;
+  return {
+    class_id:row.class_id,
+    active:row.active,
+    revision:row.student_revision,
+    updated_at:row.updated_at,
+    data:new Uint8Array(row.student_data)
+  };
+}
+
+export async function loadEnrolledStudentAssets(database,userId){
+  if(!validId(userId))throw new TypeError('Invalid user ID');
+  const db=primary(database);
+  const {results}=await db.prepare(`
+    SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    JOIN class_blob_assets ba ON ba.class_id=b.class_id
+    JOIN assets v ON v.id=ba.asset_id
+    WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      AND v.archive_deleted_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
+    ORDER BY v.id
+  `).bind(userId).all();
+  return (results||[]).map(row=>({
+    id:row.id,
+    kind:row.kind,
+    filename:row.filename,
+    mime:row.mime,
+    size:row.size,
+    duration:row.duration,
+    width:row.width,
+    height:row.height,
+    archive_expires_at:row.archive_expires_at??null,
+    url:`/media/${encodeURIComponent(row.id)}`
+  }));
 }
 
 export async function loadTeacherClassInvitation(database,teacherId,classId){

@@ -11,6 +11,8 @@ import {studioConnectivity} from './studio-connectivity.js';
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
+import {createStudentStudioStore} from './classes-data/student-studio-store.js';
+import {projectStudentStudioData} from './classes-data/student-studio-projection.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -29,6 +31,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records = new Map();
     this.revokedMedia = new Set();
     this.mediaSession = null;
+    this.studentClassStore = null;
+    this.lastStudentProjection = null;
     this.attachmentUploads=createAttachmentUploadAdapter(this);
     this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
@@ -62,6 +66,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     if (this.user?.id === user?.id) return;
     this.mediaSession?.release();
     this.lifecycle?.dispose(); this.lifecycle=null;
+    this.studentClassStore?.close(); this.studentClassStore = null;
+    this.lastStudentProjection = null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.thumbnailManager.reset();
@@ -79,6 +85,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
+      this.studentClassStore = createStudentStudioStore({accountId:user.id});
       this.attachmentUploads.start(this.mediaSession,user.id);
       // Queued uploads are recovered in the background; they do not interrupt
       // student or teacher workflows with global status banners or unload prompts.
@@ -205,10 +212,79 @@ export class CloudflareStorage extends CloudCacheStorage {
     }).catch(() => {});
     return {id:localId,job_id:receipt.job_id,local:true};
   }
+  async loadStudentClassBlobs({sync = true} = {}) {
+    if (!this.studentClassStore) throw new Error('Sign in is required.');
+    let snapshot;
+    if (sync && !studioConnectivity.isOffline()) {
+      try {
+        snapshot = await this.studentClassStore.sync();
+        studioConnectivity.reportSuccess();
+      } catch (error) {
+        if (error?.status && error.status < 500) throw error;
+        studioConnectivity.reportFailure(error);
+        snapshot = await this.studentClassStore.hydrate();
+      }
+    } else {
+      snapshot = await this.studentClassStore.hydrate();
+    }
+    const projected = projectStudentStudioData(snapshot.courses, snapshot.assets);
+    this.lastStudentProjection = projected;
+    return projected;
+  }
   async loadWorkspace() {
     await this.legacyCacheCleanup;
     await this.removeLegacyEvaluatedCaches();
-    const data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
+    let data;
+    if (this.view === 'participating') {
+      const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
+      this.lastStudentProjection = null;
+      let operational = null;
+      if (!studioConnectivity.isOffline()) {
+        try {
+          operational = await this.request('/api/state?view=participating');
+        } catch (error) {
+          if (error?.status && error.status < 500) throw error;
+        }
+      }
+      const mergedAssets = new Map();
+      for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+      for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+      const submissions = operational?.state?.submissions || [];
+      data = {
+        revision: operational?.revision || 0,
+        unit_lessons: projected.unit_lessons,
+        unit_videos: projected.unit_lessons,
+        pending_media: operational?.pending_media || [],
+        state: {
+          assignments: projected.assignments,
+          submissions,
+          library: [],
+          session: {
+            scale: 1,
+            countdown: 3,
+            gamepad: {},
+            shortcuts: {},
+            assignment_id: projected.assignments[0]?.id || null,
+            submission_id: submissions[0]?.id || null,
+            feedback_id: null,
+            source_folder: ''
+          }
+        },
+        assets: [...mergedAssets.values()],
+        capabilities: operational?.capabilities || {
+          cloudflare: true, r2: true, cleanup: false, delete_library: false,
+          open_folder: false, ffmpeg: false, ffprobe: false
+        },
+        r2_hierarchy: true,
+        source_folder: '',
+        output_folder: 'Chrome local storage',
+        categories: operational?.categories || ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
+        purposes: operational?.purposes || ['Correction', 'Practice suggestion', 'Question', 'Strength'],
+        not_submitted: []
+      };
+    } else {
+      data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
+    }
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     if(this.lifecycle) await this.lifecycle.hydrate(data);
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));

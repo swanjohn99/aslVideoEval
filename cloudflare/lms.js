@@ -426,6 +426,21 @@ async function visibleAsset(env, user, id) {
     JOIN teaching_library_entries t ON t.asset_id=v.id
     WHERE v.id=? AND t.owner_id=?`,id,user.id);
   if(libraryAsset)return libraryAsset;
+  // Enrolled students can stream assets referenced by published class_blobs.
+  try{
+    const blobAsset = await first(env, `SELECT v.* FROM assets v
+      WHERE v.id=? AND v.archive_deleted_at IS NULL
+        AND EXISTS(
+          SELECT 1 FROM class_blob_assets ba
+          JOIN class_blob_memberships m ON m.class_id=ba.class_id
+          JOIN class_blobs b ON b.class_id=ba.class_id
+          WHERE ba.asset_id=v.id AND m.user_id=?
+            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        )`, id, user.id);
+    if(blobAsset)return blobAsset;
+  }catch(e){
+    if(!/no such table/i.test(String(e)))throw e;
+  }
   if(Number((await policyFor(env)).active_protocol)!==2)return null;
   return (await boundAssets(env,user,'all',id))[0]||null;
 }

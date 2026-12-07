@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {createStudentStudioStore} from '../../../web/classes-data/student-studio-store.js';
+import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
+import {encodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {definitionRevision} from '../../../shared/classes-data/model.js';
+
+async function makePublishedCourse(id,title,{startsAt=1000,endsAt=null,units=[]}={}){
+  return {
+    id,
+    title,
+    publication_state:'published',
+    starts_at:startsAt,
+    ends_at:endsAt,
+    revision:1,
+    timezone:'America/Los_Angeles',
+    deadline_time:'23:59',
+    tags:['spring'],
+    favorite:true,
+    units
+  };
+}
+
+test('projectStudentStudioData projects published classes, lessons, assignments, quizzes, schedules, and replacements',async()=>{
+  const a1={
+    id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
+    starts_at:1000,ends_at:null,description:'Record your greeting',asset_id:'vid-1',
+    group_id:'g1',version:1,predecessor_id:null,due_at:5000,grace_days:1,closes_at:6000,close_origin:null,
+    submission_student_ids:['s1'],
+    assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
+  };
+  a1.definition_revision=await definitionRevision(a1);
+
+  const a2={
+    id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
+    starts_at:9000,ends_at:null,description:'Updated instructions',asset_id:'vid-1',
+    group_id:'g1',version:2,predecessor_id:'a1',due_at:12000,grace_days:0,closes_at:12000,close_origin:null,
+    submission_student_ids:['s1'],
+    assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
+  };
+  a2.definition_revision=await definitionRevision(a2);
+
+  const q1={
+    id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
+    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
+    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:2000,close_origin:null,
+    submission_student_ids:['s1'],
+    assessment:{
+      type:'quiz',written_response_enabled:true,
+      questions:[{id:'qq1',timestamp_ms:1500,type:'multiple_choice',question:'Which letter?',choices:['A','B'],correct_choice:1}]
+    }
+  };
+  q1.definition_revision=await definitionRevision(q1);
+
+  const course=await makePublishedCourse('c1','ASL 101',{
+    startsAt:1000,
+    units:[{
+      id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,
+      items:[
+        {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Watch first',asset_id:'vid-lesson'},
+        a1,
+        a2,
+        q1
+      ]
+    }]
+  });
+
+  const {student_bytes,student_asset_ids}=await encodeClass(course,3000);
+  assert.deepEqual(student_asset_ids,['vid-1','vid-lesson','vid-quiz']);
+  const studentCourse=await decodeStudentClass(student_bytes);
+
+  const projected=projectStudentStudioData(
+    [studentCourse],
+    [{id:'vid-1',filename:'prompt.mp4',mime:'video/mp4',url:'/media/vid-1'}],
+    3000
+  );
+
+  assert.equal(projected.classes_participating.length,1);
+  const c=projected.classes_participating[0];
+  assert.equal(c.name,'ASL 101');
+  assert.equal(c.relationship,'participating');
+  assert.equal(c.status,'current');
+  assert.equal(c.schedule_timezone,'America/Los_Angeles');
+  assert.equal(c.units.length,1);
+
+  const u=c.units[0];
+  assert.equal(u.lessons.length,1);
+  assert.equal(u.lessons[0].asset_id,'vid-lesson');
+  assert.equal(u.lessons[0].description.length,1);
+  assert.equal(projected.unit_lessons.length,1);
+
+  assert.equal(u.assignments.length,3);
+  const pa1=u.assignments.find(a=>a.id==='a1');
+  assert.equal(pa1.video_filename,'prompt.mp4');
+  assert.equal(pa1.can_submit,true);
+  assert.equal(pa1.scheduled,false);
+  assert.equal(pa1.closed,false);
+  assert.equal(pa1.video_response_required,true);
+  assert.equal(pa1.text_response_required,true);
+  assert.equal(pa1.continuous_recording_only,true);
+  assert.equal(pa1.max_attempts,2);
+
+  // Future published assignment is visible, scheduled, and cannot submit yet
+  const pa2=u.assignments.find(a=>a.id==='a2');
+  assert.equal(pa2.visible,true);
+  assert.equal(pa2.scheduled,true);
+  assert.equal(pa2.can_submit,false);
+  assert.equal(pa2.extra_time_seconds,90);
+
+  // Closed quiz is visible, closed, and has quiz_question_count without correct_choice
+  const pq1=u.assignments.find(a=>a.id==='q1');
+  assert.equal(pq1.visible,true);
+  assert.equal(pq1.closed,true);
+  assert.equal(pq1.can_submit,false);
+  assert.equal(pq1.quiz_question_count,1);
+  assert.equal(pq1.text_response_required,true);
+  assert.equal('correct_choice' in pq1.assessment.questions[0],false);
+
+  // Replacement version a2 is nested under a1 in content_items
+  assert.equal(u.content_items.length,3); // l1, a1 (with a2 nested), q1
+  const a1Item=u.content_items.find(i=>i.id==='a1');
+  assert.deepEqual(a1Item.replacement_children.map(r=>r.id),['a2']);
+});
+
+test('createStudentStudioStore syncs incrementally, evicts removed classes, and hydrates offline',async()=>{
+  const c1=await makePublishedCourse('c1','ASL 101');
+  const c2=await makePublishedCourse('c2','ASL 201');
+  const c1v2=await makePublishedCourse('c1','ASL 101 Revised');
+
+  const e1=await encodeClass(c1);
+  const e2=await encodeClass(c2);
+  const e1v2=await encodeClass(c1v2);
+
+  let revisions=[
+    {class_id:'c1',active:1,revision:1,updated_at:100},
+    {class_id:'c2',active:1,revision:1,updated_at:100}
+  ];
+  const blobs=new Map([
+    ['c1',{revision:1,active:1,bytes:e1.student_bytes}],
+    ['c2',{revision:1,active:1,bytes:e2.student_bytes}]
+  ]);
+  let assets=[{id:'a-1',filename:'clip.mp4',mime:'video/mp4',url:'/media/a-1'}];
+  const downloads=[];
+
+  const transport={
+    async readRevisions(){return revisions;},
+    async readClass(classId){
+      downloads.push(classId);
+      const entry=blobs.get(classId);
+      if(!entry)return null;
+      const course=await decodeStudentClass(entry.bytes);
+      return {class_id:classId,active:entry.active,revision:entry.revision,course};
+    },
+    async readAssets(){return assets;}
+  };
+
+  const storage=createMemoryClassStorage();
+  const store=createStudentStudioStore({accountId:'student-1',storage,transport});
+
+  // 1. Initial sync downloads both classes
+  const first=await store.sync();
+  assert.equal(first.changed,true);
+  assert.deepEqual(downloads,['c1','c2']);
+  assert.deepEqual(first.courses.map(c=>c.id).sort(),['c1','c2']);
+  assert.equal(first.assets.length,1);
+
+  // 2. Second sync with identical revisions downloads ZERO classes
+  downloads.length=0;
+  const second=await store.sync();
+  assert.equal(second.changed,false);
+  assert.deepEqual(downloads,[]);
+
+  // 3. Offline hydrate reads cached classes and assets with zero network calls
+  const offline=await store.hydrate();
+  assert.deepEqual(offline.courses.map(c=>c.id).sort(),['c1','c2']);
+  assert.equal(offline.assets[0].id,'a-1');
+
+  // 4. c1 updates to rev 2 and c2 is unenrolled -> downloads only c1, evicts c2
+  downloads.length=0;
+  revisions=[{class_id:'c1',active:1,revision:2,updated_at:200}];
+  blobs.set('c1',{revision:2,active:1,bytes:e1v2.student_bytes});
+  blobs.delete('c2');
+  assets=[];
+  const third=await store.sync();
+  assert.equal(third.changed,true);
+  assert.deepEqual(downloads,['c1']);
+  assert.deepEqual(third.courses.map(c=>c.id),['c1']);
+  assert.equal(third.courses[0].title,'ASL 101 Revised');
+  assert.equal(third.assets.length,0);
+});

@@ -23,7 +23,7 @@ export async function authorizedAttachment(env,user,id){
       JOIN class_memberships m ON m.class_id=c.id WHERE s.student_id=? AND m.user_id=? AND c.owner_id=f.owner_id AND ${contains('doc.content_json')})`,id,user.id,user.id);
     if(historical)return historical;
   }
-  return first(env,"SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND (f.owner_id=? OR "+
+  const legacy=await first(env,"SELECT f.* FROM rich_text_attachments f WHERE f.id=? AND f.ready=1 AND (f.owner_id=? OR "+
     "EXISTS(SELECT 1 FROM assignments a JOIN units u ON u.id=a.unit_id JOIN classes c ON c.id=u.class_id "+
     "JOIN class_memberships m ON m.class_id=c.id WHERE c.owner_id=f.owner_id AND m.user_id=? AND a.archived_at IS NULL "+
     "AND a.release_at IS NOT NULL AND MAX(a.release_at,COALESCE(u.starts_at,0),COALESCE(c.starts_at,0))<=? AND "+contains('a.description_json')+") OR "+
@@ -33,6 +33,20 @@ export async function authorizedAttachment(env,user,id){
     (env.contentLifecycle?"AND ? IS NOT NULL AND ":"AND MAX(COALESCE(c.starts_at,0),COALESCE(u.starts_at,0),COALESCE(l.starts_at,0))<=? AND ")+
     contains('COALESCE(l.description_override_json,t.description_json,l.base_description_json)')+"))",
     id,user.id,user.id,now,user.id,now);
+  if(legacy)return legacy;
+  try{
+    return await first(env,`SELECT f.* FROM rich_text_attachments f
+      WHERE f.id=? AND f.ready=1 AND EXISTS(
+        SELECT 1 FROM class_blob_assets ba
+        JOIN class_blob_memberships m ON m.class_id=ba.class_id
+        JOIN class_blobs b ON b.class_id=ba.class_id
+        WHERE ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
+          AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      )`,id,user.id);
+  }catch(e){
+    if(/no such table/i.test(String(e)))return null;
+    throw e;
+  }
 }
 
 export async function uploadRichTextAttachment(req,env,user,id){

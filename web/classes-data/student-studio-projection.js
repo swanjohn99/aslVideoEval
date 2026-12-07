@@ -1,0 +1,212 @@
+// Pure browser-side projection from sanitized class_blobs student_data documents
+// into the Student Studio class tree, lessons, and assignments shapes.
+// No DOM, Worker, or network I/O.
+
+const finite=value=>value===null||value===undefined||value===''?null:
+  Number.isFinite(Number(value))?Number(value):null;
+
+function classCategory(course,now){
+  const start=finite(course?.starts_at),end=finite(course?.ends_at);
+  if(start!==null&&now<start)return 'future';
+  if(end!==null&&now>=end)return 'past';
+  return 'current';
+}
+
+function maxTimestamp(...values){
+  const present=values.map(finite).filter(v=>v!==null);
+  return present.length?Math.max(...present):null;
+}
+
+function normalizeRichDescription(description){
+  if(Array.isArray(description))return description;
+  if(typeof description==='string'&&description.trim()){
+    return [{type:'paragraph',children:[{text:description}]}];
+  }
+  return [];
+}
+
+function plainDescription(description){
+  if(typeof description==='string')return description;
+  return '';
+}
+
+function projectAssessmentFields(assessment){
+  if(assessment?.type==='quiz'){
+    return {
+      quiz_question_count:Array.isArray(assessment.questions)?assessment.questions.length:0,
+      text_response_required:Boolean(assessment.written_response_enabled),
+      video_response_required:false,
+      extra_time_seconds:null,
+      continuous_recording_only:false,
+      max_attempts:1
+    };
+  }
+  if(assessment?.type==='submission'){
+    const mode=assessment.response_mode||'video';
+    return {
+      quiz_question_count:0,
+      text_response_required:mode==='written'||mode==='both',
+      video_response_required:mode==='video'||mode==='both',
+      extra_time_seconds:assessment.timed_recording?assessment.time_limit_seconds:null,
+      continuous_recording_only:Boolean(assessment.continuous_recording),
+      max_attempts:assessment.max_attempts??null
+    };
+  }
+  return {
+    quiz_question_count:0,
+    text_response_required:false,
+    video_response_required:true,
+    extra_time_seconds:null,
+    continuous_recording_only:false,
+    max_attempts:null
+  };
+}
+
+export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
+  const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
+  const sortedCourses=[...(courses||[])]
+    .filter(c=>c&&c.publication_state==='published')
+    .sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''))||String(a.id).localeCompare(String(b.id)));
+
+  const unitLessons=[];
+  const allAssignments=[];
+
+  const classes_participating=sortedCourses.map(course=>{
+    const courseStart=finite(course.starts_at);
+    const courseEnd=finite(course.ends_at);
+    const units=(Array.isArray(course.units)?course.units:[])
+      .filter(u=>u&&u.publication_state==='published')
+      .map((unit,unitIndex)=>{
+        const unitStart=maxTimestamp(courseStart,unit.starts_at);
+        const unitStatus=classCategory({starts_at:unitStart,ends_at:courseEnd},now);
+        const rawItems=(Array.isArray(unit.items)?unit.items:[])
+          .filter(item=>item&&item.publication_state==='published');
+
+        const lessons=[];
+        const assignments=[];
+        const ordered=[];
+
+        rawItems.forEach((item,itemIndex)=>{
+          if(item.type==='lesson'){
+            const effectiveStart=maxTimestamp(unitStart,item.starts_at);
+            const lesson={
+              id:item.id,
+              unit_id:unit.id,
+              class_id:course.id,
+              course_name:course.title,
+              unit_title:unit.title,
+              title:item.title,
+              position:itemIndex,
+              starts_at:finite(item.starts_at),
+              effective_starts_at:effectiveStart,
+              asset_id:item.asset_id??null,
+              description:normalizeRichDescription(item.description)
+            };
+            lessons.push(lesson);
+            unitLessons.push(lesson);
+            ordered.push({kind:'lesson',...lesson,creation_order:itemIndex});
+          }else if(item.type==='assignment'){
+            const effectiveStart=maxTimestamp(unitStart,item.starts_at);
+            const closesAt=finite(item.closes_at);
+            const scheduled=effectiveStart!==null&&now<effectiveStart;
+            const closed=closesAt!==null&&now>=closesAt;
+            const assessmentFields=projectAssessmentFields(item.assessment);
+            const videoAsset=item.asset_id?assetById.get(item.asset_id):null;
+            const assignment={
+              id:item.id,
+              unit_id:unit.id,
+              class_id:course.id,
+              title:item.title,
+              position:itemIndex,
+              starts_at:finite(item.starts_at),
+              release_at:effectiveStart??0,
+              due_at:finite(item.due_at),
+              grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
+              closes_at:closesAt,
+              close_origin:item.close_origin??null,
+              released:true,
+              visible:true,
+              scheduled,
+              closed,
+              can_submit:!scheduled&&!closed,
+              reason:scheduled?'not_released_yet':closed?'closed':null,
+              video_asset_id:item.asset_id??null,
+              video_filename:videoAsset?.filename??null,
+              description:plainDescription(item.description),
+              instructions:plainDescription(item.description),
+              description_rich:normalizeRichDescription(item.description),
+              ...assessmentFields,
+              assessment:item.assessment??null,
+              group_id:item.group_id??item.id,
+              version:Number.isSafeInteger(item.version)?item.version:1,
+              predecessor_id:item.predecessor_id??null,
+              definition_revision:item.definition_revision??null,
+              submission:null,
+              evaluation_attempt:null,
+              content_lifecycle_active:true
+            };
+            assignments.push(assignment);
+            allAssignments.push(assignment);
+            ordered.push({kind:'assignment',...assignment,creation_order:itemIndex});
+          }
+        });
+
+        // Nest replacement versions under their earliest visible group root.
+        const rootByGroup=new Map();
+        const childrenByRoot=new Map();
+        const nestedChildIds=new Set();
+        for(const assignment of assignments){
+          const groupKey=assignment.group_id||assignment.id;
+          const existingRoot=rootByGroup.get(groupKey);
+          if(!existingRoot){
+            rootByGroup.set(groupKey,assignment);
+          }else{
+            const list=childrenByRoot.get(existingRoot.id)||[];
+            list.push({...assignment,kind:'assignment'});
+            childrenByRoot.set(existingRoot.id,list);
+            nestedChildIds.add(assignment.id);
+          }
+        }
+        const content_items=ordered
+          .filter(entry=>entry.kind!=='assignment'||!nestedChildIds.has(entry.id))
+          .map(entry=>entry.kind==='assignment'
+            ?{...entry,replacement_children:(childrenByRoot.get(entry.id)||[]).sort((a,b)=>(a.version||0)-(b.version||0))}
+            :entry);
+
+        return {
+          id:unit.id,
+          class_id:course.id,
+          title:unit.title,
+          position:unitIndex,
+          starts_at:finite(unit.starts_at),
+          ends_at:finite(unit.ends_at),
+          effective_starts_at:unitStart,
+          status:unitStatus,
+          lessons,
+          assignments,
+          content_items
+        };
+      });
+
+    return {
+      id:course.id,
+      name:course.title,
+      title:course.title,
+      relationship:'participating',
+      status:classCategory({starts_at:courseStart,ends_at:courseEnd},now),
+      starts_at:courseStart,
+      ends_at:courseEnd,
+      schedule_timezone:course.timezone||'UTC',
+      submission_deadline_time:course.deadline_time||'23:59',
+      content_lifecycle_active:true,
+      units
+    };
+  });
+
+  return {
+    classes_participating,
+    assignments:allAssignments,
+    unit_lessons:unitLessons,
+    assets:[...(assets||[])]
+  };
+}

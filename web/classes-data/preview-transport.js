@@ -30,8 +30,8 @@ export async function prepareClassSave(record){
   if(record.marked_for_deletion){
     return {class_id:record.class_id,base_revision,save_id,action:'delete'};
   }
-  const {teacher_bytes,student_bytes,active}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
-  return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes};
+  const {teacher_bytes,student_bytes,active,student_asset_ids}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
+  return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes,student_asset_ids:student_asset_ids||[]};
 }
 
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
@@ -91,6 +91,11 @@ export function createPreviewTransport(){
         })).json();
       }
       const studentLen=req.student_bytes?req.student_bytes.byteLength:0;
+      const assetIds=Array.isArray(req.student_asset_ids)&&req.student_asset_ids.length?req.student_asset_ids:null;
+      const assetBytes=assetIds?new TextEncoder().encode(JSON.stringify(assetIds)):null;
+      const parts=[req.teacher_bytes];
+      if(studentLen)parts.push(req.student_bytes);
+      if(assetBytes)parts.push(assetBytes);
       return (await response(path,{
         method:'POST',
         headers:{
@@ -99,9 +104,10 @@ export function createPreviewTransport(){
           'X-Save-Id':req.save_id,
           'X-Class-Active':String(req.active===0?0:1),
           'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
-          'X-Student-Byte-Length':String(studentLen)
+          'X-Student-Byte-Length':String(studentLen),
+          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{})
         },
-        body:new Blob(studentLen?[req.teacher_bytes,req.student_bytes]:[req.teacher_bytes])
+        body:new Blob(parts)
       })).json();
     }
   };

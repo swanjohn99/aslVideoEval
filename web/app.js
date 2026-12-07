@@ -4510,6 +4510,43 @@ async function loadLmsContext() {
     if (cloudStorage) {
       if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
       storage.setUser(lmsUser);
+      const params = new URLSearchParams(location.search);
+      const preferredView = lmsUser.studio_view === 'participating' ? 'participating' : 'teaching';
+      const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
+      const resolvedView = explicitView || preferredView;
+      if (resolvedView === 'participating') {
+        const studentData = await storage.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
+        lmsDashboard = {
+          content_lifecycle_active: false,
+          class_blobs_student: true,
+          studio_view: preferredView,
+          user: lmsUser,
+          classes_teaching: [],
+          classes_participating: studentData.classes_participating,
+          pending_media: []
+        };
+        const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
+        requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
+        allParticipating = true;
+        storage.view = 'participating';
+        lmsClassId = null;
+        lmsRequestedAssignment = null;
+        windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
+        lmsClassTree = {classes: lmsDashboard.classes_participating};
+        if (requestedClass || requestedUnitLessonId || requestedUnitId || requestedAssignment || params.get('tab')) {
+          const next = new URLSearchParams({view: storage.view, class: requestedClass || '', unit: requestedUnitId || ''});
+          if (requestedUnitLessonId) next.set('unit_lesson', requestedUnitLessonId);
+          if (requestedAssignment) next.set('assignment', requestedAssignment);
+          if (['lessons', 'assignments'].includes(params.get('tab'))) next.set('tab', params.get('tab'));
+          window.history.replaceState(null, '', `/studio?${next}`);
+          lmsClassId = requestedClass || null;
+        } else {
+          window.history.replaceState(null, '', storage.lifecycle ? '/studio?view=participating' : '/studio');
+        }
+        isLmsTeacher = false;
+        isLmsStudent = true;
+        return;
+      }
     }
     const response = await fetch('/api/lms/dashboard');
     if (!response.ok) {
@@ -4900,7 +4937,7 @@ attachPlaybackSpeedControls($('clip-video'));
 bindClick('add-feedback', addFeedback); // Kept for non-Cloudflare/local review; hidden in cloud Studio.
 // Refresh the student studio when a teacher reset changes the active attempt.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !isLmsStudent || !cloudStorage || !state?.session.assignment_id) return;
+  if (document.visibilityState !== 'visible' || !isLmsStudent || !cloudStorage || !state?.session.assignment_id || lmsDashboard?.class_blobs_student) return;
   const activeId = state.session.assignment_id;
   const before = lmsAssignmentContext(activeId)?.assignment?.evaluation_attempt?.id || null;
   void fetch('/api/lms/dashboard', {credentials: 'same-origin', cache: 'no-store'})
@@ -5320,6 +5357,23 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refre
 let refreshingCloudWorkspace = false;
 async function refreshLmsNavigation() {
   if (!cloudStorage) return;
+  if (storage.view === 'participating') {
+    const studentData = await storage.loadStudentClassBlobs({sync: true});
+    if (studioTransition) return;
+    const selectedClassId = state && studioTabbed() ? studioContext().classId : null;
+    lmsDashboard = {...(lmsDashboard || {}), class_blobs_student: true, classes_participating: studentData.classes_participating};
+    lmsClassTree = {classes: studentData.classes_participating};
+    if (selectedClassId && !lmsClassTree.classes.some(c => c.id === selectedClassId)) {
+      temporaryStudentClassId = null;
+      location.assign('/studio?view=participating');
+      return;
+    }
+    if (studioTabbed() && studioEmptyContext && !studioEmptyContext.unitId && studioContext().unitId) {
+      setStudioEmpty(studioKind, studioContext());
+    }
+    if (isLmsStudent && state) cacheCurrentTeacherAssignment();
+    return;
+  }
   const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});
   if (!response.ok) throw new Error('Class navigation could not be refreshed.');
   const dashboard=studioReleaseFilter(await response.json());
