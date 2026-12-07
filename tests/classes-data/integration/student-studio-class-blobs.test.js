@@ -106,6 +106,9 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   assert.equal(pa2.visible,true);
   assert.equal(pa2.scheduled,true);
   assert.equal(pa2.can_submit,false);
+  assert.equal(pa2.response_mode,'video');
+  assert.equal(pa2.video_response_required,true);
+  assert.equal(pa2.text_response_required,true);
   assert.equal(pa2.extra_time_seconds,90);
 
   // Closed quiz is visible, closed, and has quiz_question_count without correct_choice or written response
