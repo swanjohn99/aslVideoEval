@@ -159,6 +159,9 @@ const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 const studioStartupParams = new URLSearchParams(location.search);
 let pendingStudioEditPrompt = studioStartupParams.get('edit') === '1';
 let pendingStudioFromClasses = studioStartupParams.get('from') === 'classes2';
+let pendingStudioFromLibrary = studioStartupParams.get('from') === 'library';
+const requestedLibraryEntryId = studioStartupParams.get('library_entry');
+let studioLibraryEntry = null;
 let temporaryStudentClassId=null,studentOrganizationTimer=null;
 const studentWorkspaceEnabled=()=>cloudStorage&&isLmsStudent&&!!lmsDashboard?.content_lifecycle_active;
 const displayStudioClasses=()=>studentWorkspaceEnabled()?workspaceClasses(lmsClassTree?.classes||[],temporaryStudentClassId):lmsClassTree?.classes||[];
@@ -2403,7 +2406,8 @@ function render() {
     blobAssignmentCtx?.assignment?.class_blobs &&
     (isLmsTeacher || (!isTimedStudentAssignment() && !Number(blobAssignmentCtx.assignment.quiz_question_count || 0)))
   );
-  const unifiedThreadActive = Boolean(unitDiscussionContext || useUnifiedAssignmentThread);
+  const useLibraryDiscussion = Boolean(studioLibraryEntry && isLmsTeacher);
+  const unifiedThreadActive = Boolean(useLibraryDiscussion || unitDiscussionContext || useUnifiedAssignmentThread);
   workspace.classList.toggle('unit-discussion-active', unifiedThreadActive);
   if (unifiedThreadActive) {
     clearPublishedFeedbackUi();
@@ -2411,7 +2415,9 @@ function render() {
     workspace.classList.remove('with-feedback');
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
     renderProgress(view); renderTeacherClassPath();
-    if (useUnifiedAssignmentThread) {
+    if (useLibraryDiscussion) {
+      renderLibraryDiscussion();
+    } else if (useUnifiedAssignmentThread) {
       renderAssignmentDiscussion(blobAssignmentCtx);
     } else {
       renderUnitDiscussion();
@@ -2546,6 +2552,79 @@ function renderAssignmentDiscussion(context) {
     onItemUpdated: syncEditedStudioItem,
     initialEditPrompt,
     fromClasses
+  });
+}
+async function saveLibraryEntryContent(patch) {
+  if (!studioLibraryEntry?.id) throw new Error('Library entry is unavailable.');
+  const path = '/api/teaching-library/' + encodeURIComponent(studioLibraryEntry.id);
+  const nextTitle = patch.title !== undefined ? patch.title : studioLibraryEntry.title;
+  const nextDescription = patch.description !== undefined ? patch.description : (studioLibraryEntry.description || []);
+  const nextAssetId = patch.asset_id !== undefined ? patch.asset_id : (studioLibraryEntry.asset_id ?? null);
+  const nextComments = patch.comments !== undefined ? patch.comments : (studioLibraryEntry.comments || []);
+  const body = {
+    content_revision_id: studioLibraryEntry.content_revision_id,
+    content: {
+      title: nextTitle,
+      description: nextDescription,
+      asset_id: nextAssetId,
+      comments: nextComments,
+      ...(studioLibraryEntry.library_type === 'assignment'
+        ? {assignment: studioLibraryEntry.assignment || {}, assessment: studioLibraryEntry.assessment || undefined}
+        : {})
+    }
+  };
+  const impact = await storage.request(path + '/edit-impact');
+  if (impact?.conflicts?.length) {
+    throw new Error('Resolve pending assignment replacements before saving this Library entry.');
+  }
+  if (impact?.assignments?.length) {
+    const names = impact.assignments.map(row => `${row.assignment_title} (${row.unit_title} · ${row.class_name})`).join('\n');
+    if (!window.confirm(`Students have started this linked assignment. Saving creates a new version in:\n${names}\n\nContinue?`)) {
+      throw new Error('Save canceled.');
+    }
+    body.edit_impact_token = impact.token;
+  }
+  const result = await storage.request(path, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  });
+  studioLibraryEntry = {
+    ...studioLibraryEntry,
+    content_revision_id: result.content_revision_id || studioLibraryEntry.content_revision_id,
+    title: result.content?.title ?? nextTitle,
+    description: result.content?.description ?? nextDescription,
+    asset_id: result.content?.asset_id ?? nextAssetId,
+    comments: result.content?.comments ?? nextComments,
+    ...(result.content?.assessment ? {assessment: result.content.assessment} : {})
+  };
+  return {item: studioLibraryEntry};
+}
+function renderLibraryDiscussion() {
+  if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+  const root = $('unit-discussion');
+  const entry = {
+    ...studioLibraryEntry,
+    is_library_entry: true,
+    is_assignment: studioLibraryEntry.library_type === 'assignment',
+    video_asset_id: studioLibraryEntry.asset_id || null,
+    comments_private: studioLibraryEntry.library_type === 'assignment'
+  };
+  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
+  const backHref = libraryUrl(studioLibraryEntry.library_type === 'assignment' ? 'assignment' : 'unit');
+  pendingStudioEditPrompt = false;
+  pendingStudioFromLibrary = false;
+  unitDiscussion = mountUnitDiscussion(root, {
+    entry,
+    isTeacher: true,
+    userId: lmsUser?.id,
+    storage,
+    entries: [],
+    initialEditPrompt,
+    backHref,
+    backLabel: 'Back to Library',
+    onSavePrompt: patch => saveLibraryEntryContent(patch),
+    onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
   });
 }
 function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}
@@ -4921,6 +5000,13 @@ async function boot() {
       if (newest) state.session.assignment_id = newest.assignment_id;
     } else if (!submission()) state.session.submission_id = submissions()[0]?.id || null;
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
+    if (isLmsTeacher && requestedLibraryEntryId) {
+      try {
+        studioLibraryEntry = await storage.request('/api/teaching-library/' + encodeURIComponent(requestedLibraryEntryId));
+      } catch (error) {
+        notify('Could not open Library entry in Studio: ' + error.message, true);
+      }
+    }
     if(studioTabbed()){
       initStudioTabs();
       const params=studioStartupParams, explicitLesson=studioLessons().find(row=>row.item.id===params.get('unit_lesson'))?.item;
@@ -4950,7 +5036,8 @@ async function boot() {
     }
     if (!browserStorage && !isLmsStudent) await storage.cacheTeacherMedia([submission()?.asset_id]);
     render(); viewChanged();
-    if(studioTabbed())studioUrl();
+    if(studioLibraryEntry){}
+    else if(studioTabbed())studioUrl();
     else if (cloudStorage) {
       const assignment = state.session.assignment_id ? `&assignment=${encodeURIComponent(state.session.assignment_id)}` : '';
       const suffix = allParticipating ? '' : `${lmsClassId ? `&class=${encodeURIComponent(lmsClassId)}` : ''}${assignment}`;

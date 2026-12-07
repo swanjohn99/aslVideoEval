@@ -64,7 +64,7 @@ function plainToRichText(text) {
   return trimmed.split(/\n{2,}/).map(para => ({type: 'paragraph', children: [{text: para.trim()}]}));
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated, initialEditPrompt = false, fromClasses = false}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated, onSavePrompt = null, onSaveLibraryComments = null, initialEditPrompt = false, fromClasses = false, backHref = null, backLabel = 'Back to Classes'}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
@@ -72,7 +72,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   let promptEditBaseline = null, evaluationSnapshot = null;
   let activeCheckpoint = null, checkpointSubmitting = false;
   let commentSort = entry?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
-  const isBlobLesson = item => Boolean(item?.class_blobs && item?.class_id && item?.id);
+  const effectiveBackHref = backHref || (fromClasses ? '/classes2' : null);
+  const isLibraryEntry = item => Boolean(item?.is_library_entry && item?.id);
+  const isBlobLesson = item => Boolean((item?.class_blobs && item?.class_id && item?.id) || isLibraryEntry(item));
+  const canSavePrompt = item => isLibraryEntry(item) ? Boolean(onSavePrompt) : Boolean(item?.class_blobs && item?.class_id && storage.teacherClassStore?.saveItemContent);
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
 
   root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow" data-eyebrow>LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-edit-mode-banner" data-edit-mode-banner hidden><span data-edit-mode-label>Editing mode</span><div class="unit-edit-mode-banner-actions"><button type="button" class="primary small" data-exit-edit-mode>Return to evaluation</button><button type="button" class="quiet small" data-back-to-classes hidden>Back to Classes</button></div></div><div class="unit-stage-banner" data-stage-banner hidden><span data-stage-label></span><button type="button" class="quiet small" data-stage-reset>Back to prompt</button></div><form class="unit-prompt-editor" data-prompt-editor hidden><h2>Edit prompt</h2><label>Title<input type="text" data-edit-title maxlength="200" required></label><label>Instructions / text<textarea rows="5" data-edit-body placeholder="Write instructions or lesson text…"></textarea></label><div class="unit-prompt-video-row"><button type="button" class="quiet small" data-edit-record-video>Record video</button><button type="button" class="quiet small" data-edit-upload-video>Upload video</button><input type="file" accept="video/*" data-edit-video-file hidden><span data-edit-video-label></span><button type="button" class="quiet small" data-edit-remove-video hidden>Remove video</button></div><div class="unit-prompt-editor-actions"><button type="button" class="quiet small" data-edit-cancel>Cancel</button><button type="submit" class="primary small" data-edit-save>Save changes</button></div></form><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow" data-thread-eyebrow>CLASS DISCUSSION</span><h2>Comments</h2></div><div class="unit-header-controls"><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label">Sort<select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (first + video)</option><option value="by_student">By student (all)</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
@@ -397,6 +400,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function saveUpdatedTeacherComments(nextComments) {
+    if (isLibraryEntry(selected) && onSaveLibraryComments) {
+      const updated = await onSaveLibraryComments(nextComments);
+      selected = {...selected, ...(updated || {}), comments: nextComments};
+      return;
+    }
     await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/teacher-comments`, {
       method: 'POST',
       body: JSON.stringify({
@@ -872,7 +880,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     say('Loading comments…');
     try {
       if (isBlobLesson(selected)) {
-        const result = await request(blobCommentsPath(selected));
+        const result = isLibraryEntry(selected)
+          ? {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)}
+          : await request(blobCommentsPath(selected));
         if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
         blobState = result;
         comments = mergeBlobComments(result);
@@ -970,7 +980,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const actions = $('[data-actions]');
     actions.replaceChildren();
     if (next) {
-      if (isTeacher && isBlobLesson(next) && storage.teacherClassStore?.saveItemContent) {
+      if (isTeacher && canSavePrompt(next)) {
         if (!isLinkedLibrary(next)) {
           const editBtn = document.createElement('button');
           editBtn.type = 'button';
@@ -981,29 +991,31 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           actions.append(editBtn);
         }
 
-        const pubBtn = document.createElement('button');
-        pubBtn.type = 'button';
-        pubBtn.className = 'quiet small';
-        pubBtn.dataset.toggleItemPublish = '1';
-        pubBtn.textContent = next.publication_state === 'draft' ? 'Publish' : 'Move to draft';
-        pubBtn.onclick = async () => {
-          const nextState = selected.publication_state === 'draft' ? 'published' : 'draft';
-          pubBtn.disabled = true;
-          say(nextState === 'published' ? 'Publishing…' : 'Moving to draft…');
-          try {
-            const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {publication_state: nextState});
-            selected = {...selected, publication_state: saved.item.publication_state, starts_at: saved.item.starts_at};
-            $('[data-eyebrow]').textContent = `${selected.is_assignment ? 'ASSIGNMENT' : 'LESSON'} · POSTED BY TEACHER${selected.publication_state === 'draft' ? ' · DRAFT' : ''}`;
-            pubBtn.textContent = selected.publication_state === 'draft' ? 'Publish' : 'Move to draft';
-            onItemUpdated?.(saved);
-            say(nextState === 'published' ? 'Published.' : 'Moved to draft.');
-          } catch (error) {
-            say(error.message, true);
-          } finally {
-            pubBtn.disabled = false;
-          }
-        };
-        actions.append(pubBtn);
+        if (!isLibraryEntry(next)) {
+          const pubBtn = document.createElement('button');
+          pubBtn.type = 'button';
+          pubBtn.className = 'quiet small';
+          pubBtn.dataset.toggleItemPublish = '1';
+          pubBtn.textContent = next.publication_state === 'draft' ? 'Publish' : 'Move to draft';
+          pubBtn.onclick = async () => {
+            const nextState = selected.publication_state === 'draft' ? 'published' : 'draft';
+            pubBtn.disabled = true;
+            say(nextState === 'published' ? 'Publishing…' : 'Moving to draft…');
+            try {
+              const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {publication_state: nextState});
+              selected = {...selected, publication_state: saved.item.publication_state, starts_at: saved.item.starts_at};
+              $('[data-eyebrow]').textContent = `${selected.is_assignment ? 'ASSIGNMENT' : 'LESSON'} · POSTED BY TEACHER${selected.publication_state === 'draft' ? ' · DRAFT' : ''}`;
+              pubBtn.textContent = selected.publication_state === 'draft' ? 'Publish' : 'Move to draft';
+              onItemUpdated?.(saved);
+              say(nextState === 'published' ? 'Published.' : 'Moved to draft.');
+            } catch (error) {
+              say(error.message, true);
+            } finally {
+              pubBtn.disabled = false;
+            }
+          };
+          actions.append(pubBtn);
+        }
       }
       const unitKindLabel = next.is_assignment ? 'assignment' : 'lesson';
       for (const [direction, label] of [[-1, `Previous ${unitKindLabel}`], [1, `Next ${unitKindLabel}`]]) {
@@ -1018,7 +1030,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
     }
     closePromptEditor();
-    if (autoEditPrompt && next && isTeacher && isBlobLesson(next) && !isLinkedLibrary(next) && storage.teacherClassStore?.saveItemContent) {
+    if (autoEditPrompt && next && isTeacher && canSavePrompt(next) && !isLinkedLibrary(next)) {
       autoEditPrompt = false;
       openPromptEditor();
     }
@@ -1185,7 +1197,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
         if (isBlobLesson(target)) {
-          const latest = await request(blobCommentsPath(target));
+          const latest = isLibraryEntry(target)
+            ? {teacher_comments: selected?.comments || [], teacher_revision: 0, student_threads: []}
+            : await request(blobCommentsPath(target));
           const createdAt = record.createdAt || Date.now();
           const bodyText = String(record.body || '').trim() || (assetId ? 'Video comment' : '');
           const statusValue = record.status === 'draft' ? 'draft' : 'published';
@@ -1227,16 +1241,20 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
                   status: statusValue,
                   created_at: createdAt
                 }];
-            await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/teacher-comments`, {
-              method: 'POST',
-              body: JSON.stringify({
-                class_id: target.class_id,
-                expected_revision: latest.teacher_revision || 0,
-                client_request_id: record.requestId || record.commentId,
-                comments: nextComments,
-                ...(target.is_assignment ? {comments_private: true} : {})
-              })
-            });
+            if (isLibraryEntry(target)) {
+              await saveUpdatedTeacherComments(nextComments);
+            } else {
+              await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/teacher-comments`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  class_id: target.class_id,
+                  expected_revision: latest.teacher_revision || 0,
+                  client_request_id: record.requestId || record.commentId,
+                  comments: nextComments,
+                  ...(target.is_assignment ? {comments_private: true} : {})
+                })
+              });
+            }
           } else {
             const ownThread = (latest.student_threads || []).find(t => t.student_id === userId);
             const existingComments = ownThread?.comments || [];
@@ -1354,9 +1372,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const hasEvalContext = Boolean(evaluationSnapshot?.focusedComment || evaluationSnapshot?.replyTarget || hasUnsavedComposerDraft(draft()));
     $('[data-edit-mode-label]').textContent = hasEvalContext
       ? 'Editing prompt · your in-progress evaluation session is preserved'
-      : `Editing ${selected?.is_assignment ? 'assignment' : 'lesson'} prompt`;
-    $('[data-exit-edit-mode]').textContent = selected?.is_assignment || hasEvalContext ? 'Return to evaluation' : 'Done editing';
-    $('[data-back-to-classes]').hidden = !fromClasses;
+      : `Editing ${isLibraryEntry(selected) ? 'Library ' : ''}${selected?.is_assignment ? 'assignment' : 'lesson'} prompt`;
+    $('[data-exit-edit-mode]').textContent = !isLibraryEntry(selected) && (selected?.is_assignment || hasEvalContext) ? 'Return to evaluation' : 'Done editing';
+    const backBtn = $('[data-back-to-classes]');
+    backBtn.hidden = !effectiveBackHref;
+    backBtn.textContent = backLabel;
   }
 
   function openPromptEditor() {
@@ -1469,13 +1489,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   $('[data-edit-cancel]').onclick = () => { void exitEditMode(); };
   $('[data-exit-edit-mode]').onclick = () => { void exitEditMode(); };
   $('[data-back-to-classes]').onclick = () => {
-    if (hasUnsavedPromptEdits() && !confirm('You have unsaved prompt changes. Discard them and return to Classes?')) return;
+    const destLabel = isLibraryEntry(selected) ? 'Library' : 'Classes';
+    if (hasUnsavedPromptEdits() && !confirm(`You have unsaved prompt changes. Discard them and return to ${destLabel}?`)) return;
     persistComposerDraft();
-    location.assign('/classes2');
+    if (effectiveBackHref) location.assign(effectiveBackHref);
   };
   $('[data-prompt-editor]').onsubmit = async event => {
     event.preventDefault();
-    if (!selected || promptEditSaving || !storage.teacherClassStore?.saveItemContent) return;
+    if (!selected || promptEditSaving || !canSavePrompt(selected)) return;
     const nextTitle = $('[data-edit-title]').value.trim();
     if (!nextTitle) { say('Title is required.', true); return; }
     const nextDescription = plainToRichText($('[data-edit-body]').value);
@@ -1483,17 +1504,21 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-edit-save]').disabled = true;
     say('Saving changes…');
     try {
-      const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {
-        title: nextTitle,
-        description: nextDescription,
-        asset_id: promptEditAssetId
-      });
+      const saved = isLibraryEntry(selected) && onSavePrompt
+        ? await onSavePrompt({title: nextTitle, description: nextDescription, asset_id: promptEditAssetId})
+        : await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {
+            title: nextTitle,
+            description: nextDescription,
+            asset_id: promptEditAssetId
+          });
+      const savedItem = saved?.item || saved || {};
       selected = {
         ...selected,
-        title: saved.item.title,
+        ...savedItem,
+        title: savedItem.title || nextTitle,
         description: nextDescription,
-        asset_id: saved.item.asset_id || null,
-        video_asset_id: saved.item.asset_id || null
+        asset_id: savedItem.asset_id ?? promptEditAssetId ?? null,
+        video_asset_id: savedItem.asset_id ?? promptEditAssetId ?? null
       };
       promptEditAssetId = selected.asset_id || null;
       promptEditBaseline = {title: selected.title || '', body: richTextToPlain(selected.description), assetId: promptEditAssetId};
@@ -1511,7 +1536,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       updatePromptEditorVideoUI();
       updateEditModeBanner();
       onItemUpdated?.(saved);
-      say('Saved changes. Add timestamped notes or quiz checkpoints, or click Return to evaluation when done.');
+      say(isLibraryEntry(selected)
+        ? 'Saved Library changes. Add timestamped notes or quiz checkpoints, or click Back to Library when done.'
+        : 'Saved changes. Add timestamped notes or quiz checkpoints, or click Return to evaluation when done.');
     } catch (error) {
       say(error.message, true);
     } finally {

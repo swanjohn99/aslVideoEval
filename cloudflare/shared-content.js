@@ -2,6 +2,7 @@ import {contentAccessEnvironment} from './content-access.js';
 import {assignmentVisibility} from './content-availability.js';
 import {sharedPlacementRoute} from './shared-content-placements.js';
 import {validateLibraryDescription} from './library-description.js';
+import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
 const st=(env,sql,...args)=>(env.rawContentDB||env.DB).prepare(sql).bind(...args);
 const first=(env,sql,...args)=>st(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await st(env,sql,...args).all()).results;
@@ -11,6 +12,62 @@ const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control
 const id=()=>crypto.randomUUID();
 const parse=value=>JSON.parse(value||'{}');
 export const assignmentDefaults=()=>({extra_time_seconds:null,max_attempts:1,continuous_recording_only:false,text_response_required:false,video_response_required:true,target:'',questions:[]});
+
+function assessmentFromSettings(stored){
+ if(stored?.assessment&&typeof stored.assessment==='object')return stored.assessment;
+ const video=stored?.video_response_required!==false,text=Boolean(stored?.text_response_required);
+ const response_mode=video&&text?'both':text?'written':'video';
+ const timed=stored?.extra_time_seconds!==null&&stored?.extra_time_seconds!==undefined;
+ return {
+  type:'submission',
+  response_mode,
+  continuous_recording:Boolean(stored?.continuous_recording_only)&&response_mode!=='written',
+  timed_recording:timed&&response_mode!=='written',
+  time_limit_seconds:timed&&response_mode!=='written'?Math.max(1,Number(stored.extra_time_seconds)||1):null,
+  max_attempts:Number.isInteger(stored?.max_attempts)&&stored.max_attempts>=1?stored.max_attempts:null
+ };
+}
+
+function normalizeLibraryComments(raw){
+ if(raw===undefined||raw===null)return [];
+ if(!Array.isArray(raw)||raw.length>500)fail('Invalid library comments.');
+ return raw.map(item=>{
+  if(!item||typeof item!=='object'||Array.isArray(item))fail('Invalid library comment.');
+  const commentId=typeof item.id==='string'&&item.id.trim()&&item.id.length<=128?item.id.trim():id();
+  const body=typeof item.body==='string'?item.body.slice(0,5000):'';
+  const asset_id=typeof item.asset_id==='string'&&item.asset_id.trim()&&item.asset_id.length<=128?item.asset_id.trim():null;
+  const parent_comment_id=typeof item.parent_comment_id==='string'&&item.parent_comment_id.trim()&&item.parent_comment_id.length<=128?item.parent_comment_id.trim():null;
+  const rawTs=item.timestamp!==undefined?item.timestamp:item.timestamp_seconds;
+  const timestamp=rawTs===null||rawTs===undefined?null:(Number.isFinite(Number(rawTs))&&Number(rawTs)>=0?Number(rawTs):fail('Invalid comment timestamp.'));
+  const comment_kind=['text','video','question'].includes(item.comment_kind)?item.comment_kind:(item.question?'question':asset_id?'video':'text');
+  const status=item.status==='draft'?'draft':'published';
+  let question=null;
+  if(item.question&&typeof item.question==='object'&&!Array.isArray(item.question)){
+   const q=item.question;
+   const choices=Array.isArray(q.choices)?q.choices.map(c=>String(c||'').trim()).filter(Boolean).slice(0,12):[];
+   const correct_choice=Number.isInteger(q.correct_choice)&&q.correct_choice>=0&&q.correct_choice<choices.length?q.correct_choice:null;
+   question={prompt:String(q.prompt||body||'Question').trim().slice(0,2000),choices,correct_choice};
+  }
+  if(!body.trim()&&!asset_id&&!question)fail('Comment requires text, video, or a question.');
+  return {
+   id:commentId,body,asset_id,parent_comment_id,timestamp,comment_kind,status,
+   ...(question?{question}:{}),
+   author_id:typeof item.author_id==='string'?item.author_id.slice(0,128):null,
+   author_name:typeof item.author_name==='string'?item.author_name.slice(0,200):'Teacher',
+   created_at:Number.isFinite(Number(item.created_at))?Number(item.created_at):Date.now(),
+   updated_at:Number.isFinite(Number(item.updated_at))?Number(item.updated_at):Date.now()
+  };
+ });
+}
+
+function sanitizeCommentsForStudent(comments,student){
+ if(!student)return comments;
+ return comments.filter(c=>c.status!=='draft').map(c=>{
+  if(!c.question)return c;
+  const {correct_choice,...rest}=c.question;
+  return {...c,question:rest};
+ });
+}
 
 // Shared SQL read projections are the resolver used by existing services during
 // the coordinated reset rollout. Mutation targets remain physical tables.
@@ -37,9 +94,13 @@ export async function contentBatch(env,statements){
 }
 function projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions){
  const assignmentContent=destination==='assignment'&&(library?.library_type||placement.reuse_library_type)!=='unit';
- const content={title:row.title,description:parse(row.content_json),asset_id:row.video_asset_id};
+ const storedSettings=parse(row.assignment_settings_json);
+ const comments=sanitizeCommentsForStudent(Array.isArray(storedSettings.comments)?storedSettings.comments:[],student);
+ const content={title:row.title,description:parse(row.content_json),asset_id:row.video_asset_id,comments};
  if(destination==='assignment'){
-  content.assignment={...assignmentDefaults(),...(assignmentContent?parse(row.assignment_settings_json):{}),questions:questions.map(q=>({id:q.id,at_seconds:q.at_seconds,question_type:q.question_type,prompt:q.prompt,options:parse(q.options_json),...(student?{}:{correct_option:q.correct_option})}))};
+  const {comments:_c,assessment:_a,...legacySettings}=assignmentContent?storedSettings:{};
+  content.assessment=assignmentContent?assessmentFromSettings(storedSettings):defaultAssessment('submission');
+  content.assignment={...assignmentDefaults(),...legacySettings,questions:questions.map(q=>({id:q.id,at_seconds:q.at_seconds,question_type:q.question_type,prompt:q.prompt,options:parse(q.options_json),...(student?{}:{correct_option:q.correct_option})}))};
  }
  return {content,content_revision_id:revisionId,reuse_mode:placement.library_id?'link':'copy',library_id:placement.library_id||placement.reuse_library_id||null,source:{mode:placement.library_id?'link':'copy',library_id:placement.library_id||placement.reuse_library_id||null,revision_id:revisionId},rich_text_document_id:row.rich_text_document_id,quiz_set_id:assignmentContent?row.quiz_set_id:null};
 }
@@ -80,7 +141,7 @@ export async function resolveLibraryEntries(env,entries){
  const resolved=await resolveAuthoredRevisions(env,placements,p=>p.library_type==='assignment'?'assignment':'lesson',false,{libraryRows:entries});
  return entries.map((entry,i)=>{
   const result=resolved[i];
-  return {...entry,...result,title:result.content.title,description:result.content.description,asset_id:result.content.asset_id,assignment:result.content.assignment||{},tags:parse(entry.tags_json)};
+  return {...entry,...result,title:result.content.title,description:result.content.description,asset_id:result.content.asset_id,comments:result.content.comments||[],assessment:result.content.assessment||null,assignment:result.content.assignment||{},tags:parse(entry.tags_json)};
  });
 }
 export async function resolveAuthoredRevision(env,placement,destination='assignment',student=false){
@@ -94,16 +155,27 @@ export async function resolveAuthoredRevision(env,placement,destination='assignm
  return projectAuthoredRevision(placement,destination,student,library,revisionId,row,questions);
 }
 function requiredText(value,max=200){if(typeof value!=='string'||!value.trim()||value.length>max)fail('A required field is missing or too long.');return value.trim();}
-function definition(value){
+function definition(value,assessmentInput){
  const data=assignmentDefaults();
  if(value!==undefined&&(value===null||typeof value!=='object'||Array.isArray(value)))fail('Invalid assignment settings.');
  for(const key of Object.keys(data))if(value&&Object.hasOwn(value,key))data[key]=value[key];
+ let assessment=null;
+ if(assessmentInput!==undefined&&assessmentInput!==null){
+  try{assessment=validateAssessment(assessmentInput);}
+  catch(error){fail(error.message);}
+  if(assessment.type==='submission'){
+   data.video_response_required=assessment.response_mode!=='written';
+   data.text_response_required=assessment.response_mode!=='video';
+   data.continuous_recording_only=Boolean(assessment.continuous_recording);
+   data.extra_time_seconds=assessment.timed_recording?assessment.time_limit_seconds:null;
+   data.max_attempts=assessment.max_attempts??1;
+  }
+ }
  if(typeof data.target!=='string'||data.target.length>10000)fail('Invalid assignment target.');
  if(data.extra_time_seconds!==null&&(!Number.isInteger(data.extra_time_seconds)||data.extra_time_seconds<0||data.extra_time_seconds>3600))fail('Extra time must be from 0 to 3600 seconds.');
  if(!Number.isInteger(data.max_attempts)||data.max_attempts<1||data.max_attempts>100)fail('Attempts must be from 1 to 100.');
  for(const key of ['continuous_recording_only','text_response_required','video_response_required'])if(![true,false,0,1].includes(data[key]))fail('Invalid response option.');
  if(!Array.isArray(data.questions)||data.questions.length>200)fail('Invalid quiz questions.');
- if(data.extra_time_seconds!==null&&data.questions.length)fail('A timed assignment cannot contain a quiz.');
  data.questions=data.questions.map(q=>{
   if(!q||!['multiple_choice','open_ended'].includes(q.question_type)||!Number.isFinite(q.at_seconds)||q.at_seconds<0)fail('Invalid quiz question.');
   if(q.question_type==='multiple_choice'&&!Array.isArray(q.options))fail('Invalid quiz choices.');
@@ -111,10 +183,8 @@ function definition(value){
   if(q.question_type==='multiple_choice'&&(options.length<2||options.length>12||!Number.isInteger(q.correct_option)||q.correct_option<0||q.correct_option>=options.length))fail('Invalid quiz choices.');
   return {...q,id:id(),prompt:requiredText(q.prompt,2000),options,correct_option:q.question_type==='multiple_choice'?q.correct_option:null};
  });
- if(data.questions.length){data.video_response_required=false;data.continuous_recording_only=false;}
- else if(data.extra_time_seconds!==null){data.video_response_required=true;}
- else if(!data.video_response_required){data.continuous_recording_only=false;}
- if(data.extra_time_seconds===null&&!data.questions.length&&!data.video_response_required&&!data.text_response_required)fail('Select a student response type.');
+ if(!data.video_response_required){data.continuous_recording_only=false;}
+ data.assessment=assessment||assessmentFromSettings(data);
  return data;
 }
 export async function prepareAuthoredRevision(env,user,input,destination){
@@ -123,14 +193,16 @@ export async function prepareAuthoredRevision(env,user,input,destination){
  const asset=input.asset_id??null;
  if(asset!==null&&(typeof asset!=='string'||!asset||asset.length>100))fail('Invalid video ID.');
  if(asset&&!await first(env,'SELECT 1 FROM assets WHERE id=? AND owner_id=? AND retention_deleted_at IS NULL AND archive_deleted_at IS NULL',asset,user.id))fail('Video unavailable to this teacher.',403);
- const assignment=destination==='assignment'?definition(input.assignment):null;
+ const comments=normalizeLibraryComments(input.comments);
+ const assignment=destination==='assignment'?definition(input.assignment,input.assessment):null;
  if(assignment?.questions.length&&!asset)fail('A quiz requires a video.');
  const previousDocument=await first(env,'SELECT id FROM rich_text_documents WHERE owner_id=? AND content_json=? LIMIT 1',user.id,description.json);
  const revision=id(),document=previousDocument?.id||id(),quiz=assignment?.questions.length?id():null,stamp=Date.now();
  const statements=previousDocument?[]:[st(env,'INSERT INTO rich_text_documents(id,owner_id,content_json,created_at) VALUES(?,?,?,?)',document,user.id,description.json,stamp)];
  if(quiz){statements.push(st(env,'INSERT INTO quiz_sets(id,owner_id,created_at) VALUES(?,?,?)',quiz,user.id,stamp));assignment.questions.forEach((q,position)=>statements.push(st(env,'INSERT INTO quiz_questions(id,quiz_set_id,at_seconds,question_type,prompt,options_json,correct_option,position,created_at) VALUES(?,?,?,?,?,?,?,?,?)',q.id,quiz,q.at_seconds,q.question_type,q.prompt,JSON.stringify(q.options),q.correct_option,position,stamp)));}
  const {questions,...settings}=assignment||{};
- statements.push(st(env,'INSERT INTO authored_revisions(id,owner_id,title,rich_text_document_id,video_asset_id,assignment_settings_json,quiz_set_id,created_at) VALUES(?,?,?,?,?,?,?,?)',revision,user.id,title,document,asset,JSON.stringify(settings),quiz,stamp));
+ const storedSettings={...settings,...(comments.length?{comments}:{})};
+ statements.push(st(env,'INSERT INTO authored_revisions(id,owner_id,title,rich_text_document_id,video_asset_id,assignment_settings_json,quiz_set_id,created_at) VALUES(?,?,?,?,?,?,?,?)',revision,user.id,title,document,asset,JSON.stringify(storedSettings),quiz,stamp));
  return {revision,statements};
 }
 export async function preparePlacement(env,user,body,destination){
