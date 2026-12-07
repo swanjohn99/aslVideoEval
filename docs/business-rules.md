@@ -45,28 +45,33 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Allow workspace editing in only one tab per browser profile. Other tabs, including comparison views, are read-only.
 - Across browsers or devices, compare the class draft's saved version with the current saved version when saving that class. If they match, save normally. On a mismatch, block that class's save, stop automatic saving for that class, and preserve its editor contents for ordinary copying between windows or tabs. Provide **Discard local changes and load latest** per class, loading successfully before discarding. Do not provide a special merge interface, silently overwrite newer work, or automatically retry against a newer version.
 - Preserve accepted student work and protected assignment versions when saving teacher changes. For Classes2, a retry of a class's latest accepted save returns success without changing saved work. If a later save has replaced it, report a conflict and preserve the draft; confirming the outcome of older saves is outside the current scope.
-- In Studio view, teachers see published and ended (inactive) classes; draft items remain hidden.
+- Teachers use the same Studio to author and edit lessons and assignments (including draft items) as well as to teach and review. Class and unit structure, schedules, eligible student lists, and assignment configuration remain in the Classes2 interface. Students still see only published items when all parents are published.
 
 ## Instructional content and assessment
 
-- A lesson provides instructional video and/or formatted text. An assignment specializes the same instructional content with an assessment and submission schedule.
-- An assignment is either a video quiz with timestamped questions, or a submission assignment with response requirements; it cannot have both assessment definitions. Submission requirements may permit video, written work, or both. Continuous and timed video recording are independently configurable and do not apply to written-only responses.
-- Correct quiz answers and private evaluation material must not be included in student-facing instructional content before authorized release. Student responses, attempts, and evaluations are separate from the editable definition and remain attached to their accepted definition version.
+- Lessons and assignments share one unified **comment thread** model made of **rich-text comments** and **video comments**. A video comment can carry **timestamped comments** (text, video, or timestamped quiz questions).
+- An assignment is a private lesson thread specialized with a schedule, eligible student list, version protection, and optional response requirements. The assignment prompt appears as the opening teacher comment(s).
+- In Studio, the main center panel displays formatted text when a text comment is selected, and displays the video together with its timestamped comments when a video comment is selected. The rightmost panel shows the comments thread; opening a timestamped video reply overlays the comments thread panel and can be closed to bring the thread back.
+- Both teachers and students can attach timestamped comments to videos—allowing teachers to record lessons with timestamped notes or quiz questions, teachers to respond to a student's video with timestamped video or text feedback, and students to annotate their own video with timestamped comments.
+- Video quizzes are represented as **timestamped question comments** on a video: playback pauses at each checkpoint until the student submits an answer, which locks that checkpoint answer and unlocks the next section of the video.
+- Submission requirements may permit video, written work, or both. Continuous and timed video recording are independently configurable and do not apply to written-only responses.
+- Correct quiz answers and private evaluation material must not be included in student-facing content before authorized release. Student responses, attempts, and evaluations are separate from the editable definition and remain attached to their accepted definition version.
 - Formatted text includes references to embedded images, videos and attachments. Files are independently authorized; references alone do not grant access.
 
 ## Student responses and submission
 
-- Written response drafts remain local on the student's device until the student explicitly submits the written response. Video responses are submitted directly when the student saves or uploads a video. On assignments that include both video and written responses, video and written work are submitted independently.
+- Both teachers and students have **Draft** and **Published** states for their comments and replies on both lessons and assignments. Switching a published comment back to **Draft** hides it from other participants on their next refresh (subject to assignment locking rules once teacher evaluation or closure locks a student submission).
+- Written response drafts remain local on the student's device until the student explicitly publishes/submits the written response. Video responses are submitted when the student saves or uploads a video. On assignments that include both video and written responses, video and written work are submitted independently.
+- Threads allow multiple student comments/responses (including redos on assignments). When a video attempt limit is configured on an assignment, the attempt limit applies to the student's **first video**; the teacher can accept that video or allow additional chances as video replies in the thread while preserving the original video.
 - While an assignment is open and not locked by teacher evaluation, students can edit and resubmit their work, including from another device starting from their last accepted submission.
 - Interacting with an assignment response—clicking into the written response, starting a recording, saving or uploading a video, answering a quiz checkpoint, or starting a timed attempt—records that the student has started working on that assignment version so its content is protected.
 - Starting a timed evaluation requires being online so the timer and attempt limit are enforced. Ordinary assignments and video quizzes may be worked on offline; if the teacher updates the assignment before the student reconnects, preserve the student's local draft so they can review and copy their work into the updated version.
-- Video quizzes follow an Edpuzzle-style checkpoint flow: playback pauses at each checkpoint until the student submits an answer for that checkpoint, which locks that checkpoint answer and unlocks the next section of the video.
 
-## Lesson discussions and comment privacy
+## Thread discussions and comment privacy
 
-- Lesson discussions do not have multi-level student reply threads. Clicking reply on a comment only positions the student's new comment at that timestamp/spot.
+- Discussions do not have multi-level student reply threads. Clicking reply on a comment only positions the student's new comment at that timestamp/spot.
 - Only teacher replies are attached to a student's comment.
-- In public lesson discussions, all enrolled students and the teacher see class-wide teacher comments, all students' comments, and attached teacher replies. In private lesson discussions, students see class-wide teacher comments plus only their own comments and the teacher's attached replies, while the teacher sees all comments and replies. Toggling a lesson between public and private changes visibility without losing existing comments.
+- Assignments are always private per student. In public lesson discussions, all enrolled students and the teacher see class-wide teacher comments, all students' published comments, and published teacher replies. In private lesson discussions (and assignments), students see class-wide teacher comments plus only their own comments and the teacher's published attached replies, while the teacher sees all published student comments and their own drafts/replies. Toggling a lesson between public and private changes visibility without losing existing comments.
 
 ## Class invitations and enrollment
 
