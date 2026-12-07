@@ -4514,6 +4514,8 @@ async function loadLmsContext() {
       const preferredView = lmsUser.studio_view === 'participating' ? 'participating' : 'teaching';
       const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
       const resolvedView = explicitView || preferredView;
+      const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
+      requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
       if (resolvedView === 'participating') {
         const studentData = await storage.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
         lmsDashboard = {
@@ -4525,8 +4527,6 @@ async function loadLmsContext() {
           classes_participating: studentData.classes_participating,
           pending_media: []
         };
-        const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
-        requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
         allParticipating = true;
         storage.view = 'participating';
         lmsClassId = null;
@@ -4545,60 +4545,52 @@ async function loadLmsContext() {
         }
         isLmsTeacher = false;
         isLmsStudent = true;
-        return;
-      }
-    }
-    const response = await fetch('/api/lms/dashboard');
-    if (!response.ok) {
-      const body=await response.json().catch(()=>null);
-      throw new Error('Could not load class navigation (HTTP '+response.status+'): '+(body?.error?.message||body?.error||'Retry or contact support.'));
-    }
-    if (response.ok) {
-      lmsDashboard = studioReleaseFilter(await response.json());
-      if (cloudStorage) {
-        const params = new URLSearchParams(location.search);
-        const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
-        requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
-        const preferredView = lmsDashboard.studio_view === 'participating' ? 'participating' : 'teaching';
-        const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
-        const resolvedView = explicitView || preferredView;
-        // Keep the participant list, but preserve the explicit class navigation context.
-        allParticipating = resolvedView === 'participating';
-        const classes = [...lmsDashboard.classes_teaching, ...lmsDashboard.classes_participating];
+      } else {
+        const teacherData = await storage.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
+        lmsDashboard = {
+          content_lifecycle_active: true,
+          class_blobs_teacher: true,
+          studio_view: preferredView,
+          user: lmsUser,
+          classes_teaching: teacherData.classes_teaching,
+          classes_participating: [],
+          pending_media: []
+        };
+        allParticipating = false;
+        storage.view = 'teaching';
+        const classes = lmsDashboard.classes_teaching;
         const byAssignment = classes.find(course => course.units.some(unit => unit.assignments.some(item => item.id === requestedAssignment)));
         const byClass = classes.find(course => course.id === requestedClass);
         const saved = savedLmsSelection();
-        const savedClass = classes.find(course => course.id === saved?.class_id && course.relationship === saved?.view);
-        const chosen = allParticipating ? null : (byClass?.relationship === 'teaching' ? byClass : null)
-          || (byAssignment?.relationship === 'teaching' ? byAssignment : null)
-          || (savedClass?.relationship === 'teaching' ? savedClass : null)
-          || lmsDashboard.classes_teaching[0] || null;
-        storage.view = resolvedView;
-        lmsClassId = allParticipating ? null : chosen?.id || null;
+        const savedClass = classes.find(course => course.id === saved?.class_id && saved?.view === 'teaching');
+        const chosen = byClass || byAssignment || savedClass || classes[0] || null;
+        lmsClassId = chosen?.id || null;
         const chosenAssignments = chosen?.units.flatMap(unit => unit.assignments) || [];
-        lmsRequestedAssignment = allParticipating ? null : chosenAssignments.some(item => item.id === requestedAssignment) ? requestedAssignment
+        lmsRequestedAssignment = chosenAssignments.some(item => item.id === requestedAssignment) ? requestedAssignment
           : chosenAssignments.some(item => item.id === saved?.assignment_id) && chosen === savedClass ? saved.assignment_id
           : chosenAssignments[0]?.id || null;
         windowViewKey = `still-window-view:${lmsUser.id}:${storage.view}`;
-        lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-        if (allParticipating && (requestedClass || requestedUnitLessonId || requestedUnitId || requestedAssignment || params.get('tab'))) {
-          const next = new URLSearchParams({view: storage.view, class: requestedClass || '', unit: requestedUnitId || ''});
-          if (requestedUnitLessonId) next.set('unit_lesson',requestedUnitLessonId);
-          if(requestedAssignment)next.set('assignment',requestedAssignment);
-          if(['lessons','assignments'].includes(params.get('tab')))next.set('tab',params.get('tab'));
-          window.history.replaceState(null, '', `/studio?${next}`);
-          lmsClassId = requestedClass || null;
-        } else if (allParticipating) window.history.replaceState(null, '', storage.lifecycle?'/studio?view=participating':'/studio');
-        else if (params.get('view') !== storage.view) {
+        lmsClassTree = {classes: lmsDashboard.classes_teaching};
+        if (params.get('view') !== storage.view) {
           params.set('view', storage.view);
           if (lmsClassId) params.set('class', lmsClassId);
           if (lmsRequestedAssignment) params.set('assignment', lmsRequestedAssignment);
           window.history.replaceState(null, '', `${location.pathname}?${params}`);
         }
-      } else lmsClassTree = lmsDashboard;
+        isLmsTeacher = true;
+        isLmsStudent = false;
+      }
+    } else {
+      const response = await fetch('/api/lms/dashboard');
+      if (!response.ok) {
+        const body=await response.json().catch(()=>null);
+        throw new Error('Could not load class navigation (HTTP '+response.status+'): '+(body?.error?.message||body?.error||'Retry or contact support.'));
+      }
+      lmsDashboard = studioReleaseFilter(await response.json());
+      lmsClassTree = lmsDashboard;
+      isLmsTeacher = lmsUser?.role === 'teacher';
+      isLmsStudent = lmsUser?.role === 'student';
     }
-    isLmsTeacher = cloudStorage ? !!lmsUser && storage.view === 'teaching' : lmsUser?.role === 'teacher';
-    isLmsStudent = cloudStorage ? !!lmsUser && storage.view === 'participating' : lmsUser?.role === 'student';
   } catch (error) {
     isLmsTeacher = isLmsStudent = false;
     console.warn('Could not load LMS navigation:', error);
@@ -5372,6 +5364,20 @@ async function refreshLmsNavigation() {
       setStudioEmpty(studioKind, studioContext());
     }
     if (isLmsStudent && state) cacheCurrentTeacherAssignment();
+    return;
+  }
+  if (storage.view === 'teaching') {
+    const teacherData = await storage.loadTeacherClassBlobs({sync: true});
+    if (studioTransition) return;
+    lmsDashboard = {...(lmsDashboard || {}), content_lifecycle_active: true, class_blobs_teacher: true, classes_teaching: teacherData.classes_teaching};
+    lmsClassTree = {classes: teacherData.classes_teaching};
+    if (studioTabbed() && studioEmptyContext && !studioEmptyContext.unitId && studioContext().unitId) {
+      setStudioEmpty(studioKind, studioContext());
+    }
+    if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
+      location.assign('/studio');
+      return;
+    }
     return;
   }
   const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});

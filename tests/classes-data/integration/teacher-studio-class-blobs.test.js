@@ -1,0 +1,226 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio-store.js';
+import {projectTeacherStudioData} from '../../../web/classes-data/student-studio-projection.js';
+import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {definitionRevision} from '../../../shared/classes-data/model.js';
+
+async function makeCourse(id,title,{publicationState='published',startsAt=1000,endsAt=null,units=[]}={}){
+  return {
+    id,
+    title,
+    publication_state:publicationState,
+    starts_at:startsAt,
+    ends_at:endsAt,
+    revision:1,
+    timezone:'America/Los_Angeles',
+    deadline_time:'23:59',
+    tags:['spring'],
+    favorite:true,
+    units
+  };
+}
+
+test('projectTeacherStudioData projects published classes from teacher_data, hides drafts, and preserves quiz answer keys',async()=>{
+  const a1={
+    id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
+    starts_at:1000,ends_at:null,description:'Record your greeting',asset_id:'vid-1',
+    group_id:'g1',version:1,predecessor_id:null,due_at:5000,grace_days:1,closes_at:6000,close_origin:null,
+    submission_student_ids:['s1','s2'],
+    assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
+  };
+  a1.definition_revision=await definitionRevision(a1);
+
+  const a2={
+    id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
+    starts_at:9000,ends_at:null,description:'Updated instructions',asset_id:'vid-1',
+    group_id:'g1',version:2,predecessor_id:'a1',due_at:12000,grace_days:0,closes_at:12000,close_origin:null,
+    submission_student_ids:['s2'],
+    assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
+  };
+  a2.definition_revision=await definitionRevision(a2);
+
+  const q1={
+    id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
+    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
+    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:2000,close_origin:null,
+    submission_student_ids:['s1'],
+    assessment:{
+      type:'quiz',written_response_enabled:true,
+      questions:[{id:'qq1',timestamp_ms:1500,type:'multiple_choice',question:'Which letter?',choices:['A','B'],correct_choice:1}]
+    }
+  };
+  q1.definition_revision=await definitionRevision(q1);
+
+  const draftAssignment={
+    id:'draft-a',type:'assignment',title:'Draft Assignment',publication_state:'draft',
+    starts_at:null,ends_at:null,description:'Not published',asset_id:null,
+    group_id:'draft-a',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    submission_student_ids:[],
+    assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
+  };
+  draftAssignment.definition_revision=await definitionRevision(draftAssignment);
+
+  const publishedCourse=await makeCourse('c1','ASL 101',{
+    startsAt:1000,
+    units:[
+      {
+        id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,
+        items:[
+          {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Watch first',asset_id:'vid-lesson'},
+          {id:'draft-l',type:'lesson',title:'Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,description:'Hidden',asset_id:null},
+          a1,
+          a2,
+          q1,
+          draftAssignment
+        ]
+      },
+      {
+        id:'draft-u',title:'Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,
+        items:[
+          {id:'l-in-draft',type:'lesson',title:'Lesson in Draft Unit',publication_state:'published',starts_at:1000,ends_at:null,description:null,asset_id:null}
+        ]
+      }
+    ]
+  });
+
+  const draftCourse=await makeCourse('c-draft','Draft Class',{publicationState:'draft',startsAt:null,units:[]});
+
+  // Round-trip through teacher_data gzip encoding/decoding (preserving quiz answer keys)
+  const {teacher_bytes}=await encodeClass(publishedCourse,3000);
+  const teacherCourse=await decodeClass(teacher_bytes);
+
+  const projected=projectTeacherStudioData(
+    [teacherCourse,draftCourse],
+    [{id:'vid-1',filename:'prompt.mp4',mime:'video/mp4',url:'/media/vid-1'}],
+    3000,
+    {memberCounts:new Map([['c1',14]])}
+  );
+
+  // Draft class is excluded
+  assert.equal(projected.classes_teaching.length,1);
+  const c=projected.classes_teaching[0];
+  assert.equal(c.id,'c1');
+  assert.equal(c.name,'ASL 101');
+  assert.equal(c.relationship,'teaching');
+  assert.equal(c.status,'current');
+  assert.equal(c.member_count,14);
+
+  // Draft unit is excluded
+  assert.equal(c.units.length,1);
+  const u=c.units[0];
+  assert.equal(u.id,'u1');
+
+  // Draft lesson and draft assignment are excluded (Phase 1)
+  assert.deepEqual(u.lessons.map(l=>l.id),['l1']);
+  assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1']);
+
+  // Quiz answer key (correct_choice) IS preserved from teacher_data for automatic evaluation
+  const pq1=u.assignments.find(a=>a.id==='q1');
+  assert.equal(pq1.quiz_question_count,1);
+  assert.equal(pq1.assessment.questions[0].correct_choice,1);
+  assert.deepEqual(pq1.submission_student_ids,['s1']);
+
+  // Replacement version a2 is nested under a1 in content_items
+  assert.equal(u.content_items.length,3);
+  const a1Item=u.content_items.find(i=>i.id==='a1');
+  assert.deepEqual(a1Item.replacement_children.map(r=>r.id),['a2']);
+  assert.equal(a1Item.replacement_group_id,'g1');
+});
+
+test('createTeacherStudioStore syncs teacher_data incrementally, updates member_count without redownloading, evicts unpublished classes, and hydrates offline',async()=>{
+  const q1={
+    id:'q1',type:'assignment',title:'Quiz 1',publication_state:'published',
+    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
+    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    submission_student_ids:[],
+    assessment:{
+      type:'quiz',written_response_enabled:false,
+      questions:[{id:'qq1',timestamp_ms:500,type:'multiple_choice',question:'Sign?',choices:['Yes','No'],correct_choice:0}]
+    }
+  };
+  q1.definition_revision=await definitionRevision(q1);
+
+  const c1=await makeCourse('c1','ASL 101',{
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[q1]}]
+  });
+  const c2=await makeCourse('c2','ASL 201');
+  const c1v2=await makeCourse('c1','ASL 101 Updated',{
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[q1]}]
+  });
+
+  const e1=await encodeClass(c1);
+  const e2=await encodeClass(c2);
+  const e1v2=await encodeClass(c1v2);
+
+  let revisions=[
+    {class_id:'c1',active:1,revision:1,student_revision:1,updated_at:100,member_count:3},
+    {class_id:'c2',active:1,revision:1,student_revision:1,updated_at:100,member_count:0}
+  ];
+  const blobs=new Map([
+    ['c1',{revision:1,student_revision:1,active:1,bytes:e1.teacher_bytes}],
+    ['c2',{revision:1,student_revision:1,active:1,bytes:e2.teacher_bytes}]
+  ]);
+  let assets=[{id:'vid-quiz',filename:'quiz.mp4',mime:'video/mp4',url:'/media/vid-quiz'}];
+  const downloads=[];
+
+  const transport={
+    async readRevisions(){return revisions;},
+    async readClass(classId){
+      downloads.push(classId);
+      const entry=blobs.get(classId);
+      if(!entry)return null;
+      const course=await decodeClass(entry.bytes);
+      return {class_id:classId,active:entry.active,revision:entry.revision,student_revision:entry.student_revision,course:{...course,revision:entry.revision}};
+    },
+    async readAssets(){return assets;}
+  };
+
+  const storage=createMemoryClassStorage();
+  const store=createTeacherStudioStore({accountId:'teacher-1',storage,transport});
+
+  // 1. Initial sync downloads both teacher_data blobs and preserves quiz correct_choice
+  const first=await store.sync();
+  assert.equal(first.changed,true);
+  assert.deepEqual(downloads,['c1','c2']);
+  assert.deepEqual(first.courses.map(c=>c.id).sort(),['c1','c2']);
+  assert.equal(first.memberCounts.get('c1'),3);
+  assert.equal(first.courses.find(c=>c.id==='c1').units[0].items[0].assessment.questions[0].correct_choice,0);
+  assert.equal(first.assets.length,1);
+
+  // 2. Second sync with identical revisions downloads ZERO blobs
+  downloads.length=0;
+  const second=await store.sync();
+  assert.equal(second.changed,false);
+  assert.deepEqual(downloads,[]);
+
+  // 3. member_count change updates metadata in IndexedDB without re-downloading blob
+  revisions=[
+    {class_id:'c1',active:1,revision:1,student_revision:1,updated_at:100,member_count:5},
+    {class_id:'c2',active:1,revision:1,student_revision:1,updated_at:100,member_count:0}
+  ];
+  const countOnly=await store.sync();
+  assert.equal(countOnly.changed,true);
+  assert.deepEqual(downloads,[]);
+  assert.equal(countOnly.memberCounts.get('c1'),5);
+
+  // 4. Offline hydrate reads cached teacher_data classes, memberCounts, and assets with zero network calls
+  const offline=await store.hydrate();
+  assert.deepEqual(offline.courses.map(c=>c.id).sort(),['c1','c2']);
+  assert.equal(offline.memberCounts.get('c1'),5);
+  assert.equal(offline.assets[0].id,'vid-quiz');
+
+  // 5. c1 updates to rev 2 and c2 is unpublished -> downloads only c1, evicts c2
+  downloads.length=0;
+  revisions=[{class_id:'c1',active:1,revision:2,student_revision:2,updated_at:200,member_count:5}];
+  blobs.set('c1',{revision:2,student_revision:2,active:1,bytes:e1v2.teacher_bytes});
+  blobs.delete('c2');
+  assets=[];
+  const third=await store.sync();
+  assert.equal(third.changed,true);
+  assert.deepEqual(downloads,['c1']);
+  assert.deepEqual(third.courses.map(c=>c.id),['c1']);
+  assert.equal(third.courses[0].title,'ASL 101 Updated');
+  assert.equal(third.assets.length,0);
+});

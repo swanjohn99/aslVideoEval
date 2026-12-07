@@ -62,7 +62,8 @@ function projectAssessmentFields(assessment){
   };
 }
 
-export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
+function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null}={}){
+  const isTeacher=relationship==='teaching';
   const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
   const sortedCourses=[...(courses||[])]
     .filter(c=>c&&c.publication_state==='published')
@@ -71,7 +72,7 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
   const unitLessons=[];
   const allAssignments=[];
 
-  const classes_participating=sortedCourses.map(course=>{
+  const projectedClasses=sortedCourses.map(course=>{
     const courseStart=finite(course.starts_at);
     const courseEnd=finite(course.ends_at);
     const units=(Array.isArray(course.units)?course.units:[])
@@ -97,6 +98,7 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
               unit_title:unit.title,
               title:item.title,
               position:itemIndex,
+              publication_state:'published',
               starts_at:finite(item.starts_at),
               effective_starts_at:effectiveStart,
               asset_id:item.asset_id??null,
@@ -112,12 +114,14 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
             const closed=closesAt!==null&&now>=closesAt;
             const assessmentFields=projectAssessmentFields(item.assessment);
             const videoAsset=item.asset_id?assetById.get(item.asset_id):null;
+            const groupId=item.group_id??item.id;
             const assignment={
               id:item.id,
               unit_id:unit.id,
               class_id:course.id,
               title:item.title,
               position:itemIndex,
+              publication_state:'published',
               starts_at:finite(item.starts_at),
               release_at:effectiveStart??0,
               due_at:finite(item.due_at),
@@ -137,7 +141,9 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
               description_rich:normalizeRichDescription(item.description),
               ...assessmentFields,
               assessment:item.assessment??null,
-              group_id:item.group_id??item.id,
+              ...(isTeacher&&Array.isArray(item.submission_student_ids)?{submission_student_ids:[...item.submission_student_ids]}:{}),
+              group_id:groupId,
+              replacement_group_id:groupId,
               version:Number.isSafeInteger(item.version)?item.version:1,
               predecessor_id:item.predecessor_id??null,
               definition_revision:item.definition_revision??null,
@@ -178,6 +184,7 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
           class_id:course.id,
           title:unit.title,
           position:unitIndex,
+          publication_state:'published',
           starts_at:finite(unit.starts_at),
           ends_at:finite(unit.ends_at),
           effective_starts_at:unitStart,
@@ -192,21 +199,33 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
       id:course.id,
       name:course.title,
       title:course.title,
-      relationship:'participating',
+      relationship,
+      publication_state:'published',
       status:classCategory({starts_at:courseStart,ends_at:courseEnd},now),
       starts_at:courseStart,
       ends_at:courseEnd,
       schedule_timezone:course.timezone||'UTC',
       submission_deadline_time:course.deadline_time||'23:59',
+      ...(isTeacher?{member_count:Number(memberCounts?.get?.(course.id)??course.member_count??0)}:{}),
       content_lifecycle_active:true,
       units
     };
   });
 
   return {
-    classes_participating,
+    classes:projectedClasses,
     assignments:allAssignments,
     unit_lessons:unitLessons,
     assets:[...(assets||[])]
   };
+}
+
+export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
+  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'participating'});
+  return {classes_participating:classes,...rest};
+}
+
+export function projectTeacherStudioData(courses=[],assets=[],now=Date.now(),{memberCounts=null}={}){
+  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'teaching',memberCounts});
+  return {classes_teaching:classes,...rest};
 }

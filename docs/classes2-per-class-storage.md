@@ -68,20 +68,32 @@ One row per `class_id`:
 
 ## Teacher Classes & Teacher Studio
 
-- **Shared IndexedDB store:** Keyed by `class_id`, holding the teacher's cached
-  `teacher_data`, `teacher_revision`, `active`, and local dirty state (plus the
-  last saved snapshot when dirty so Studio can stay aligned with saved state).
-- **Teacher Classes:** Shows drafts, published active, and ended inactive
-  classes. Single-editor-tab per browser profile remains enforced (other tabs
-  are read-only).
-- **Teacher Studio:** Reads the exact same cached `class_id` records and
-  programmatically hides drafts (showing published active + inactive classes),
-  combined with separate operational APIs for submissions, attempts, and
-  feedback.
-- **Sync flow:** Clean online startup/refresh runs one metadata query
-  (`SELECT class_id, active, teacher_revision, updated_at WHERE teacher_id = ? AND marked_for_deletion = 0`),
-  downloads only changed `class_id`s, and evicts removed `class_id`s from
-  IndexedDB while leaving any dirty local class untouched.
+- **Teacher Classes (`web/classes-data/workspace-store.js`):** Per-class IndexedDB
+  store keyed by `class_id`, holding the teacher's cached `teacher_data`,
+  `teacher_revision`, `active`, and local dirty state. Shows drafts, published
+  active, and ended inactive classes via `GET /api/classes-data/teacher/classes/revisions`.
+  Single-editor-tab per browser profile remains enforced (other tabs are read-only).
+- **Teacher Studio (`web/classes-data/teacher-studio-store.js`):**
+  - Uses its own per-class IndexedDB namespace (`environment: 'teacher-studio'`)
+    so Studio stays aligned with saved published state and never collides with
+    unsaved local authoring drafts in Classes2.
+  - Online startup/refresh calls
+    `GET /api/classes-data/teacher/classes/revisions?published=1`, which runs a
+    zero-BLOB-read metadata query with the same `student_data IS NOT NULL AND
+    marked_for_deletion = 0` filter used by Student Studio.
+  - Downloads `GET /api/classes-data/teacher/classes/:classId` (`teacher_data`
+    blobs, decoded in the Web Worker via `decodeClass`) only when
+    `teacher_revision` or `active` changes, preserving quiz answer keys
+    (`correct_choice`) for automatic evaluation of student quiz answers.
+  - Refreshes indexed published asset metadata via
+    `GET /api/classes-data/teacher/assets` (`class_blobs JOIN class_blob_assets
+    JOIN assets`) and merges with operational review/submission state from
+    `/api/state?view=teaching`.
+  - Browser-side projection (`projectTeacherStudioData` in
+    `web/classes-data/student-studio-projection.js`) projects published classes,
+    units, lessons, assignments, quizzes (with answer keys), schedules, and
+    replacement versions; Phase 1 hides draft items, with viewing inactive
+    assignments and draft assignments planned for Phase 2.
 
 ## Student Studio
 

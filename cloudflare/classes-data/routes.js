@@ -1,4 +1,4 @@
-import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
+import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
 import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
@@ -137,7 +137,8 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const classes=await loadTeacherClassRevisions(env.DB,owner);
+      const publishedOnly=new URL(req.url).searchParams.get('published')==='1';
+      const classes=await loadTeacherClassRevisions(env.DB,owner,{publishedOnly});
       return reply({
         classes:classes.map(c=>({
           class_id:c.class_id,
@@ -151,6 +152,17 @@ export async function handleClasses2(req,env,user,path){
     }catch(e){
       console.error('Classes2 class revision check failed',e);
       return error('RETRYABLE','Class revision check failed.',503);
+    }
+  }
+
+  if(route==='/teacher/assets'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const assets=await loadTeacherPublishedAssets(env.DB,owner);
+      return reply({assets});
+    }catch(e){
+      console.error('Classes2 teacher assets load failed',e);
+      return error('RETRYABLE','Teacher asset metadata request failed.',503);
     }
   }
 

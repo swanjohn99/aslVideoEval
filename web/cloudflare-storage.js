@@ -12,7 +12,8 @@ import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
-import {projectStudentStudioData} from './classes-data/student-studio-projection.js';
+import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
+import {projectStudentStudioData,projectTeacherStudioData} from './classes-data/student-studio-projection.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -33,6 +34,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaSession = null;
     this.studentClassStore = null;
     this.lastStudentProjection = null;
+    this.teacherClassStore = null;
+    this.lastTeacherProjection = null;
     this.attachmentUploads=createAttachmentUploadAdapter(this);
     this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
@@ -68,6 +71,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lifecycle?.dispose(); this.lifecycle=null;
     this.studentClassStore?.close(); this.studentClassStore = null;
     this.lastStudentProjection = null;
+    this.teacherClassStore?.close(); this.teacherClassStore = null;
+    this.lastTeacherProjection = null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.thumbnailManager.reset();
@@ -86,6 +91,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
       this.studentClassStore = createStudentStudioStore({accountId:user.id});
+      this.teacherClassStore = createTeacherStudioStore({accountId:user.id});
       this.attachmentUploads.start(this.mediaSession,user.id);
       // Queued uploads are recovered in the background; they do not interrupt
       // student or teacher workflows with global status banners or unload prompts.
@@ -231,6 +237,25 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = projected;
     return projected;
   }
+  async loadTeacherClassBlobs({sync = true} = {}) {
+    if (!this.teacherClassStore) throw new Error('Sign in is required.');
+    let snapshot;
+    if (sync && !studioConnectivity.isOffline()) {
+      try {
+        snapshot = await this.teacherClassStore.sync();
+        studioConnectivity.reportSuccess();
+      } catch (error) {
+        if (error?.status && error.status < 500) throw error;
+        studioConnectivity.reportFailure(error);
+        snapshot = await this.teacherClassStore.hydrate();
+      }
+    } else {
+      snapshot = await this.teacherClassStore.hydrate();
+    }
+    const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {memberCounts: snapshot.memberCounts});
+    this.lastTeacherProjection = projected;
+    return projected;
+  }
   async loadWorkspace() {
     await this.legacyCacheCleanup;
     await this.removeLegacyEvaluatedCaches();
@@ -281,6 +306,57 @@ export class CloudflareStorage extends CloudCacheStorage {
         categories: operational?.categories || ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
         purposes: operational?.purposes || ['Correction', 'Practice suggestion', 'Question', 'Strength'],
         not_submitted: []
+      };
+    } else if (this.view === 'teaching') {
+      const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
+      this.lastTeacherProjection = null;
+      let operational = null;
+      if (!studioConnectivity.isOffline()) {
+        try {
+          operational = await this.request('/api/state?view=teaching');
+        } catch (error) {
+          if (error?.status && error.status < 500) throw error;
+        }
+      }
+      const mergedAssets = new Map();
+      for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+      for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+      const submissions = operational?.state?.submissions || [];
+      const savedSession = operational?.state?.session || {};
+      const validAssignmentId = projected.assignments.some(a => a.id === savedSession.assignment_id)
+        ? savedSession.assignment_id : (projected.assignments[0]?.id || null);
+      data = {
+        revision: operational?.revision || 0,
+        unit_lessons: projected.unit_lessons,
+        unit_videos: projected.unit_lessons,
+        pending_media: operational?.pending_media || [],
+        state: {
+          assignments: projected.assignments,
+          submissions,
+          library: operational?.state?.library || [],
+          session: {
+            scale: 1,
+            countdown: 3,
+            gamepad: {},
+            shortcuts: {},
+            ...savedSession,
+            assignment_id: validAssignmentId,
+            submission_id: savedSession.submission_id ?? submissions[0]?.id ?? null,
+            feedback_id: savedSession.feedback_id ?? null,
+            source_folder: ''
+          }
+        },
+        assets: [...mergedAssets.values()],
+        capabilities: operational?.capabilities || {
+          cloudflare: true, r2: true, cleanup: false, delete_library: true,
+          open_folder: false, ffmpeg: false, ffprobe: false
+        },
+        r2_hierarchy: true,
+        source_folder: '',
+        output_folder: 'Chrome local storage',
+        categories: operational?.categories || ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
+        purposes: operational?.purposes || ['Correction', 'Practice suggestion', 'Question', 'Strength'],
+        not_submitted: operational?.not_submitted || []
       };
     } else {
       data = await this.request('/api/state?view=' + encodeURIComponent(this.view));

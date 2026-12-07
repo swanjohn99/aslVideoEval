@@ -26,7 +26,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     lmsClassTree:{classes},lmsDashboard:null,lmsClassId:'c',studioEmptyContext:emptyContext,
     studioKind:'assignments',unitDiscussionContext:null,selectedUnitLesson:null,
     state:{session:{assignment_id:null,submission_id:null,feedback_id:null},assignments:[],submissions:[]},
-    storage:{view:'teaching'},studioTransition:null,allParticipating:false,teacherFeedbackOpen:false,
+    storage:{view:'teaching',loadTeacherClassBlobs:async()=>studioReleaseFilter(env.dashboard)},studioTransition:null,allParticipating:false,teacherFeedbackOpen:false,
     studioTabbed:()=>tabbed,studioScope:()=> 'teacher',studioNavigation:createStudioNavigation(),
     studioLessons:()=>[],lmsAssignmentContext:()=>null,emptyClassesMode:()=>null,
     allLmsClasses:()=>env.lmsClassTree.classes,searchableBreadcrumb:control=>control,

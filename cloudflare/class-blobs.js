@@ -16,15 +16,16 @@ function bytesEqual(a,b){
   return true;
 }
 
-export async function loadTeacherClassRevisions(database,teacherId){
+export async function loadTeacherClassRevisions(database,teacherId,{publishedOnly=false}={}){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
-  // Read only metadata (zero BLOB reads) for all non-deleted classes of this teacher.
+  // Read only metadata (zero BLOB reads) for non-deleted classes of this teacher.
+  // When publishedOnly is true (Teacher Studio), match the same student_data IS NOT NULL filter as Student Studio.
   const {results}=await db.prepare(`
     SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,
       (SELECT COUNT(*) FROM class_blob_memberships m WHERE m.class_id=b.class_id) AS member_count
     FROM class_blobs b
-    WHERE b.teacher_id=? AND b.marked_for_deletion=0
+    WHERE b.teacher_id=? AND b.marked_for_deletion=0${publishedOnly?' AND b.student_data IS NOT NULL':''}
     ORDER BY b.class_id
   `).bind(teacherId).all();
   return (results||[]).map(row=>({
@@ -297,6 +298,33 @@ export async function loadEnrolledStudentAssets(database,userId){
       AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
     ORDER BY v.id
   `).bind(userId).all();
+  return (results||[]).map(row=>({
+    id:row.id,
+    kind:row.kind,
+    filename:row.filename,
+    mime:row.mime,
+    size:row.size,
+    duration:row.duration,
+    width:row.width,
+    height:row.height,
+    archive_expires_at:row.archive_expires_at??null,
+    url:`/media/${encodeURIComponent(row.id)}`
+  }));
+}
+
+export async function loadTeacherPublishedAssets(database,teacherId){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  const {results}=await db.prepare(`
+    SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    FROM class_blobs b
+    JOIN class_blob_assets ba ON ba.class_id=b.class_id
+    JOIN assets v ON v.id=ba.asset_id
+    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      AND v.archive_deleted_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
+    ORDER BY v.id
+  `).bind(teacherId).all();
   return (results||[]).map(row=>({
     id:row.id,
     kind:row.kind,

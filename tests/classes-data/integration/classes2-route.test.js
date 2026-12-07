@@ -272,6 +272,37 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   assert.deepEqual(studentAssetsJson.assets.map(a=>a.id),['vid-1']);
   assert.equal(studentAssetsJson.assets[0].filename,'quiz.mp4');
 
+  // Save a second draft class c2 to verify ?published=1 filters to student_data IS NOT NULL
+  const draftC2=await call('/teacher/classes/c2',await buildSaveRequest(baseClass('c2',{title:'Draft Only Class'}),{baseRevision:0,saveId:'s-c2'}),context);
+  assert.equal(draftC2.status,200);
+
+  // Teacher Studio revisions (?published=1) returns only published classes with zero BLOB reads
+  queries.length=0;
+  const teacherPubRevRes=await call('/teacher/classes/revisions?published=1',{},context);
+  assert.equal(teacherPubRevRes.status,200);
+  const teacherPubRevJson=await teacherPubRevRes.json();
+  assert.deepEqual(teacherPubRevJson.classes.map(c=>c.class_id),['c1']);
+  assert.equal(teacherPubRevJson.classes[0].revision,2);
+  assert.ok(!queries.some(sql=>sql.includes('teacher_data')||/SELECT[^F]*student_data/i.test(sql)));
+
+  // Unfiltered teacher revisions still returns both published c1 and draft c2
+  const teacherAllRevJson=await (await call('/teacher/classes/revisions',{},context)).json();
+  assert.deepEqual(teacherAllRevJson.classes.map(c=>c.class_id),['c1','c2']);
+
+  // Teacher Studio assets endpoint returns indexed published teacher-owned assets
+  const teacherAssetsRes=await call('/teacher/assets',{},context);
+  assert.equal(teacherAssetsRes.status,200);
+  const teacherAssetsJson=await teacherAssetsRes.json();
+  assert.deepEqual(teacherAssetsJson.assets.map(a=>a.id),['vid-1']);
+  assert.equal(teacherAssetsJson.assets[0].filename,'quiz.mp4');
+
+  // Clean up draft c2 so later assertions on total row count remain exact
+  const delC2=await call('/teacher/classes/c2',{
+    method:'DELETE',
+    headers:{Origin:origin,'X-Base-Revision':'1','X-Save-Id':'d-c2'}
+  },context);
+  assert.equal(delC2.status,200);
+
   // 3. Edit ONLY the draft unit + favorite -> teacher_revision bumps to 3, student_revision STAYS 1!
   const draftOnlyEdit=structuredClone(published);
   draftOnlyEdit.favorite=false;
