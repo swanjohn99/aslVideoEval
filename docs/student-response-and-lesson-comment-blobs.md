@@ -112,16 +112,19 @@ All student response types for an assignment live inside this single JSON docume
 
 ---
 
-## 2. Lesson Comments (Public as a Special Case of Private)
+## 2. Unified Lesson & Assignment Comment Threads (Public as a Special Case of Private)
 
-### Proposed D1 schema
+Both lessons and class-blob assignments share the same single-writer comment blob tables (`lesson_id` holds either a lesson ID or an assignment ID). Assignment threads pass `?private=1` (`forcePrivate: true`) so they are always strictly private per student.
+
+### D1 schema (`cloudflare/response-comment-blobs.js`)
 
 1. **Teacher class-wide comments (`lesson_teacher_comment_blobs`):**
    - `lesson_id TEXT PRIMARY KEY`
    - `class_id TEXT NOT NULL`
    - `teacher_id TEXT NOT NULL`
    - `revision INTEGER NOT NULL DEFAULT 0`
-   - `teacher_comments_data BLOB NOT NULL` — gzip-compressed JSON array of class-wide teacher comments (timestamp, text, optional video `asset_id`, created_at)
+   - `comments_private INTEGER NOT NULL DEFAULT 0`
+   - `teacher_comments_data BLOB NOT NULL` — gzip-compressed JSON array of class-wide teacher comments
    - `updated_at INTEGER NOT NULL`
 
 2. **Per-student comments and attached teacher replies (`lesson_student_comment_blobs`):**
@@ -130,27 +133,36 @@ All student response types for an assignment live inside this single JSON docume
    - `class_id TEXT NOT NULL`
    - `student_revision INTEGER NOT NULL DEFAULT 0`
    - `teacher_revision INTEGER NOT NULL DEFAULT 0`
-   - `student_comments_data BLOB` — gzip-compressed JSON array of that student's comments
-   - `teacher_replies_data BLOB` — gzip-compressed JSON array of teacher replies attached to specific `comment_id`s in `student_comments_data`
+   - `student_comments_data BLOB` — gzip-compressed JSON array of that student's comments (text responses, video responses, redo videos, self-annotations, and locked quiz checkpoint answers)
+   - `teacher_replies_data BLOB` — gzip-compressed JSON array of teacher replies attached to specific `target_comment_id`s in `student_comments_data` (with optional `timestamp` and `asset_id` for timed video/text feedback)
    - `updated_at INTEGER NOT NULL`
    - `PRIMARY KEY (lesson_id, student_id)`
    - Index on `(lesson_id)` for public/teacher fetches and `(class_id, student_id)` for student sync.
 
-### Flat comment & reply rules
+### Comment & reply item fields
 
-- **No multi-level student replies:** Clicking reply on any comment simply positions the student's new comment at that timestamp/spot and appends it to that student's own `student_comments_data` blob.
-- **Attached teacher replies only:** When the teacher replies to a student's comment, the reply is written to `teacher_replies_data` on that student's `(lesson_id, student_id)` row with `target_comment_id`. Because `student_comments_data` and `teacher_replies_data` are separate columns with independent revisions, student and teacher writes never conflict.
+- **Top-level / child comment (`teacher_comments_data` and `student_comments_data`):**
+  - `id`, `body`, `asset_id` (optional video), `timestamp` (nullable non-negative seconds), `created_at`
+  - `status`: `'draft' | 'published'` (defaults to `'published'`)
+  - `parent_comment_id`: nullable ID linking a student's timestamped self-annotation to their video comment or linking a student's locked checkpoint answer to a teacher's timestamped quiz question comment
+  - `comment_kind`: `'text' | 'video' | 'question'`
+  - `question` (optional, when `comment_kind === 'question'`): `{prompt, choices, correct_choice}` — `correct_choice` / `correct_answer` are stripped server-side before returning to students
+- **Teacher reply (`teacher_replies_data`):**
+  - `id`, `target_comment_id`, `timestamp` (nullable seconds on the student's video), `body`, `asset_id` (optional video reply), `status` (`'draft' | 'published'`), `created_at`
 
-### Visibility & toggling public ↔ private
+### Universal Draft/Publish & Visibility Rules
 
-- **Private lesson (`comments_private = 1`):**
-  - Student reads: `lesson_teacher_comment_blobs` for `lesson_id` + their own `(lesson_id, student_id)` row (`student_comments_data` and `teacher_replies_data`).
-  - Teacher reads: `lesson_teacher_comment_blobs` + all `lesson_student_comment_blobs` rows for `lesson_id`.
+- **Server-side visibility filtering (`loadLessonComments`):**
+  - Authors always see their own `draft` and `published` comments/replies.
+  - Other participants only see `published` items; switching a published comment or reply back to `draft` hides it from other participants on their next refresh.
+  - Student reads strip private quiz answer keys (`correct_choice`, `correct_answer`) from teacher `question` comments.
+- **Private thread (`comments_private = 1` or `?private=1` for assignments):**
+  - Student reads: published `teacher_comments_data` + their own `(lesson_id, student_id)` row (all own comments + published `teacher_replies_data`).
+  - Teacher reads: all own `teacher_comments_data` + all `lesson_student_comment_blobs` rows (published student comments + all own `teacher_replies_data`).
 - **Public lesson (`comments_private = 0`):**
-  - Enrolled student reads: `lesson_teacher_comment_blobs` + **all** `lesson_student_comment_blobs` rows for `lesson_id`.
+  - Enrolled student reads: published `teacher_comments_data` + all `lesson_student_comment_blobs` rows (published comments/replies from others + all of their own comments).
   - Teacher reads: same as private.
-- **Client rendering:** The browser merges the returned blobs, sorts comments by timestamp/created_at, and attaches each entry in `teacher_replies_data` to its matching `target_comment_id`.
-- **Toggling privacy:** Flipping `comments_private` on the lesson immediately changes which rows students are authorized to read—no rows are moved, rewritten, or lost.
+- **Toggling privacy:** Flipping `comments_private` on a lesson immediately changes which rows students are authorized to read—no rows are moved, rewritten, or lost.
 
 ---
 
@@ -158,3 +170,18 @@ All student response types for an assignment live inside this single JSON docume
 
 - **Revision-based incremental sync:** Just like `class_blobs`, lightweight metadata endpoints return `(id, student_revision, teacher_revision, published_at)` with zero BLOB reads; clients only download blobs whose revision changed since their last IndexedDB cache update.
 - **Optimistic concurrency per writer:** Every write checks `expected_revision` (and an idempotency `client_request_id` for retries) so a stale tab/device cannot silently overwrite a newer save from the same user on another device.
+
+---
+
+## 4. Unified Studio 3-Panel Thread & In-Place Authoring
+
+- **Left panel (`web/app.js`, `web/classes-data/teacher-studio-store.js`, `web/classes-data/student-studio-projection.js`):**
+  - Shows one tile per lesson or class-blob assignment (rather than separate per-student submission tiles).
+  - Teacher Studio loads both published and draft classes, units, lessons, and assignments from `teacher_data`; Student Studio remains strictly restricted to published items.
+- **Center panel (`web/unit-discussion.js`, `web/quiz-core.js`):**
+  - Selecting a text comment (including the opening teacher prompt) displays formatted text; selecting a video comment loads that video along with its timestamped markers and comments.
+  - Published `comment_kind === 'question'` comments on any video enforce Edpuzzle-style checkpoint gating for students (`extractVideoQuestionCheckpoints`, `nextUnansweredQuestion`, `clampQuizSeek`): seeking is clamped at the next unanswered checkpoint, playback pauses for answer submission, and submitted answers are persisted as locked student comments (`parent_comment_id = question.id`).
+  - Teachers can edit the lesson/assignment prompt (title, text, prompt video) and toggle `draft` ↔ `published` directly in Studio via `createTeacherStudioStore.saveItemContent()`, which encodes and commits through `POST /api/classes-data/teacher/classes/:classId` with optimistic `X-Base-Revision` and blocks edits on ended classes (`READ_ONLY`).
+- **Right panel (`web/unit-discussion.js`, `web/lesson-comment-filter.js`, `web/unit-lesson-view.css`):**
+  - Displays the comments thread with the assignment/lesson prompt as the opening teacher comment, Draft/Publish controls for all authors, and comment sorting (`chronological`, `assignment_first` default in teacher assignment view showing each student's first response + first video, and `by_student`).
+  - Playing a timestamped teacher video reply opens an overlay player (`[data-reply-overlay]`) over the right panel with a Close button to return to the comments thread.

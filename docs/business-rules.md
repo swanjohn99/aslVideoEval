@@ -72,7 +72,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 - Discussions do not have multi-level student reply threads. Clicking reply on a comment only positions the student's new comment at that timestamp/spot.
 - Only teacher replies are attached to a student's comment.
-- Assignments are always private per student. In public lesson discussions, all enrolled students and the teacher see class-wide teacher comments, all students' published comments, and published teacher replies. In private lesson discussions (and assignments), students see class-wide teacher comments plus only their own comments and the teacher's published attached replies, while the teacher sees all published student comments and their own drafts/replies. Toggling a lesson between public and private changes visibility without losing existing comments.
+- Assignments are always private per student. In public lesson discussions, all enrolled students and the teacher see published class-wide teacher comments, all students' published comments, and published teacher replies (with each author also seeing their own drafts). In private lesson discussions (and assignments), students see published class-wide teacher comments plus only their own comments (including their own drafts) and the teacher's published attached replies, while the teacher sees all published student comments and their own drafts/replies. Toggling a lesson between public and private changes visibility without losing existing comments.
 
 ## Class invitations and enrollment
 
