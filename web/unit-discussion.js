@@ -961,17 +961,25 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const entryDraft = draft();
     $('#unit-comment-body').value = entryDraft?.body || '';
 
+    const isLinkedLibrary = item => Boolean(
+      item?.linked_library ||
+      item?.source?.mode === 'link' ||
+      item?.reuse_mode === 'link' ||
+      (item?.library_id && item?.source?.mode !== 'copy' && item?.reuse_mode !== 'copy')
+    );
     const actions = $('[data-actions]');
     actions.replaceChildren();
     if (next) {
       if (isTeacher && isBlobLesson(next) && storage.teacherClassStore?.saveItemContent) {
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'quiet small';
-        editBtn.dataset.editPrompt = '1';
-        editBtn.textContent = 'Edit prompt';
-        editBtn.onclick = () => openPromptEditor();
-        actions.append(editBtn);
+        if (!isLinkedLibrary(next)) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'quiet small';
+          editBtn.dataset.editPrompt = '1';
+          editBtn.textContent = 'Edit prompt';
+          editBtn.onclick = () => openPromptEditor();
+          actions.append(editBtn);
+        }
 
         const pubBtn = document.createElement('button');
         pubBtn.type = 'button';
@@ -1010,7 +1018,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
     }
     closePromptEditor();
-    if (autoEditPrompt && next && isTeacher && isBlobLesson(next) && storage.teacherClassStore?.saveItemContent) {
+    if (autoEditPrompt && next && isTeacher && isBlobLesson(next) && !isLinkedLibrary(next) && storage.teacherClassStore?.saveItemContent) {
       autoEditPrompt = false;
       openPromptEditor();
     }
@@ -1353,6 +1361,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function openPromptEditor() {
     if (!selected || !isTeacher || !isBlobLesson(selected)) return;
+    if (selected.linked_library || selected.source?.mode === 'link' || selected.reuse_mode === 'link' || (selected.library_id && selected.source?.mode !== 'copy' && selected.reuse_mode !== 'copy')) return;
     if (!promptEditOpen) {
       persistComposerDraft();
       evaluationSnapshot = {

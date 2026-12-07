@@ -234,6 +234,11 @@ export function createTeacherStudioStore({
       for(const unit of updatedCourse.units||[]){
         for(const item of unit.items||[]){
           if(item.id!==itemId)continue;
+          const linkMode=item.source?.mode||item.reuse_mode||null;
+          const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
+          if(isLinkedLibrary&&(patch.title!==undefined||patch.description!==undefined||patch.asset_id!==undefined)){
+            throw Object.assign(Error('Linked library items cannot be edited from a class in Studio; edit the original in the Library.'),{code:'READ_ONLY'});
+          }
           if(patch.title!==undefined){
             const title=String(patch.title||'').trim();
             if(!title)throw Object.assign(Error('Title is required.'),{code:'INVALID_REQUEST'});

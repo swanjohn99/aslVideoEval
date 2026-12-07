@@ -89,6 +89,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
 
         rawItems.forEach((item,itemIndex)=>{
           const itemPubState=item.publication_state==='draft'?'draft':'published';
+          const linkMode=item.source?.mode||item.reuse_mode||null;
+          const linkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
           if(item.type==='lesson'){
             const effectiveStart=maxTimestamp(unitStart,item.starts_at);
             const lesson={
@@ -105,6 +107,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               asset_id:item.asset_id??null,
               comments_private:Boolean(item.comments_private),
               class_blobs:true,
+              linked_library:linkedLibrary,
               description:normalizeRichDescription(item.description)
             };
             lessons.push(lesson);
@@ -155,6 +158,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               definition_revision:item.definition_revision??null,
               content_revision_id:item.definition_revision??null,
               class_blobs:true,
+              linked_library:linkedLibrary,
               is_assignment:true,
               comments_private:true,
               submission:null,

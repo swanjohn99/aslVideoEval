@@ -298,3 +298,46 @@ test('createTeacherStudioStore.saveItemContent saves in-place prompt edits, init
     err=>err.code==='READ_ONLY'
   );
 });
+
+test('linked Library items project linked_library=true and block Studio prompt edits while copies remain editable',async()=>{
+  const linkedLesson={
+    id:'l-link',type:'lesson',title:'Linked Lesson',publication_state:'draft',
+    starts_at:null,ends_at:null,description:'Library text',asset_id:null,
+    source:{mode:'link',library_id:'lib-1'}
+  };
+  const copiedLesson={
+    id:'l-copy',type:'lesson',title:'Copied Lesson',publication_state:'draft',
+    starts_at:null,ends_at:null,description:'Copied text',asset_id:null,
+    source:{mode:'copy',library_id:'lib-1'}
+  };
+  const course=await makeCourse('c-lib','ASL Library Test',{
+    startsAt:1000,endsAt:null,
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[linkedLesson,copiedLesson]}]
+  });
+  const projected=projectTeacherStudioData([course],[],{now:2000});
+  assert.equal(projected.unit_lessons.find(l=>l.id==='l-link')?.linked_library,true);
+  assert.equal(projected.unit_lessons.find(l=>l.id==='l-copy')?.linked_library,false);
+
+  const encoded=await encodeClass(course,1500);
+  const transport={
+    async readRevisions(){return [{class_id:'c-lib',active:1,revision:1,student_revision:1,updated_at:100,member_count:1}];},
+    async readClass(){const c=await decodeClass(encoded.teacher_bytes);return {class_id:'c-lib',active:1,revision:1,student_revision:1,course:{...c,revision:1}};},
+    async readAssets(){return [];},
+    async commitClass(req){return {class_id:req.class_id,committed_revision:req.base_revision+1,student_revision:req.base_revision+1,active:1};}
+  };
+  const storage=createMemoryClassStorage();
+  const store=createTeacherStudioStore({
+    accountId:'teacher-lib',storage,transport,encode:encodeClass
+  });
+  await store.sync();
+
+  await assert.rejects(
+    ()=>store.saveItemContent('c-lib','l-link',{title:'Changed Title'},2000),
+    err=>err.code==='READ_ONLY'
+  );
+  const published=await store.saveItemContent('c-lib','l-link',{publication_state:'published'},2000);
+  assert.equal(published.item.publication_state,'published');
+  const editedCopy=await store.saveItemContent('c-lib','l-copy',{title:'Edited Copy'},2100);
+  assert.equal(editedCopy.item.title,'Edited Copy');
+});
+
