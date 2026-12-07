@@ -7,7 +7,7 @@ import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classes2ScheduleRange} from '../schedule-summary.js';
-import {openNodeEditor} from './views/node-editor.js';
+import {openNodeEditor,studioEditUrl} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 
@@ -222,13 +222,38 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
 }
-function contentRow(item,course,enabled,match){
+async function openInStudio({kind,item,unit,course}){
+  const url=studioEditUrl({kind,item,unit,course});
+  if(!url)return;
+  const cs=classState(course.id);
+  if(cs?.conflict||cs?.rejected){
+    error('Resolve the save issue for this class before editing in Studio.');
+    return;
+  }
+  if(cs?.dirty||cs?.pending||(cs?.revision??0)<1){
+    if(navigator.onLine===false){
+      error('Go online and save this class before editing in Studio.');
+      return;
+    }
+    await serverAction(()=>adapter.save(course.id),{saving:true});
+    const after=classState(course.id);
+    if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
+  }
+  location.assign(url);
+}
+function contentRow(item,unit,course,enabled,match){
   const group=el('div','ordered-content-group'),row=el('div','ordered-content-row');
-  const open=()=>{if(enabled)editDialog({kind:item.kind,item,course});};
+  const open=()=>{if(enabled)editDialog({kind:item.kind,item,unit,course});};
   const name=nameControl(item.kind,item,open,enabled);
   row.append(name,lifecycle(item.kind,item,course,enabled));marked(row,match?.items.has(item.id));
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
+  const actions=row.querySelector('.hierarchy-row-actions');
+  if(actions){
+    const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course})),'secondary classes2-edit-in-studio',!enabled);
+    studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
+    actions.prepend(studioBtn);
+  }
   for(const b of row.querySelectorAll('.hierarchy-row-actions button'))if(!enabled)b.disabled=true;
   const more=row.querySelector('.browser-actions .row-menu-options');if(more)more.append(button('Delete '+item.kind,()=>run(()=>{if(confirm('Delete '+item.title+'?'))return command({type:'delete',target_id:item.id});}),'secondary',!enabled));
   group.append(row);return group;
@@ -280,7 +305,7 @@ function renderClass(match){
       const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=el('section','teaching-unit');
       const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
       const ur=branchRow('unit',u,c,open,toggleUnit,enabled,false);marked(ur,m?.title);box.append(ur);
-      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
+      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,u,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
       units.append(box);
     }
     if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
@@ -297,7 +322,7 @@ function renderRows(){
   if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'));
   $('class-search-status').textContent=query()?results.length+' matching classes':'';
 }
-function editDialog({kind,item,parent,course,renameOnly=false,focus='details'}){
+function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='details'}){
   if(!canEdit())return;
   const cs=kind==='class'&&item?classState(item.id):null;
   const classOptions=kind==='class'&&item?{
@@ -305,7 +330,10 @@ function editDialog({kind,item,parent,course,renameOnly=false,focus='details'}){
     memberCount:cs?.memberCount??0,
     loadMembers:()=>adapter.loadMembers(item.id)
   }:undefined;
-  openNodeEditor({kind,item,course,renameOnly,focus,classOptions,canEdit,onDone:async ({name,patch,removeMemberIds=[]})=>{
+  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly
+    ? ()=>run(()=>openInStudio({kind,item,unit,course}))
+    : undefined;
+  openNodeEditor({kind,item,course,renameOnly,focus,classOptions,canEdit,onEditInStudio,onDone:async ({name,patch,removeMemberIds=[]})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){

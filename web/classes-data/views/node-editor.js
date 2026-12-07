@@ -1,9 +1,20 @@
-import {isInstructionalContent} from '../../../shared/classes-data/instructional-content.js';
-import {createInstructionalEditor} from '../instructional-editor.js';
 import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
 import {el,field,button,section} from './controls.js';
+
+export function studioEditUrl({kind,item,unit,course}){
+  if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id)return null;
+  const query=new URLSearchParams({
+    view:'teaching',
+    tab:kind==='lesson'?'lessons':'assignments',
+    class:course.id,
+    unit:unit.id,
+    edit:'1'
+  });
+  query.set(kind==='lesson'?'unit_lesson':'assignment',item.id);
+  return '/studio?'+query.toString();
+}
 
 // Composition is deliberately ordered from the base node to its specialization.
 // Dependency injection is limited to the view factories for DOM-free tests.
@@ -13,14 +24,13 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   const schedule=(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{});
   const sections=[schedule];
   if(classSettings)sections.push(classSettings);
-  if(isInstructionalContent(kind))sections.push((factories.instructional||createInstructionalEditor)(item));
   if(kind==='assignment'){
     sections.push((factories.assessment||createAssessmentEditor)(item));
     sections.push(schedule.assignmentDeadline);
   }
   return sections;
 }
-export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,canEdit,onDone}){
+export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,canEdit,onDone,onEditInStudio}){
   const dialog=el('dialog','class-settings-dialog classes2-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);msg.setAttribute('role','alert');
@@ -28,7 +38,17 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   const details=section('details',item&&!renameOnly?'Details':'');
   details.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
   const sections=composeNodeSections({kind,item,course,renameOnly,classOptions});
-  body.append(details,...sections.map(s=>s.element),msg);
+  body.append(details,...sections.map(s=>s.element));
+  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio){
+    const callout=section('studio-authoring','Studio content');
+    callout.classList.add('classes2-studio-callout');
+    callout.append(
+      el('p','','Prompt text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'),
+      button('Edit in Studio',()=>{dialog.close();onEditInStudio();},'secondary')
+    );
+    body.append(callout);
+  }
+  body.append(msg);
   const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
   const cancel=button('Cancel',()=>dialog.close()),close=button('×',()=>dialog.close(),'quiet');close.setAttribute('aria-label','Close '+headingText);
   footer.append(cancel,save);

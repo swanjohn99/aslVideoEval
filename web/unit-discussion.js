@@ -63,11 +63,11 @@ function plainToRichText(text) {
   return trimmed.split(/\n{2,}/).map(para => ({type: 'paragraph', children: [{text: para.trim()}]}));
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated, initialEditPrompt = false}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
-  let promptEditOpen = false, promptEditAssetId = null, promptEditSaving = false;
+  let promptEditOpen = false, promptEditAssetId = null, promptEditSaving = false, autoEditPrompt = Boolean(initialEditPrompt);
   let activeCheckpoint = null, checkpointSubmitting = false;
   let commentSort = entry?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
   const isBlobLesson = item => Boolean(item?.class_blobs && item?.class_id && item?.id);
@@ -984,6 +984,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
     }
     closePromptEditor();
+    if (autoEditPrompt && next && isTeacher && isBlobLesson(next) && storage.teacherClassStore?.saveItemContent) {
+      autoEditPrompt = false;
+      openPromptEditor();
+    }
     hideQuizCheckpoint();
 
     if (next?.asset_id) {

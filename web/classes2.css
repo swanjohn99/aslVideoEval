@@ -24,31 +24,22 @@ body.cloud-classes-mode.classes2-preview .browser-expanded-row .rename-trigger{d
 /* Keep the current date range visible when the teacher expands a branch. */
 body.cloud-classes-mode.classes2-preview .browser-expanded-row>.browser-end-cell{display:block}
 
-/* Shared lesson content, plus the assignment-only assessment section. */
-.classes2-preview .classes2-instructional-editor,.classes2-preview .classes2-assessment-editor{display:grid;gap:10px;border-top:1px solid #d9e0e8;padding-top:12px;min-width:0}
-.classes2-preview .classes2-format-toolbar{display:flex;gap:6px;flex-wrap:wrap}
-.classes2-preview .classes2-format-toolbar button{width:auto;min-height:28px;padding:4px 8px;font-size:12px}
-.classes2-preview .classes2-rich-text{min-height:125px;border:1px solid #cbd5e1;border-radius:6px;padding:10px;overflow-wrap:anywhere;background:#fff;color:#243347}
-.classes2-preview .classes2-rich-text:focus{outline:2px solid #2563eb;outline-offset:2px}
+/* Assignment-only response configuration and Studio authoring callout. */
+.classes2-preview .classes2-assessment-editor,.classes2-preview .classes2-studio-callout{display:grid;gap:10px;border-top:1px solid #d9e0e8;padding-top:12px;min-width:0}
+.classes2-preview .classes2-studio-callout p{margin:0;color:var(--muted,#536273);font-size:.9rem}
+.classes2-preview .classes2-studio-callout button{justify-self:start}
 .classes2-preview .classes2-assessment-editor fieldset{min-width:0;border:1px solid #d9e0e8;border-radius:8px;padding:10px;margin:8px 0;display:grid;gap:8px}
 .classes2-preview .classes2-assessment-editor input[type=checkbox]{width:auto;min-height:0}
 
 /* One dialog width and the same original Classes section spacing for every node. */
 .classes2-preview .classes2-node-editor .class-settings-section{min-width:0}
 .classes2-preview .classes2-node-editor .class-settings-section textarea{min-height:110px;resize:vertical}
-.classes2-preview .classes2-node-editor .classes2-instructional-editor,.classes2-preview .classes2-node-editor .classes2-assessment-editor{border-top:0;padding-top:17px}
-.classes2-preview .classes2-video-placeholder{min-height:110px;display:grid;place-items:center;border-radius:8px;background:#f0f4f8;color:#526273}
-.classes2-preview .classes2-node-editor .unit-lesson-video-actions{display:flex;flex-wrap:wrap;gap:8px}
+.classes2-preview .classes2-node-editor .classes2-assessment-editor,.classes2-preview .classes2-node-editor .classes2-studio-callout{border-top:0;padding-top:17px}
 .classes2-preview .classes2-node-editor .class-settings-section input[type=checkbox]{width:auto;min-height:0}
 
-/* Assignment specialization: mockup radio controls and deadline summary. */
-.classes2-preview .classes2-assessment-editor .classes2-type-switch,.classes2-preview .classes2-assessment-editor .classes2-response-choices{border:0;padding:0;margin:0}
+/* Assignment specialization: response choices and deadline summary. */
+.classes2-preview .classes2-assessment-editor .classes2-response-choices{border:0;padding:0;margin:0}
 .classes2-preview .classes2-radio-group,.classes2-preview .classes2-assessment-panel,.classes2-preview .classes2-recording-settings{display:grid;gap:10px;min-width:0}
-.classes2-preview .classes2-type-switch .classes2-radio-group{grid-template-columns:1fr 1fr;padding:3px;background:#eef2f6;border:1px solid #d9e0e8;border-radius:8px;gap:3px}
-.classes2-preview .classes2-type-switch label{position:relative;text-align:center;padding:8px;border-radius:6px;cursor:pointer}
-.classes2-preview .classes2-type-switch input{position:absolute;opacity:0;width:1px;height:1px}
-.classes2-preview .classes2-type-switch label:has(input:checked){background:white;color:#244d70;box-shadow:0 1px 4px #20304420}
-.classes2-preview .classes2-type-switch label:has(input:focus-visible){outline:2px solid #2563eb}
 .classes2-preview .classes2-response-choices label,.classes2-preview .classes2-check{display:flex;align-items:center;gap:8px}
 .classes2-preview .classes2-response-choices input[type=radio]{width:16px;min-height:0;height:16px}
 .classes2-preview .classes2-recording-settings,.classes2-preview .classes2-deadline-preview{padding:12px;border:1px solid #d9e0e8;border-radius:8px;background:#f6f8fa}

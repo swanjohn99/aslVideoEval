@@ -67,9 +67,14 @@ test('canonical assessment affects definition hash and public assessment strips 
   item.definition_revision=await definitionRevision(item);
   await assert.rejects(validateWorkspace(e.workspace),/exactly one/);
 });
-test('Classes2 authoring uses one instructional editor and assignment-only assessment editor',()=>{
+test('Classes2 keeps assignment response configuration and delegates instructional authoring to Studio',()=>{
   const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
-  assert.match(source,/if\(isInstructionalContent\(kind\)\)/);
+  assert.doesNotMatch(source,/createInstructionalEditor/);
+  assert.match(source,/Edit in Studio/);
   assert.match(source,/if\(kind==='assignment'\)\{/);
   assert.match(source,/sections\.push\(schedule\.assignmentDeadline\)/);
+  const assessment=readFileSync(new URL('../../../web/classes-data/assessment-editor.js',import.meta.url),'utf8');
+  assert.doesNotMatch(assessment,/quizQuestionEditor/);
+  assert.doesNotMatch(assessment,/Add checkpoint question/);
+  assert.match(assessment,/Student response/);
 });

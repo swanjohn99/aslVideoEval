@@ -157,6 +157,7 @@ let studioRestoringScroll = false, studioInitialized = false;
 const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 const studioStartupParams = new URLSearchParams(location.search);
+let pendingStudioEditPrompt = studioStartupParams.get('edit') === '1';
 let temporaryStudentClassId=null,studentOrganizationTimer=null;
 const studentWorkspaceEnabled=()=>cloudStorage&&isLmsStudent&&!!lmsDashboard?.content_lifecycle_active;
 const displayStudioClasses=()=>studentWorkspaceEnabled()?workspaceClasses(lmsClassTree?.classes||[],temporaryStudentClassId):lmsClassTree?.classes||[];
@@ -2490,9 +2491,11 @@ function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
   const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
+  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
+  pendingStudioEditPrompt = false;
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,
-    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem
+    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,initialEditPrompt
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2522,6 +2525,8 @@ function renderAssignmentDiscussion(context) {
       }))
     )
   );
+  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
+  pendingStudioEditPrompt = false;
   unitDiscussion = mountUnitDiscussion(root, {
     entry,
     isTeacher: !!isLmsTeacher,
@@ -2533,7 +2538,8 @@ function renderAssignmentDiscussion(context) {
       if (studioTabbed()) void navigateStudioAssignment(neighbor.item.id);
       else applyAssignmentSelection(neighbor.item.id);
     },
-    onItemUpdated: syncEditedStudioItem
+    onItemUpdated: syncEditedStudioItem,
+    initialEditPrompt
   });
 }
 function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}

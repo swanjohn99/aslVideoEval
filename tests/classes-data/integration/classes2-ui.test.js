@@ -237,3 +237,21 @@ test('Classes2 uses the shared Classes header with account menu and omits obsole
   assert.match(entry,/location\.assign\('\/login\?next='\+encodeURIComponent\('\/classes2'\+location\.search\)\)/);
 });
 
+test('Classes2 provides Edit in Studio for lessons and assignments and delegates prompt/video/quiz authoring to Studio',()=>{
+  const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
+  const assessment=readFileSync(new URL('../../../web/classes-data/assessment-editor.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
+  const app=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
+  const discussion=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(entry,/studioEditUrl/);
+  assert.match(entry,/button\('Edit in Studio'/);
+  assert.match(entry,/onEditInStudio/);
+  assert.match(nodeEditor,/button\('Edit in Studio'/);
+  assert.doesNotMatch(nodeEditor,/instructional-editor/);
+  assert.doesNotMatch(assessment,/quizQuestionEditor|classes2-type-switch/);
+  assert.doesNotMatch(css,/classes2-instructional-editor|classes2-rich-text|classes2-type-switch/);
+  assert.match(app,/pendingStudioEditPrompt = studioStartupParams\.get\('edit'\) === '1'/);
+  assert.match(discussion,/initialEditPrompt = false/);
+});
+
+

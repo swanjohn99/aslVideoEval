@@ -1,18 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {composeNodeSections} from '../../../web/classes-data/views/node-editor.js';
+import {composeNodeSections,studioEditUrl} from '../../../web/classes-data/views/node-editor.js';
 import {assignmentDeadlinePreview} from '../../../web/classes-data/views/schedule-section.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
 const part=key=>({element:{key},changedPatch:()=>({})});
-test('node editor composes shared schedule first and specialized sections in model order',()=>{
+test('node editor composes shared schedule first and configuration-only specialized sections in model order',()=>{
   const item={id:'x',title:'Example'},course={timezone:'UTC'},classSettings=part('class-settings');
-  const factories={schedule:(kind,node,parent,settings)=>{assert.equal(node,item);assert.equal(parent,course);if(kind==='class')assert.equal(settings,classSettings);return {...part('schedule'),assignmentDeadline:part('assignment-deadline')};},classSettings:()=>classSettings,instructional:()=>part('instructional'),assessment:()=>part('assessment')};
-  for(const [kind,keys] of [['class',['schedule','class-settings']],['unit',['schedule']],['lesson',['schedule','instructional']],['assignment',['schedule','instructional','assessment','assignment-deadline']]]){
+  const factories={schedule:(kind,node,parent,settings)=>{assert.equal(node,item);assert.equal(parent,course);if(kind==='class')assert.equal(settings,classSettings);return {...part('schedule'),assignmentDeadline:part('assignment-deadline')};},classSettings:()=>classSettings,assessment:()=>part('assessment')};
+  for(const [kind,keys] of [['class',['schedule','class-settings']],['unit',['schedule']],['lesson',['schedule']],['assignment',['schedule','assessment','assignment-deadline']]]){
     const spec={kind,item,course};
     assert.deepEqual(composeNodeSections(spec,factories).map(p=>p.element.key),keys);
     assert.deepEqual(composeNodeSections({...spec,renameOnly:true},factories),[]);
     assert.deepEqual(composeNodeSections({...spec,item:null},factories),[]);
   }
+});
+test('studioEditUrl builds teaching Studio deep links with edit=1 for lessons and assignments only',()=>{
+  const course={id:'c-1'},unit={id:'u-1'},item={id:'i-1'};
+  assert.equal(
+    studioEditUrl({kind:'lesson',item,unit,course}),
+    '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&unit_lesson=i-1'
+  );
+  assert.equal(
+    studioEditUrl({kind:'assignment',item,unit,course}),
+    '/studio?view=teaching&tab=assignments&class=c-1&unit=u-1&edit=1&assignment=i-1'
+  );
+  assert.equal(studioEditUrl({kind:'class',item,unit,course}),null);
+  assert.equal(studioEditUrl({kind:'unit',item,unit,course}),null);
+  assert.equal(studioEditUrl({kind:'lesson',item:null,unit,course}),null);
 });
 test('class settings are local patch fields',()=>{
   const workspace={classes:[{id:'c',title:'Class',timezone:'UTC',deadline_time:'23:59',units:[]}]};
