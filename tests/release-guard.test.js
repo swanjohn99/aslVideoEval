@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import worker from '../cloudflare/personal-worker.js';
 import {installReleaseGuard, RELEASE_HEADER} from '../web/release-guard.js';
 import {buildClasses2Offline} from '../scripts/classes2-offline-build.mjs';
+import {createClassStore, createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
+import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
 
 function makeEnv(overrides = {}) {
   return {
@@ -359,3 +361,103 @@ test('All hosted web HTML pages include /release-guard.js', async () => {
     assert.ok(html.includes('<script type="module" src="/release-guard.js"></script>'), `${page} should load /release-guard.js`);
   }
 });
+
+test('Release guard sweeps stale pending localStorage payloads when browser release changes while keeping other keys', async () => {
+  const localMap = new Map([
+    ['clipresponse:active-release-id', 'release-v1'],
+    ['clipresponse:pending-comment:u1:v1', JSON.stringify({commentId: 'c1', body: 'hi', release_id: 'release-v1'})],
+    [JSON.stringify(['quiz-answer', 'u1', 'a1', 'r1', 'q1']), JSON.stringify({client_request_id: 'req1', answer: 'A', release_id: 'release-v1'})],
+    ['still-browser-session', JSON.stringify({theme: 'dark'})],
+  ]);
+  const browser = makeFakeBrowser({releaseId: 'release-v2'});
+  browser.win.localStorage = {
+    get length() { return localMap.size; },
+    key: i => [...localMap.keys()][i] ?? null,
+    getItem: k => localMap.has(k) ? localMap.get(k) : null,
+    setItem: (k, v) => localMap.set(k, String(v)),
+    removeItem: k => localMap.delete(k),
+  };
+
+  const guard = installReleaseGuard({
+    window: browser.win,
+    document: browser.doc,
+    navigator: browser.nav,
+    releaseId: 'release-v2',
+    BroadcastChannelImpl: browser.FakeBroadcastChannel,
+    pollIntervalMs: 0,
+    retryDelayMs: 0,
+  });
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.equal(guard.didReleaseChange(), true);
+  assert.equal(localMap.get('clipresponse:active-release-id'), 'release-v2');
+  assert.equal(localMap.has('clipresponse:pending-comment:u1:v1'), false);
+  assert.equal(localMap.has(JSON.stringify(['quiz-answer', 'u1', 'a1', 'r1', 'q1'])), false);
+  assert.equal(localMap.get('still-browser-session'), JSON.stringify({theme: 'dark'}));
+  guard.dispose();
+});
+
+test('Classes2 discards pending outbox from an older release and reprocesses local edits with the new code before sending', async () => {
+  const namespace = {environment: 'test', origin: 'https://app.clipresponse.test', accountId: 't1', fixture: 'f1', schema: 's1'};
+  const storage = createMemoryClassStorage();
+  const store = createClassStore(namespace, {storage});
+  const course = {id: 'class-1', title: 'ASL 101 (unsaved edit)', timezone: 'America/New_York', units: []};
+
+  // Simulate release-v1 editing a class and freezing a pending outbox that never reached the server.
+  await store.editClass('class-1', course);
+  await store.freezeClassSave('class-1', async rec => ({
+    class_id: rec.class_id,
+    base_revision: rec.revision,
+    save_id: 'old-save-v1',
+    action: 'save',
+    bytes: new Uint8Array([1, 2, 3]),
+  }), {releaseId: 'release-v1'});
+
+  // Now reload into release-v2.
+  const preparedCalls = [];
+  const committedRequests = [];
+  const gate = {
+    active: false,
+    async acquire() { this.active = true; return true; },
+    release() { this.active = false; },
+    snapshot() { return {active: this.active}; },
+  };
+  const adapter = createClassesAdapter({
+    namespace,
+    store,
+    releaseId: 'release-v2',
+    autosave: true,
+    gate,
+    online: () => true,
+    prepareSave: async rec => {
+      preparedCalls.push(rec.working.title);
+      return {
+        class_id: rec.class_id,
+        base_revision: rec.revision,
+        save_id: 'new-save-v2',
+        action: 'save',
+        bytes: new Uint8Array([9, 8, 7]),
+      };
+    },
+    transport: {
+      async readRevisions() { return []; },
+      async readClass() { return null; },
+      async commitClass(req) {
+        committedRequests.push(req);
+        return {class_id: req.class_id, save_id: req.save_id, revision: req.base_revision + 1, active: 1, student_revision: 0};
+      },
+    },
+  });
+
+  await adapter.load();
+
+  // Verify the stale v1 outbox was discarded, working edits were reprocessed by v2 prepareSave, and v2 bytes were sent.
+  assert.deepEqual(preparedCalls, ['ASL 101 (unsaved edit)']);
+  assert.equal(committedRequests.length, 1);
+  assert.equal(committedRequests[0].save_id, 'new-save-v2');
+  assert.deepEqual([...committedRequests[0].bytes], [9, 8, 7]);
+  assert.equal(adapter.snapshot().dirty, false);
+  assert.equal(adapter.snapshot().classStates['class-1'].revision, 1);
+  adapter.close();
+});
+

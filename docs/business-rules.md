@@ -67,4 +67,5 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 - Whenever a new release is deployed, all open browser windows detect the release change and reload automatically so users do not continue executing stale browser code.
 - Mutating requests sent from a stale browser release are rejected by the server so outdated browser code cannot write to a newer deployment.
+- When browser HTML/JavaScript code changes, pending outbound payloads that have not been saved to the server are discarded and reprocessed with the new code before sending, while preserving the user's underlying local work.
 - Offline workspaces continue operating locally while offline and check for release updates upon reconnecting.

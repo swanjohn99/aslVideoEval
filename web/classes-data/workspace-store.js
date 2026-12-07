@@ -243,7 +243,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       };
     },serial),
 
-    freezeClassSave:async(classId,prepare)=>{
+    freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
       const all=await storage.readAll();
       const cur=all.classes[classId];
@@ -255,10 +255,17 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
       return mutateClass(classId,next=>{
         if(!next||next.outbox||!next.dirty)return next;
-        next.outbox={request:copy(request),status:'pending',failure:null};
+        next.outbox={request:copy(request),status:'pending',failure:null,release_id:releaseId||null};
         return next;
       },cur.serial);
     },
+
+    discardOutbox:(classId,serial)=>mutateClass(classId,cur=>{
+      if(!cur||!cur.outbox)return cur;
+      cur.outbox=null;
+      cur.dirty=true;
+      return cur;
+    },serial),
 
     markClassOutbox:(classId,saveId,status,failure,serial)=>mutateClass(classId,cur=>{
       if(!cur||cur.outbox?.request.save_id!==saveId)

@@ -3,6 +3,7 @@ import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-d
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
+import {RELEASE_ID} from '../release-id.js';
 
 export function createClassesAdapter({
   namespace,
@@ -10,6 +11,7 @@ export function createClassesAdapter({
   transport,
   prepareSave,
   autosave=true,
+  releaseId=RELEASE_ID,
   gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
   dashboard={},
   onChange=()=>{},
@@ -23,6 +25,9 @@ export function createClassesAdapter({
   let records={},meta={organizer_preferences:{}},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
   const sendingClasses=new Set();
   const memberCounts=new Map();
+  const reprocessAfterRelease=new Set();
+  const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
+  const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
 
   const owns=()=>!closed&&editable&&gate.snapshot().active;
   const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
@@ -144,6 +149,13 @@ export function createClassesAdapter({
     meta=data.meta||{organizer_preferences:{}};
     if(owns()){
       records=data.classes||{};
+      for(const [id,rec] of Object.entries(records)){
+        if(isStaleOutbox(rec.outbox)&&typeof classStore.discardOutbox==='function'){
+          const wasPending=!['conflict','rejected'].includes(rec.outbox.status);
+          records[id]=await classStore.discardOutbox(id,rec.serial);
+          if(wasPending)reprocessAfterRelease.add(id);
+        }
+      }
     }else{
       const readOnlyRecords={};
       for(const [id,rec] of Object.entries(data.classes||{})){
@@ -175,12 +187,26 @@ export function createClassesAdapter({
     requireEdit();
     let rec=records[classId];
     if(!rec)return 'clean';
+    if(isStaleOutbox(rec.outbox)&&typeof classStore.discardOutbox==='function'){
+      rec=await classStore.discardOutbox(classId,rec.serial);
+      records[classId]=rec;
+    }
     if(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status))return rec.outbox.status;
     if(!rec.dirty&&!rec.outbox)return 'clean';
     if(!online())return 'pending-offline';
 
     if(!rec.outbox){
-      rec=await classStore.freezeClassSave(classId,prepareSave);
+      const prepareWithCurrentCode=async current=>{
+        if(current.working&&!current.marked_for_deletion){
+          for(const u of current.working.units||[]){
+            for(const item of u.items||[]){
+              if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+            }
+          }
+        }
+        return prepareSave(current);
+      };
+      rec=await classStore.freezeClassSave(classId,prepareWithCurrentCode,{releaseId:activeReleaseId});
       if(!rec)return 'clean';
       records[classId]=rec;
     }
@@ -195,6 +221,7 @@ export function createClassesAdapter({
       const updated=await classStore.acknowledgeClassSave(classId,receipt,rec.serial);
       if(updated===null)delete records[classId];
       else records[classId]=updated;
+      reprocessAfterRelease.delete(classId);
       sendingClasses.delete(classId);
       return 'saved';
     }catch(e){
@@ -291,6 +318,15 @@ export function createClassesAdapter({
           if(!rec.dirty&&!rec.outbox&&rec.active===1&&rec.working&&isInactiveClass(rec.working,now())){
             records[id]=await classStore.editClass(id,rec.working,rec.serial);
             await commitClassInternal(id);
+          }
+        }
+        if(reprocessAfterRelease.size){
+          const ids=[...reprocessAfterRelease];
+          reprocessAfterRelease.clear();
+          for(const id of ids){
+            if(records[id]?.dirty&&!records[id]?.outbox){
+              await commitClassInternal(id);
+            }
           }
         }
       }

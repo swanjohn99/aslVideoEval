@@ -1,6 +1,7 @@
 // Durable, account-scoped media scheduler. All byte-transfer HTTP stays in the transport.
 import {LIFECYCLE_MEDIA_PART_SIZE,validateContentManifest} from './lifecycle-contracts.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {RELEASE_ID} from './release-id.js';
 // "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
@@ -82,9 +83,10 @@ const acknowledged = (result, manifest) => {
 
 export function createUploadManager({ store, transport, accountId, ownerId = randomId(),
   inspectMetadata, leaseMs = 30000, renewalMs = 10000, partSize = 8 * 1024 * 1024,
-  protocolVersion = 1,
+  protocolVersion = 1, releaseId = RELEASE_ID,
   now = Date.now, random = Math.random, timers = globalThis, environment = globalThis,
   autoStart = true, onChange = () => {} } = {}) {
+  const activeReleaseId = typeof releaseId === 'string' && releaseId ? releaseId : null;
   if (!store || !transport) throw new TypeError('Upload manager requires a store and transport.');
   if (!accountId) throw new TypeError('An authenticated account ID is required.');
   if (![1,2].includes(protocolVersion)) throw new TypeError('Unsupported media protocol version.');
@@ -175,7 +177,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       return prior;
     }
     const job = { id, clientRequestId: id, destination, workflowId, filename,
-      protocolVersion,clientFingerprint:fingerprint,
+      protocolVersion,clientFingerprint:fingerprint,releaseId:activeReleaseId,
       metadata, attemptMetadata, recordingSource, submitIntent, commitWorkflow,
       stage: 'local_persisted', status: 'queued', attempts: 0, nextAttemptAt: 0,
       uploadId: null, partSize: null, manifest: null, acknowledgedParts: [], bytesSent: 0 };
@@ -213,6 +215,18 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   // Incremental hashing: only one part is ever materialized in memory at a time,
   // and every completed digest is durably journaled before the next digest.
   async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
+    if (activeReleaseId && !job.workflowId && !job.uploadId && job.releaseId !== activeReleaseId) {
+      // Pending media not yet registered on the server: discard manifests
+      // computed by an earlier browser release and reprocess from the local Blob.
+      job = await save(job, {
+        manifest: null,
+        manifestFrozen: false,
+        acknowledgedParts: [],
+        bytesSent: 0,
+        stage: 'local_persisted',
+        releaseId: activeReleaseId,
+      }, lease, owner, token, signal);
+    }
     const v2 = job.protocolVersion === 2;
     if (v2) {
       if (job.manifestFrozen) {
@@ -240,7 +254,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       const manifest=validateContentManifest({version:1,part_size,total_size:blob.size,sha256_parts:hashes});
       // Registration observes only this frozen complete manifest. Replays reuse
       // exactly these bytes, irrespective of a later server session replacement.
-      return save(job,{manifest,manifestFrozen:true,stage:'manifest_ready'},lease,owner,token,signal);
+      return save(job,{manifest,manifestFrozen:true,stage:'manifest_ready',releaseId:activeReleaseId},lease,owner,token,signal);
     }
     const old = job.manifest?.part_size === size ? job.manifest.parts || [] : [];
     const parts = [...old];
@@ -255,7 +269,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       parts.push({ part_number: number, size: part.size, sha256: hash });
     }
     if (parts.length !== total) throw new Error('Local upload manifest is incomplete.');
-    return save(job, { manifest: { part_size: size, parts }, stage: 'manifest_ready' },
+    return save(job, { manifest: { part_size: size, parts }, stage: 'manifest_ready', releaseId: activeReleaseId },
       lease, owner, token, signal);
   }
 

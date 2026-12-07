@@ -2,6 +2,7 @@ import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {clearMediaPlayer} from './media-session.js';
 import {nextUnansweredQuestion, clampQuizSeek} from './quiz-core.js';
 import {mountStudentAssignmentReview} from './student-assignment-review.js';
+import {RELEASE_ID} from './release-id.js';
 
 const clock = seconds => {
   const total = Math.floor(Math.max(0, Number(seconds) || 0));
@@ -135,11 +136,16 @@ export async function mountStudentQuiz(root, assignment, storage) {
         const requestKey=JSON.stringify(['quiz-answer',accountId,assignment.id,payload.content_revision_id,pending.id]);
         let request;
         try{request=JSON.parse(localStorage.getItem(requestKey)||'null');}catch{}
+        if(RELEASE_ID&&request&&request.release_id!==RELEASE_ID){
+          localStorage.removeItem(requestKey);
+          request=null;
+        }
         if(request&&request.answer!==answer)throw new Error('Retry your previously selected answer to confirm whether it was accepted.');
-        request??={client_request_id:crypto.randomUUID(),question_id:pending.id,answer,content_revision_id:payload.content_revision_id,...(editing?{resubmit:true,expected_bundle_id:payload.bundle_id}:{})};
+        request??={client_request_id:crypto.randomUUID(),question_id:pending.id,answer,content_revision_id:payload.content_revision_id,...(editing?{resubmit:true,expected_bundle_id:payload.bundle_id}:{}),...(RELEASE_ID?{release_id:RELEASE_ID}:{})};
         // Persist before sending so a lost response retries the exact operation.
         localStorage.setItem(requestKey,JSON.stringify(request));
-        const receipt=await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify(request)});
+        const {release_id:_releaseId,...requestBody}=request;
+        const receipt=await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify(requestBody)});
         if(receipt.bundle_id)payload.bundle_id=receipt.bundle_id;
         localStorage.removeItem(requestKey);
         if(!root.isConnected||storage.user?.id!==accountId)return;

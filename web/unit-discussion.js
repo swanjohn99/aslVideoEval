@@ -6,6 +6,7 @@ import {renderVideoTextContent} from './teaching-description.js';
 
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
 import {commentMatchesFilter} from './lesson-comment-filter.js';
+import {RELEASE_ID} from './release-id.js';
 const defaultStorage = new CloudflareStorage();
 const drafts = new Map();
 const postingTasks=new Map();
@@ -42,8 +43,17 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
     return commentDrafts.get(key);
   };
   const pendingKey=item=>'clipresponse:pending-comment:'+draftKey(item);
-  const readPending=item=>{try{return JSON.parse(localStorage.getItem(pendingKey(item))||'null');}catch{return null;}};
-  const persistPending=(item,record)=>localStorage.setItem(pendingKey(item),JSON.stringify(record));
+  const readPending=item=>{
+    try{
+      const record=JSON.parse(localStorage.getItem(pendingKey(item))||'null');
+      if(RELEASE_ID&&record&&record.release_id!==RELEASE_ID){
+        localStorage.removeItem(pendingKey(item));
+        return null;
+      }
+      return record;
+    }catch{return null;}
+  };
+  const persistPending=(item,record)=>localStorage.setItem(pendingKey(item),JSON.stringify({...record,...(RELEASE_ID?{release_id:RELEASE_ID}:{})}));
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
   const onLocalCacheCleared = () => {
     if (destroyed || !selected || !root.isConnected) return;

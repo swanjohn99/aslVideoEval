@@ -3,6 +3,7 @@ import {RELEASE_ID} from './release-id.js';
 export const RELEASE_HEADER = 'X-ClipResponse-Release';
 const CHANNEL_NAME = 'clipresponse-release';
 const STORAGE_KEY = 'clipresponse:release-reload';
+const ACTIVE_RELEASE_KEY = 'clipresponse:active-release-id';
 const POLL_INTERVAL_MS = 60_000;
 const FOCUS_THROTTLE_MS = 5_000;
 const LOOP_WINDOW_MS = 30_000;
@@ -10,6 +11,32 @@ const MAX_AUTO_RELOADS = 2;
 const RETRY_DELAY_MS = 1_500;
 const SW_UPDATE_TIMEOUT_MS = 5_000;
 const SW_ACTIVATE_TIMEOUT_MS = 2_000;
+
+function sweepStalePendingLocalStorage(localStorageObj, activeReleaseId) {
+  if (!localStorageObj || !activeReleaseId) return 0;
+  let removed = 0;
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorageObj.length; i++) {
+      const key = localStorageObj.key(i);
+      if (key) keys.push(key);
+    }
+    for (const key of keys) {
+      const isPendingComment = key.startsWith('clipresponse:pending-comment:');
+      const isPendingQuiz = key.startsWith('["quiz-answer",');
+      if (!isPendingComment && !isPendingQuiz) continue;
+      let parsed = null;
+      try { parsed = JSON.parse(localStorageObj.getItem(key) || 'null'); } catch {}
+      if (!parsed || parsed.release_id !== activeReleaseId) {
+        localStorageObj.removeItem(key);
+        removed++;
+      }
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return removed;
+}
 
 function withTimeout(promise, ms) {
   return Promise.race([
@@ -135,9 +162,24 @@ export function installReleaseGuard({
 
   const origin = win.location?.origin || '';
   const storage = win.sessionStorage;
+  const localStore = win.localStorage;
   let currentRelease = typeof releaseId === 'string' && releaseId ? releaseId : null;
   let reloading = false;
   let lastCheckAt = 0;
+  let releaseChanged = false;
+
+  if (currentRelease && localStore) {
+    try {
+      const previousRelease = localStore.getItem(ACTIVE_RELEASE_KEY);
+      if (previousRelease && previousRelease !== currentRelease) {
+        releaseChanged = true;
+        sweepStalePendingLocalStorage(localStore, currentRelease);
+      }
+      localStore.setItem(ACTIVE_RELEASE_KEY, currentRelease);
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
 
   // Clear previous reload-loop tracking once we have booted on the target release.
   const prior = readReloadState(storage);
@@ -291,6 +333,7 @@ export function installReleaseGuard({
 
   const api = {
     getReleaseId: () => currentRelease,
+    didReleaseChange: () => releaseChanged,
     checkRelease,
     dispose() {
       if (timer != null) win.clearInterval?.(timer);
