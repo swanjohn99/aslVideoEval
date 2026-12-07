@@ -13,6 +13,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';
 import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';
+import {openStudioTab} from './studio-tab.js';
 
 const $ = id => document.getElementById(id);
 const titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];
@@ -157,7 +158,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(saving)return;
     if(item){
       const url=libraryStudioEditUrl(item);
-      if(url&&confirmDiscard())location.assign(url);
+      if(url&&confirmDiscard())openStudioTab(url);
       return;
     }
     let id=selectedId;
@@ -166,7 +167,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(!id)return;
     }
     const url=libraryStudioEditUrl({id,library_type:currentType});
-    if(url)location.assign(url);
+    if(url)openStudioTab(url);
   }
 
   const dirty = () => snapshot(editor)!==baseline;

@@ -8,6 +8,7 @@ import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
 import {studioReleaseFilter,studioUnits} from './studio-publication.js';
+import {claimStudioWindowName} from './studio-tab.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -156,6 +157,7 @@ let studioKind = 'assignments', studioEmptyContext = null, studioPending = null,
 let studioRestoringScroll = false, studioInitialized = false;
 const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
+claimStudioWindowName();
 const studioStartupParams = new URLSearchParams(location.search);
 let pendingStudioEditPrompt = studioStartupParams.get('edit') === '1';
 let pendingStudioFromClasses = studioStartupParams.get('from') === 'classes2';

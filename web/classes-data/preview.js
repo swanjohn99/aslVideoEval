@@ -10,6 +10,7 @@ import {classes2ScheduleRange} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
+import {openStudioTab} from '../studio-tab.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -239,7 +240,7 @@ async function openInStudio({kind,item,unit,course}){
     const after=classState(course.id);
     if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
   }
-  location.assign(url);
+  openStudioTab(url);
 }
 function contentRow(item,unit,course,enabled,match){
   const group=el('div','ordered-content-group'),row=el('div','ordered-content-row');
