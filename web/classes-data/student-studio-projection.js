@@ -66,7 +66,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
   const isTeacher=relationship==='teaching';
   const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
   const sortedCourses=[...(courses||[])]
-    .filter(c=>c&&c.publication_state==='published')
+    .filter(c=>c&&(isTeacher||c.publication_state==='published'))
     .sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''))||String(a.id).localeCompare(String(b.id)));
 
   const unitLessons=[];
@@ -76,18 +76,19 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
     const courseStart=finite(course.starts_at);
     const courseEnd=finite(course.ends_at);
     const units=(Array.isArray(course.units)?course.units:[])
-      .filter(u=>u&&u.publication_state==='published')
+      .filter(u=>u&&(isTeacher||u.publication_state==='published'))
       .map((unit,unitIndex)=>{
         const unitStart=maxTimestamp(courseStart,unit.starts_at);
         const unitStatus=classCategory({starts_at:unitStart,ends_at:courseEnd},now);
         const rawItems=(Array.isArray(unit.items)?unit.items:[])
-          .filter(item=>item&&item.publication_state==='published');
+          .filter(item=>item&&(isTeacher||item.publication_state==='published'));
 
         const lessons=[];
         const assignments=[];
         const ordered=[];
 
         rawItems.forEach((item,itemIndex)=>{
+          const itemPubState=item.publication_state==='draft'?'draft':'published';
           if(item.type==='lesson'){
             const effectiveStart=maxTimestamp(unitStart,item.starts_at);
             const lesson={
@@ -98,7 +99,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               unit_title:unit.title,
               title:item.title,
               position:itemIndex,
-              publication_state:'published',
+              publication_state:itemPubState,
               starts_at:finite(item.starts_at),
               effective_starts_at:effectiveStart,
               asset_id:item.asset_id??null,
@@ -121,21 +122,24 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               id:item.id,
               unit_id:unit.id,
               class_id:course.id,
+              course_name:course.title,
+              unit_title:unit.title,
               title:item.title,
               position:itemIndex,
-              publication_state:'published',
+              publication_state:itemPubState,
               starts_at:finite(item.starts_at),
               release_at:effectiveStart??0,
               due_at:finite(item.due_at),
               grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
               closes_at:closesAt,
               close_origin:item.close_origin??null,
-              released:true,
+              released:itemPubState==='published',
               visible:true,
               scheduled,
               closed,
-              can_submit:!scheduled&&!closed,
-              reason:scheduled?'not_released_yet':closed?'closed':null,
+              can_submit:itemPubState==='published'&&!scheduled&&!closed,
+              reason:itemPubState==='draft'?'draft':scheduled?'not_released_yet':closed?'closed':null,
+              asset_id:item.asset_id??null,
               video_asset_id:item.asset_id??null,
               video_filename:videoAsset?.filename??null,
               description:plainDescription(item.description),
@@ -150,7 +154,9 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               predecessor_id:item.predecessor_id??null,
               definition_revision:item.definition_revision??null,
               content_revision_id:item.definition_revision??null,
-              class_blobs:!isTeacher,
+              class_blobs:true,
+              is_assignment:true,
+              comments_private:true,
               submission:null,
               evaluation_attempt:null,
               content_lifecycle_active:true
@@ -188,7 +194,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           class_id:course.id,
           title:unit.title,
           position:unitIndex,
-          publication_state:'published',
+          publication_state:unit.publication_state==='draft'?'draft':'published',
           starts_at:finite(unit.starts_at),
           ends_at:finite(unit.ends_at),
           effective_starts_at:unitStart,
@@ -204,7 +210,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
       name:course.title,
       title:course.title,
       relationship,
-      publication_state:'published',
+      publication_state:course.publication_state==='draft'?'draft':'published',
       status:classCategory({starts_at:courseStart,ends_at:courseEnd},now),
       starts_at:courseStart,
       ends_at:courseEnd,

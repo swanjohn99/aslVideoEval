@@ -24,7 +24,7 @@ function decodeTeacherClassInWorker(bytes){
 export function createTeacherBlobTransport({fetchImpl=globalThis.fetch,decode=decodeTeacherClassInWorker}={}){
   return {
     async readRevisions(){
-      const res=await fetchImpl(API_PREFIX+'/teacher/classes/revisions?published=1',{credentials:'same-origin',cache:'no-store'});
+      const res=await fetchImpl(API_PREFIX+'/teacher/classes/revisions',{credentials:'same-origin',cache:'no-store'});
       if(!res.ok){
         const body=await res.json().catch(()=>({}));
         throw Object.assign(Error(body?.error?.message||'Teacher class revision check failed'),body?.error||{},{status:res.status});
@@ -91,7 +91,7 @@ export function createTeacherStudioStore({
     const courses=[];
     const memberCounts=new Map();
     for(const record of Object.values(raw.classes||{})){
-      if(record?.course&&record.course.publication_state==='published'){
+      if(record?.course){
         courses.push(record.course);
         memberCounts.set(record.course.id,Number(record.member_count||0));
       }
@@ -112,7 +112,7 @@ export function createTeacherStudioStore({
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;
 
-      // Evict classes no longer published or deleted.
+      // Evict classes deleted remotely.
       for(const localId of Object.keys(localClasses)){
         if(!remoteById.has(localId)){
           await db.updateClass(localId,()=>null);
@@ -131,7 +131,7 @@ export function createTeacherStudioStore({
           continue;
         }
         const downloaded=await transport.readClass(remote.class_id);
-        if(!downloaded||downloaded.course.publication_state!=='published'){
+        if(!downloaded){
           if(existing){
             await db.updateClass(remote.class_id,()=>null);
             changed=true;

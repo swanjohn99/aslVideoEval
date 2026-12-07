@@ -449,3 +449,117 @@ test('createStudentResponseStore: incremental revision sync, markStarted dedup, 
   assert.equal(remoteQuiz.response.submitted_data.quiz.answers[0].question_id,'qq1');
   assert.equal(remoteQuiz.response.submitted_data.quiz.completed,true);
 });
+
+test('unified comment blobs: universal draft/publish visibility, timestamped teacher replies, forcePrivate, and quiz key stripping',async t=>{
+  const {call}=setupEnv(t);
+
+  // Teacher posts a published quiz-question comment and a draft comment
+  const tSave=await call('/lessons/assign-1/teacher-comments',{
+    method:'POST',
+    user:teacher,
+    body:{
+      class_id:'c1',
+      expected_revision:0,
+      client_request_id:'ut-1',
+      comments:[
+        {
+          id:'tq-1',timestamp:10,comment_kind:'question',body:'Which sign is this?',status:'published',created_at:100,
+          question:{prompt:'Which sign?',choices:['Hello','Thanks'],correct_choice:0}
+        },
+        {id:'td-1',timestamp:20,body:'Teacher private draft',status:'draft',created_at:101}
+      ]
+    }
+  });
+  assert.equal(tSave.status,200);
+
+  // Student A posts a published video comment and a draft comment
+  const saSave=await call('/lessons/assign-1/student-comments',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      expected_student_revision:0,
+      client_request_id:'usa-1',
+      comments:[
+        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'published',created_at:200},
+        {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
+      ]
+    }
+  });
+  assert.equal(saSave.status,200);
+
+  // Student B posts a published video comment
+  const sbSave=await call('/lessons/assign-1/student-comments',{
+    method:'POST',
+    user:studentB,
+    body:{
+      class_id:'c1',
+      expected_student_revision:0,
+      client_request_id:'usb-1',
+      comments:[
+        {id:'sb-vid-1',timestamp:null,body:'Student B video',asset_id:'asset-sb-1',status:'published',created_at:210}
+      ]
+    }
+  });
+  assert.equal(sbSave.status,200);
+
+  // Teacher posts one published timestamped video reply and one draft reply on Student A's video
+  const trSave=await call('/lessons/assign-1/student-comments/student-a/replies',{
+    method:'POST',
+    user:teacher,
+    body:{
+      class_id:'c1',
+      expected_teacher_revision:0,
+      client_request_id:'utr-1',
+      replies:[
+        {id:'tr-pub',target_comment_id:'sa-vid-1',timestamp:4.5,body:'Great handshape',asset_id:'asset-tr-1',status:'published',created_at:300},
+        {id:'tr-draft',target_comment_id:'sa-vid-1',timestamp:9.0,body:'Draft feedback',status:'draft',created_at:301}
+      ]
+    }
+  });
+  assert.equal(trSave.status,200);
+
+  // Student A reads assignment thread (?private=1):
+  // - sees only published teacher comment (with correct_choice stripped)
+  // - sees both own published + own draft comment
+  // - sees only published teacher reply (with timestamp 4.5 preserved)
+  // - does NOT see Student B's thread
+  const saView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:studentA})).json();
+  assert.equal(saView.comments_private,true);
+  assert.deepEqual(saView.teacher_comments.map(c=>c.id),['tq-1']);
+  assert.equal('correct_choice' in saView.teacher_comments[0].question,false);
+  assert.equal(saView.student_threads.length,1);
+  assert.equal(saView.student_threads[0].student_id,'student-a');
+  assert.deepEqual(saView.student_threads[0].comments.map(c=>c.id),['sa-vid-1','sa-draft-1']);
+  assert.deepEqual(saView.student_threads[0].teacher_replies.map(r=>r.id),['tr-pub']);
+  assert.equal(saView.student_threads[0].teacher_replies[0].timestamp,4.5);
+
+  // Teacher reads assignment thread:
+  // - sees both own published + draft teacher comments (with correct_choice intact)
+  // - sees both students' threads, ONLY published student comments (student-a draft hidden!)
+  // - sees both own published + draft teacher replies
+  const tView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
+  assert.deepEqual(tView.teacher_comments.map(c=>c.id),['tq-1','td-1']);
+  assert.equal(tView.teacher_comments[0].question.correct_choice,0);
+  const tSaThread=tView.student_threads.find(x=>x.student_id==='student-a');
+  assert.deepEqual(tSaThread.comments.map(c=>c.id),['sa-vid-1']);
+  assert.deepEqual(tSaThread.teacher_replies.map(r=>r.id),['tr-pub','tr-draft']);
+
+  // Student A turns their published video comment back to Draft -> hidden from teacher on next refresh!
+  const unpubRes=await call('/lessons/assign-1/student-comments',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      expected_student_revision:1,
+      client_request_id:'usa-2',
+      comments:[
+        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'draft',created_at:200},
+        {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
+      ]
+    }
+  });
+  assert.equal(unpubRes.status,200);
+  const tViewAfter=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
+  assert.deepEqual(tViewAfter.student_threads.find(x=>x.student_id==='student-a').comments,[]);
+});

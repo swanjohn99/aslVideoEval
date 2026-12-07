@@ -98,23 +98,29 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
     {memberCounts:new Map([['c1',14]])}
   );
 
-  // Draft class is excluded
-  assert.equal(projected.classes_teaching.length,1);
-  const c=projected.classes_teaching[0];
+  // Both published and draft classes are visible in Teacher Studio
+  assert.equal(projected.classes_teaching.length,2);
+  const c=projected.classes_teaching.find(item=>item.id==='c1');
   assert.equal(c.id,'c1');
   assert.equal(c.name,'ASL 101');
   assert.equal(c.relationship,'teaching');
   assert.equal(c.status,'current');
   assert.equal(c.member_count,14);
+  const cd=projected.classes_teaching.find(item=>item.id==='c-draft');
+  assert.equal(cd.publication_state,'draft');
 
-  // Draft unit is excluded
-  assert.equal(c.units.length,1);
-  const u=c.units[0];
+  // Both published and draft units are visible in Teacher Studio
+  assert.equal(c.units.length,2);
+  const u=c.units.find(item=>item.id==='u1');
   assert.equal(u.id,'u1');
+  const du=c.units.find(item=>item.id==='draft-u');
+  assert.equal(du.publication_state,'draft');
 
-  // Draft lesson and draft assignment are excluded (Phase 1)
-  assert.deepEqual(u.lessons.map(l=>l.id),['l1']);
-  assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1']);
+  // Draft lesson and draft assignment are included for Teacher Studio editing
+  assert.deepEqual(u.lessons.map(l=>l.id),['l1','draft-l']);
+  assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1','draft-a']);
+  assert.equal(u.assignments.find(a=>a.id==='draft-a').publication_state,'draft');
+  assert.equal(u.assignments.find(a=>a.id==='a1').class_blobs,true);
 
   // Quiz answer key (correct_choice) IS preserved from teacher_data for automatic evaluation
   const pq1=u.assignments.find(a=>a.id==='q1');
@@ -123,7 +129,7 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   assert.deepEqual(pq1.submission_student_ids,['s1']);
 
   // Replacement version a2 is nested under a1 in content_items
-  assert.equal(u.content_items.length,3);
+  assert.equal(u.content_items.length,5);
   const a1Item=u.content_items.find(i=>i.id==='a1');
   assert.deepEqual(a1Item.replacement_children.map(r=>r.id),['a2']);
   assert.equal(a1Item.replacement_group_id,'g1');

@@ -488,6 +488,12 @@ export async function saveTeacherFeedback(
 // 2. Lesson Comment Blobs (lesson_teacher_comment_blobs & lesson_student_comment_blobs)
 // ============================================================================
 
+function sanitizeQuestionForStudent(question){
+  if(!question||typeof question!=='object')return null;
+  const {correct_choice:_omit,correct_answer:_omit2,...safe}=question;
+  return safe;
+}
+
 function validateCommentArray(items,{requireTarget=false}={}){
   if(!Array.isArray(items)||items.length>MAX_COMMENTS_PER_BLOB){
     throw err('INVALID_REQUEST','Invalid comments array.',400);
@@ -499,19 +505,56 @@ function validateCommentArray(items,{requireTarget=false}={}){
     const body=typeof item.body==='string'?item.body.trim():'';
     const asset_id=item.asset_id?String(item.asset_id):null;
     if(asset_id&&!validId(asset_id))throw err('INVALID_REQUEST','Invalid comment asset_id.',400);
-    if(!body&&!asset_id)throw err('INVALID_REQUEST','Each comment must include text or a video.',400);
+    const comment_kind=item.comment_kind==='question'||item.comment_kind==='video'||item.comment_kind==='text'
+      ?item.comment_kind
+      :(asset_id?'video':'text');
+    const question=comment_kind==='question'&&item.question&&typeof item.question==='object'?item.question:null;
+    if(!body&&!asset_id&&!question)throw err('INVALID_REQUEST','Each comment must include text, a video, or a question.',400);
     if(body.length>MAX_COMMENT_CHARS)throw err('INVALID_REQUEST',`Comment exceeds ${MAX_COMMENT_CHARS} characters.`,400);
     const timestamp=item.timestamp===null||item.timestamp===undefined?null:Number(item.timestamp);
     if(timestamp!==null&&(!Number.isFinite(timestamp)||timestamp<0)){
       throw err('INVALID_REQUEST','Invalid comment timestamp.',400);
     }
+    const status=item.status==='draft'?'draft':'published';
     const created_at=Number.isSafeInteger(item.created_at)?item.created_at:Date.now();
+    const parent_comment_id=item.parent_comment_id?String(item.parent_comment_id):null;
+    if(parent_comment_id&&!validId(parent_comment_id))throw err('INVALID_REQUEST','Invalid parent_comment_id.',400);
     if(requireTarget){
       if(!validId(item.target_comment_id))throw err('INVALID_REQUEST','Teacher replies require target_comment_id.',400);
-      return {id:item.id,target_comment_id:item.target_comment_id,body,asset_id,created_at};
+      return {
+        id:item.id,
+        target_comment_id:item.target_comment_id,
+        timestamp,
+        body,
+        asset_id,
+        status,
+        created_at
+      };
     }
-    return {id:item.id,timestamp,body,asset_id,created_at};
+    return {
+      id:item.id,
+      timestamp,
+      parent_comment_id,
+      comment_kind,
+      ...(question?{question}:{}),
+      body,
+      asset_id,
+      status,
+      created_at
+    };
   });
+}
+
+function filterVisibleComments(items,{isAuthor,stripQuizKeys=false}={}){
+  return (Array.isArray(items)?items:[])
+    .filter(item=>isAuthor||(item?.status??'published')!=='draft')
+    .map(item=>{
+      const normalized={...item,status:item?.status==='draft'?'draft':'published'};
+      if(stripQuizKeys&&normalized.question){
+        normalized.question=sanitizeQuestionForStudent(normalized.question);
+      }
+      return normalized;
+    });
 }
 
 async function authorizeLessonReader(db,userId,classId){
@@ -520,7 +563,7 @@ async function authorizeLessonReader(db,userId,classId){
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
 
-export async function loadLessonCommentRevisions(database,userId,lessonId,classId){
+export async function loadLessonCommentRevisions(database,userId,lessonId,classId,{forcePrivate=false}={}){
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comment revision query.',400);
   }
@@ -530,7 +573,7 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
   const teacherMeta=await db.prepare(
     'SELECT teacher_id,revision,comments_private,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(teacherMeta?.comments_private);
+  const commentsPrivate=Boolean(forcePrivate||teacherMeta?.comments_private);
 
   // Privacy is purely a read-scope check on the exact same storage layout.
   const studentRows=isTeacher||!commentsPrivate
@@ -560,7 +603,7 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
   };
 }
 
-export async function loadLessonComments(database,userId,lessonId,classId){
+export async function loadLessonComments(database,userId,lessonId,classId,{forcePrivate=false}={}){
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
   }
@@ -570,7 +613,7 @@ export async function loadLessonComments(database,userId,lessonId,classId){
   const teacherRow=await db.prepare(
     'SELECT teacher_id,revision,comments_private,teacher_comments_data,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(teacherRow?.comments_private);
+  const commentsPrivate=Boolean(forcePrivate||teacherRow?.comments_private);
 
   const studentRows=isTeacher||!commentsPrivate
     ?(await db.prepare(`
@@ -589,15 +632,20 @@ export async function loadLessonComments(database,userId,lessonId,classId){
   const teacherId=teacherRow?.teacher_id||classRow?.teacher_id||null;
   const userNames=await resolveUserNames(db,[teacherId,...studentRows.map(r=>r.student_id)]);
 
-  const teacherComments=teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
-  const studentThreads=await Promise.all(studentRows.map(async row=>({
-    student_id:row.student_id,
-    student_name:userNames.get(row.student_id)||'Student',
-    student_revision:row.student_revision,
-    teacher_revision:row.teacher_revision,
-    comments:await gunzipJson(row.student_comments_data,[]),
-    teacher_replies:await gunzipJson(row.teacher_replies_data,[])
-  })));
+  const rawTeacherComments=teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
+  const teacherComments=filterVisibleComments(rawTeacherComments,{isAuthor:isTeacher,stripQuizKeys:!isTeacher});
+  const studentThreads=await Promise.all(studentRows.map(async row=>{
+    const rawStudentComments=await gunzipJson(row.student_comments_data,[]);
+    const rawTeacherReplies=await gunzipJson(row.teacher_replies_data,[]);
+    return {
+      student_id:row.student_id,
+      student_name:userNames.get(row.student_id)||'Student',
+      student_revision:row.student_revision,
+      teacher_revision:row.teacher_revision,
+      comments:filterVisibleComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId}),
+      teacher_replies:filterVisibleComments(rawTeacherReplies,{isAuthor:isTeacher})
+    };
+  }));
 
   return {
     lesson_id:lessonId,

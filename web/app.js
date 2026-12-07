@@ -1133,18 +1133,23 @@ function renderProgress(view = buildSubmissionView()) {
       }
     }
   }
-  const quizAssignments = teacherSidebar
+  const allTreeAssignments = teacherSidebar
     ? (lmsClassTree?.classes || []).flatMap(course => course.units.flatMap(unit => unit.assignments))
     : [];
-  const teacherEntries = teacherSidebar ? sortTeacherSidebarEntries({
-    submissions: videos,
-    quizAssignments,
-    activeAssignmentId: state.session.assignment_id,
-    assignmentLabel: id => {
-      const context = lmsAssignmentContext(id);
-      return context ? [context.course.name, context.unit.title, context.assignment.title].join(' › ') : id;
-    },
-  }) : [];
+  const hasBlobAssignments = allTreeAssignments.some(item => item?.class_blobs);
+  const teacherEntries = teacherSidebar
+    ? (hasBlobAssignments
+        ? allTreeAssignments.map(item => ({type: 'quiz', item}))
+        : sortTeacherSidebarEntries({
+            submissions: videos,
+            quizAssignments: allTreeAssignments,
+            activeAssignmentId: state.session.assignment_id,
+            assignmentLabel: id => {
+              const context = lmsAssignmentContext(id);
+              return context ? [context.course.name, context.unit.title, context.assignment.title].join(' › ') : id;
+            },
+          }))
+    : [];
   // Assignment submissions keep their own activity order. Unit lessons use
   // the teacher's saved positions, grouped by their class and unit in both views.
   const unitEntries=tabbed?studioLessons():unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
@@ -1205,8 +1210,21 @@ function emptySubmissionCard(assignmentId, index = 0) {
   const details = element('span', 'video-list-details');
   const context = lmsAssignmentContext(assignmentId);
   const isQuiz = Number(context?.assignment.quiz_question_count || 0) > 0;
-  details.append(element('span', 'video-list-status', isQuiz ? 'Quiz' : context?.assignment.text_response_required?'Written responses':'No submission yet'));
-  if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title} › ${context.assignment.title}`));
+  const isDraft = context?.assignment.publication_state === 'draft';
+  const statusLabel = isDraft
+    ? 'Assignment · Draft'
+    : isQuiz
+      ? 'Quiz'
+      : context?.assignment.class_blobs
+        ? 'Assignment'
+        : context?.assignment.text_response_required ? 'Written responses' : 'No submission yet';
+  if (context?.assignment.title) {
+    const titleEl = element('span', 'video-list-name', context.assignment.title);
+    titleEl.title = context.assignment.title;
+    details.append(titleEl);
+  }
+  details.append(element('span', 'video-list-status', statusLabel));
+  if (context) details.append(element('span', 'video-list-context', `${context.course.name} › ${context.unit.title}`));
   const openAssignment = () => {
     if(studioTabbed()){void navigateStudioAssignment(assignmentId);return;}
     if (cloudStorage && isLmsTeacher) {
@@ -2376,13 +2394,27 @@ function render() {
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false;
   const workspace = document.querySelector('.workspace');
-  workspace.classList.toggle('unit-discussion-active', !!unitDiscussionContext);
-  if (unitDiscussionContext) {
+  const blobAssignmentCtx = cloudStorage && !unitDiscussionContext && state?.session.assignment_id
+    ? lmsAssignmentContext(state.session.assignment_id)
+    : null;
+  const useUnifiedAssignmentThread = Boolean(
+    blobAssignmentCtx?.assignment?.class_blobs &&
+    (isLmsTeacher || (!isTimedStudentAssignment() && !Number(blobAssignmentCtx.assignment.quiz_question_count || 0)))
+  );
+  const unifiedThreadActive = Boolean(unitDiscussionContext || useUnifiedAssignmentThread);
+  workspace.classList.toggle('unit-discussion-active', unifiedThreadActive);
+  if (unifiedThreadActive) {
     clearPublishedFeedbackUi();
     clearTeacherQuizSheet();
     workspace.classList.remove('with-feedback');
     $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
-    renderProgress(view); renderTeacherClassPath(); renderUnitDiscussion(); updateHint();
+    renderProgress(view); renderTeacherClassPath();
+    if (useUnifiedAssignmentThread) {
+      renderAssignmentDiscussion(blobAssignmentCtx);
+    } else {
+      renderUnitDiscussion();
+    }
+    updateHint();
     return;
   }
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
@@ -2432,6 +2464,46 @@ function renderUnitDiscussion() {
   const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,onNavigate:navigateUnitEntry
+  });
+}
+function renderAssignmentDiscussion(context) {
+  if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+  const root = $('unit-discussion');
+  const assignment = context.assignment;
+  const entry = {
+    ...assignment,
+    asset_id: assignment.video_asset_id || assignment.asset_id || null,
+    description: assignment.description_rich || assignment.description || [],
+    is_assignment: true,
+    comments_private: true,
+    class_blobs: true
+  };
+  const entries = (lmsClassTree?.classes || []).flatMap(course =>
+    course.units.flatMap(unit =>
+      (unit.assignments || []).map(item => ({
+        kind: 'assignment',
+        item: {
+          ...item,
+          asset_id: item.video_asset_id || item.asset_id || null,
+          description: item.description_rich || item.description || [],
+          is_assignment: true,
+          comments_private: true,
+          class_blobs: true
+        }
+      }))
+    )
+  );
+  unitDiscussion = mountUnitDiscussion(root, {
+    entry,
+    isTeacher: !!isLmsTeacher,
+    userId: lmsUser?.id,
+    storage,
+    entries,
+    onNavigate: neighbor => {
+      if (!neighbor?.item?.id) return;
+      if (studioTabbed()) void navigateStudioAssignment(neighbor.item.id);
+      else applyAssignmentSelection(neighbor.item.id);
+    }
   });
 }
 function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}

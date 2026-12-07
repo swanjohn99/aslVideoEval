@@ -456,21 +456,23 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const lessonId=decodeClassId(lessonRevMatch[1]);
     const classId=url.searchParams.get('class_id');
+    const forcePrivate=url.searchParams.get('private')==='1';
     if(!lessonId||!classId)return error('INVALID_REQUEST','lesson_id and class_id are required',400);
     try{
-      return reply(await loadLessonCommentRevisions(env.DB,userId,lessonId,classId));
+      return reply(await loadLessonCommentRevisions(env.DB,userId,lessonId,classId,{forcePrivate}));
     }catch(e){return handleBlobError(e,'Lesson comment revisions failed');}
   }
 
-  // Lesson comments: read all authorized blobs for a lesson
+  // Lesson comments: read all authorized blobs for a lesson or assignment thread
   const lessonGetMatch=/^\/lessons\/([^/]+)\/comments$/.exec(route);
   if(lessonGetMatch){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const lessonId=decodeClassId(lessonGetMatch[1]);
     const classId=url.searchParams.get('class_id');
+    const forcePrivate=url.searchParams.get('private')==='1';
     if(!lessonId||!classId)return error('INVALID_REQUEST','lesson_id and class_id are required',400);
     try{
-      return reply(await loadLessonComments(env.DB,userId,lessonId,classId));
+      return reply(await loadLessonComments(env.DB,userId,lessonId,classId,{forcePrivate}));
     }catch(e){return handleBlobError(e,'Lesson comments load failed');}
   }
 
