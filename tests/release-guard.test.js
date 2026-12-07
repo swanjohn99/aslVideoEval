@@ -1,0 +1,361 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile, mkdtemp, cp, mkdir, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import vm from 'node:vm';
+import worker from '../cloudflare/personal-worker.js';
+import {installReleaseGuard, RELEASE_HEADER} from '../web/release-guard.js';
+import {buildClasses2Offline} from '../scripts/classes2-offline-build.mjs';
+
+function makeEnv(overrides = {}) {
+  return {
+    LIFECYCLE_RELEASE_ID: 'release-v2',
+    ASSETS: {
+      async fetch(req) {
+        const path = new URL(req.url).pathname;
+        return new Response(`<html><body>${path}</body></html>`, {
+          status: 200,
+          headers: {'Content-Type': 'text/html; charset=utf-8'},
+        });
+      },
+    },
+    ...overrides,
+  };
+}
+
+function makeFakeBrowser({releaseId = 'release-v1', onLine = true, visibilityState = 'visible', swRegistrations = []} = {}) {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const storageMap = new Map();
+  const broadcasts = [];
+  let reloadCount = 0;
+  let bannerAppended = false;
+  const fetchCalls = [];
+  let fetchResponder = async () => new Response(JSON.stringify({release_id: releaseId}), {
+    status: 200,
+    headers: {'Content-Type': 'application/json', [RELEASE_HEADER]: releaseId},
+  });
+
+  const win = {
+    location: {
+      origin: 'https://app.clipresponse.test',
+      reload() { reloadCount++; },
+    },
+    sessionStorage: {
+      getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+      setItem: (k, v) => storageMap.set(k, String(v)),
+      removeItem: k => storageMap.delete(k),
+    },
+    async fetch(input, init) {
+      fetchCalls.push({input, init});
+      return fetchResponder(input, init);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    setInterval() { return 1; },
+    clearInterval() {},
+  };
+
+  const elements = new Map();
+  const doc = {
+    visibilityState,
+    body: {
+      append(el) {
+        if (el.id) elements.set(el.id, el);
+        bannerAppended = true;
+      },
+    },
+    getElementById: id => elements.get(id) || null,
+    createElement(tag) {
+      return {
+        tagName: tag.toUpperCase(),
+        id: '',
+        style: {},
+        children: [],
+        attributes: {},
+        setAttribute(k, v) { this.attributes[k] = v; },
+        append(...kids) { this.children.push(...kids); },
+        focus() {},
+      };
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+
+  const swListeners = new Map();
+  const nav = {
+    onLine,
+    serviceWorker: {
+      controller: swRegistrations.length ? {} : null,
+      async getRegistrations() { return swRegistrations; },
+      addEventListener(type, fn) {
+        if (!swListeners.has(type)) swListeners.set(type, new Set());
+        swListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        swListeners.get(type)?.delete(fn);
+      },
+      emit(type) {
+        for (const fn of [...(swListeners.get(type) || [])]) fn();
+      },
+    },
+  };
+
+  let activeChannel = null;
+  class FakeBroadcastChannel {
+    constructor(name) {
+      this.name = name;
+      this.onmessage = null;
+      activeChannel = this;
+    }
+    postMessage(msg) { broadcasts.push(msg); }
+    close() {}
+  }
+
+  return {
+    win,
+    doc,
+    nav,
+    storageMap,
+    broadcasts,
+    fetchCalls,
+    FakeBroadcastChannel,
+    setResponder(fn) { fetchResponder = fn; },
+    getReloadCount: () => reloadCount,
+    hasBanner: () => bannerAppended,
+    getChannel: () => activeChannel,
+    emitWindow(type, event = {}) {
+      for (const fn of [...(listeners.get(type) || [])]) fn(event);
+    },
+    emitDoc(type, event = {}) {
+      for (const fn of [...(docListeners.get(type) || [])]) fn(event);
+    },
+  };
+}
+
+test('Worker /api/release returns release_id and X-ClipResponse-Release without D1 or auth', async () => {
+  const env = makeEnv();
+  const getRes = await worker.fetch(new Request('https://app.clipresponse.test/api/release'), env);
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get(RELEASE_HEADER), 'release-v2');
+  assert.equal(getRes.headers.get('Cache-Control'), 'no-store, max-age=0');
+  assert.deepEqual(await getRes.json(), {release_id: 'release-v2'});
+
+  const headRes = await worker.fetch(new Request('https://app.clipresponse.test/api/release', {method: 'HEAD'}), env);
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get(RELEASE_HEADER), 'release-v2');
+  assert.equal(await headRes.text(), '');
+
+  const postRes = await worker.fetch(new Request('https://app.clipresponse.test/api/release', {method: 'POST'}), env);
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get(RELEASE_HEADER), 'release-v2');
+});
+
+test('Worker attaches X-ClipResponse-Release to HTML and API responses and rejects stale mutating API requests with 426', async () => {
+  const env = makeEnv();
+  const htmlRes = await worker.fetch(new Request('https://app.clipresponse.test/studio'), env);
+  assert.equal(htmlRes.status, 200);
+  assert.equal(htmlRes.headers.get(RELEASE_HEADER), 'release-v2');
+
+  // Stale POST to /api/* is rejected with 426 CLIENT_UPDATE_REQUIRED.
+  const stalePost = await worker.fetch(new Request('https://app.clipresponse.test/api/classes', {
+    method: 'POST',
+    headers: {[RELEASE_HEADER]: 'release-v1', 'Content-Type': 'application/json'},
+    body: '{}',
+  }), env);
+  assert.equal(stalePost.status, 426);
+  assert.equal(stalePost.headers.get(RELEASE_HEADER), 'release-v2');
+  const staleBody = await stalePost.json();
+  assert.equal(staleBody.error.code, 'CLIENT_UPDATE_REQUIRED');
+  assert.equal(staleBody.release_id, 'release-v2');
+
+  // Stale POST to /api/classes-data/* is also rejected with 426.
+  const staleClasses2 = await worker.fetch(new Request('https://app.clipresponse.test/api/classes-data/teacher/classes/c1', {
+    method: 'POST',
+    headers: {[RELEASE_HEADER]: 'release-v1'},
+  }), env);
+  assert.equal(staleClasses2.status, 426);
+  assert.equal(staleClasses2.headers.get(RELEASE_HEADER), 'release-v2');
+
+  // Stale GET is NOT rejected with 426 (returns normal 503 due to missing DB, with the new release header).
+  const staleGet = await worker.fetch(new Request('https://app.clipresponse.test/api/auth/status', {
+    method: 'GET',
+    headers: {[RELEASE_HEADER]: 'release-v1'},
+  }), env);
+  assert.notEqual(staleGet.status, 426);
+  assert.equal(staleGet.headers.get(RELEASE_HEADER), 'release-v2');
+
+  // Matching release header is not rejected with 426.
+  const freshPost = await worker.fetch(new Request('https://app.clipresponse.test/api/classes', {
+    method: 'POST',
+    headers: {[RELEASE_HEADER]: 'release-v2'},
+  }), env);
+  assert.notEqual(freshPost.status, 426);
+
+  // Logout is allowed even from a stale tab.
+  const staleLogout = await worker.fetch(new Request('https://app.clipresponse.test/api/auth/logout', {
+    method: 'POST',
+    headers: {[RELEASE_HEADER]: 'release-v1'},
+  }), env);
+  assert.notEqual(staleLogout.status, 426);
+});
+
+test('Client release guard attaches release header on same-origin /api/* and reloads on mismatch or 426', async () => {
+  const browser = makeFakeBrowser({releaseId: 'release-v1'});
+  const guard = installReleaseGuard({
+    window: browser.win,
+    document: browser.doc,
+    navigator: browser.nav,
+    releaseId: 'release-v1',
+    BroadcastChannelImpl: browser.FakeBroadcastChannel,
+    pollIntervalMs: 0,
+    retryDelayMs: 0,
+  });
+
+  // Initial startup check hit /api/release and matched release-v1.
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(browser.getReloadCount(), 0);
+
+  // Cross-origin fetch does not receive X-ClipResponse-Release.
+  browser.fetchCalls.length = 0;
+  await browser.win.fetch('https://other.example/api/data');
+  assert.equal(new Headers(browser.fetchCalls[0].init?.headers).get(RELEASE_HEADER), null);
+
+  // Same-origin /api/* fetch receives X-ClipResponse-Release; newer response header triggers reload + broadcast.
+  browser.fetchCalls.length = 0;
+  browser.setResponder(async () => new Response('{}', {
+    status: 200,
+    headers: {[RELEASE_HEADER]: 'release-v2'},
+  }));
+  await browser.win.fetch('/api/classes', {method: 'POST', body: '{}'});
+  assert.equal(new Headers(browser.fetchCalls[0].init?.headers).get(RELEASE_HEADER), 'release-v1');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(browser.getReloadCount(), 1);
+  assert.deepEqual(browser.broadcasts, [{type: 'release-changed', releaseId: 'release-v2'}]);
+  guard.dispose();
+});
+
+test('Client release guard reloads on BroadcastChannel notification without re-broadcasting and activates waiting SW', async () => {
+  const messages = [];
+  let updated = false;
+  const reg = {
+    installing: null,
+    waiting: {
+      postMessage(msg) {
+        messages.push(msg);
+        browser.nav.serviceWorker.emit('controllerchange');
+      },
+    },
+    async update() { updated = true; },
+  };
+  const browser = makeFakeBrowser({releaseId: 'release-v1', swRegistrations: [reg]});
+  const guard = installReleaseGuard({
+    window: browser.win,
+    document: browser.doc,
+    navigator: browser.nav,
+    releaseId: 'release-v1',
+    BroadcastChannelImpl: browser.FakeBroadcastChannel,
+    pollIntervalMs: 0,
+    retryDelayMs: 0,
+  });
+  await new Promise(r => setTimeout(r, 10));
+
+  browser.getChannel().onmessage({data: {type: 'release-changed', releaseId: 'release-v2'}});
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(updated, true);
+  assert.deepEqual(messages, ['SKIP_WAITING']);
+  assert.equal(browser.getReloadCount(), 1);
+  assert.equal(browser.broadcasts.length, 0);
+  guard.dispose();
+});
+
+test('Client release guard skips polling while offline, checks on reconnect, and stops reload loops with a banner', async () => {
+  const browser = makeFakeBrowser({releaseId: 'release-v1', onLine: false});
+  const guard = installReleaseGuard({
+    window: browser.win,
+    document: browser.doc,
+    navigator: browser.nav,
+    releaseId: 'release-v1',
+    BroadcastChannelImpl: browser.FakeBroadcastChannel,
+    pollIntervalMs: 0,
+    retryDelayMs: 0,
+  });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(browser.fetchCalls.length, 0);
+
+  // Pre-seed loop guard at max attempts to verify fallback banner prevents infinite reload.
+  browser.storageMap.set('clipresponse:release-reload', JSON.stringify({
+    target: 'release-v2',
+    count: 2,
+    at: Date.now(),
+  }));
+  browser.nav.onLine = true;
+  browser.setResponder(async () => new Response(JSON.stringify({release_id: 'release-v2'}), {
+    status: 200,
+    headers: {'Content-Type': 'application/json', [RELEASE_HEADER]: 'release-v2'},
+  }));
+  browser.emitWindow('online');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(browser.fetchCalls.length, 1);
+  assert.equal(browser.getReloadCount(), 0);
+  assert.equal(browser.hasBanner(), true);
+  guard.dispose();
+});
+
+test('Classes2 offline SW handles SKIP_WAITING and caches release-guard.js + release-id.js', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'release-guard-sw-'));
+  try {
+    await cp('web', dir, {recursive: true});
+    await mkdir(join(dir, 'shared'), {recursive: true});
+    await cp('shared/classes-data', join(dir, 'shared/classes-data'), {recursive: true});
+    const assets = await buildClasses2Offline(dir);
+    assert.ok(assets.includes('/release-guard.js'), 'Expected /release-guard.js in Classes2 offline assets');
+    assert.ok(assets.includes('/release-id.js'), 'Expected /release-id.js in Classes2 offline assets');
+
+    const source = await readFile(join(dir, 'classes2-offline-sw.js'), 'utf8');
+    const callbacks = new Map();
+    let skipped = false;
+    const self = {
+      location: {origin: 'https://clipresponse-staging.michelle-boruah.workers.dev'},
+      addEventListener: (name, fn) => callbacks.set(name, fn),
+      async skipWaiting() { skipped = true; },
+      clients: {async claim() {}, async get() { return null; }},
+    };
+    vm.runInNewContext(source, {self, caches: {}, Request: class {}, URL, fetch: async () => ({ok: true})});
+    let pending;
+    callbacks.get('message')({data: 'SKIP_WAITING', ports: [], waitUntil(p) { pending = p; }});
+    await pending;
+    assert.equal(skipped, true);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
+
+test('All hosted web HTML pages include /release-guard.js', async () => {
+  const pages = [
+    'web/index.html',
+    'web/cloud-portal.html',
+    'web/classes2.html',
+    'web/library.html',
+    'web/quiz.html',
+    'web/grant.html',
+    'web/welcome.html',
+    'web/class-invitation.html',
+    'web/lms.html',
+  ];
+  for (const page of pages) {
+    const html = await readFile(page, 'utf8');
+    assert.ok(html.includes('<script type="module" src="/release-guard.js"></script>'), `${page} should load /release-guard.js`);
+  }
+});

@@ -19,7 +19,16 @@ const routes = {
   '/welcome': '/welcome.html', '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
 };
+const RELEASE_HEADER = 'X-ClipResponse-Release';
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
+function withReleaseHeader(response, env) {
+  const releaseId = env?.LIFECYCLE_RELEASE_ID;
+  if (!releaseId || !response || response.status === 101) return response;
+  if (response.headers.get(RELEASE_HEADER) === releaseId) return response;
+  const headers = new Headers(response.headers);
+  headers.set(RELEASE_HEADER, releaseId);
+  return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
+}
 function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,studio_view:user.studio_view,onboarding_pending:Boolean(user.onboarding_pending),...submissionDefaults(user)}; }
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
@@ -85,98 +94,120 @@ async function handleApi(req, env, path) {
     lifecycleLog('lifecycle.api.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The request could not be completed. Please try again.'}, 500);
   }
 }
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) {
-      const user = env.DB ? await actorFor(request, env.DB) : null;
-      return handleClasses2(request, env, user, url.pathname);
+async function handleRequest(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname === '/api/release') {
+    if (!['GET', 'HEAD'].includes(request.method)) return json({error: 'Method not allowed.'}, 405, {Allow: 'GET, HEAD'});
+    const body = request.method === 'HEAD' ? null : JSON.stringify({release_id: env.LIFECYCLE_RELEASE_ID || null});
+    const headers = {'Cache-Control': 'no-store, max-age=0', 'Content-Type': 'application/json; charset=utf-8'};
+    if (env.LIFECYCLE_RELEASE_ID) headers[RELEASE_HEADER] = env.LIFECYCLE_RELEASE_ID;
+    return new Response(body, {status: 200, headers});
+  }
+  if (env.LIFECYCLE_RELEASE_ID && url.pathname.startsWith('/api/') && url.pathname !== '/api/auth/logout' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    const clientRelease = request.headers.get(RELEASE_HEADER);
+    if (clientRelease && clientRelease !== env.LIFECYCLE_RELEASE_ID) {
+      return json({
+        error: {
+          code: 'CLIENT_UPDATE_REQUIRED',
+          message: 'A new version of ClipResponse is available. Reloading to update.',
+        },
+        release_id: env.LIFECYCLE_RELEASE_ID,
+      }, 426, {[RELEASE_HEADER]: env.LIFECYCLE_RELEASE_ID});
     }
-    if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
-    if (url.pathname === '/feedback') {
-      const params = new URLSearchParams();
-      for (const key of ['view','class','unit']) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));
-      if (!params.has('view')) params.set('view', 'participating');
-      const video = url.searchParams.get('video'); if (video) params.set('unit_video', video);
-      return Response.redirect(new URL('/studio' + (params.size ? '?' + params : ''), request.url), 302);
+  }
+  if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) {
+    const user = env.DB ? await actorFor(request, env.DB) : null;
+    return handleClasses2(request, env, user, url.pathname);
+  }
+  if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
+  if (url.pathname === '/feedback') {
+    const params = new URLSearchParams();
+    for (const key of ['view','class','unit']) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));
+    if (!params.has('view')) params.set('view', 'participating');
+    const video = url.searchParams.get('video'); if (video) params.set('unit_video', video);
+    return Response.redirect(new URL('/studio' + (params.size ? '?' + params : ''), request.url), 302);
+  }
+  // Local-only recorder: authenticated session required, no R2 / child Worker usage.
+  const recorderPath = url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/');
+  if (recorderPath) {
+    const user = env.DB ? await actorFor(request, env.DB) : null;
+    if (!user) {
+      const page = ['/slide-recorder', '/slide-recorder/', '/slide-recorder/index.html'].includes(url.pathname);
+      return page
+        ? Response.redirect(new URL('/login?next=' + encodeURIComponent('/slide-recorder/'), url.origin), 302)
+        : json({error: 'Sign in is required.'}, 401);
     }
-    // Local-only recorder: authenticated session required, no R2 / child Worker usage.
-    const recorderPath = url.pathname === '/slide-recorder' || url.pathname.startsWith('/slide-recorder/');
-    if (recorderPath) {
-      const user = env.DB ? await actorFor(request, env.DB) : null;
-      if (!user) {
-        const page = ['/slide-recorder', '/slide-recorder/', '/slide-recorder/index.html'].includes(url.pathname);
-        return page
-          ? Response.redirect(new URL('/login?next=' + encodeURIComponent('/slide-recorder/'), url.origin), 302)
-          : json({error: 'Sign in is required.'}, 401);
-      }
-      if (!['GET', 'HEAD'].includes(request.method)) return json({error: 'Method not allowed.'}, 405, {Allow: 'GET, HEAD'});
-      if (url.pathname === '/slide-recorder') return Response.redirect(new URL('/slide-recorder/', url.origin), 308);
-    }
-    const app = appFromPath(url.pathname);
-    if (app) {
-      if (!env.DB) return json({error: 'Database unavailable.'}, 503);
-      try { return await routeApplication(request, env, env.DB, await actorFor(request, env.DB)); }
-      catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
-    }
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
-    if (['/invite','/invite/','/class-invitation.html'].includes(url.pathname)) {
-      if(!env.DB)return json({error:'Database unavailable.'},503);
-      if(!['GET','HEAD'].includes(request.method))return json({error:'Method not allowed.'},405);
-      const destination='/invite?'+new URLSearchParams({code:url.searchParams.get('code')||''});
-      const user=await actorFor(request,env.DB);
-      if(!user)return Response.redirect(new URL('/login?'+new URLSearchParams({next:destination}),url.origin),302);
-      if(user.onboarding_pending)return Response.redirect(new URL('/welcome?'+new URLSearchParams({next:destination}),url.origin),302);
-      if(url.pathname!=='/invite')return Response.redirect(new URL(destination,url.origin),302);
-    }
-    if (['/grant','/grant/','/grant.html'].includes(url.pathname)) {
-      if(!env.DB)return json({error:'Database unavailable.'},503);
-      const user=await actorFor(request,env.DB);
-      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/grant'+url.search),url.origin),302);
-      if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
-    }
-    if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
-      const user=await actorFor(request,env.DB);
-      if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
-    }
-    if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
-    if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
-      const user = env.DB ? await actorFor(request, env.DB) : null;
-      if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
-    }
-    if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
-      const user = await actorFor(request,env.DB);
-      const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
-      const next=safeNext(url.searchParams.get('next'));
-      const invitationNext=next&&new URL(next,url.origin).pathname==='/invite'?next:null;
-      if (welcome && !user) return Response.redirect(new URL(invitationNext?'/login?'+new URLSearchParams({next:invitationNext}):'/login',url.origin),302);
-      if (user?.onboarding_pending && !welcome) return Response.redirect(new URL('/welcome',url.origin),302);
-      if (welcome && user && !user.onboarding_pending) return Response.redirect(new URL(invitationNext||'/studio',url.origin),302);
-    }
-    const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
-    const assetUrl = new URL(request.url); assetUrl.pathname = path;
-    const assetResponse = await env.ASSETS.fetch(new Request(assetUrl, request));
-    // Preserve a validated app destination across the Google OAuth round trip.
-    if (['/login','/signup'].includes(url.pathname)) {
-      const next = safeNext(url.searchParams.get('next'));
-      if (next) {
-        const response = new Response(assetResponse.body, assetResponse);
-        response.headers.append('Set-Cookie', '__Host-still_login_next=' + encodeURIComponent(next) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
-        response.headers.set('Cache-Control', 'no-store');
-        response.headers.set('Referrer-Policy','no-referrer');
-        return response;
-      }
-    }
-    // Studio JS/CSS modules must always revalidate after a deploy. Otherwise a
-    // browser may run an obsolete app.js even when the Worker deployment succeeded.
-    // The lifecycle manifest is also release-sensitive and must never be cached.
-    if (path === '/lifecycle-release.json' || ['/studio', '/student', '/index.html'].includes(url.pathname) ||
-        /\.(?:js|mjs|css|html)$/.test(path)) {
+    if (!['GET', 'HEAD'].includes(request.method)) return json({error: 'Method not allowed.'}, 405, {Allow: 'GET, HEAD'});
+    if (url.pathname === '/slide-recorder') return Response.redirect(new URL('/slide-recorder/', url.origin), 308);
+  }
+  const app = appFromPath(url.pathname);
+  if (app) {
+    if (!env.DB) return json({error: 'Database unavailable.'}, 503);
+    try { return await routeApplication(request, env, env.DB, await actorFor(request, env.DB)); }
+    catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
+  }
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+  if (['/invite','/invite/','/class-invitation.html'].includes(url.pathname)) {
+    if(!env.DB)return json({error:'Database unavailable.'},503);
+    if(!['GET','HEAD'].includes(request.method))return json({error:'Method not allowed.'},405);
+    const destination='/invite?'+new URLSearchParams({code:url.searchParams.get('code')||''});
+    const user=await actorFor(request,env.DB);
+    if(!user)return Response.redirect(new URL('/login?'+new URLSearchParams({next:destination}),url.origin),302);
+    if(user.onboarding_pending)return Response.redirect(new URL('/welcome?'+new URLSearchParams({next:destination}),url.origin),302);
+    if(url.pathname!=='/invite')return Response.redirect(new URL(destination,url.origin),302);
+  }
+  if (['/grant','/grant/','/grant.html'].includes(url.pathname)) {
+    if(!env.DB)return json({error:'Database unavailable.'},503);
+    const user=await actorFor(request,env.DB);
+    if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/grant'+url.search),url.origin),302);
+    if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
+  }
+  if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
+    const user=await actorFor(request,env.DB);
+    if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
+  }
+  if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
+  if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
+    const user = env.DB ? await actorFor(request, env.DB) : null;
+    if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
+  }
+  if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
+    const user = await actorFor(request,env.DB);
+    const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
+    const next=safeNext(url.searchParams.get('next'));
+    const invitationNext=next&&new URL(next,url.origin).pathname==='/invite'?next:null;
+    if (welcome && !user) return Response.redirect(new URL(invitationNext?'/login?'+new URLSearchParams({next:invitationNext}):'/login',url.origin),302);
+    if (user?.onboarding_pending && !welcome) return Response.redirect(new URL('/welcome',url.origin),302);
+    if (welcome && user && !user.onboarding_pending) return Response.redirect(new URL(invitationNext||'/studio',url.origin),302);
+  }
+  const path = routes[url.pathname.replace(/\/$/, '') || '/'] || url.pathname;
+  const assetUrl = new URL(request.url); assetUrl.pathname = path;
+  const assetResponse = await env.ASSETS.fetch(new Request(assetUrl, request));
+  // Preserve a validated app destination across the Google OAuth round trip.
+  if (['/login','/signup'].includes(url.pathname)) {
+    const next = safeNext(url.searchParams.get('next'));
+    if (next) {
       const response = new Response(assetResponse.body, assetResponse);
-      response.headers.set('Cache-Control', 'no-store, max-age=0');
+      response.headers.append('Set-Cookie', '__Host-still_login_next=' + encodeURIComponent(next) + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600');
+      response.headers.set('Cache-Control', 'no-store');
+      response.headers.set('Referrer-Policy','no-referrer');
       return response;
     }
-    return assetResponse;
+  }
+  // Studio JS/CSS modules must always revalidate after a deploy. Otherwise a
+  // browser may run an obsolete app.js even when the Worker deployment succeeded.
+  // The lifecycle manifest is also release-sensitive and must never be cached.
+  if (path === '/lifecycle-release.json' || ['/studio', '/student', '/index.html'].includes(url.pathname) ||
+      /\.(?:js|mjs|css|html)$/.test(path)) {
+    const response = new Response(assetResponse.body, assetResponse);
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
+    return response;
+  }
+  return assetResponse;
+}
+export default {
+  async fetch(request, env) {
+    return withReleaseHeader(await handleRequest(request, env), env);
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };

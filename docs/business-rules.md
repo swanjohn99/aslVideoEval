@@ -62,3 +62,9 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Students join a published class by opening its invitation link, signing in (or completing onboarding), and completing enrollment. Repeated or concurrent enrollment attempts enroll the account at most once, and existing members return directly to the class.
 - Class rows display the current number of students who have accepted the invitation, and teachers manage class access from a removal-only student list (no manual add-by-email).
 - Removing a student revokes class access and prevents that account from rejoining via the class's invitation link while preserving their past submissions and feedback. Other students can still join using the same invitation link.
+
+## Release updates and browser reloads
+
+- Whenever a new release is deployed, all open browser windows detect the release change and reload automatically so users do not continue executing stale browser code.
+- Mutating requests sent from a stale browser release are rejected by the server so outdated browser code cannot write to a newer deployment.
+- Offline workspaces continue operating locally while offline and check for release updates upon reconnecting.

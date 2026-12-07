@@ -9,10 +9,11 @@ async function sources(dir){
   return (await readdir(dir,{withFileTypes:true})).filter(entry=>entry.isFile()&&/\.(js|mjs|jsonc|css|html)$/.test(entry.name))
     .map(entry=>join(dir,entry.name).replaceAll('\\','/')).sort();
 }
+const GENERATED_RELEASE_ASSETS=new Set(['release-id.js','classes2-offline-sw.js']);
 export async function releaseManifest(){
   const assets={};
   for(const name of (await readdir('dist')).sort()){
-    if(/\.(js|mjs|css|html)$/.test(name))assets['/'+name]=sha256(await readFile(join('dist',name)));
+    if(/\.(js|mjs|css|html)$/.test(name)&&!GENERATED_RELEASE_ASSETS.has(name))assets['/'+name]=sha256(await readFile(join('dist',name)));
   }
   const schema_fingerprint=await schemaFingerprint('migrations-personal');
   const source_hashes={};
@@ -23,6 +24,8 @@ export async function releaseManifest(){
 }
 export async function writeReleaseManifest(){
   const manifest=await releaseManifest();
+  await writeFile('dist/release-id.js','export const RELEASE_ID = '+JSON.stringify(manifest.release_id)+';\n');
   await writeFile('dist/lifecycle-release.json',JSON.stringify(manifest,null,2)+'\n');
   console.log('Lifecycle release '+manifest.release_id+'; schema '+manifest.schema_fingerprint+'; activation unchanged.');
+  return manifest;
 }

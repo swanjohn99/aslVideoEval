@@ -16,6 +16,10 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
   await self.clients.claim();
 })()));
 self.addEventListener('message',event=>{
+  if(event.data==='SKIP_WAITING'){
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
   const port=event.ports[0];
   if(event.data!=='CHECK_CLASSES2_OFFLINE'||!port)return;
   event.waitUntil((async()=>{
