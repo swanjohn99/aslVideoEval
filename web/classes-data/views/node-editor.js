@@ -3,8 +3,16 @@ import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
 import {el,field,button,section} from './controls.js';
 
+export function isLinkedLibraryItem(item){
+  if(!item||typeof item!=='object')return false;
+  const mode=item.source?.mode||item.reuse_mode||null;
+  if(mode==='link')return true;
+  if(mode==='copy')return false;
+  return Boolean(item.library_id);
+}
+
 export function studioEditUrl({kind,item,unit,course}){
-  if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id)return null;
+  if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id||isLinkedLibraryItem(item))return null;
   const query=new URLSearchParams({
     view:'teaching',
     tab:kind==='lesson'?'lessons':'assignments',
@@ -40,7 +48,7 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   details.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
   const sections=composeNodeSections({kind,item,course,renameOnly,classOptions});
   body.append(details,...sections.map(s=>s.element));
-  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio){
+  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
     const callout=section('studio-authoring','Studio content');
     callout.classList.add('classes2-studio-callout');
     callout.append(

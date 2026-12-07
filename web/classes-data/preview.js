@@ -7,7 +7,7 @@ import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classes2ScheduleRange} from '../schedule-summary.js';
-import {openNodeEditor,studioEditUrl} from './views/node-editor.js';
+import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 
@@ -249,7 +249,7 @@ function contentRow(item,unit,course,enabled,match){
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
-  if(actions){
+  if(actions&&!isLinkedLibraryItem(item)){
     const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course})),'secondary classes2-edit-in-studio',!enabled);
     studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
     actions.prepend(studioBtn);
@@ -330,7 +330,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='detail
     memberCount:cs?.memberCount??0,
     loadMembers:()=>adapter.loadMembers(item.id)
   }:undefined;
-  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly
+  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)
     ? ()=>run(()=>openInStudio({kind,item,unit,course}))
     : undefined;
   openNodeEditor({kind,item,course,renameOnly,focus,classOptions,canEdit,onEditInStudio,onDone:async ({name,patch,removeMemberIds=[]})=>{

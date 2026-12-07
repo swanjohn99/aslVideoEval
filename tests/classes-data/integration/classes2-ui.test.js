@@ -244,8 +244,10 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   const app=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
   const discussion=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(entry,/studioEditUrl/);
+  assert.match(entry,/!isLinkedLibraryItem\(item\)/);
   assert.match(entry,/button\('Edit in Studio'/);
   assert.match(entry,/onEditInStudio/);
+  assert.match(nodeEditor,/!isLinkedLibraryItem\(item\)/);
   assert.match(nodeEditor,/button\('Edit in Studio'/);
   assert.doesNotMatch(nodeEditor,/instructional-editor/);
   assert.doesNotMatch(assessment,/quizQuestionEditor|classes2-type-switch/);

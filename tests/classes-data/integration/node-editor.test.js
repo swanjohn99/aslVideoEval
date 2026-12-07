@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {composeNodeSections,studioEditUrl} from '../../../web/classes-data/views/node-editor.js';
+import {composeNodeSections,studioEditUrl,isLinkedLibraryItem} from '../../../web/classes-data/views/node-editor.js';
 import {assignmentDeadlinePreview} from '../../../web/classes-data/views/schedule-section.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
 const part=key=>({element:{key},changedPatch:()=>({})});
@@ -14,7 +14,7 @@ test('node editor composes shared schedule first and configuration-only speciali
     assert.deepEqual(composeNodeSections({...spec,item:null},factories),[]);
   }
 });
-test('studioEditUrl builds teaching Studio deep links with edit=1 and from=classes2 for lessons and assignments only',()=>{
+test('studioEditUrl builds teaching Studio deep links with edit=1 and from=classes2 for non-linked lessons and assignments only',()=>{
   const course={id:'c-1'},unit={id:'u-1'},item={id:'i-1'};
   assert.equal(
     studioEditUrl({kind:'lesson',item,unit,course}),
@@ -27,6 +27,26 @@ test('studioEditUrl builds teaching Studio deep links with edit=1 and from=class
   assert.equal(studioEditUrl({kind:'class',item,unit,course}),null);
   assert.equal(studioEditUrl({kind:'unit',item,unit,course}),null);
   assert.equal(studioEditUrl({kind:'lesson',item:null,unit,course}),null);
+  for(const linked of [
+    {...item,source:{mode:'link',library_id:'lib-1'}},
+    {...item,reuse_mode:'link',library_id:'lib-1'},
+    {...item,library_id:'lib-1'}
+  ]){
+    assert.equal(isLinkedLibraryItem(linked),true);
+    assert.equal(studioEditUrl({kind:'lesson',item:linked,unit,course}),null);
+    assert.equal(studioEditUrl({kind:'assignment',item:linked,unit,course}),null);
+  }
+  for(const copied of [
+    {...item,source:{mode:'copy',library_id:'lib-1'}},
+    {...item,reuse_mode:'copy',library_id:'lib-1'},
+    {...item,reuse_library_id:'lib-1'}
+  ]){
+    assert.equal(isLinkedLibraryItem(copied),false);
+    assert.equal(
+      studioEditUrl({kind:'lesson',item:copied,unit,course}),
+      '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&from=classes2&unit_lesson=i-1'
+    );
+  }
 });
 test('class settings are local patch fields',()=>{
   const workspace={classes:[{id:'c',title:'Class',timezone:'UTC',deadline_time:'23:59',units:[]}]};
