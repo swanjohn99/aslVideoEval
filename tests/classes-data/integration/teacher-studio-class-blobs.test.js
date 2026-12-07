@@ -230,3 +230,71 @@ test('createTeacherStudioStore syncs teacher_data incrementally, updates member_
   assert.equal(third.courses[0].title,'ASL 101 Updated');
   assert.equal(third.assets.length,0);
 });
+
+test('createTeacherStudioStore.saveItemContent saves in-place prompt edits, initializes starts_at on publish, and blocks ended classes',async()=>{
+  const lesson={
+    id:'l1',type:'lesson',title:'Draft Lesson',publication_state:'draft',
+    starts_at:null,ends_at:null,description:'Initial text',asset_id:null
+  };
+  const c1=await makeCourse('c1','ASL 101',{
+    startsAt:1000,endsAt:null,
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[lesson]}]
+  });
+  const endedCourse=await makeCourse('c-ended','ASL Ended',{
+    startsAt:1000,endsAt:2000,
+    units:[{id:'u-end',title:'Unit End',publication_state:'published',starts_at:1000,ends_at:null,items:[{...lesson,id:'l-end'}]}]
+  });
+  const e1=await encodeClass(c1,1500);
+  const eEnd=await encodeClass(endedCourse,3000);
+
+  const commits=[];
+  const transport={
+    async readRevisions(){
+      return [
+        {class_id:'c1',active:1,revision:1,student_revision:1,updated_at:100,member_count:2},
+        {class_id:'c-ended',active:0,revision:1,student_revision:1,updated_at:100,member_count:1}
+      ];
+    },
+    async readClass(classId){
+      const bytes=classId==='c1'?e1.teacher_bytes:eEnd.teacher_bytes;
+      const course=await decodeClass(bytes);
+      return {class_id:classId,active:classId==='c1'?1:0,revision:1,student_revision:1,course:{...course,revision:1}};
+    },
+    async readAssets(){return [];},
+    async commitClass(req){
+      commits.push(req);
+      return {revision:req.base_revision+1,student_revision:2};
+    }
+  };
+
+  const storage=createMemoryClassStorage();
+  const store=createTeacherStudioStore({accountId:'teacher-1',storage,transport,encode:encodeClass});
+  await store.sync();
+
+  // Edit title, description, video, and publish from Studio -> initializes starts_at and bumps revision
+  const saved=await store.saveItemContent('c1','l1',{
+    title:'Published Lesson',
+    description:[{type:'paragraph',children:[{text:'Updated instructions'}]}],
+    asset_id:'vid-new',
+    publication_state:'published'
+  },5000);
+  assert.equal(commits.length,1);
+  assert.equal(commits[0].base_revision,1);
+  assert.equal(saved.revision,2);
+  assert.equal(saved.item.title,'Published Lesson');
+  assert.equal(saved.item.asset_id,'vid-new');
+  assert.equal(saved.item.publication_state,'published');
+  assert.equal(saved.item.starts_at,5000);
+
+  // Local cache reflects the saved item immediately
+  const hydrated=await store.hydrate();
+  const cachedLesson=hydrated.courses.find(c=>c.id==='c1').units[0].items[0];
+  assert.equal(cachedLesson.title,'Published Lesson');
+  assert.equal(cachedLesson.asset_id,'vid-new');
+
+  // Ended class rejects in-place edits
+  await assert.rejects(
+    ()=>store.saveItemContent('c-ended','l-end',{title:'Should fail'},5000),
+    err=>err.code==='READ_ONLY'
+  );
+});

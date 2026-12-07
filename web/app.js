@@ -2458,12 +2458,41 @@ function render() {
     $('student-preview').disabled ||= locked;
   }
 }
+function syncEditedStudioItem(saved) {
+  const updated = saved?.item;
+  if (!updated) return;
+  for (const course of lmsClassTree?.classes || []) {
+    for (const unit of course.units || []) {
+      for (const list of [unit.lessons, unit.assignments]) {
+        const match = (list || []).find(item => item.id === updated.id);
+        if (!match) continue;
+        match.title = updated.title;
+        match.publication_state = updated.publication_state;
+        match.starts_at = updated.starts_at ?? match.starts_at;
+        match.asset_id = updated.asset_id ?? null;
+        if ('video_asset_id' in match) match.video_asset_id = updated.asset_id ?? null;
+        if ('description_rich' in match) match.description_rich = updated.description;
+        else match.description = updated.description;
+      }
+    }
+  }
+  const lessonMatch = unitLessons.find(item => item.id === updated.id);
+  if (lessonMatch) {
+    lessonMatch.title = updated.title;
+    lessonMatch.publication_state = updated.publication_state;
+    lessonMatch.asset_id = updated.asset_id ?? null;
+    lessonMatch.description = updated.description;
+  }
+  renderProgress();
+  renderTeacherClassPath();
+}
 function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
   const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   unitDiscussion=mountUnitDiscussion(root,{
-    entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,onNavigate:navigateUnitEntry
+    entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,
+    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2503,7 +2532,8 @@ function renderAssignmentDiscussion(context) {
       if (!neighbor?.item?.id) return;
       if (studioTabbed()) void navigateStudioAssignment(neighbor.item.id);
       else applyAssignmentSelection(neighbor.item.id);
-    }
+    },
+    onItemUpdated: syncEditedStudioItem
   });
 }
 function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}

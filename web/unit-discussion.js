@@ -6,6 +6,7 @@ import {renderVideoTextContent} from './teaching-description.js';
 
 import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
 import {sortAndFilterThreadComments} from './lesson-comment-filter.js';
+import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
 
 const defaultStorage = new CloudflareStorage();
@@ -43,15 +44,36 @@ function summarizeRichText(description, fallback = '') {
   return fallback;
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate}) {
+function richTextToPlain(description) {
+  if (typeof description === 'string') return description;
+  if (!Array.isArray(description)) return '';
+  return description
+    .map(node => {
+      if (typeof node?.text === 'string') return node.text;
+      if (Array.isArray(node?.children)) return node.children.map(c => c?.text || '').join('');
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function plainToRichText(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return [];
+  return trimmed.split(/\n{2,}/).map(para => ({type: 'paragraph', children: [{text: para.trim()}]}));
+}
+
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
+  let promptEditOpen = false, promptEditAssetId = null, promptEditSaving = false;
+  let activeCheckpoint = null, checkpointSubmitting = false;
   let commentSort = entry?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
   const isBlobLesson = item => Boolean(item?.class_blobs && item?.class_id && item?.id);
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
 
-  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow" data-eyebrow>LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-stage-banner" data-stage-banner hidden><span data-stage-label></span><button type="button" class="quiet small" data-stage-reset>Back to prompt</button></div><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow" data-thread-eyebrow>CLASS DISCUSSION</span><h2>Comments</h2></div><div class="unit-header-controls"><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label">Sort<select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (first + video)</option><option value="by_student">By student (all)</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
+  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow" data-eyebrow>LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-stage-banner" data-stage-banner hidden><span data-stage-label></span><button type="button" class="quiet small" data-stage-reset>Back to prompt</button></div><form class="unit-prompt-editor" data-prompt-editor hidden><h2>Edit prompt</h2><label>Title<input type="text" data-edit-title maxlength="200" required></label><label>Instructions / text<textarea rows="5" data-edit-body placeholder="Write instructions or lesson text…"></textarea></label><div class="unit-prompt-video-row"><button type="button" class="quiet small" data-edit-record-video>Record video</button><button type="button" class="quiet small" data-edit-upload-video>Upload video</button><input type="file" accept="video/*" data-edit-video-file hidden><span data-edit-video-label></span><button type="button" class="quiet small" data-edit-remove-video hidden>Remove video</button></div><div class="unit-prompt-editor-actions"><button type="button" class="quiet small" data-edit-cancel>Cancel</button><button type="submit" class="primary small" data-edit-save>Save changes</button></div></form><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow" data-thread-eyebrow>CLASS DISCUSSION</span><h2>Comments</h2></div><div class="unit-header-controls"><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label">Sort<select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (first + video)</option><option value="by_student">By student (all)</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
 
   // Keep async upload completion bound to this mount, even after navigation.
   const children = [...root.children];
@@ -138,9 +160,121 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   window.addEventListener('still-local-cache-cleared', onLocalCacheCleared);
 
+  function currentCheckpoints() {
+    if (isTeacher || !hasStageVideo()) return {questions: [], answeredIds: new Set(), answersByQuestionId: new Map()};
+    return extractVideoQuestionCheckpoints(comments, {
+      parentCommentId: focusedComment && !focusedComment.is_prompt ? focusedComment.id : null,
+      studentId: userId
+    });
+  }
+
+  function hideQuizCheckpoint() {
+    activeCheckpoint = null;
+    const box = $('[data-quiz-checkpoint]');
+    if (box) box.hidden = true;
+  }
+
+  function showQuizCheckpoint(checkpoint) {
+    if (!checkpoint) { hideQuizCheckpoint(); return; }
+    activeCheckpoint = checkpoint;
+    const box = $('[data-quiz-checkpoint]');
+    if (!box) return;
+    $('[data-checkpoint-time]').textContent = time(checkpoint.at_seconds);
+    $('[data-checkpoint-prompt]').textContent = checkpoint.prompt;
+    const choicesBox = $('[data-checkpoint-choices]');
+    const textInput = $('[data-checkpoint-text]');
+    choicesBox.replaceChildren();
+    textInput.value = '';
+    if (checkpoint.choices.length) {
+      textInput.hidden = true;
+      checkpoint.choices.forEach((choiceText, idx) => {
+        const label = document.createElement('label');
+        label.className = 'unit-checkpoint-choice';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'unit-checkpoint-choice';
+        radio.value = String(idx);
+        const span = document.createElement('span');
+        span.textContent = choiceText;
+        label.append(radio, span);
+        choicesBox.append(label);
+      });
+    } else {
+      textInput.hidden = false;
+    }
+    $('[data-checkpoint-submit]').disabled = false;
+    box.hidden = false;
+  }
+
+  async function submitCheckpointAnswer() {
+    if (!activeCheckpoint || checkpointSubmitting || !selected || !isBlobLesson(selected)) return;
+    const checkpoint = activeCheckpoint;
+    let answerText = '';
+    if (checkpoint.choices.length) {
+      const checked = root.querySelector('input[name="unit-checkpoint-choice"]:checked');
+      if (!checked) { say('Select an answer to continue.', true); return; }
+      const idx = Number(checked.value);
+      answerText = checkpoint.choices[idx] ?? checked.value;
+    } else {
+      answerText = $('[data-checkpoint-text]').value.trim();
+      if (!answerText) { say('Enter an answer to continue.', true); return; }
+    }
+    checkpointSubmitting = true;
+    $('[data-checkpoint-submit]').disabled = true;
+    say('Submitting checkpoint answer…');
+    try {
+      const latest = await request(blobCommentsPath(selected));
+      const ownThread = (latest.student_threads || []).find(t => t.student_id === userId);
+      const existingComments = ownThread?.comments || [];
+      const nextComments = [
+        ...existingComments,
+        {
+          id: crypto.randomUUID(),
+          timestamp: checkpoint.at_seconds,
+          parent_comment_id: checkpoint.id,
+          comment_kind: 'text',
+          body: answerText,
+          asset_id: null,
+          status: 'published',
+          created_at: Date.now()
+        }
+      ];
+      await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: selected.class_id,
+          expected_student_revision: ownThread?.student_revision || 0,
+          client_request_id: crypto.randomUUID(),
+          comments: nextComments
+        })
+      });
+      hideQuizCheckpoint();
+      await loadComments();
+      say('Checkpoint answered.');
+      void player.play().catch(() => {});
+    } catch (error) {
+      say(error.message, true);
+      $('[data-checkpoint-submit]').disabled = false;
+    } finally {
+      checkpointSubmitting = false;
+    }
+  }
+
+  $('[data-checkpoint-submit]').onclick = () => { void submitCheckpointAnswer(); };
+
   const seek = timestamp => {
     if (!selected || !hasStageVideo() || !Number.isFinite(timestamp)) return;
-    player.currentTime = Math.max(0, Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp));
+    const duration = Number.isFinite(player.duration) ? player.duration : Math.max(timestamp, Number(selected?.duration) || 0);
+    const {questions, answeredIds} = currentCheckpoints();
+    const nextQ = nextUnansweredQuestion(questions, answeredIds);
+    const targetTime = nextQ
+      ? clampQuizSeek(timestamp, nextQ, duration)
+      : Math.max(0, Math.min(timestamp, duration));
+    player.currentTime = targetTime;
+    if (nextQ && targetTime >= nextQ.at_seconds - 0.05) {
+      player.pause();
+      showQuizCheckpoint(nextQ);
+    }
     updateTimeline();
   };
   const updatePlayback = () => {
@@ -152,6 +286,17 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   function updateTimeline() {
     if (destroyed) return;
     const duration = Number.isFinite(player.duration) ? player.duration : Number(selected?.duration) || 0;
+    if (!isTeacher && hasStageVideo()) {
+      const {questions, answeredIds} = currentCheckpoints();
+      const nextQ = nextUnansweredQuestion(questions, answeredIds);
+      if (nextQ && player.currentTime >= nextQ.at_seconds) {
+        if (!player.paused) player.pause();
+        if (player.currentTime > nextQ.at_seconds + 0.05) player.currentTime = nextQ.at_seconds;
+        if (activeCheckpoint?.id !== nextQ.id) showQuizCheckpoint(nextQ);
+      } else if (activeCheckpoint && answeredIds.has(activeCheckpoint.id)) {
+        hideQuizCheckpoint();
+      }
+    }
     $('[data-current]').textContent = time(player.currentTime);
     $('[data-duration]').textContent = time(duration);
     range.max = duration || 1; range.value = player.currentTime || 0;
@@ -163,6 +308,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-submit]').disabled = posting || emptyDraft;
     $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected);
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
+    const showQuestionComposer = Boolean(isTeacher && isBlobLesson(selected) && hasStageVideo() && !replyTarget && !(focusedComment && !focusedComment.is_teacher));
+    $('[data-question-box]').hidden = !showQuestionComposer;
+    if (!showQuestionComposer) {
+      $('[data-question-toggle]').checked = false;
+      $('[data-question-fields]').hidden = true;
+    }
     $('#unit-comment-body').readOnly = posting || !!(selected && readPending(selected));
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
     $('[data-preview-feedback]').hidden = !attached;
@@ -460,6 +611,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         badge.className = 'unit-teacher-badge';
         badge.textContent = 'Teacher';
         heading.append(badge);
+      }
+      if (item.comment_kind === 'question') {
+        const qBadge = document.createElement('span');
+        qBadge.className = 'unit-teacher-badge';
+        qBadge.textContent = 'Quiz checkpoint';
+        heading.append(qBadge);
       }
       if (item.status === 'draft') {
         const draftBadge = document.createElement('span');
@@ -781,6 +938,39 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const actions = $('[data-actions]');
     actions.replaceChildren();
     if (next) {
+      if (isTeacher && isBlobLesson(next) && storage.teacherClassStore?.saveItemContent) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'quiet small';
+        editBtn.dataset.editPrompt = '1';
+        editBtn.textContent = 'Edit prompt';
+        editBtn.onclick = () => openPromptEditor();
+        actions.append(editBtn);
+
+        const pubBtn = document.createElement('button');
+        pubBtn.type = 'button';
+        pubBtn.className = 'quiet small';
+        pubBtn.dataset.toggleItemPublish = '1';
+        pubBtn.textContent = next.publication_state === 'draft' ? 'Publish' : 'Move to draft';
+        pubBtn.onclick = async () => {
+          const nextState = selected.publication_state === 'draft' ? 'published' : 'draft';
+          pubBtn.disabled = true;
+          say(nextState === 'published' ? 'Publishing…' : 'Moving to draft…');
+          try {
+            const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {publication_state: nextState});
+            selected = {...selected, publication_state: saved.item.publication_state, starts_at: saved.item.starts_at};
+            $('[data-eyebrow]').textContent = `${selected.is_assignment ? 'ASSIGNMENT' : 'LESSON'} · POSTED BY TEACHER${selected.publication_state === 'draft' ? ' · DRAFT' : ''}`;
+            pubBtn.textContent = selected.publication_state === 'draft' ? 'Publish' : 'Move to draft';
+            onItemUpdated?.(saved);
+            say(nextState === 'published' ? 'Published.' : 'Moved to draft.');
+          } catch (error) {
+            say(error.message, true);
+          } finally {
+            pubBtn.disabled = false;
+          }
+        };
+        actions.append(pubBtn);
+      }
       const unitKindLabel = next.is_assignment ? 'assignment' : 'lesson';
       for (const [direction, label] of [[-1, `Previous ${unitKindLabel}`], [1, `Next ${unitKindLabel}`]]) {
         const neighbor = adjacentUnitEntry(entries, next.id, direction);
@@ -793,6 +983,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         actions.append(button);
       }
     }
+    closePromptEditor();
+    hideQuizCheckpoint();
 
     if (next?.asset_id) {
       storage.records.set(next.asset_id, {
@@ -987,6 +1179,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
                   id: record.commentId,
                   timestamp: record.timestamp,
                   parent_comment_id: record.parentCommentId || null,
+                  comment_kind: record.commentKind || (assetId ? 'video' : 'text'),
+                  ...(record.question ? {question: record.question} : {}),
                   body: bodyText,
                   asset_id: assetId,
                   status: statusValue,
@@ -1047,6 +1241,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       await task;
       if (!destroyed && selected?.id === target.id) {
         $('#unit-comment-body').value = '';
+        $('[data-question-toggle]').checked = false;
+        $('[data-question-fields]').hidden = true;
+        $('[data-question-choices]').value = '';
         replyTarget = null;
         updateReplyBanner();
         await loadComments();
@@ -1060,6 +1257,128 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       updateTimeline();
     }
   }
+
+  function syncQuestionChoicesSelect() {
+    const rawLines = ($('[data-question-choices]').value || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const select = $('[data-question-correct]');
+    const prev = select.value;
+    select.replaceChildren();
+    if (!rawLines.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Open-ended (no auto-graded key)';
+      select.append(opt);
+      select.disabled = true;
+      return;
+    }
+    select.disabled = false;
+    rawLines.forEach((choice, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = `${idx + 1}. ${choice}`;
+      select.append(opt);
+    });
+    if ([...select.options].some(o => o.value === prev)) select.value = prev;
+  }
+
+  $('[data-question-toggle]').onchange = event => {
+    $('[data-question-fields]').hidden = !event.target.checked;
+    if (event.target.checked) syncQuestionChoicesSelect();
+  };
+  $('[data-question-choices]').oninput = () => syncQuestionChoicesSelect();
+
+  function updatePromptEditorVideoUI() {
+    $('[data-edit-video-label]').textContent = promptEditAssetId ? 'Video attached' : 'No prompt video';
+    $('[data-edit-remove-video]').hidden = !promptEditAssetId;
+  }
+
+  function openPromptEditor() {
+    if (!selected || !isTeacher || !isBlobLesson(selected)) return;
+    promptEditOpen = true;
+    promptEditAssetId = selected.asset_id || null;
+    $('[data-edit-title]').value = selected.title || '';
+    $('[data-edit-body]').value = richTextToPlain(selected.description);
+    updatePromptEditorVideoUI();
+    $('[data-prompt-editor]').hidden = false;
+    $('[data-edit-title]').focus();
+  }
+
+  function closePromptEditor() {
+    promptEditOpen = false;
+    $('[data-prompt-editor]').hidden = true;
+  }
+
+  async function uploadPromptVideoFile(file) {
+    if (!selected) return;
+    say('Uploading prompt video…');
+    const saved = await storage.saveVideo(file, {
+      kind: 'unit_comment',
+      feedback_video_id: commentVideoId(selected),
+      filename: file.name || 'prompt-video.webm'
+    });
+    const synced = await storage.mediaSession.awaitSynced(saved.job_id);
+    const assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
+    if (!assetId) throw new Error('Uploaded video has no server asset.');
+    promptEditAssetId = assetId;
+    updatePromptEditorVideoUI();
+    say('Prompt video ready. Click Save changes to apply.');
+  }
+
+  $('[data-edit-record-video]').onclick = () => {
+    if (!selected || promptEditSaving) return;
+    void recordStudentSubmission({
+      title: 'Record prompt video',
+      onSubmit: file => uploadPromptVideoFile(file)
+    }).catch(error => say(error.message, true));
+  };
+  $('[data-edit-upload-video]').onclick = () => { if (!promptEditSaving) $('[data-edit-video-file]').click(); };
+  $('[data-edit-video-file]').onchange = event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || promptEditSaving) return;
+    if (!file.type.startsWith('video/')) { say('Choose a video file.', true); return; }
+    openVideoPopup({file, title: 'Preview prompt video', onUse: () => uploadPromptVideoFile(file), isUploader: true});
+  };
+  $('[data-edit-remove-video]').onclick = () => {
+    if (promptEditSaving) return;
+    promptEditAssetId = null;
+    updatePromptEditorVideoUI();
+  };
+  $('[data-edit-cancel]').onclick = () => closePromptEditor();
+  $('[data-prompt-editor]').onsubmit = async event => {
+    event.preventDefault();
+    if (!selected || promptEditSaving || !storage.teacherClassStore?.saveItemContent) return;
+    const nextTitle = $('[data-edit-title]').value.trim();
+    if (!nextTitle) { say('Title is required.', true); return; }
+    const nextDescription = plainToRichText($('[data-edit-body]').value);
+    promptEditSaving = true;
+    $('[data-edit-save]').disabled = true;
+    say('Saving changes…');
+    try {
+      const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {
+        title: nextTitle,
+        description: nextDescription,
+        asset_id: promptEditAssetId
+      });
+      selected = {
+        ...selected,
+        title: saved.item.title,
+        description: nextDescription,
+        asset_id: saved.item.asset_id || null,
+        video_asset_id: saved.item.asset_id || null
+      };
+      closePromptEditor();
+      initialized = false;
+      await choose(selected);
+      onItemUpdated?.(saved);
+      say('Saved changes.');
+    } catch (error) {
+      say(error.message, true);
+    } finally {
+      promptEditSaving = false;
+      $('[data-edit-save]').disabled = false;
+    }
+  };
 
   function submitComposer(statusValue = 'published') {
     const target = selected, entryDraft = draft();
@@ -1077,6 +1396,18 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       ? focusedComment.id
       : null;
 
+    const isQuizQuestion = Boolean(isTeacher && !effectiveReplyTarget && hasStageVideo() && $('[data-question-toggle]')?.checked);
+    let questionPayload = null;
+    if (isQuizQuestion) {
+      const choices = ($('[data-question-choices]').value || '').split('\n').map(s => s.trim()).filter(Boolean);
+      const correctRaw = $('[data-question-correct]').value;
+      questionPayload = {
+        prompt: entryDraft.body.trim() || 'Question',
+        choices,
+        ...(choices.length && correctRaw !== '' ? {correct_choice: Number(correctRaw)} : {})
+      };
+    }
+
     const record = {
       targetId: commentVideoId(target),
       commentId: entryDraft.commentId,
@@ -1086,6 +1417,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       status: statusValue,
       replyTarget: effectiveReplyTarget,
       parentCommentId,
+      commentKind: isQuizQuestion ? 'question' : (entryDraft.file ? 'video' : 'text'),
+      question: questionPayload,
       timestamp: hasStageVideo() ? entryDraft.timestamp : null,
       jobId: entryDraft.jobId || null,
       assetId: entryDraft.assetId || null,
