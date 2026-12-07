@@ -1,9 +1,6 @@
 import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadStudentClass,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
 import {submissionDefaults} from '../submission-defaults.js';
-import {MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
-import {validateSingleClass} from '../../shared/classes-data/model.js';
-import {canonicalJson} from '../../shared/classes-data/contracts.js';
-import {isInactiveClass,projectStudentClass} from '../../shared/classes-data/class-projection.js';
+import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
@@ -52,34 +49,55 @@ function parseRevisionHeaders(req,{minBase=0}={}){
   return {base_revision:Number(raw),save_id};
 }
 
-async function readGzipClassBytes(req){
+function parseByteLengthHeader(req,name,{min=0,max=CLASS_LIMIT}={}){
+  const raw=req.headers.get(name);
+  if(raw===null||!/^\d+$/.test(raw)){
+    throw Object.assign(new Error(`Invalid ${name} header`),{status:400});
+  }
+  const value=Number(raw);
+  if(!Number.isSafeInteger(value)||value<min){
+    throw Object.assign(new Error(`Invalid ${name} header`),{status:400});
+  }
+  if(value>max){
+    throw Object.assign(new Error('Class exceeds maximum compressed size'),{status:413});
+  }
+  return value;
+}
+
+function parseClassSaveHeaders(req){
+  const rawActive=req.headers.get('X-Class-Active');
+  if(rawActive!=='0'&&rawActive!=='1'){
+    throw Object.assign(new Error('Invalid X-Class-Active header'),{status:400});
+  }
+  const teacher_length=parseByteLengthHeader(req,'X-Teacher-Byte-Length',{min:1,max:CLASS_LIMIT});
+  const student_length=parseByteLengthHeader(req,'X-Student-Byte-Length',{min:0,max:CLASS_LIMIT});
+  return {active:Number(rawActive),teacher_length,student_length};
+}
+
+const hasGzipHeader=bytes=>bytes.byteLength>=3&&bytes[0]===31&&bytes[1]===139&&bytes[2]===8;
+
+async function readClassBlobs(req,teacherLength,studentLength){
   if(!req.body)throw Object.assign(new Error('Missing request body'),{status:400});
+  const totalLength=teacherLength+studentLength;
   let bytes;
   try{
-    bytes=await readBounded(req.body,CLASS_LIMIT);
+    bytes=await readBounded(req.body,totalLength);
   }catch(e){
-    if(e?.code==='CHUNK_TOO_LARGE')throw Object.assign(new Error('Class exceeds maximum compressed size'),{status:413});
+    if(e?.code==='CHUNK_TOO_LARGE')throw Object.assign(new Error('Request body exceeds declared byte lengths'),{status:400});
     throw Object.assign(new Error('Invalid request body'),{status:400});
   }
-  if(bytes.byteLength<3||bytes[0]!==31||bytes[1]!==139||bytes[2]!==8){
-    throw Object.assign(new Error('Invalid gzip class body'),{status:400});
+  if(bytes.byteLength!==totalLength){
+    throw Object.assign(new Error('Request body length does not match declared byte lengths'),{status:400});
   }
-  return bytes;
-}
-
-async function gunzipJson(bytes){
-  try{
-    const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-  }catch(e){
-    if(e?.code==='CHUNK_TOO_LARGE')throw Object.assign(new Error('Class exceeds maximum JSON size'),{status:413});
-    throw Object.assign(new Error('Invalid compressed class JSON'),{status:400});
+  const teacher_data=bytes.subarray(0,teacherLength);
+  if(!hasGzipHeader(teacher_data)){
+    throw Object.assign(new Error('Invalid gzip teacher class body'),{status:400});
   }
-}
-
-async function gzipJson(value){
-  const raw=new TextEncoder().encode(canonicalJson(value));
-  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),CLASS_LIMIT);
+  const student_data=studentLength>0?bytes.subarray(teacherLength):null;
+  if(student_data&&!hasGzipHeader(student_data)){
+    throw Object.assign(new Error('Invalid gzip student class body'),{status:400});
+  }
+  return {teacher_data,student_data};
 }
 
 function decodeClassId(segment){
@@ -219,26 +237,15 @@ export async function handleClasses2(req,env,user,path){
     if(req.method==='POST'){
       if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
       const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
-      const teacherBytes=await readGzipClassBytes(req);
-      const parsed=await gunzipJson(teacherBytes);
-      let validated;
-      try{
-        validated=await validateSingleClass(parsed);
-      }catch(e){
-        throw Object.assign(new Error(e.message||'Invalid class document'),{status:400});
-      }
-      if(validated.id!==classId)throw Object.assign(new Error('Class ID does not match route'),{status:400});
-      const now=Date.now();
-      const active=isInactiveClass(validated,now)?0:1;
-      const studentObj=projectStudentClass(validated);
-      const studentBytes=studentObj?await gzipJson(studentObj):null;
+      const {active,teacher_length,student_length}=parseClassSaveHeaders(req);
+      const {teacher_data,student_data}=await readClassBlobs(req,teacher_length,student_length);
       const receipt=await saveTeacherClass(env.DB,owner,classId,{
         base_revision,
         save_id,
         active,
-        teacher_data:teacherBytes,
-        student_data:studentBytes
-      },now);
+        teacher_data,
+        student_data
+      });
       return reply(receipt);
     }
 

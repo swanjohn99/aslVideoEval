@@ -48,10 +48,14 @@ One row per `class_id`:
   (e.g., published content changed, or the class was published/unpublished).
   Authoring draft items inside a published class does not bump
   `student_revision`, avoiding unnecessary student re-downloads.
-- On teacher save, the Worker decompresses only that single saved class (when
-  published) to build `student_data` server-side, guaranteeing at the server
-  boundary that drafts, teacher notes, and quiz answer keys cannot leak to
-  students.
+- On teacher save, the browser Web Worker (`web/classes-data/workspace-compression-worker.js`)
+  validates the class, computes `active`, builds the sanitized `student_data`
+  projection (`projectStudentClass`, serialized with `canonicalJson`), and
+  gzips both `teacher_data` and `student_data`. It uploads both compressed
+  blobs in a single `application/octet-stream` request delimited by
+  `X-Teacher-Byte-Length`, `X-Student-Byte-Length`, and `X-Class-Active`
+  headers. The Worker checks header bounds and gzip framing without
+  decompressing or parsing JSON, and stores both opaque blobs in `class_blobs`.
 
 ### Deletion cleanup
 

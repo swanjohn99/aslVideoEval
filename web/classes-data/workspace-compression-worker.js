@@ -1,11 +1,21 @@
 import {validateSingleClass,validateWorkspace} from '../../shared/classes-data/model.js';
+import {canonicalJson} from '../../shared/classes-data/contracts.js';
+import {isInactiveClass,projectStudentClass} from '../../shared/classes-data/class-projection.js';
 import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
-export async function encodeClass(course){
-  const validated=await validateSingleClass(course);
-  const raw=new TextEncoder().encode(JSON.stringify(validated));
+async function gzipJsonBytes(jsonText){
+  const raw=new TextEncoder().encode(jsonText);
   if(raw.length>MAX_JSON_WORKSPACE_BYTES)throw Object.assign(Error('Class exceeds the JSON size limit'),{code:'CHUNK_TOO_LARGE'});
   return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_PART_SIZE);
+}
+
+export async function encodeClass(course,now=Date.now()){
+  const validated=await validateSingleClass(course);
+  const teacher_bytes=await gzipJsonBytes(JSON.stringify(validated));
+  const active=isInactiveClass(validated,now)?0:1;
+  const studentObj=projectStudentClass(validated);
+  const student_bytes=studentObj?await gzipJsonBytes(canonicalJson(studentObj)):null;
+  return {teacher_bytes,student_bytes,active};
 }
 
 export async function decodeClass(bytes){
@@ -33,7 +43,12 @@ export async function decodeWorkspace(bytes){
 if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
   self.onmessage=async({data})=>{
     try{
-      if(data.operation==='encodeClass'){const result=await encodeClass(data.course);self.postMessage({result},[result.buffer]);}
+      if(data.operation==='encodeClass'){
+        const result=await encodeClass(data.course,data.now);
+        const transfer=[result.teacher_bytes.buffer];
+        if(result.student_bytes)transfer.push(result.student_bytes.buffer);
+        self.postMessage({result},transfer);
+      }
       else if(data.operation==='decodeClass')self.postMessage({result:await decodeClass(data.bytes)});
       else if(data.operation==='encode'){const result=await encodeWorkspace(data.workspace);self.postMessage({result},result.map(p=>p.buffer));}
       else if(data.operation==='decode')self.postMessage({result:await decodeWorkspace(data.bytes)});

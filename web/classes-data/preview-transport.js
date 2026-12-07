@@ -30,8 +30,8 @@ export async function prepareClassSave(record){
   if(record.marked_for_deletion){
     return {class_id:record.class_id,base_revision,save_id,action:'delete'};
   }
-  const bytes=await inWorker({operation:'encodeClass',course:record.working});
-  return {class_id:record.class_id,base_revision,save_id,action:'save',bytes};
+  const {teacher_bytes,student_bytes,active}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
+  return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes};
 }
 
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
@@ -90,14 +90,18 @@ export function createPreviewTransport(){
           headers:{'X-Base-Revision':String(req.base_revision),'X-Save-Id':req.save_id}
         })).json();
       }
+      const studentLen=req.student_bytes?req.student_bytes.byteLength:0;
       return (await response(path,{
         method:'POST',
         headers:{
           'Content-Type':'application/octet-stream',
           'X-Base-Revision':String(req.base_revision),
-          'X-Save-Id':req.save_id
+          'X-Save-Id':req.save_id,
+          'X-Class-Active':String(req.active===0?0:1),
+          'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
+          'X-Student-Byte-Length':String(studentLen)
         },
-        body:new Blob([req.bytes])
+        body:new Blob(studentLen?[req.teacher_bytes,req.student_bytes]:[req.teacher_bytes])
       })).json();
     }
   };

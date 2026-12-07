@@ -99,14 +99,58 @@ test('Classes2 requires authentication, embeds signed-in identity in shell, and 
   assert.match(html,/name="classes2-user" content="[^"]*prof@example\.edu/);
 });
 
-test('per-class save and delete routes reject cross-origin, invalid revision, invalid gzip, and ID mismatch before D1',async()=>{
+async function buildSaveRequest(course,{baseRevision,saveId,now}={}){
+  const {teacher_bytes,student_bytes,active}=await encodeClass(course,now);
+  const studentLen=student_bytes?student_bytes.byteLength:0;
+  const body=new Uint8Array(teacher_bytes.byteLength+studentLen);
+  body.set(teacher_bytes,0);
+  if(student_bytes)body.set(student_bytes,teacher_bytes.byteLength);
+  return {
+    method:'POST',
+    headers:{
+      Origin:origin,
+      'Content-Type':'application/octet-stream',
+      'X-Base-Revision':String(baseRevision),
+      'X-Save-Id':saveId,
+      'X-Class-Active':String(active),
+      'X-Teacher-Byte-Length':String(teacher_bytes.byteLength),
+      'X-Student-Byte-Length':String(studentLen)
+    },
+    body
+  };
+}
+
+test('per-class save and delete routes reject cross-origin, invalid headers, length mismatches, and invalid gzip before D1 without decompressing',async()=>{
   assert.equal((await call('/teacher/classes/c1',{method:'POST'})).status,403);
   assert.equal((await call('/teacher/classes/c1',{method:'DELETE'})).status,403);
-  const headers={Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s1'};
-  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Base-Revision':'-1'},body:new Uint8Array([31,139,8])})).status,400);
-  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers,body:new Uint8Array([1,2,3])})).status,400);
-  const c2Bytes=await encodeClass(baseClass('c2'));
-  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers,body:c2Bytes})).status,400);
+  const validGzip=new Uint8Array([31,139,8,0]);
+  const headers={
+    Origin:origin,
+    'Content-Type':'application/octet-stream',
+    'X-Base-Revision':'0',
+    'X-Save-Id':'s1',
+    'X-Class-Active':'1',
+    'X-Teacher-Byte-Length':String(validGzip.byteLength),
+    'X-Student-Byte-Length':'0'
+  };
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Base-Revision':'-1'},body:validGzip})).status,400);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Class-Active':'2'},body:validGzip})).status,400);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Teacher-Byte-Length':'0'},body:validGzip})).status,400);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Teacher-Byte-Length':'2000000'},body:validGzip})).status,413);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Student-Byte-Length':'2000000'},body:validGzip})).status,413);
+  // Declared byte length mismatch
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Teacher-Byte-Length':'10'},body:validGzip})).status,400);
+  // Invalid gzip header on teacher blob
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Teacher-Byte-Length':'3'},body:new Uint8Array([1,2,3])})).status,400);
+  // Invalid gzip header on student blob
+  const badStudentBody=new Uint8Array([...validGzip,1,2,3]);
+  assert.equal((await call('/teacher/classes/c1',{method:'POST',headers:{...headers,'X-Student-Byte-Length':'3'},body:badStudentBody})).status,400);
+
+  // Worker route must not decompress, re-compress, or project student data on save
+  const routesSource=await readFile(new URL('../../../cloudflare/classes-data/routes.js',import.meta.url),'utf8');
+  assert.equal(routesSource.includes('DecompressionStream'),false);
+  assert.equal(routesSource.includes('CompressionStream'),false);
+  assert.equal(routesSource.includes('projectStudentClass'),false);
 });
 
 test('per-class routes persist teacher_data and sanitized student_data, isolate student_revision from draft edits, and clean up deletions',async t=>{
@@ -120,12 +164,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
 
   // 1. Save draft class -> student_data is NULL, student_revision is 0, student GET returns 404
   const draft=baseClass('c1');
-  const draftBytes=await encodeClass(draft);
-  let save=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s1'},
-    body:draftBytes
-  },context);
+  let save=await call('/teacher/classes/c1',await buildSaveRequest(draft,{baseRevision:0,saveId:'s1'}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:1,student_revision:0,active:1,save_id:'s1'});
   assert.equal((await call('/student/classes/c1',{},context)).status,404);
@@ -153,11 +192,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
       {id:'u-draft',title:'Secret Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[]}
     ]
   });
-  save=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'s2'},
-    body:await encodeClass(published)
-  },context);
+  save=await call('/teacher/classes/c1',await buildSaveRequest(published,{baseRevision:1,saveId:'s2'}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:2,student_revision:1,active:1,save_id:'s2'});
 
@@ -179,38 +214,22 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   const draftOnlyEdit=structuredClone(published);
   draftOnlyEdit.favorite=false;
   draftOnlyEdit.units[1].title='Edited Draft Unit';
-  save=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s3'},
-    body:await encodeClass(draftOnlyEdit)
-  },context);
+  save=await call('/teacher/classes/c1',await buildSaveRequest(draftOnlyEdit,{baseRevision:2,saveId:'s3'}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:3,student_revision:1,active:1,save_id:'s3'});
 
   // 4. Retry latest save returns 200 idempotently; stale save returns 409
-  const retry=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s3'},
-    body:await encodeClass(draftOnlyEdit)
-  },context);
+  const retry=await call('/teacher/classes/c1',await buildSaveRequest(draftOnlyEdit,{baseRevision:2,saveId:'s3'}),context);
   assert.equal(retry.status,200);
   assert.deepEqual(await retry.json(),{class_id:'c1',revision:3,student_revision:1,active:1,save_id:'s3'});
 
-  const stale=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'2','X-Save-Id':'s4'},
-    body:await encodeClass(draftOnlyEdit)
-  },context);
+  const stale=await call('/teacher/classes/c1',await buildSaveRequest(draftOnlyEdit,{baseRevision:2,saveId:'s4'}),context);
   assert.equal(stale.status,409);
 
   // 5. Ending the class sets active=0 in place
   const ended=structuredClone(draftOnlyEdit);
   ended.ends_at=2000;
-  save=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'3','X-Save-Id':'s5'},
-    body:await encodeClass(ended)
-  },context);
+  save=await call('/teacher/classes/c1',await buildSaveRequest(ended,{baseRevision:3,saveId:'s5'}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:4,student_revision:2,active:0,save_id:'s5'});
 
@@ -276,11 +295,7 @@ test('Classes 2 generates unique stable invitation links, enrolls students, trac
 
   // Save two draft classes: each gets its own unique, stable 32-hex invitation code
   for(const [id,title] of [['c1','ASL 101'],['c2','ASL 102']]){
-    const res=await call('/teacher/classes/'+id,{
-      method:'POST',
-      headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'0','X-Save-Id':'s-'+id},
-      body:await encodeClass(baseClass(id,{title}))
-    },context);
+    const res=await call('/teacher/classes/'+id,await buildSaveRequest(baseClass(id,{title}),{baseRevision:0,saveId:'s-'+id}),context);
     assert.equal(res.status,200);
   }
 
@@ -317,11 +332,7 @@ test('Classes 2 generates unique stable invitation links, enrolls students, trac
   assert.equal((await (await call('/teacher/classes/revisions',{},context)).json()).classes.find(c=>c.class_id==='c1').member_count,0);
 
   // Publish c1 -> same invitation link now allows enrollment
-  const pub=await call('/teacher/classes/c1',{
-    method:'POST',
-    headers:{Origin:origin,'Content-Type':'application/octet-stream','X-Base-Revision':'1','X-Save-Id':'pub-c1'},
-    body:await encodeClass(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:1000}))
-  },context);
+  const pub=await call('/teacher/classes/c1',await buildSaveRequest(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:1000}),{baseRevision:1,saveId:'pub-c1'}),context);
   assert.equal(pub.status,200);
   assert.deepEqual(await (await inviteCall(student1)).json(),{state:'enroll',class_name:'ASL 101'});
   assert.deepEqual(await (await inviteCall(teacherUser)).json(),{state:'owner',class_name:'ASL 101'});

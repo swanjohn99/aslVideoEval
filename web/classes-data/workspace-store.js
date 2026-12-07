@@ -249,8 +249,12 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       const cur=all.classes[classId];
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
+      const validSavePayload=request?.action==='save'&&
+        (request.active===0||request.active===1)&&
+        request.teacher_bytes instanceof Uint8Array&&request.teacher_bytes.byteLength>0&&
+        (request.student_bytes===null||(request.student_bytes instanceof Uint8Array&&request.student_bytes.byteLength>0));
       if(!request||!request.save_id||request.class_id!==classId||request.base_revision!==cur.revision||
-        (request.action==='save'&&(!(request.bytes instanceof Uint8Array)||!request.bytes.byteLength))||
+        (request.action==='save'&&!validSavePayload)||
         (request.action!=='save'&&request.action!=='delete'))
         throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
       return mutateClass(classId,next=>{

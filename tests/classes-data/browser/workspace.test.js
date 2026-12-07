@@ -24,8 +24,8 @@ async function prepareSave(rec){
   if(rec.marked_for_deletion){
     return {class_id:rec.class_id,base_revision:rec.revision,save_id,action:'delete'};
   }
-  const bytes=await encodeClass(rec.working);
-  return {class_id:rec.class_id,base_revision:rec.revision,save_id,action:'save',bytes};
+  const {teacher_bytes,student_bytes,active}=await encodeClass(rec.working);
+  return {class_id:rec.class_id,base_revision:rec.revision,save_id,action:'save',active,teacher_bytes,student_bytes};
 }
 
 function fakeServer(initialClasses=[],{now=()=>Date.now()}={}){
@@ -60,7 +60,7 @@ function fakeServer(initialClasses=[],{now=()=>Date.now()}={}){
         rows.delete(req.class_id);
         return {class_id:req.class_id,deleted:true,revision:req.base_revision+1,save_id:req.save_id};
       }
-      const decoded=await decodeClass(req.bytes);
+      const decoded=await decodeClass(req.teacher_bytes);
       if(existing){
         if(existing.revision===req.base_revision+1&&existing.last_save_id===req.save_id){
           return {class_id:req.class_id,revision:existing.revision,student_revision:existing.student_revision,active:existing.active,save_id:req.save_id};
@@ -70,8 +70,8 @@ function fakeServer(initialClasses=[],{now=()=>Date.now()}={}){
         throw Object.assign(new Error('Class changed'),{code:'WORKSPACE_CHANGED',status:409});
       }
       const revision=req.base_revision+1;
-      const active=isInactiveClass(decoded,now())?0:1;
-      const student_revision=decoded.publication_state==='published'?((existing?.student_revision||0)+1):(existing?.student_revision||0);
+      const active=req.active;
+      const student_revision=req.student_bytes?((existing?.student_revision||0)+1):(existing?.student_revision||0);
       rows.set(req.class_id,{class_id:req.class_id,revision,student_revision,active,last_save_id:req.save_id,course:{...decoded,revision}});
       return {class_id:req.class_id,revision,student_revision,active,save_id:req.save_id};
     }
@@ -273,9 +273,20 @@ test('read-only second tab shows only saved classes and Teacher Studio view hide
 
 test('per-class gzip encodeClass/decodeClass roundtrips losslessly and ambiguous save retries exact save_id',async()=>{
   const c=course('c1','Roundtrip Class');
-  const bytes=await encodeClass(c);
-  const decoded=await decodeClass(bytes);
+  const encoded=await encodeClass(c);
+  assert.equal(encoded.active,1);
+  assert.equal(encoded.student_bytes,null);
+  const decoded=await decodeClass(encoded.teacher_bytes);
   assert.deepEqual(decoded,c);
+
+  const pub=course('c2','Published Class',{publication_state:'published',starts_at:1000,ends_at:2000,favorite:true,tags:['secret']});
+  const encodedPub=await encodeClass(pub,3000);
+  assert.equal(encodedPub.active,0);
+  assert.ok(encodedPub.student_bytes instanceof Uint8Array&&encodedPub.student_bytes.byteLength>0);
+  const studentJson=await new Response(new Blob([encodedPub.student_bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+  assert.equal(studentJson.id,'c2');
+  assert.equal('favorite' in studentJson,false);
+  assert.equal('tags' in studentJson,false);
 
   const storage=createMemoryClassStorage();
   const srv=fakeServer([c]);

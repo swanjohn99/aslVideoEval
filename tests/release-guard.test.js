@@ -406,7 +406,9 @@ test('Classes2 discards pending outbox from an older release and reprocesses loc
     base_revision: rec.revision,
     save_id: 'old-save-v1',
     action: 'save',
-    bytes: new Uint8Array([1, 2, 3]),
+    active: 1,
+    teacher_bytes: new Uint8Array([1, 2, 3]),
+    student_bytes: null,
   }), {releaseId: 'release-v1'});
 
   // Now reload into release-v2.
@@ -432,7 +434,9 @@ test('Classes2 discards pending outbox from an older release and reprocesses loc
         base_revision: rec.revision,
         save_id: 'new-save-v2',
         action: 'save',
-        bytes: new Uint8Array([9, 8, 7]),
+        active: 1,
+        teacher_bytes: new Uint8Array([9, 8, 7]),
+        student_bytes: null,
       };
     },
     transport: {
@@ -451,7 +455,8 @@ test('Classes2 discards pending outbox from an older release and reprocesses loc
   assert.deepEqual(preparedCalls, ['ASL 101 (unsaved edit)']);
   assert.equal(committedRequests.length, 1);
   assert.equal(committedRequests[0].save_id, 'new-save-v2');
-  assert.deepEqual([...committedRequests[0].bytes], [9, 8, 7]);
+  assert.deepEqual([...committedRequests[0].teacher_bytes], [9, 8, 7]);
+  assert.equal(committedRequests[0].student_bytes, null);
   assert.equal(adapter.snapshot().dirty, false);
   assert.equal(adapter.snapshot().classStates['class-1'].revision, 1);
   adapter.close();
