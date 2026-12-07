@@ -23,6 +23,9 @@ function projectStudentItem(item){
   };
   if(own(item,'start_origin'))base.start_origin=item.start_origin;
   if(own(item,'end_origin'))base.end_origin=item.end_origin;
+  if(item.type==='lesson'){
+    base.comments_private=Boolean(item.comments_private);
+  }
   if(item.type==='assignment'){
     base.group_id=item.group_id;
     base.version=item.version;

@@ -1,0 +1,451 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {createStudentResponseStore} from '../../../web/classes-data/student-response-store.js';
+
+const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
+const prefix='/api/classes-data';
+const teacher={id:'teacher-1',email:'t@example.edu',display_name:'Prof Rivera',studio_view:'teaching',onboarding_pending:0};
+const studentA={id:'student-a',email:'a@example.edu',display_name:'Alice',studio_view:'participating',onboarding_pending:0};
+const studentB={id:'student-b',email:'b@example.edu',display_name:'Bob',studio_view:'participating',onboarding_pending:0};
+
+const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
+const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
+const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
+const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
+
+function setupEnv(t){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(m0127);
+  db.exec(m0128);
+  db.exec(m0129);
+  db.exec(m0130);
+  db.exec(`
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL
+    );
+  `);
+  db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(teacher.id,teacher.display_name);
+  db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(studentA.id,studentA.display_name);
+  db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(studentB.id,studentB.display_name);
+
+  // Seed one published class in class_blobs and enroll studentA & studentB.
+  const dummyBlob=new Uint8Array([31,139,8,0,0,0,0,0,0,0]);
+  db.prepare(`
+    INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
+    VALUES('c1','teacher-1',1,1,1,'s1',?,?,0,1000)
+  `).run(dummyBlob,dummyBlob);
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m1','c1','a@example.edu','student-a',1000)").run();
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m2','c1','b@example.edu','student-b',1000)").run();
+
+  const queries=[];
+  const makeStatement=(sql,params=[])=>({
+    bind:(...next)=>makeStatement(sql,next),
+    all:async()=>{queries.push(sql);return {results:db.prepare(sql).all(...params)};},
+    first:async()=>{queries.push(sql);return db.prepare(sql).get(...params)??null;},
+    run:async()=>{queries.push(sql);const r=db.prepare(sql).run(...params);return {meta:{changes:r.changes}};}
+  });
+  const env={
+    APP_ORIGIN:origin,
+    CLASSES_DATA_ENABLED:'1',
+    DB:{
+      prepare:sql=>makeStatement(sql),
+      batch:async stmts=>Promise.all(stmts.map(s=>s.run()))
+    }
+  };
+  const call=(path,{method='GET',body=null,user=studentA}={})=>{
+    const full=new URL(prefix+path,origin);
+    const headers=body?{'Content-Type':'application/json','Origin':origin}:{};
+    return handleClasses2(new Request(full,{method,headers,body:body?JSON.stringify(body):undefined}),env,user,full.pathname);
+  };
+  return {db,env,call,queries};
+}
+
+test('assignment_response_blobs: start, independent written + video submit, idempotency, conflict, teacher lock/publish, and post-removal read access',async t=>{
+  const {db,call,queries}=setupEnv(t);
+
+  // 1. One-time idempotent start signal
+  const startRes=await call('/student/responses/a1/start',{
+    method:'POST',
+    user:studentA,
+    body:{class_id:'c1',assignment_version:'ver-1'}
+  });
+  assert.equal(startRes.status,200);
+  const started=await startRes.json();
+  assert.equal(started.response.assignment_id,'a1');
+  assert.equal(started.response.student_revision,0);
+  assert.equal(started.response.submitted_at,null);
+
+  // 2. Submit written response independently
+  const wRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-1',
+      expected_student_revision:0,
+      client_request_id:'req-w1',
+      patch:{written:{text:'Hello in ASL!'}}
+    }
+  });
+  assert.equal(wRes.status,200);
+  const wBody=await wRes.json();
+  assert.equal(wBody.student_revision,1);
+  assert.equal(wBody.submitted_data.written.text,'Hello in ASL!');
+  assert.equal(wBody.submitted_data.video,undefined);
+
+  // 3. Idempotent retry with same client_request_id does not increment revision
+  const replayRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-1',
+      expected_student_revision:0,
+      client_request_id:'req-w1',
+      patch:{written:{text:'Hello in ASL!'}}
+    }
+  });
+  assert.equal(replayRes.status,200);
+  const replayBody=await replayRes.json();
+  assert.equal(replayBody.replayed,true);
+  assert.equal(replayBody.student_revision,1);
+
+  // 4. Stale revision returns 409 REVISION_CONFLICT
+  const conflictRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-1',
+      expected_student_revision:0,
+      client_request_id:'req-stale',
+      patch:{written:{text:'Stale edit'}}
+    }
+  });
+  assert.equal(conflictRes.status,409);
+  const conflictBody=await conflictRes.json();
+  assert.equal(conflictBody.error.code,'REVISION_CONFLICT');
+  assert.equal(conflictBody.error.student_revision,1);
+
+  // 5. Submit video independently — preserves existing written response!
+  const vRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-1',
+      expected_student_revision:1,
+      client_request_id:'req-v1',
+      patch:{video:{asset_id:'asset_vid_1',recording_source:'camera'}}
+    }
+  });
+  assert.equal(vRes.status,200);
+  const vBody=await vRes.json();
+  assert.equal(vBody.student_revision,2);
+  assert.equal(vBody.submitted_data.written.text,'Hello in ASL!');
+  assert.equal(vBody.submitted_data.video.asset_id,'asset_vid_1');
+  assert.equal(vBody.submitted_data.video.recording_source,'camera');
+
+  // 6. Version mismatch returns 409 VERSION_MISMATCH
+  const verRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-2',
+      expected_student_revision:2,
+      client_request_id:'req-v2',
+      patch:{written:{text:'Wrong version'}}
+    }
+  });
+  assert.equal(verRes.status,409);
+  assert.equal((await verRes.json()).error.code,'VERSION_MISMATCH');
+
+  // 7. Teacher saves private draft feedback -> locks student submission; student NEVER sees private draft
+  const draftFbRes=await call('/teacher/responses/a1/student-a/feedback',{
+    method:'POST',
+    user:teacher,
+    body:{
+      expected_teacher_revision:0,
+      client_request_id:'fb-1',
+      teacher_feedback:{written:'Nice signing',private_note:'Check handshape on Q2'},
+      publish:false,
+      lock:true
+    }
+  });
+  assert.equal(draftFbRes.status,200);
+  const draftFb=await draftFbRes.json();
+  assert.equal(draftFb.locked,true);
+  assert.equal(draftFb.published_at,null);
+
+  // Student cannot overwrite once locked
+  const lockedRes=await call('/student/responses/a1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'ver-1',
+      expected_student_revision:2,
+      client_request_id:'req-after-lock',
+      patch:{written:{text:'Trying to overwrite'}}
+    }
+  });
+  assert.equal(lockedRes.status,409);
+  assert.equal((await lockedRes.json()).error.code,'SUBMISSION_LOCKED');
+
+  // Student GET does not expose teacher_feedback_data
+  const stuGet1=await (await call('/student/responses/a1',{user:studentA})).json();
+  assert.equal(stuGet1.response.published_feedback_data,null);
+  assert.equal('teacher_feedback_data' in stuGet1.response,false);
+
+  // 8. Teacher publishes sanitized feedback
+  const pubRes=await call('/teacher/responses/a1/student-a/feedback',{
+    method:'POST',
+    user:teacher,
+    body:{
+      expected_teacher_revision:1,
+      client_request_id:'fb-2',
+      teacher_feedback:{written:'Nice signing',private_note:'Check handshape on Q2'},
+      published_feedback:{written:'Nice signing'},
+      publish:true
+    }
+  });
+  assert.equal(pubRes.status,200);
+  assert.ok((await pubRes.json()).published_at);
+
+  // 9. Remove studentA from class — studentA still retains read access to own submission & published feedback!
+  db.prepare("DELETE FROM class_blob_memberships WHERE class_id='c1' AND user_id='student-a'").run();
+  const afterRemovalGet=await call('/student/responses/a1',{user:studentA});
+  assert.equal(afterRemovalGet.status,200);
+  const afterRemoval=await afterRemovalGet.json();
+  assert.equal(afterRemoval.response.submitted_data.written.text,'Hello in ASL!');
+  assert.equal(afterRemoval.response.published_feedback_data.written,'Nice signing');
+  assert.equal('teacher_feedback_data' in afterRemoval.response,false);
+
+  // Revision check performs zero BLOB reads
+  queries.length=0;
+  const revRes=await call('/student/responses/revisions',{user:studentA});
+  assert.equal(revRes.status,200);
+  const revBody=await revRes.json();
+  assert.equal(revBody.responses.length,1);
+  assert.equal(revBody.responses[0].student_revision,2);
+  assert.equal(revBody.responses[0].teacher_revision,2);
+  assert.ok(!queries.some(sql=>/submitted_data|teacher_feedback_data|published_feedback_data/.test(sql)));
+});
+
+test('assignment_response_blobs: quiz checkpoints lock once submitted and mark completed',async t=>{
+  const {call}=setupEnv(t);
+
+  const q1=await call('/student/responses/quiz-1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'qv1',
+      expected_student_revision:0,
+      client_request_id:'q-req-1',
+      patch:{quiz:{answers:[{question_id:'q1',answer:'2'}],completed:false}}
+    }
+  });
+  assert.equal(q1.status,200);
+  const q1Body=await q1.json();
+  assert.equal(q1Body.submitted_data.quiz.answers.length,1);
+  assert.equal(q1Body.submitted_data.quiz.completed,false);
+
+  // Attempting to alter a locked checkpoint is rejected
+  const alterRes=await call('/student/responses/quiz-1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'qv1',
+      expected_student_revision:1,
+      client_request_id:'q-req-alter',
+      patch:{quiz:{answers:[{question_id:'q1',answer:'0'}],completed:false}}
+    }
+  });
+  assert.equal(alterRes.status,409);
+  assert.equal((await alterRes.json()).error.code,'CHECKPOINT_LOCKED');
+
+  // Final checkpoint completes quiz
+  const q2=await call('/student/responses/quiz-1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'qv1',
+      expected_student_revision:1,
+      client_request_id:'q-req-2',
+      patch:{quiz:{answers:[{question_id:'q2',answer:'Handshape A'}],completed:true}}
+    }
+  });
+  assert.equal(q2.status,200);
+  const q2Body=await q2.json();
+  assert.equal(q2Body.submitted_data.quiz.answers.length,2);
+  assert.equal(q2Body.submitted_data.quiz.completed,true);
+});
+
+test('lesson comment blobs: single-writer isolation, attached teacher replies, and lossless public <-> private toggling',async t=>{
+  const {call}=setupEnv(t);
+
+  // Teacher posts a class-wide comment
+  const tPost=await call('/lessons/l1/teacher-comments',{
+    method:'POST',
+    user:teacher,
+    body:{
+      class_id:'c1',
+      expected_revision:0,
+      client_request_id:'tc-1',
+      comments:[{id:'tc1',timestamp:12.5,body:'Watch my handshape here',asset_id:null,created_at:2000}]
+    }
+  });
+  assert.equal(tPost.status,200);
+
+  // Student A and Student B each write only to their own per-student blob (zero contention)
+  const aPost=await call('/lessons/l1/student-comments',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      expected_student_revision:0,
+      client_request_id:'sc-a1',
+      comments:[{id:'sa1',timestamp:12.5,body:'Alice question',asset_id:null,created_at:2100}]
+    }
+  });
+  assert.equal(aPost.status,200);
+
+  const bPost=await call('/lessons/l1/student-comments',{
+    method:'POST',
+    user:studentB,
+    body:{
+      class_id:'c1',
+      expected_student_revision:0,
+      client_request_id:'sc-b1',
+      comments:[{id:'sb1',timestamp:25,body:'Bob question',asset_id:null,created_at:2200}]
+    }
+  });
+  assert.equal(bPost.status,200);
+
+  // Teacher attaches a reply specifically to Alice's comment sa1
+  const replyPost=await call('/lessons/l1/student-comments/student-a/replies',{
+    method:'POST',
+    user:teacher,
+    body:{
+      class_id:'c1',
+      expected_teacher_revision:0,
+      client_request_id:'tr-1',
+      replies:[{id:'tr1',target_comment_id:'sa1',body:'Great catch Alice!',asset_id:null,created_at:2300}]
+    }
+  });
+  assert.equal(replyPost.status,200);
+
+  // Public lesson (default comments_private=0): Bob sees teacher broadcast + Alice + Alice's teacher reply + Bob
+  const pubBob=await (await call('/lessons/l1/comments?class_id=c1',{user:studentB})).json();
+  assert.equal(pubBob.comments_private,false);
+  assert.equal(pubBob.teacher_comments.length,1);
+  assert.equal(pubBob.student_threads.length,2);
+  assert.equal(pubBob.student_threads.find(x=>x.student_id==='student-a').teacher_replies.length,1);
+
+  // Toggle lesson to private (comments_private=1) with zero data migration
+  const privToggle=await call('/lessons/l1/privacy',{
+    method:'POST',
+    user:teacher,
+    body:{class_id:'c1',comments_private:true}
+  });
+  assert.equal(privToggle.status,200);
+
+  // Private lesson: Bob sees teacher broadcast + ONLY Bob's own thread (Alice's comment & teacher reply to Alice are hidden!)
+  const privBob=await (await call('/lessons/l1/comments?class_id=c1',{user:studentB})).json();
+  assert.equal(privBob.comments_private,true);
+  assert.equal(privBob.teacher_comments.length,1);
+  assert.deepEqual(privBob.student_threads.map(x=>x.student_id),['student-b']);
+
+  // Private lesson: Alice sees teacher broadcast + Alice's own thread + teacher reply to Alice
+  const privAlice=await (await call('/lessons/l1/comments?class_id=c1',{user:studentA})).json();
+  assert.deepEqual(privAlice.student_threads.map(x=>x.student_id),['student-a']);
+  assert.equal(privAlice.student_threads[0].teacher_replies[0].target_comment_id,'sa1');
+
+  // Private lesson: Teacher still sees all threads
+  const privTeacher=await (await call('/lessons/l1/comments?class_id=c1',{user:teacher})).json();
+  assert.equal(privTeacher.student_threads.length,2);
+
+  // Toggle back to public: all comments and replies remain intact
+  await call('/lessons/l1/privacy',{method:'POST',user:teacher,body:{class_id:'c1',comments_private:false}});
+  const pubAgain=await (await call('/lessons/l1/comments?class_id=c1',{user:studentB})).json();
+  assert.equal(pubAgain.comments_private,false);
+  assert.equal(pubAgain.student_threads.length,2);
+});
+
+test('createStudentResponseStore: incremental revision sync, markStarted dedup, and offline quiz queue flush',async t=>{
+  const {call}=setupEnv(t);
+  let offline=false;
+  let readCalls=0;
+
+  const store=createStudentResponseStore({
+    accountId:studentA.id,
+    storage:createMemoryClassStorage(),
+    transport:{
+      async readRevisions(classId){
+        if(offline)throw new TypeError('Offline');
+        const query=classId?'?class_id='+encodeURIComponent(classId):'';
+        return (await (await call('/student/responses/revisions'+query,{user:studentA})).json()).responses;
+      },
+      async readResponse(assignmentId){
+        if(offline)throw new TypeError('Offline');
+        readCalls++;
+        return (await (await call('/student/responses/'+encodeURIComponent(assignmentId),{user:studentA})).json()).response;
+      },
+      async markStarted(payload){
+        if(offline)throw new TypeError('Offline');
+        return (await (await call('/student/responses/'+encodeURIComponent(payload.assignment_id)+'/start',{
+          method:'POST',user:studentA,body:{class_id:payload.class_id,assignment_version:payload.assignment_version}
+        })).json()).response;
+      },
+      async saveResponse(assignmentId,payload){
+        if(offline)throw new TypeError('Offline');
+        const res=await call('/student/responses/'+encodeURIComponent(assignmentId),{method:'POST',user:studentA,body:payload});
+        const data=await res.json();
+        if(!res.ok)throw Object.assign(new Error(data.error.message),data.error,{status:res.status});
+        return data;
+      }
+    }
+  });
+
+  // Submit written response online
+  await store.markStarted({assignment_id:'a1',class_id:'c1',assignment_version:'v1'});
+  await store.submitWritten({assignment_id:'a1',class_id:'c1',assignment_version:'v1',text:'My essay'});
+
+  // Syncing when already up-to-date should perform zero full response downloads
+  readCalls=0;
+  const sync1=await store.sync('c1');
+  assert.equal(sync1.changed,false);
+  assert.equal(readCalls,0);
+
+  // Answer quiz checkpoint while offline -> stored locally immediately
+  offline=true;
+  const offRes=await store.submitQuizCheckpoint({
+    assignment_id:'q1',
+    class_id:'c1',
+    assignment_version:'qv1',
+    question_id:'qq1',
+    answer:'1',
+    completed:true
+  });
+  assert.equal(offRes.offline,true);
+  assert.equal(offRes.record.pending_quiz.answers.length,1);
+
+  // Reconnect and sync -> offline quiz checkpoint flushes to server!
+  offline=false;
+  const sync2=await store.sync('c1');
+  assert.equal(sync2.changed,true);
+  const remoteQuiz=await (await call('/student/responses/q1',{user:studentA})).json();
+  assert.equal(remoteQuiz.response.submitted_data.quiz.answers[0].question_id,'qq1');
+  assert.equal(remoteQuiz.response.submitted_data.quiz.completed,true);
+});

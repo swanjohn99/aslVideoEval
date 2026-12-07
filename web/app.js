@@ -948,6 +948,14 @@ function recordStudentAssignmentVideo() {
   const original = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
   if (!context || Number(context.assignment.quiz_question_count || 0) > 0 ||
       studentReviewClosed(assignmentId, original)) return;
+  if (context.assignment.class_blobs && storage.studentResponseStore) {
+    const version = String(context.assignment.definition_revision || context.assignment.content_revision_id || context.assignment.version || 'v1');
+    void storage.studentResponseStore.markStarted({
+      assignment_id: assignmentId,
+      class_id: context.assignment.class_id,
+      assignment_version: version
+    }).catch(() => {});
+  }
   void recordStudentSubmission({
     submitLabel: 'Save',
     title: original ? 'Re-Record assignment video' : 'Record assignment video',
@@ -2126,10 +2134,19 @@ function renderStudentAssignmentLanding() {
   if(context.assignment.scheduled){
     submissionActions.hidden=true;
     landing.append(element('p','muted','Available starting '+displayScheduleDate(context.assignment.release_at,context.course.schedule_timezone||'UTC')+'.'));
-    return;
+  } else {
+    submissionActions.hidden=false;
   }
-  submissionActions.hidden=false;
-  if(context.assignment.text_response_required||!context.assignment.content_lifecycle_active&&context.assignment.quiz_question_count>0){const writing=element('section','written-response');landing.append(writing);void mountWrittenResponse(writing,{assignment:context.assignment,accountId:storage.user.id,request:(...args)=>storage.request(...args)});}
+  if(context.assignment.text_response_required && !context.assignment.quiz_question_count){
+    const writing=element('section','written-response');
+    landing.append(writing);
+    void mountWrittenResponse(writing,{
+      assignment:context.assignment,
+      accountId:storage.user.id,
+      request:(...args)=>storage.request(...args),
+      studentResponseStore:storage.studentResponseStore
+    });
+  }
   const assignmentDescription=element('div','assignment-description student-rich-description');
   const assignmentVideoNodes = [];
   const displayDescription = (hasVideo = !!context.assignment.video_asset_id && !timed) => renderVideoTextContent(landing,{
@@ -3170,7 +3187,29 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       }
       // The IndexedDB receipt is enough to close Save. The upload and final
       // selection resume from the journal after a reload or reconnect.
-      void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async () => {
+      const blobAssignment = currentAssignment();
+      if (blobAssignment?.class_blobs && !evaluationAttemptId && storage.studentResponseStore) {
+        const version = String(blobAssignment.definition_revision || blobAssignment.content_revision_id || blobAssignment.version || 'v1');
+        void storage.studentResponseStore.markStarted({
+          assignment_id: assignmentId,
+          class_id: blobAssignment.class_id,
+          assignment_version: version
+        }).catch(() => {});
+      }
+      void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async syncResult => {
+        if (blobAssignment?.class_blobs && !evaluationAttemptId && storage.studentResponseStore) {
+          const syncedAssetId = syncResult?.asset_id || syncResult?.asset?.id || syncResult?.receipt?.asset_id;
+          if (syncedAssetId) {
+            const version = String(blobAssignment.definition_revision || blobAssignment.content_revision_id || blobAssignment.version || 'v1');
+            await storage.studentResponseStore.submitVideo({
+              assignment_id: assignmentId,
+              class_id: blobAssignment.class_id,
+              assignment_version: version,
+              asset_id: syncedAssetId,
+              recording_source: source === 'recorded' ? 'camera' : 'uploaded'
+            }).catch(error => console.warn('Student video blob submission:', error.message));
+          }
+        }
         const synced = await storage.loadWorkspace();
         if (currentAssignment()?.id !== assignmentId) return;
         applyWorkspace(synced); selectedAsset = null;

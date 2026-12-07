@@ -12,6 +12,7 @@ import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
+import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
 import {projectStudentStudioData,projectTeacherStudioData} from './classes-data/student-studio-projection.js';
 
@@ -33,6 +34,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.revokedMedia = new Set();
     this.mediaSession = null;
     this.studentClassStore = null;
+    this.studentResponseStore = null;
     this.lastStudentProjection = null;
     this.teacherClassStore = null;
     this.lastTeacherProjection = null;
@@ -70,6 +72,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.mediaSession?.release();
     this.lifecycle?.dispose(); this.lifecycle=null;
     this.studentClassStore?.close(); this.studentClassStore = null;
+    this.studentResponseStore?.close(); this.studentResponseStore = null;
     this.lastStudentProjection = null;
     this.teacherClassStore?.close(); this.teacherClassStore = null;
     this.lastTeacherProjection = null;
@@ -91,6 +94,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
       this.studentClassStore = createStudentStudioStore({accountId:user.id});
+      this.studentResponseStore = createStudentResponseStore({accountId:user.id});
       this.teacherClassStore = createTeacherStudioStore({accountId:user.id});
       this.attachmentUploads.start(this.mediaSession,user.id);
       // Queued uploads are recovered in the background; they do not interrupt
@@ -225,6 +229,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       try {
         snapshot = await this.studentClassStore.sync();
         studioConnectivity.reportSuccess();
+        void this.studentResponseStore?.sync().catch(error => console.warn('Student response sync deferred:', error.message));
       } catch (error) {
         if (error?.status && error.status < 500) throw error;
         studioConnectivity.reportFailure(error);

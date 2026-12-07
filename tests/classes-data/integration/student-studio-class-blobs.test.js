@@ -108,13 +108,13 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   assert.equal(pa2.can_submit,false);
   assert.equal(pa2.extra_time_seconds,90);
 
-  // Closed quiz is visible, closed, and has quiz_question_count without correct_choice
+  // Closed quiz is visible, closed, and has quiz_question_count without correct_choice or written response
   const pq1=u.assignments.find(a=>a.id==='q1');
   assert.equal(pq1.visible,true);
   assert.equal(pq1.closed,true);
   assert.equal(pq1.can_submit,false);
   assert.equal(pq1.quiz_question_count,1);
-  assert.equal(pq1.text_response_required,true);
+  assert.equal(pq1.text_response_required,false);
   assert.equal('correct_choice' in pq1.assessment.questions[0],false);
 
   // Replacement version a2 is nested under a1 in content_items

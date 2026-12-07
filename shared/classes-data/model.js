@@ -38,11 +38,13 @@ function classHeader(v){
   uniqueIds(v.tags);bool(v.favorite);return v;
 }
 function unitHeader(v,parent){keys(v,required,originFields,'unit');core(v);checkParent(v,parent,true);return v;}
+const lessonOptionalFields=[...originFields,'comments_private'];
 function itemHeader(v,parent){
   object(v);oneOf(v.type,['lesson','assignment'],'item type');
   keys(v,v.type==='assignment'?[...itemFields,...assignmentFields]:itemFields,
-    v.type==='assignment'?[...originFields,...additionalAssignmentFields]:originFields,'item');
+    v.type==='assignment'?[...originFields,...additionalAssignmentFields]:lessonOptionalFields,'item');
   core(v);checkParent(v,parent);
+  if(v.type==='lesson'&&own(v,'comments_private'))bool(v.comments_private,'comments_private');
   // Teacher descriptions may contain rich text and private metadata; the view
   // provider independently allowlists public nodes/attachments.
   canonicalJson(v.description);nullable(v.asset_id,id);validateInstructionalContent(v);

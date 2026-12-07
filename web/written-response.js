@@ -9,7 +9,10 @@ export async function ordinaryWritingSnapshot({assignmentId,accountId,request,fa
 }
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 const requestId=()=>crypto.randomUUID();
-export async function mountWrittenResponse(root,{assignment,accountId,request}){
+export async function mountWrittenResponse(root,{assignment,accountId,request,studentResponseStore=null}){
+ if(studentResponseStore&&assignment?.class_blobs){
+  return mountBlobWrittenResponse(root,{assignment,accountId,studentResponseStore});
+ }
  const key=JSON.stringify(['written-response',accountId,assignment.id,assignment.content_revision_id]);
  if(panels.has(key)){const panel=panels.get(key);root.append(panel);void panel.refreshWriting?.();return;}
  const pane=node('section');pane.assignmentId=assignment.id;pane.accountId=accountId;pane.contentRevisionId=assignment.content_revision_id;panels.set(key,pane);root.append(pane);
@@ -81,3 +84,142 @@ export async function mountWrittenReviews(root,{assignmentId,accountId,request})
   root.append(pane);
  }
 }
+
+async function mountBlobWrittenResponse(root,{assignment,accountId,studentResponseStore}){
+ const assignmentVersion=String(assignment.definition_revision||assignment.content_revision_id||assignment.version||'v1');
+ const draftKey=JSON.stringify(['written-response-blob',accountId,assignment.id,assignmentVersion]);
+ const pane=node('section');
+ pane.assignmentId=assignment.id;pane.accountId=accountId;pane.contentRevisionId=assignmentVersion;
+ root.append(pane);
+
+ const input=node('textarea');
+ input.rows=8;input.maxLength=20000;input.setAttribute('aria-label','Written response');
+ const status=node('p');status.setAttribute('role','status');
+ const submit=node('button','Submit written response');
+ submit.type='button';submit.dataset.writtenSubmit='true';
+ const copy=node('button','Download local writing');
+ copy.type='button';
+ copy.onclick=()=>{
+  const a=node('a');a.href=URL.createObjectURL(new Blob([input.value],{type:'text/plain'}));
+  a.download='written-response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ };
+ pane.append(node('h2','Written response'),input,status,submit,copy);
+
+ const accepted=node('section');accepted.hidden=true;pane.append(accepted);
+ const feedbackSection=node('section');feedbackSection.dataset.writtenFeedback='true';feedbackSection.hidden=true;pane.append(feedbackSection);
+
+ let studentRevision=0,locked=false,submitting=false,pendingRequestId=null,pendingText=null;
+ const canParticipate=assignment.can_submit!==false&&!assignment.scheduled&&!assignment.closed;
+
+ const readLocal=()=>{try{return localStorage.getItem(draftKey);}catch{return null;}};
+ const writeLocal=value=>{try{localStorage.setItem(draftKey,value);}catch{status.textContent='Local storage is unavailable. Download your writing before leaving.';}};
+ const clearLocal=()=>{try{localStorage.removeItem(draftKey);}catch{}};
+
+ const renderServerState=(server)=>{
+  const written=server?.submitted_data?.written||null;
+  studentRevision=server?.student_revision??0;
+  locked=Boolean(server?.locked)||!canParticipate;
+  accepted.hidden=!written?.submitted_at;
+  if(!accepted.hidden){
+   accepted.replaceChildren(node('h3','Submitted writing'),node('p',written.text||''));
+  }
+  const pubFeedback=server?.published_feedback_data;
+  const feedbackText=typeof pubFeedback==='string'?pubFeedback:(pubFeedback?.written||pubFeedback?.text||pubFeedback?.feedback||'');
+  feedbackSection.hidden=!feedbackText;
+  if(feedbackText){
+   feedbackSection.replaceChildren(node('h3','Teacher feedback'),node('p',feedbackText));
+  }
+  input.readOnly=locked;
+  submit.disabled=locked||submitting;
+ };
+
+ const hydrate=async(refresh=true)=>{
+  let record=null;
+  try{record=await studentResponseStore.getResponse(assignment.id,{refresh});}
+  catch(error){status.textContent=error.message+' Local draft remains available.';}
+  const server=record?.server||null;
+  renderServerState(server);
+  const local=readLocal();
+  const acceptedText=server?.submitted_data?.written?.text??'';
+  if(local!==null){
+   input.value=local;
+   status.textContent=local!==acceptedText
+    ?'Local draft saved on this device. Click Submit written response when ready.'
+    :(acceptedText?'Written response submitted.':'');
+  }else{
+   input.value=acceptedText;
+   if(acceptedText)status.textContent='Written response submitted.';
+  }
+  if(server?.assignment_version&&server.assignment_version!==assignmentVersion){
+   status.textContent='This assignment was updated. Your local draft is preserved so you can review and copy your work.';
+  }else if(server?.locked){
+   status.textContent='Your teacher has locked this assignment for evaluation. Your local draft is preserved.';
+  }else if(assignment.scheduled){
+   status.textContent='Participation has not opened yet.';
+  }else if(assignment.closed){
+   status.textContent='This assignment is closed for new submissions.';
+  }
+ };
+
+ // Clicking into the written response records that the student started working
+ // on this assignment version without sending any draft text to the server.
+ input.onfocus=()=>{
+  if(locked||!canParticipate)return;
+  void studentResponseStore.markStarted({
+   assignment_id:assignment.id,
+   class_id:assignment.class_id,
+   assignment_version:assignmentVersion
+  }).catch(()=>{});
+ };
+
+ // Drafts remain strictly local on this device until explicit Submit.
+ input.oninput=()=>{
+  if(locked)return;
+  writeLocal(input.value);
+  pendingRequestId=null;pendingText=null;
+  status.textContent='Draft saved locally on this device. Click Submit written response when ready.';
+ };
+
+ submit.onclick=async()=>{
+  if(locked||submitting)return;
+  const text=input.value;
+  if(!text.trim()){status.textContent='Enter a written response before submitting.';return;}
+  writeLocal(text);
+  if(pendingText!==text||!pendingRequestId){
+   pendingText=text;
+   pendingRequestId=requestId();
+  }
+  submitting=true;submit.disabled=true;status.textContent='Submitting written response…';
+  try{
+   const receipt=await studentResponseStore.submitWritten({
+    assignment_id:assignment.id,
+    class_id:assignment.class_id,
+    assignment_version:assignmentVersion,
+    text,
+    expected_student_revision:studentRevision,
+    client_request_id:pendingRequestId
+   });
+   pendingRequestId=null;pendingText=null;
+   clearLocal();
+   renderServerState({
+    ...receipt,
+    published_feedback_data:(await studentResponseStore.getResponse(assignment.id))?.server?.published_feedback_data??null
+   });
+   status.textContent='Written response submitted.';
+  }catch(error){
+   if(error.code==='REVISION_CONFLICT'||error.code==='VERSION_MISMATCH'||error.code==='SUBMISSION_LOCKED'){
+    pendingRequestId=null;pendingText=null;
+    status.textContent=error.message+' Refresh to compare your local draft with the latest version.';
+   }else{
+    status.textContent=(error.message||'Could not submit right now.')+' Your draft is saved locally; retry when online.';
+   }
+  }finally{
+   submitting=false;
+   submit.disabled=locked;
+  }
+ };
+
+ pane.refreshWriting=()=>hydrate(true);
+ await hydrate(true);
+}
+

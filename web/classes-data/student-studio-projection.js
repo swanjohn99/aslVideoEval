@@ -34,7 +34,7 @@ function projectAssessmentFields(assessment){
   if(assessment?.type==='quiz'){
     return {
       quiz_question_count:Array.isArray(assessment.questions)?assessment.questions.length:0,
-      text_response_required:Boolean(assessment.written_response_enabled),
+      text_response_required:false,
       video_response_required:false,
       extra_time_seconds:null,
       continuous_recording_only:false,
@@ -102,6 +102,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               starts_at:finite(item.starts_at),
               effective_starts_at:effectiveStart,
               asset_id:item.asset_id??null,
+              comments_private:Boolean(item.comments_private),
+              class_blobs:true,
               description:normalizeRichDescription(item.description)
             };
             lessons.push(lesson);
@@ -147,6 +149,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               version:Number.isSafeInteger(item.version)?item.version:1,
               predecessor_id:item.predecessor_id??null,
               definition_revision:item.definition_revision??null,
+              content_revision_id:item.definition_revision??null,
+              class_blobs:!isTeacher,
               submission:null,
               evaluation_attempt:null,
               content_lifecycle_active:true

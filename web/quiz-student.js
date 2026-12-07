@@ -22,15 +22,45 @@ export async function mountStudentQuiz(root, assignment, storage) {
   const accountId=storage.user.id;
   clearMediaPlayer(root.querySelector('video'));
   root.textContent = 'Loading video quiz…';
+  const blobMode=Boolean(assignment?.class_blobs&&assignment?.assessment?.type==='quiz'&&storage?.studentResponseStore);
+  const assignmentVersion=String(assignment?.definition_revision||assignment?.content_revision_id||assignment?.version||'v1');
   const endpoint = '/api/assignments/' + encodeURIComponent(assignment.id) + '/quiz';
   let payload;
-  try {payload = await quizRequest(endpoint);}
-  catch (error) {if (root.isConnected) root.textContent = error.message;return;}
-  if (!root.isConnected||storage.user?.id!==accountId) return;
-  if(payload.read_only){await mountStudentAssignmentReview(root,assignment,storage,payload.review);return;}
-  const questions = payload.questions;
-  const answered = new Set(payload.answered_question_ids);
-  if (!questions.length || !payload.video_asset_id) {
+  let questions=[];
+  const answered=new Set();
+  let videoAssetId=null;
+  let quizLocked=false;
+
+  if(blobMode){
+    questions=(Array.isArray(assignment.assessment.questions)?assignment.assessment.questions:[])
+      .map((q,index)=>({
+        id:q.id,
+        at_seconds:(Number(q.timestamp_ms)||0)/1000,
+        question_type:q.type==='multiple_choice'?'multiple_choice':'open_ended',
+        prompt:q.question||'',
+        options:Array.isArray(q.choices)?q.choices:[],
+        position:index
+      }))
+      .sort((a,b)=>a.at_seconds-b.at_seconds||a.position-b.position);
+    videoAssetId=assignment.video_asset_id||null;
+    let record=null;
+    try{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:true});}
+    catch{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:false}).catch(()=>null);}
+    if(!root.isConnected||storage.user?.id!==accountId)return;
+    for(const item of record?.server?.submitted_data?.quiz?.answers||[])answered.add(item.question_id);
+    for(const item of record?.pending_quiz?.answers||[])answered.add(item.question_id);
+    quizLocked=Boolean(record?.server?.locked)||assignment.can_submit===false||Boolean(assignment.scheduled)||Boolean(assignment.closed);
+    payload={video_asset_id:videoAssetId,content_revision_id:assignmentVersion,questions,answered_question_ids:[...answered]};
+  }else{
+    try {payload = await quizRequest(endpoint);}
+    catch (error) {if (root.isConnected) root.textContent = error.message;return;}
+    if (!root.isConnected||storage.user?.id!==accountId) return;
+    if(payload.read_only){await mountStudentAssignmentReview(root,assignment,storage,payload.review);return;}
+    questions = payload.questions;
+    for(const id of payload.answered_question_ids||[])answered.add(id);
+    videoAssetId = payload.video_asset_id;
+  }
+  if (!questions.length || !videoAssetId) {
     root.textContent = 'This video quiz is not ready yet. Please check again later.';
     return;
   }
@@ -68,7 +98,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
       const line = document.createElement('div');
       line.className = answered.has(q.id) ? 'complete' : '';
       line.textContent = (answered.has(q.id) ? '✓ ' : '● ') + clock(q.at_seconds) + ' · ' + q.prompt;
-      if(payload.bundle_id&&!nextUnansweredQuestion(questions,answered)&&assignment.response_policy?.can_respond!==false){
+      if(!blobMode&&payload.bundle_id&&!nextUnansweredQuestion(questions,answered)&&assignment.response_policy?.can_respond!==false){
         const edit=document.createElement('button');edit.type='button';edit.textContent='Edit answer';
         edit.onclick=()=>{editing=q;showing='';player.currentTime=q.at_seconds;player.pause();renderPanel(true);};line.append(edit);
       }
@@ -125,33 +155,52 @@ export async function mountStudentQuiz(root, assignment, storage) {
       field.required=true;field.maxLength=3000;field.placeholder='Write your answer…';
     }
     const button = document.createElement('button');button.type='submit';button.textContent=editing?'Resubmit answer':'Submit answer';
-    button.className='primary';form.append(field,button);if(assignment.response_policy?.can_respond===false){for(const control of form.querySelectorAll('input,textarea,button'))control.disabled=true;}
+    button.className='primary';form.append(field,button);if(quizLocked||assignment.response_policy?.can_respond===false){for(const control of form.querySelectorAll('input,textarea,button'))control.disabled=true;}
     form.addEventListener('submit',async event => {
-      event.preventDefault();if(answering||storage.user?.id!==accountId)return;
+      event.preventDefault();if(answering||quizLocked||storage.user?.id!==accountId)return;
       const answer = pending.question_type==='multiple_choice'
         ? form.querySelector('input:checked')?.value : field.value.trim();
       if (answer === undefined || answer === '') {message('Please answer the question.',true);return;}
       button.disabled=true;answering=true;
       try {
-        const requestKey=JSON.stringify(['quiz-answer',accountId,assignment.id,payload.content_revision_id,pending.id]);
-        let request;
-        try{request=JSON.parse(localStorage.getItem(requestKey)||'null');}catch{}
-        if(RELEASE_ID&&request&&request.release_id!==RELEASE_ID){
+        if(blobMode){
+          const nextAnsweredCount=answered.size+(answered.has(pending.id)?0:1);
+          const completed=nextAnsweredCount>=questions.length;
+          const result=await storage.studentResponseStore.submitQuizCheckpoint({
+            assignment_id:assignment.id,
+            class_id:assignment.class_id,
+            assignment_version:assignmentVersion,
+            question_id:pending.id,
+            answer,
+            completed
+          });
+          if(!root.isConnected||storage.user?.id!==accountId)return;
+          answered.add(pending.id);editing=null;displayList();showing='';
+          message(result.offline
+            ?'Answer saved offline and will sync when you reconnect. Continue playing when you are ready.'
+            :'Answer saved. Continue playing when you are ready.');
+          renderPanel(true);
+        }else{
+          const requestKey=JSON.stringify(['quiz-answer',accountId,assignment.id,payload.content_revision_id,pending.id]);
+          let request;
+          try{request=JSON.parse(localStorage.getItem(requestKey)||'null');}catch{}
+          if(RELEASE_ID&&request&&request.release_id!==RELEASE_ID){
+            localStorage.removeItem(requestKey);
+            request=null;
+          }
+          if(request&&request.answer!==answer)throw new Error('Retry your previously selected answer to confirm whether it was accepted.');
+          request??={client_request_id:crypto.randomUUID(),question_id:pending.id,answer,content_revision_id:payload.content_revision_id,...(editing?{resubmit:true,expected_bundle_id:payload.bundle_id}:{}),...(RELEASE_ID?{release_id:RELEASE_ID}:{})};
+          // Persist before sending so a lost response retries the exact operation.
+          localStorage.setItem(requestKey,JSON.stringify(request));
+          const {release_id:_releaseId,...requestBody}=request;
+          const receipt=await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify(requestBody)});
+          if(receipt.bundle_id)payload.bundle_id=receipt.bundle_id;
           localStorage.removeItem(requestKey);
-          request=null;
+          if(!root.isConnected||storage.user?.id!==accountId)return;
+          answered.add(pending.id);editing=null;displayList();showing='';
+          message('Answer saved. Continue playing when you are ready.');
+          renderPanel(true);
         }
-        if(request&&request.answer!==answer)throw new Error('Retry your previously selected answer to confirm whether it was accepted.');
-        request??={client_request_id:crypto.randomUUID(),question_id:pending.id,answer,content_revision_id:payload.content_revision_id,...(editing?{resubmit:true,expected_bundle_id:payload.bundle_id}:{}),...(RELEASE_ID?{release_id:RELEASE_ID}:{})};
-        // Persist before sending so a lost response retries the exact operation.
-        localStorage.setItem(requestKey,JSON.stringify(request));
-        const {release_id:_releaseId,...requestBody}=request;
-        const receipt=await quizRequest(endpoint + '/answers', {method:'POST',body:JSON.stringify(requestBody)});
-        if(receipt.bundle_id)payload.bundle_id=receipt.bundle_id;
-        localStorage.removeItem(requestKey);
-        if(!root.isConnected||storage.user?.id!==accountId)return;
-        answered.add(pending.id);editing=null;displayList();showing='';
-        message('Answer saved. Continue playing when you are ready.');
-        renderPanel(true);
       } catch(error) {message(error.message,true);button.disabled=false;}
       finally {answering=false;}
     });

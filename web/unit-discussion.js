@@ -26,7 +26,10 @@ async function request(path, options = {}) {
 export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=defaultStorage, entries=[], onNavigate}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id:userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
-  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><section class="unit-lesson-description student-rich-description" data-description hidden><h2>Lesson description</h2><div data-description-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
+  let blobState = null, replyTarget = null;
+  const isBlobLesson = item => Boolean(item?.class_blobs && item?.class_id && item?.id);
+  const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}`;
+  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow">LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><section class="unit-lesson-description student-rich-description" data-description hidden><h2>Lesson description</h2><div data-description-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow">CLASS DISCUSSION</span><h2>Comments</h2></div><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button class="primary small" type="submit" data-submit>Post comment</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form></aside>`;
   // Keep async upload completion bound to this mount, even after navigation.
   const children=[...root.children];
   const $ = selector => children.map(node=>node.matches(selector)?node:node.querySelector(selector)).find(Boolean);
@@ -55,6 +58,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
   };
   const persistPending=(item,record)=>localStorage.setItem(pendingKey(item),JSON.stringify({...record,...(RELEASE_ID?{release_id:RELEASE_ID}:{})}));
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
+  const updateReplyBanner = () => {
+    const banner = $('[data-reply-banner]');
+    if (!banner) return;
+    banner.hidden = !replyTarget;
+    if (replyTarget) $('[data-reply-label]').textContent = `Replying to ${replyTarget.author_name}`;
+  };
+  $('[data-cancel-reply]').onclick = () => {replyTarget = null; updateReplyBanner();};
   const onLocalCacheCleared = () => {
     if (destroyed || !selected || !root.isConnected) return;
     initialized=false;
@@ -81,6 +91,71 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
     for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) $(selector).disabled = posting || !!(selected&&readPending(selected));
     for (const node of root.querySelectorAll('[data-timestamp]')) node.classList.toggle('active', Math.abs(Number(node.dataset.timestamp) - player.currentTime) < 2);
   }
+  function mergeBlobComments(state) {
+    const merged = [];
+    for (const c of state?.teacher_comments || []) {
+      merged.push({
+        ...c,
+        author_id: state.teacher_id,
+        author_name: state.teacher_name || 'Teacher',
+        is_teacher: true,
+        can_delete: isTeacher,
+        teacher_replies: []
+      });
+    }
+    for (const thread of state?.student_threads || []) {
+      const repliesByTarget = new Map();
+      for (const r of thread.teacher_replies || []) {
+        const list = repliesByTarget.get(r.target_comment_id) || [];
+        list.push(r);
+        repliesByTarget.set(r.target_comment_id, list);
+      }
+      for (const c of thread.comments || []) {
+        merged.push({
+          ...c,
+          author_id: thread.student_id,
+          author_name: thread.student_name || 'Student',
+          is_teacher: false,
+          can_delete: !isTeacher && thread.student_id === userId,
+          teacher_replies: (repliesByTarget.get(c.id) || []).sort((a,b)=>(a.created_at||0)-(b.created_at||0))
+        });
+      }
+    }
+    return merged.sort((a, b) => {
+      const ta = a.timestamp == null ? Number.POSITIVE_INFINITY : Number(a.timestamp);
+      const tb = b.timestamp == null ? Number.POSITIVE_INFINITY : Number(b.timestamp);
+      if (ta !== tb) return ta - tb;
+      if ((a.created_at || 0) !== (b.created_at || 0)) return (a.created_at || 0) - (b.created_at || 0);
+      return String(a.id).localeCompare(String(b.id));
+    });
+  }
+  async function deleteBlobComment(item) {
+    if (!selected || !blobState) return;
+    if (item.is_teacher && isTeacher) {
+      const next = (blobState.teacher_comments || []).filter(c => c.id !== item.id);
+      await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/teacher-comments`, {
+        method: 'POST',
+        body: JSON.stringify({class_id: selected.class_id, expected_revision: blobState.teacher_revision || 0, client_request_id: crypto.randomUUID(), comments: next})
+      });
+    } else if (!item.is_teacher && !isTeacher && item.author_id === userId) {
+      const ownThread = (blobState.student_threads || []).find(t => t.student_id === userId);
+      const next = (ownThread?.comments || []).filter(c => c.id !== item.id);
+      await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments`, {
+        method: 'POST',
+        body: JSON.stringify({class_id: selected.class_id, expected_student_revision: ownThread?.student_revision || 0, client_request_id: crypto.randomUUID(), comments: next})
+      });
+    }
+  }
+  async function deleteBlobTeacherReply(studentId, replyId) {
+    if (!selected || !blobState || !isTeacher) return;
+    const thread = (blobState.student_threads || []).find(t => t.student_id === studentId);
+    if (!thread) return;
+    const next = (thread.teacher_replies || []).filter(r => r.id !== replyId);
+    await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments/${encodeURIComponent(studentId)}/replies`, {
+      method: 'POST',
+      body: JSON.stringify({class_id: selected.class_id, expected_teacher_revision: thread.teacher_revision || 0, client_request_id: crypto.randomUUID(), replies: next})
+    });
+  }
   function renderComments() {
     const list = $('[data-comments]'); list.replaceChildren(); $('[data-markers]').replaceChildren();
     const visible = comments.filter(item => commentMatchesFilter(item, commentFilter, isTeacher, userId));
@@ -92,7 +167,34 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
       const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'unit-comment-time'; jump.textContent = time(item.timestamp); jump.setAttribute('aria-label', `Jump to ${time(item.timestamp)}`); jump.onclick = () => seek(item.timestamp); if(item.timestamp!=null && hasLessonVideo())heading.append(jump);
       const body = document.createElement('p'); body.textContent = item.body;
       const footer = document.createElement('footer'), date = document.createElement('time'); date.dateTime = new Date(item.created_at).toISOString(); date.textContent = new Date(item.created_at).toLocaleString(); footer.append(date);
-      if (item.can_delete) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'unit-text-button'; remove.textContent = 'Delete'; remove.onclick = async () => {try {await request(`${commentPath(selected)}/${encodeURIComponent(item.id)}`, {method: 'DELETE'}); await loadComments();} catch (error) {say(error.message, true);}}; footer.append(remove);}
+      if (isBlobLesson(selected)) {
+        // Students clicking Reply only position their new comment at that timestamp/spot.
+        // Only teachers attach a reply to a student's comment.
+        if (!isTeacher || !item.is_teacher) {
+          const replyBtn = document.createElement('button');
+          replyBtn.type = 'button'; replyBtn.className = 'unit-text-button'; replyBtn.textContent = 'Reply';
+          replyBtn.onclick = () => {
+            if (isTeacher && !item.is_teacher) {
+              replyTarget = {student_id: item.author_id, comment_id: item.id, author_name: item.author_name};
+              updateReplyBanner();
+            } else {
+              replyTarget = null;
+              updateReplyBanner();
+              const entryDraft = draft();
+              if (entryDraft && item.timestamp != null && hasLessonVideo()) {
+                entryDraft.timestamp = item.timestamp;
+                entryDraft.captured = true;
+                seek(item.timestamp);
+                player.pause();
+                updateTimeline();
+              }
+            }
+            $('#unit-comment-body').focus();
+          };
+          footer.append(replyBtn);
+        }
+      }
+      if (item.can_delete) {const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'unit-text-button'; remove.textContent = 'Delete'; remove.onclick = async () => {try {if (isBlobLesson(selected)) await deleteBlobComment(item); else await request(`${commentPath(selected)}/${encodeURIComponent(item.id)}`, {method: 'DELETE'}); await loadComments();} catch (error) {say(error.message, true);}}; footer.append(remove);}
       article.append(heading);
       if (item.asset_id) {
         const play = document.createElement('button');
@@ -101,7 +203,42 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
         article.append(play);
       }
       if (String(item.body || '').trim()) article.append(body);
-      article.append(footer); list.append(article);
+      article.append(footer);
+      if (Array.isArray(item.teacher_replies) && item.teacher_replies.length) {
+        const repliesBox = document.createElement('div');
+        repliesBox.className = 'unit-teacher-replies';
+        for (const reply of item.teacher_replies) {
+          const replyEl = document.createElement('article');
+          replyEl.className = 'unit-comment unit-teacher-reply';
+          const rHead = document.createElement('header');
+          const rAuthor = document.createElement('strong'); rAuthor.textContent = blobState?.teacher_name || 'Teacher';
+          const rBadge = document.createElement('span'); rBadge.className = 'unit-teacher-badge'; rBadge.textContent = 'Teacher reply';
+          rHead.append(rAuthor, rBadge);
+          replyEl.append(rHead);
+          if (reply.asset_id) {
+            const play = document.createElement('button');
+            play.type = 'button'; play.className = 'quiet small unit-play-feedback'; play.textContent = 'Play video feedback';
+            play.onclick = () => openVideoPopup({assetId:reply.asset_id, storage, title: `Video reply from ${blobState?.teacher_name || 'Teacher'}`, isUploader: isTeacher});
+            replyEl.append(play);
+          }
+          if (String(reply.body || '').trim()) {
+            const rBody = document.createElement('p'); rBody.textContent = reply.body; replyEl.append(rBody);
+          }
+          const rFoot = document.createElement('footer');
+          const rDate = document.createElement('time'); rDate.dateTime = new Date(reply.created_at).toISOString(); rDate.textContent = new Date(reply.created_at).toLocaleString();
+          rFoot.append(rDate);
+          if (isTeacher) {
+            const delReply = document.createElement('button');
+            delReply.type = 'button'; delReply.className = 'unit-text-button'; delReply.textContent = 'Delete';
+            delReply.onclick = async () => {try {await deleteBlobTeacherReply(item.author_id, reply.id); await loadComments();} catch (error) {say(error.message, true);}};
+            rFoot.append(delReply);
+          }
+          replyEl.append(rFoot);
+          repliesBox.append(replyEl);
+        }
+        article.append(repliesBox);
+      }
+      list.append(article);
       if(item.timestamp==null || !hasLessonVideo())continue;
       const marker = document.createElement('button'); marker.type = 'button'; marker.className = 'unit-marker'; marker.textContent = '●'; marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`; marker.setAttribute('aria-label', marker.title); marker.dataset.timestamp = item.timestamp; marker.style.left = `${Math.min(100, item.timestamp / (Number(selected.duration) || 1) * 100)}%`; marker.onclick = () => seek(item.timestamp); $('[data-markers]').append(marker);
     }
@@ -111,10 +248,22 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
-    try {const result = await request(commentPath(selected)); if (destroyed || sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments;
+    try {
+      if (isBlobLesson(selected)) {
+        const result = await request(blobCommentsPath(selected));
+        if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
+        blobState = result;
+        comments = mergeBlobComments(result);
+        const all=$('[data-filter]').querySelector('option[value="all"]');
+        all.textContent=result.comments_private&&!isTeacher?'My and teacher comments':'Everyone';
+        renderComments(); say('');
+        return;
+      }
+      const result = await request(commentPath(selected)); if (destroyed || sequence !== requestId || selected?.id !== selectedId) return; comments = result.comments;
       const all=$('[data-filter]').querySelector('option[value="all"]');
       all.textContent=result.comments_private&&!isTeacher?'My and teacher comments':'Everyone';
-      renderComments(); say('');}
+      renderComments(); say('');
+    }
     catch (error) {if (sequence === requestId) say(error.message, true);}
   }
   async function choose(next) {
@@ -245,9 +394,60 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
           if(!assetId)throw new Error('The saved video has no server asset.');
         }
         if(storage.user?.id!==userId)throw new Error('The active account changed.');
-        await request(commentPath(target),{method:'POST',body:JSON.stringify({
-          comment_id:record.commentId,timestamp:record.timestamp,body:record.body,asset_id:assetId
-        })});
+        if(isBlobLesson(target)){
+          const latest=await request(blobCommentsPath(target));
+          const createdAt=record.createdAt||Date.now();
+          const bodyText=String(record.body||'').trim()||(assetId?'Video feedback':'');
+          if(isTeacher&&record.replyTarget){
+            const thread=(latest.student_threads||[]).find(t=>t.student_id===record.replyTarget.student_id);
+            const existingReplies=thread?.teacher_replies||[];
+            const nextReplies=existingReplies.some(r=>r.id===record.commentId)
+              ?existingReplies
+              :[...existingReplies,{id:record.commentId,target_comment_id:record.replyTarget.comment_id,body:bodyText,asset_id:assetId,created_at:createdAt}];
+            await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments/${encodeURIComponent(record.replyTarget.student_id)}/replies`,{
+              method:'POST',
+              body:JSON.stringify({
+                class_id:target.class_id,
+                expected_teacher_revision:thread?.teacher_revision||0,
+                client_request_id:record.requestId||record.commentId,
+                replies:nextReplies
+              })
+            });
+          }else if(isTeacher){
+            const existingComments=latest.teacher_comments||[];
+            const nextComments=existingComments.some(c=>c.id===record.commentId)
+              ?existingComments
+              :[...existingComments,{id:record.commentId,timestamp:record.timestamp,body:bodyText,asset_id:assetId,created_at:createdAt}];
+            await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/teacher-comments`,{
+              method:'POST',
+              body:JSON.stringify({
+                class_id:target.class_id,
+                expected_revision:latest.teacher_revision||0,
+                client_request_id:record.requestId||record.commentId,
+                comments:nextComments
+              })
+            });
+          }else{
+            const ownThread=(latest.student_threads||[]).find(t=>t.student_id===userId);
+            const existingComments=ownThread?.comments||[];
+            const nextComments=existingComments.some(c=>c.id===record.commentId)
+              ?existingComments
+              :[...existingComments,{id:record.commentId,timestamp:record.timestamp,body:bodyText,asset_id:assetId,created_at:createdAt}];
+            await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments`,{
+              method:'POST',
+              body:JSON.stringify({
+                class_id:target.class_id,
+                expected_student_revision:ownThread?.student_revision||0,
+                client_request_id:record.requestId||record.commentId,
+                comments:nextComments
+              })
+            });
+          }
+        }else{
+          await request(commentPath(target),{method:'POST',body:JSON.stringify({
+            comment_id:record.commentId,timestamp:record.timestamp,body:record.body,asset_id:assetId
+          })});
+        }
         if(readPending(target)?.commentId===record.commentId)localStorage.removeItem(pendingKey(target));
         drafts.delete(key);
       })();
@@ -258,6 +458,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
       await task;
       if(!destroyed&&selected?.id===target.id){
         $('#unit-comment-body').value='';
+        replyTarget=null;updateReplyBanner();
         await loadComments();
         if(record.resume&&hasLessonVideo())await player.play().catch(()=>{});
         say('Comment posted.');
@@ -276,7 +477,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage=def
     if(existing){void postPending(target,existing);return;}
     if(!entryDraft?.body.trim()&&!entryDraft?.file)return;
     if(!entryDraft.captured)$('[data-capture]').click();
-    const record={targetId:commentVideoId(target),commentId:entryDraft.commentId,body:entryDraft.body,
+    const record={targetId:commentVideoId(target),commentId:entryDraft.commentId,requestId:crypto.randomUUID(),
+      createdAt:Date.now(),body:entryDraft.body,replyTarget:isTeacher?replyTarget:null,
       timestamp:target.asset_id?entryDraft.timestamp:null,jobId:entryDraft.jobId||null,
       assetId:entryDraft.assetId||null,localId:entryDraft.localId||null,resume:entryDraft.resume};
     try{persistPending(target,record);}catch(error){say('Could not save the comment locally: '+error.message,true);return;}

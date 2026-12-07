@@ -1,4 +1,10 @@
 import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
+import {
+  markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponse,saveStudentResponse,
+  loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
+  loadLessonCommentRevisions,loadLessonComments,saveStudentLessonComments,
+  saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy
+} from '../response-comment-blobs.js';
 import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
@@ -262,6 +268,9 @@ export async function handleClasses2(req,env,user,path){
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }
 
+  const blobResponse=await handleResponseAndCommentRoutes(req,env,owner,route);
+  if(blobResponse)return blobResponse;
+
   const teacherMatch=/^\/teacher\/classes\/([^/]+)$/.exec(route);
   if(!teacherMatch)return error('NOT_FOUND','Classes2 endpoint unavailable.',404);
   const classId=decodeClassId(teacherMatch[1]);
@@ -316,3 +325,220 @@ export async function handleClasses2(req,env,user,path){
     return error('RETRYABLE','Class request failed.',503);
   }
 }
+
+async function readJsonBody(req){
+  if(req.headers.get('Origin')&&req.headers.get('Origin')!==new URL(req.url).origin){
+    throw Object.assign(new Error('Same-origin requests required.'),{code:'FORBIDDEN',status:403});
+  }
+  try{return await req.json();}
+  catch{throw Object.assign(new Error('Invalid JSON body.'),{code:'INVALID_REQUEST',status:400});}
+}
+
+function handleBlobError(e,label){
+  if(e?.code&&Number.isInteger(e?.status)){
+    const extra={};
+    if(e.student_revision!==undefined)extra.student_revision=e.student_revision;
+    if(e.teacher_revision!==undefined)extra.teacher_revision=e.teacher_revision;
+    if(e.revision!==undefined)extra.revision=e.revision;
+    if(e.server_assignment_version!==undefined)extra.server_assignment_version=e.server_assignment_version;
+    return reply({error:{code:e.code,message:e.message,...extra}},e.status);
+  }
+  console.error(label,e);
+  return error('RETRYABLE','Request failed.',503);
+}
+
+async function handleResponseAndCommentRoutes(req,env,userId,route){
+  const url=new URL(req.url);
+
+  // Student response revision list (zero BLOB reads)
+  if(route==='/student/responses/revisions'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const classId=url.searchParams.get('class_id')||null;
+      const responses=await loadStudentResponseRevisions(env.DB,userId,{class_id:classId});
+      return reply({responses});
+    }catch(e){return handleBlobError(e,'Student response revisions failed');}
+  }
+
+  // Student "started working" signal
+  const startMatch=/^\/student\/responses\/([^/]+)\/start$/.exec(route);
+  if(startMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const assignmentId=decodeClassId(startMatch[1]);
+    if(!assignmentId)return error('INVALID_REQUEST','Invalid assignment ID',400);
+    try{
+      const body=await readJsonBody(req);
+      const row=await markAssignmentStarted(env.DB,userId,{
+        assignment_id:assignmentId,
+        class_id:body?.class_id,
+        assignment_version:body?.assignment_version
+      });
+      return reply({response:row});
+    }catch(e){return handleBlobError(e,'Student response start failed');}
+  }
+
+  // Student single-assignment response GET / POST (written, video, or quiz checkpoint)
+  const studentRespMatch=/^\/student\/responses\/([^/]+)$/.exec(route);
+  if(studentRespMatch){
+    const assignmentId=decodeClassId(studentRespMatch[1]);
+    if(!assignmentId)return error('INVALID_REQUEST','Invalid assignment ID',400);
+    try{
+      if(req.method==='GET'){
+        const response=await loadStudentResponse(env.DB,userId,assignmentId);
+        return reply({response});
+      }
+      if(req.method==='POST'){
+        const body=await readJsonBody(req);
+        const receipt=await saveStudentResponse(env.DB,userId,assignmentId,{
+          class_id:body?.class_id,
+          assignment_version:body?.assignment_version,
+          expected_student_revision:body?.expected_student_revision,
+          client_request_id:body?.client_request_id,
+          patch:body?.patch
+        });
+        return reply(receipt);
+      }
+      return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    }catch(e){return handleBlobError(e,'Student response route failed');}
+  }
+
+  // Teacher response list for an assignment (zero BLOB reads)
+  const teacherRespListMatch=/^\/teacher\/responses\/([^/]+)$/.exec(route);
+  if(teacherRespListMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const assignmentId=decodeClassId(teacherRespListMatch[1]);
+    const classId=url.searchParams.get('class_id');
+    if(!assignmentId||!classId)return error('INVALID_REQUEST','assignment_id and class_id are required',400);
+    try{
+      const responses=await loadTeacherAssignmentResponses(env.DB,userId,assignmentId,classId);
+      return reply({responses});
+    }catch(e){return handleBlobError(e,'Teacher response list failed');}
+  }
+
+  // Teacher read student response + draft/published feedback
+  const teacherRespItemMatch=/^\/teacher\/responses\/([^/]+)\/([^/]+)$/.exec(route);
+  if(teacherRespItemMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const assignmentId=decodeClassId(teacherRespItemMatch[1]);
+    const studentId=decodeClassId(teacherRespItemMatch[2]);
+    if(!assignmentId||!studentId)return error('INVALID_REQUEST','Invalid assignment or student ID',400);
+    try{
+      const response=await loadTeacherStudentResponse(env.DB,userId,assignmentId,studentId);
+      if(!response)return error('NOT_FOUND','Student response not found.',404);
+      return reply({response});
+    }catch(e){return handleBlobError(e,'Teacher student response load failed');}
+  }
+
+  // Teacher save/publish feedback (sole writer of teacher_feedback_data & published_feedback_data)
+  const teacherFeedbackMatch=/^\/teacher\/responses\/([^/]+)\/([^/]+)\/feedback$/.exec(route);
+  if(teacherFeedbackMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const assignmentId=decodeClassId(teacherFeedbackMatch[1]);
+    const studentId=decodeClassId(teacherFeedbackMatch[2]);
+    if(!assignmentId||!studentId)return error('INVALID_REQUEST','Invalid assignment or student ID',400);
+    try{
+      const body=await readJsonBody(req);
+      const receipt=await saveTeacherFeedback(env.DB,userId,assignmentId,studentId,{
+        expected_teacher_revision:body?.expected_teacher_revision,
+        client_request_id:body?.client_request_id,
+        teacher_feedback:body?.teacher_feedback??null,
+        published_feedback:body?.published_feedback??null,
+        publish:Boolean(body?.publish),
+        lock:body?.lock!==false
+      });
+      return reply(receipt);
+    }catch(e){return handleBlobError(e,'Teacher feedback save failed');}
+  }
+
+  // Lesson comments: metadata revisions (zero BLOB reads)
+  const lessonRevMatch=/^\/lessons\/([^/]+)\/comments\/revisions$/.exec(route);
+  if(lessonRevMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(lessonRevMatch[1]);
+    const classId=url.searchParams.get('class_id');
+    if(!lessonId||!classId)return error('INVALID_REQUEST','lesson_id and class_id are required',400);
+    try{
+      return reply(await loadLessonCommentRevisions(env.DB,userId,lessonId,classId));
+    }catch(e){return handleBlobError(e,'Lesson comment revisions failed');}
+  }
+
+  // Lesson comments: read all authorized blobs for a lesson
+  const lessonGetMatch=/^\/lessons\/([^/]+)\/comments$/.exec(route);
+  if(lessonGetMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(lessonGetMatch[1]);
+    const classId=url.searchParams.get('class_id');
+    if(!lessonId||!classId)return error('INVALID_REQUEST','lesson_id and class_id are required',400);
+    try{
+      return reply(await loadLessonComments(env.DB,userId,lessonId,classId));
+    }catch(e){return handleBlobError(e,'Lesson comments load failed');}
+  }
+
+  // Lesson comments: student sole-writer save
+  const studentCommentMatch=/^\/lessons\/([^/]+)\/student-comments$/.exec(route);
+  if(studentCommentMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(studentCommentMatch[1]);
+    if(!lessonId)return error('INVALID_REQUEST','Invalid lesson ID',400);
+    try{
+      const body=await readJsonBody(req);
+      return reply(await saveStudentLessonComments(env.DB,userId,lessonId,{
+        class_id:body?.class_id,
+        expected_student_revision:body?.expected_student_revision,
+        client_request_id:body?.client_request_id,
+        comments:body?.comments
+      }));
+    }catch(e){return handleBlobError(e,'Student lesson comments save failed');}
+  }
+
+  // Lesson comments: teacher broadcast sole-writer save
+  const teacherCommentMatch=/^\/lessons\/([^/]+)\/teacher-comments$/.exec(route);
+  if(teacherCommentMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(teacherCommentMatch[1]);
+    if(!lessonId)return error('INVALID_REQUEST','Invalid lesson ID',400);
+    try{
+      const body=await readJsonBody(req);
+      return reply(await saveTeacherLessonComments(env.DB,userId,lessonId,{
+        class_id:body?.class_id,
+        expected_revision:body?.expected_revision,
+        client_request_id:body?.client_request_id,
+        comments:body?.comments,
+        comments_private:body?.comments_private
+      }));
+    }catch(e){return handleBlobError(e,'Teacher lesson comments save failed');}
+  }
+
+  // Lesson comments: teacher attached replies to a specific student's comments
+  const teacherRepliesMatch=/^\/lessons\/([^/]+)\/student-comments\/([^/]+)\/replies$/.exec(route);
+  if(teacherRepliesMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(teacherRepliesMatch[1]);
+    const studentId=decodeClassId(teacherRepliesMatch[2]);
+    if(!lessonId||!studentId)return error('INVALID_REQUEST','Invalid lesson or student ID',400);
+    try{
+      const body=await readJsonBody(req);
+      return reply(await saveTeacherLessonReplies(env.DB,userId,lessonId,studentId,{
+        class_id:body?.class_id,
+        expected_teacher_revision:body?.expected_teacher_revision,
+        client_request_id:body?.client_request_id,
+        replies:body?.replies
+      }));
+    }catch(e){return handleBlobError(e,'Teacher lesson replies save failed');}
+  }
+
+  // Lesson comments: toggle privacy without data migration
+  const privacyMatch=/^\/lessons\/([^/]+)\/privacy$/.exec(route);
+  if(privacyMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(privacyMatch[1]);
+    if(!lessonId)return error('INVALID_REQUEST','Invalid lesson ID',400);
+    try{
+      const body=await readJsonBody(req);
+      return reply(await setLessonCommentPrivacy(env.DB,userId,lessonId,body?.class_id,body?.comments_private));
+    }catch(e){return handleBlobError(e,'Lesson privacy update failed');}
+  }
+
+  return null;
+}
+
