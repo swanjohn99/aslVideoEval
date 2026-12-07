@@ -4,21 +4,70 @@ import {keys,object,oneOf,integer,string,bool,array,id,nullable,own,fail,canonic
 export const legacyAssessmentFields=Object.freeze(['assignment_type','response_type','response_mode','quiz','quiz_config','timed','timed_assignment','continuous_recording','continuous_recording_only','time_limit_seconds','attempts','max_attempts','written_response','video_response','instructions','extra_time_seconds','allow_written_response','allow_video_response','quiz_questions','quiz_settings','timed_settings']);
 export const isInstructionalContent=kind=>kind==='lesson'||kind==='assignment';
 export const hasLegacyAssessment=item=>legacyAssessmentFields.some(k=>own(item,k));
+export const EXPECTED_RESPONSE_FORMAT_OPTIONS=Object.freeze([
+  Object.freeze(['video','Video response only']),
+  Object.freeze(['written','Written response only']),
+  Object.freeze(['both','Video and written response']),
+  Object.freeze(['choice',"Video or written response — student's choice"])
+]);
+const RESPONSE_FORMAT_LABELS=new Map(EXPECTED_RESPONSE_FORMAT_OPTIONS);
+export const expectedResponseFormatLabel=mode=>RESPONSE_FORMAT_LABELS.get(mode)??null;
+export function summarizeAssignmentNotice(assessmentOrEntry){
+  const assessment=assessmentOrEntry?.type==='submission'||assessmentOrEntry?.type==='quiz'
+    ?assessmentOrEntry
+    :assessmentOrEntry?.assessment??null;
+  if(assessment?.type==='quiz'){
+    return {responseFormatLabel:null,restrictions:[],hasRestrictions:false,noticeItems:[],summaryText:''};
+  }
+  const source=assessment?.type==='submission'?assessment:assessmentOrEntry;
+  if(!source||typeof source!=='object'){
+    return {responseFormatLabel:null,restrictions:[],hasRestrictions:false,noticeItems:[],summaryText:''};
+  }
+  const responseFormatLabel=expectedResponseFormatLabel(source.response_mode);
+  const restrictions=[];
+  const timeLimit=assessment?.type==='submission'
+    ?(assessment.timed_recording?assessment.time_limit_seconds:null)
+    :source.extra_time_seconds;
+  if(timeLimit!==null&&timeLimit!==undefined&&Number.isFinite(Number(timeLimit))&&Number(timeLimit)>0){
+    restrictions.push(`Time limit: ${Number(timeLimit)} seconds`);
+  }
+  const continuous=assessment?.type==='submission'
+    ?Boolean(assessment.continuous_recording)
+    :Boolean(source.continuous_recording_only);
+  if(continuous){
+    restrictions.push('Continuous recording (no pause)');
+  }
+  const attempts=source.max_attempts;
+  if(attempts!==null&&attempts!==undefined&&Number.isFinite(Number(attempts))&&Number(attempts)>0){
+    const count=Number(attempts);
+    restrictions.push(count===1?'1 attempt only':`${count} attempts max`);
+  }
+  const noticeItems=[
+    ...(responseFormatLabel?[`Expected response: ${responseFormatLabel}`]:[]),
+    ...restrictions
+  ];
+  return {
+    responseFormatLabel,
+    restrictions,
+    hasRestrictions:restrictions.length>0,
+    noticeItems,
+    summaryText:noticeItems.join(' · ')
+  };
+}
 export function defaultAssessment(type='submission'){
   return type==='quiz'?{type:'quiz',written_response_enabled:false,questions:[]}:
-    {type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null};
+    {type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null};
 }
 export function validateAssessment(value,{published=false}={}){
   object(value,'assessment');
   oneOf(value.type,['submission','quiz'],'assessment type');
   if(value.type==='submission'){
     keys(value,['type','response_mode','continuous_recording','timed_recording','time_limit_seconds','max_attempts'],[],'submission assessment');
-    oneOf(value.response_mode,['video','written','both'],'response mode');
+    oneOf(value.response_mode,['video','written','both','choice'],'response mode');
     bool(value.continuous_recording);bool(value.timed_recording);
     nullable(value.time_limit_seconds,v=>integer(v,'time limit',1));
     nullable(value.max_attempts,v=>integer(v,'max attempts',1));
     if(value.timed_recording!==(value.time_limit_seconds!==null))fail('Timed recording requires a positive time limit; untimed recording has no limit.');
-    if(value.response_mode==='written'&&(value.continuous_recording||value.timed_recording))fail('Written-only responses cannot have video recording restrictions.');
   }else{
     keys(value,['type','written_response_enabled','questions'],[],'quiz assessment');
     bool(value.written_response_enabled);

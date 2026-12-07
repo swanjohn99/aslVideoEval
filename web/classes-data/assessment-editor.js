@@ -1,4 +1,4 @@
-import {defaultAssessment,hasLegacyAssessment,validateAssessment} from '../../shared/classes-data/instructional-content.js';
+import {defaultAssessment,EXPECTED_RESPONSE_FORMAT_OPTIONS,hasLegacyAssessment,validateAssessment} from '../../shared/classes-data/instructional-content.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const field=(label,control)=>{const n=el('label',label);n.append(control);return n;};
@@ -20,8 +20,8 @@ function check(label,value){const input=el('input');input.type='checkbox';input.
 function number(value,min=0,step=1){
   const n=el('input');n.type='number';n.min=String(min);n.step=String(step);n.value=value??'';return n;
 }
-// Assignment response configuration in Classes2. Video prompts, rich text, and
-// timestamped quiz checkpoints are authored in Studio.
+// Assignment response guidance and video recording restrictions in Classes2.
+// Video prompts, rich text, and timestamped quiz checkpoints are authored in Studio.
 export function createAssessmentEditor(item){
   const root=el('section');root.className='class-settings-section classes2-assessment-editor';root.dataset.editorSection='assessment';root.append(el('h3','Assignment options'));
   if(!item.assessment&&hasLegacyAssessment(item)){
@@ -35,16 +35,19 @@ export function createAssessmentEditor(item){
     root.append(el('p','Video quiz checkpoints are now authored directly on the video in Studio.'));
   }
   const panel=el('div');panel.className='classes2-assessment-panel';root.append(panel);
-  const response=radioChoices('Student response',[['video','Video response only'],['written','Written response only'],['both','Video and written response']],active.response_mode);
+  const response=radioChoices('Expected response format',EXPECTED_RESPONSE_FORMAT_OPTIONS,active.response_mode);
+  const guidanceNote=el('p','Shown as instructional guidance only. Both video and written response tools remain available to students.');
+  guidanceNote.className='classes2-field-note';
+  response.element.append(guidanceNote);
   const continuous=check('Continuous recording only',active.continuous_recording),timed=check('Time-limited recording',active.timed_recording);
   const limit=number(active.time_limit_seconds??120,1),attempts=number(active.max_attempts,1);
   const video=el('div'),limitField=field('Time limit (seconds)',limit);
   video.className='classes2-recording-settings';video.append(el('h4','Video recording settings'),timed.field,limitField,continuous.field);
-  function sync(){const hasVideo=response.value!=='written';video.hidden=!hasVideo;continuous.input.disabled=timed.input.disabled=!hasVideo;limitField.hidden=!timed.input.checked;limit.disabled=!hasVideo||!timed.input.checked;}
-  response.onchange=timed.input.onchange=sync;sync();
+  function sync(){const isTimed=timed.input.checked;limitField.hidden=!isTimed;limit.disabled=!isTimed;}
+  timed.input.onchange=sync;sync();
   panel.append(response.element,video,field('Maximum attempts (blank = unlimited)',attempts));
-  const read=()=>{const hasVideo=response.value!=='written',isTimed=hasVideo&&timed.input.checked;return {
-    type:'submission',response_mode:response.value,continuous_recording:hasVideo&&continuous.input.checked,
+  const read=()=>{const isTimed=timed.input.checked;return {
+    type:'submission',response_mode:response.value||'choice',continuous_recording:continuous.input.checked,
     timed_recording:isTimed,time_limit_seconds:isTimed?Number(limit.value):null,max_attempts:attempts.value===''?null:Number(attempts.value)
   };};
   return {element:root,changedPatch(){

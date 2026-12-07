@@ -42,11 +42,12 @@ function projectAssessmentFields(assessment){
     };
   }
   if(assessment?.type==='submission'){
-    const mode=assessment.response_mode||'video';
+    const mode=assessment.response_mode||'choice';
     return {
       quiz_question_count:0,
-      text_response_required:mode==='written'||mode==='both',
-      video_response_required:mode==='video'||mode==='both',
+      response_mode:mode,
+      text_response_required:true,
+      video_response_required:true,
       extra_time_seconds:assessment.timed_recording?assessment.time_limit_seconds:null,
       continuous_recording_only:Boolean(assessment.continuous_recording),
       max_attempts:assessment.max_attempts??null
@@ -54,7 +55,8 @@ function projectAssessmentFields(assessment){
   }
   return {
     quiz_question_count:0,
-    text_response_required:false,
+    response_mode:'choice',
+    text_response_required:true,
     video_response_required:true,
     extra_time_seconds:null,
     continuous_recording_only:false,
