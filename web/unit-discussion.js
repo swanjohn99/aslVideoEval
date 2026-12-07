@@ -8,6 +8,7 @@ import {adjacentUnitEntry} from './unit-lesson-sidebar.js';
 import {sortAndFilterThreadComments} from './lesson-comment-filter.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
+import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft, isPromptEditorDirty} from './studio-draft-state.js';
 
 const defaultStorage = new CloudflareStorage();
 const drafts = new Map();
@@ -63,17 +64,18 @@ function plainToRichText(text) {
   return trimmed.split(/\n{2,}/).map(para => ({type: 'paragraph', children: [{text: para.trim()}]}));
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated, initialEditPrompt = false}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, entries = [], onNavigate, onItemUpdated, initialEditPrompt = false, fromClasses = false}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
   let promptEditOpen = false, promptEditAssetId = null, promptEditSaving = false, autoEditPrompt = Boolean(initialEditPrompt);
+  let promptEditBaseline = null, evaluationSnapshot = null;
   let activeCheckpoint = null, checkpointSubmitting = false;
   let commentSort = entry?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
   const isBlobLesson = item => Boolean(item?.class_blobs && item?.class_id && item?.id);
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
 
-  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow" data-eyebrow>LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-stage-banner" data-stage-banner hidden><span data-stage-label></span><button type="button" class="quiet small" data-stage-reset>Back to prompt</button></div><form class="unit-prompt-editor" data-prompt-editor hidden><h2>Edit prompt</h2><label>Title<input type="text" data-edit-title maxlength="200" required></label><label>Instructions / text<textarea rows="5" data-edit-body placeholder="Write instructions or lesson text…"></textarea></label><div class="unit-prompt-video-row"><button type="button" class="quiet small" data-edit-record-video>Record video</button><button type="button" class="quiet small" data-edit-upload-video>Upload video</button><input type="file" accept="video/*" data-edit-video-file hidden><span data-edit-video-label></span><button type="button" class="quiet small" data-edit-remove-video hidden>Remove video</button></div><div class="unit-prompt-editor-actions"><button type="button" class="quiet small" data-edit-cancel>Cancel</button><button type="submit" class="primary small" data-edit-save>Save changes</button></div></form><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow" data-thread-eyebrow>CLASS DISCUSSION</span><h2>Comments</h2></div><div class="unit-header-controls"><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label">Sort<select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (first + video)</option><option value="by_student">By student (all)</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
+  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading"><div><span class="eyebrow" data-eyebrow>LESSON · POSTED BY TEACHER</span><h1 data-title></h1></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-edit-mode-banner" data-edit-mode-banner hidden><span data-edit-mode-label>Editing mode</span><div class="unit-edit-mode-banner-actions"><button type="button" class="primary small" data-exit-edit-mode>Return to evaluation</button><button type="button" class="quiet small" data-back-to-classes hidden>Back to Classes</button></div></div><div class="unit-stage-banner" data-stage-banner hidden><span data-stage-label></span><button type="button" class="quiet small" data-stage-reset>Back to prompt</button></div><form class="unit-prompt-editor" data-prompt-editor hidden><h2>Edit prompt</h2><label>Title<input type="text" data-edit-title maxlength="200" required></label><label>Instructions / text<textarea rows="5" data-edit-body placeholder="Write instructions or lesson text…"></textarea></label><div class="unit-prompt-video-row"><button type="button" class="quiet small" data-edit-record-video>Record video</button><button type="button" class="quiet small" data-edit-upload-video>Upload video</button><input type="file" accept="video/*" data-edit-video-file hidden><span data-edit-video-label></span><button type="button" class="quiet small" data-edit-remove-video hidden>Remove video</button></div><div class="unit-prompt-editor-actions"><button type="button" class="quiet small" data-edit-cancel>Cancel</button><button type="submit" class="primary small" data-edit-save>Save changes</button></div></form><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-comments-panel">Feedback</button></div></div><div class="unit-markers" data-markers></div></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header><div><span class="eyebrow" data-thread-eyebrow>CLASS DISCUSSION</span><h2>Comments</h2></div><div class="unit-header-controls"><label class="unit-filter-label">Show<select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label">Sort<select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (first + video)</option><option value="by_student">By student (all)</option></select></label><button type="button" class="quiet small" data-refresh>Refresh</button></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-comment-list" data-comments></div><form data-form><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel</button></div><label for="unit-comment-body">Add a timestamped comment</label><textarea id="unit-comment-body" rows="3" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-compose-row"><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div></form><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
 
   // Keep async upload completion bound to this mount, even after navigation.
   const children = [...root.children];
@@ -92,6 +94,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const key = draftKey(selected);
     if (!commentDrafts.has(key)) commentDrafts.set(key, {body: '', timestamp: 0, captured: false, resume: false, targetId: commentVideoId(selected), commentId: crypto.randomUUID()});
     return commentDrafts.get(key);
+  };
+  const persistComposerDraft = (target = selected, entryDraft = null) => {
+    const targetId = commentVideoId(target);
+    if (!targetId) return;
+    const current = entryDraft || commentDrafts.get(draftKey(target));
+    saveComposerDraft(localStorage, userId, targetId, current, target?.id === selected?.id ? replyTarget : null);
   };
   const pendingKey = item => 'clipresponse:pending-comment:' + draftKey(item);
   const readPending = item => {
@@ -150,6 +158,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (isTeacher && focusedComment && !focusedComment.is_teacher) {
       void focusCommentOnStage(null);
     }
+    persistComposerDraft();
     updateReplyBanner();
   };
 
@@ -931,6 +940,23 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const pending = next && readPending(next);
     if (pending) {
       commentDrafts.set(draftKey(next), {...pending, captured: true, file: pending.jobId ? {name: 'Video comment'} : null});
+    } else if (next && !commentDrafts.has(draftKey(next))) {
+      const savedDraft = loadComposerDraft(localStorage, userId, commentVideoId(next));
+      if (savedDraft) {
+        commentDrafts.set(draftKey(next), {
+          body: savedDraft.body || '',
+          timestamp: savedDraft.timestamp ?? 0,
+          captured: Boolean(savedDraft.captured),
+          resume: false,
+          targetId: commentVideoId(next),
+          commentId: savedDraft.commentId || crypto.randomUUID(),
+          localId: savedDraft.localId || null,
+          jobId: savedDraft.jobId || null,
+          assetId: savedDraft.assetId || null,
+          file: savedDraft.localId || savedDraft.jobId || savedDraft.assetId ? {name: savedDraft.fileName || 'Video comment'} : null
+        });
+        if (savedDraft.replyTarget) replyTarget = savedDraft.replyTarget;
+      }
     }
     const entryDraft = draft();
     $('#unit-comment-body').value = entryDraft?.body || '';
@@ -1077,6 +1103,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       : null;
     entryDraft.captured = true;
     player.pause();
+    persistComposerDraft(selected, entryDraft);
     updateTimeline();
   };
 
@@ -1094,6 +1121,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     entryDraft.localId = saved.id;
     entryDraft.jobId = saved.job_id;
     entryDraft.assetId = null;
+    saveComposerDraft(localStorage, userId, entryDraft.targetId, entryDraft, selected && draftKey(selected) === id ? replyTarget : null);
     if (selected && draftKey(selected) === id) updateTimeline();
   }
 
@@ -1120,11 +1148,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const entryDraft = draft();
     if (entryDraft && !posting) {
       entryDraft.file = null; entryDraft.assetId = null; entryDraft.jobId = null; entryDraft.localId = null;
+      persistComposerDraft(selected, entryDraft);
       updateTimeline();
     }
   };
   $('#unit-comment-body').onfocus = () => { const entryDraft = draft(); if (entryDraft && !entryDraft.captured) $('[data-capture]').click(); };
-  $('#unit-comment-body').oninput = event => { const entryDraft = draft(); if (entryDraft) { entryDraft.body = event.target.value; updateTimeline(); } };
+  $('#unit-comment-body').oninput = event => { const entryDraft = draft(); if (entryDraft) { entryDraft.body = event.target.value; persistComposerDraft(selected, entryDraft); updateTimeline(); } };
   $('#unit-comment-body').onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -1237,6 +1266,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
         if (readPending(target)?.commentId === record.commentId) localStorage.removeItem(pendingKey(target));
         drafts.delete(key);
+        clearComposerDraft(localStorage, userId, commentVideoId(target));
       })();
       postingTasks.set(key, task);
       void task.finally(() => { if (postingTasks.get(key) === task) postingTasks.delete(key); }).catch(() => {});
@@ -1296,20 +1326,99 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-edit-remove-video]').hidden = !promptEditAssetId;
   }
 
+  function currentPromptEditorState() {
+    return {
+      title: $('[data-edit-title]')?.value || '',
+      body: $('[data-edit-body]')?.value || '',
+      assetId: promptEditAssetId || null
+    };
+  }
+
+  function hasUnsavedPromptEdits() {
+    return Boolean(promptEditOpen && isPromptEditorDirty(promptEditBaseline, currentPromptEditorState()));
+  }
+
+  function updateEditModeBanner() {
+    const banner = $('[data-edit-mode-banner]');
+    if (!banner) return;
+    banner.hidden = !promptEditOpen;
+    if (!promptEditOpen) return;
+    const hasEvalContext = Boolean(evaluationSnapshot?.focusedComment || evaluationSnapshot?.replyTarget || hasUnsavedComposerDraft(draft()));
+    $('[data-edit-mode-label]').textContent = hasEvalContext
+      ? 'Editing prompt · your in-progress evaluation session is preserved'
+      : `Editing ${selected?.is_assignment ? 'assignment' : 'lesson'} prompt`;
+    $('[data-exit-edit-mode]').textContent = selected?.is_assignment || hasEvalContext ? 'Return to evaluation' : 'Done editing';
+    $('[data-back-to-classes]').hidden = !fromClasses;
+  }
+
   function openPromptEditor() {
     if (!selected || !isTeacher || !isBlobLesson(selected)) return;
+    if (!promptEditOpen) {
+      persistComposerDraft();
+      evaluationSnapshot = {
+        focusedCommentId: focusedComment?.id || null,
+        focusedComment: focusedComment || null,
+        replyTarget: replyTarget ? {...replyTarget} : null,
+        playbackTime: Number.isFinite(player.currentTime) ? player.currentTime : 0,
+        commentSort
+      };
+    }
     promptEditOpen = true;
     promptEditAssetId = selected.asset_id || null;
-    $('[data-edit-title]').value = selected.title || '';
-    $('[data-edit-body]').value = richTextToPlain(selected.description);
+    const initialTitle = selected.title || '';
+    const initialBody = richTextToPlain(selected.description);
+    promptEditBaseline = {title: initialTitle, body: initialBody, assetId: promptEditAssetId};
+    $('[data-edit-title]').value = initialTitle;
+    $('[data-edit-body]').value = initialBody;
     updatePromptEditorVideoUI();
+    updateEditModeBanner();
     $('[data-prompt-editor]').hidden = false;
+    if (focusedComment) void focusCommentOnStage(null);
     $('[data-edit-title]').focus();
   }
 
   function closePromptEditor() {
     promptEditOpen = false;
+    promptEditBaseline = null;
     $('[data-prompt-editor]').hidden = true;
+    $('[data-edit-mode-banner]').hidden = true;
+  }
+
+  async function exitEditMode({skipConfirm = false} = {}) {
+    if (!promptEditOpen) return true;
+    if (!skipConfirm && hasUnsavedPromptEdits()) {
+      if (!confirm('You have unsaved prompt changes. Discard them and exit edit mode?')) return false;
+    }
+    const snapshot = evaluationSnapshot;
+    evaluationSnapshot = null;
+    closePromptEditor();
+    if (snapshot) {
+      commentSort = snapshot.commentSort || (selected?.is_assignment && isTeacher ? 'assignment_first' : 'chronological');
+      $('[data-sort]').value = commentSort;
+      replyTarget = snapshot.replyTarget ? {...snapshot.replyTarget} : null;
+      if (snapshot.focusedCommentId) {
+        const match = comments.find(c => c.id === snapshot.focusedCommentId) || snapshot.focusedComment;
+        if (match) {
+          await focusCommentOnStage(match);
+          if (snapshot.playbackTime > 0 && hasStageVideo()) {
+            const targetTime = snapshot.playbackTime;
+            const restoreSeek = () => {
+              if (!destroyed && focusedComment?.id === match.id) seek(targetTime);
+            };
+            if (player.readyState >= 1) restoreSeek();
+            else player.addEventListener('loadedmetadata', restoreSeek, {once: true});
+          }
+        }
+      }
+      renderComments();
+      updateReplyBanner();
+      updateTimeline();
+    } else if (selected?.is_assignment && isTeacher) {
+      commentSort = 'assignment_first';
+      $('[data-sort]').value = commentSort;
+      renderComments();
+    }
+    return true;
   }
 
   async function uploadPromptVideoFile(file) {
@@ -1348,7 +1457,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     promptEditAssetId = null;
     updatePromptEditorVideoUI();
   };
-  $('[data-edit-cancel]').onclick = () => closePromptEditor();
+  $('[data-edit-cancel]').onclick = () => { void exitEditMode(); };
+  $('[data-exit-edit-mode]').onclick = () => { void exitEditMode(); };
+  $('[data-back-to-classes]').onclick = () => {
+    if (hasUnsavedPromptEdits() && !confirm('You have unsaved prompt changes. Discard them and return to Classes?')) return;
+    persistComposerDraft();
+    location.assign('/classes2');
+  };
   $('[data-prompt-editor]').onsubmit = async event => {
     event.preventDefault();
     if (!selected || promptEditSaving || !storage.teacherClassStore?.saveItemContent) return;
@@ -1371,11 +1486,23 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         asset_id: saved.item.asset_id || null,
         video_asset_id: saved.item.asset_id || null
       };
-      closePromptEditor();
-      initialized = false;
-      await choose(selected);
+      promptEditAssetId = selected.asset_id || null;
+      promptEditBaseline = {title: selected.title || '', body: richTextToPlain(selected.description), assetId: promptEditAssetId};
+      $('[data-title]').textContent = selected.title || 'Untitled';
+      renderVideoTextContent({
+        videoNodes: ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($),
+        hasVideo: Boolean(selected.asset_id),
+        textSection: $('[data-description]'),
+        textBody: $('[data-description-body]'),
+        nodes: selected.description,
+        storage,
+        notify: say
+      });
+      await focusCommentOnStage(null);
+      updatePromptEditorVideoUI();
+      updateEditModeBanner();
       onItemUpdated?.(saved);
-      say('Saved changes.');
+      say('Saved changes. Add timestamped notes or quiz checkpoints, or click Return to evaluation when done.');
     } catch (error) {
       say(error.message, true);
     } finally {
@@ -1435,7 +1562,15 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   const retryPending = () => { const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
+  const onBeforeUnload = event => {
+    persistComposerDraft();
+    if (hasUnsavedComposerDraft(draft()) || hasUnsavedPromptEdits()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  };
   window.addEventListener('online', retryPending);
+  window.addEventListener('beforeunload', onBeforeUnload);
   $('[data-form]').onsubmit = event => { event.preventDefault(); submitComposer('published'); };
   $('[data-save-draft]').onclick = () => submitComposer('draft');
 
@@ -1443,10 +1578,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   return {
     player,
     destroy() {
+      persistComposerDraft();
       destroyed = true;
       closeReplyOverlay();
       clearMediaPlayer(player);
       window.removeEventListener('online', retryPending);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared);
       ++requestId;
       player.pause();

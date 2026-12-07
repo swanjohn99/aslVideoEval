@@ -158,6 +158,7 @@ const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 const studioStartupParams = new URLSearchParams(location.search);
 let pendingStudioEditPrompt = studioStartupParams.get('edit') === '1';
+let pendingStudioFromClasses = studioStartupParams.get('from') === 'classes2';
 let temporaryStudentClassId=null,studentOrganizationTimer=null;
 const studentWorkspaceEnabled=()=>cloudStorage&&isLmsStudent&&!!lmsDashboard?.content_lifecycle_active;
 const displayStudioClasses=()=>studentWorkspaceEnabled()?workspaceClasses(lmsClassTree?.classes||[],temporaryStudentClassId):lmsClassTree?.classes||[];
@@ -2492,10 +2493,12 @@ function renderUnitDiscussion() {
   const root = $('unit-discussion');
   const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
+  const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
   pendingStudioEditPrompt = false;
+  pendingStudioFromClasses = false;
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,
-    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,initialEditPrompt
+    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,initialEditPrompt,fromClasses
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2526,7 +2529,9 @@ function renderAssignmentDiscussion(context) {
     )
   );
   const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
+  const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
   pendingStudioEditPrompt = false;
+  pendingStudioFromClasses = false;
   unitDiscussion = mountUnitDiscussion(root, {
     entry,
     isTeacher: !!isLmsTeacher,
@@ -2539,7 +2544,8 @@ function renderAssignmentDiscussion(context) {
       else applyAssignmentSelection(neighbor.item.id);
     },
     onItemUpdated: syncEditedStudioItem,
-    initialEditPrompt
+    initialEditPrompt,
+    fromClasses
   });
 }
 function navigateUnitEntry(entry){if(entry)selectUnitLesson(entry.item.id);}

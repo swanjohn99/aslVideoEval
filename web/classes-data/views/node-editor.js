@@ -10,7 +10,8 @@ export function studioEditUrl({kind,item,unit,course}){
     tab:kind==='lesson'?'lessons':'assignments',
     class:course.id,
     unit:unit.id,
-    edit:'1'
+    edit:'1',
+    from:'classes2'
   });
   query.set(kind==='lesson'?'unit_lesson':'assignment',item.id);
   return '/studio?'+query.toString();
