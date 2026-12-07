@@ -1,6 +1,7 @@
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
-import {createAssignmentDraftControls} from './assignment-draft-controls.js';
+import {createAssessmentEditor} from './classes-data/assessment-editor.js';
+import {defaultAssessment} from '../shared/classes-data/instructional-content.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
 import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-visible-select';
@@ -17,6 +18,35 @@ const $ = id => document.getElementById(id);
 const titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];
 const validType = type => !!titleFor(type);
 
+export function libraryStudioEditUrl(entry){
+  if(!entry?.id||!['unit','assignment'].includes(entry.library_type))return null;
+  const query=new URLSearchParams({
+    view:'teaching',
+    library_entry:entry.id,
+    library_type:entry.library_type,
+    edit:'1',
+    from:'library'
+  });
+  return '/studio?'+query.toString();
+}
+
+export function assessmentForLibraryEntry(item){
+  if(item?.assessment?.type==='submission')return structuredClone(item.assessment);
+  const legacy=item?.assignment;
+  if(!legacy||typeof legacy!=='object')return defaultAssessment('submission');
+  const video=legacy.video_response_required!==false,text=Boolean(legacy.text_response_required);
+  const response_mode=video&&text?'both':text?'written':'video';
+  const timed=legacy.extra_time_seconds!==null&&legacy.extra_time_seconds!==undefined;
+  return {
+    type:'submission',
+    response_mode,
+    continuous_recording:Boolean(legacy.continuous_recording_only)&&response_mode!=='written',
+    timed_recording:timed&&response_mode!=='written',
+    time_limit_seconds:timed&&response_mode!=='written'?Math.max(1,Number(legacy.extra_time_seconds)||1):null,
+    max_attempts:Number.isInteger(legacy.max_attempts)&&legacy.max_attempts>=1?legacy.max_attempts:null
+  };
+}
+
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
   const legacyRequest=request;
   request=async(path,options={})=>{
@@ -27,9 +57,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(options.method==='PATCH'&&Object.hasOwn(body,'title')&&!item){item=await legacyRequest(path);}
 
       if((body.library_type||item?.library_type)!=='response'&&Object.hasOwn(body,'title')){
-        const {title,description,asset_id,assignment,...metadata}=body;
+        const {title,description,asset_id,assignment,assessment,comments,...metadata}=body;
         options={...options,body:JSON.stringify({...metadata,content_revision_id:item?.content_revision_id,
-          content:{title,description:description??item?.description??[],asset_id:asset_id===undefined?(item?.asset_id??null):asset_id,assignment:assignment??item?.assignment}})};
+          content:{title,description:description??item?.description??[],asset_id:asset_id===undefined?(item?.asset_id??null):asset_id,assignment:assignment??item?.assignment,assessment:assessment??item?.assessment,comments:comments??item?.comments}})};
         if(item){const parsed=JSON.parse(options.body);delete parsed.tags;delete parsed.favorite;options.body=JSON.stringify(parsed);
           if(Object.hasOwn(body,'tags')||Object.hasOwn(body,'favorite'))metadataRequest={method:'PATCH',body:JSON.stringify({tags:body.tags,favorite:body.favorite})};}
 
@@ -55,6 +85,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   };
   if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
+  const studioAuthored = () => currentType === 'unit' || currentType === 'assignment';
   const impactDialog=document.createElement('dialog');impactDialog.className='library-impact-dialog';
   impactDialog.innerHTML='<form method="dialog"><h2>Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form>';
   document.body.append(impactDialog);
@@ -72,13 +103,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   const newEditor = () => ({
     editorKey:crypto.randomUUID(),id:null,library_type:currentType,
     title:'',tags:[],description:[],favorite:false,asset_id:null,job_id:null,local_id:null,
+    comments:[],assessment:defaultAssessment('submission'),
     assignment:{extra_time_seconds:null,max_attempts:1,continuous_recording_only:false,
       text_response_required:false,video_response_required:true,target:'',questions:[]}
   });
   let editor = newEditor();
   const snapshot = item => JSON.stringify([
     item.title||'', item.tags||[], item.description||[],
-    item.asset_id||null, item.job_id||null, item.local_id||null,item.assignment||null
+    item.asset_id||null, item.job_id||null, item.local_id||null,
+    item.assessment||null, item.assignment||null
   ]);
   let baseline = snapshot(editor);
   const choiceDialog=document.createElement('dialog');choiceDialog.className='library-choice-dialog';choiceDialog.innerHTML='<form method="dialog"><h2 data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form>';
@@ -99,23 +132,59 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     choiceDialog.querySelector('input[value="link"]').checked=true;
     choiceDialog.showModal();
   }
-  const assignmentControls=createAssignmentDraftControls({host:$('teaching-library-editor-body'),getDraft:()=>editor.assignment,
-    onChange:()=>updateEditorState(),isLocked:()=>saving,hasVideo:()=>mediaExists(editor)});
+  const assessmentHost=document.createElement('div');assessmentHost.className='teaching-library-assessment-host';
+  const studioCallout=document.createElement('section');studioCallout.className='class-settings-section classes2-studio-callout';
+  const studioCalloutHeading=document.createElement('h3');studioCalloutHeading.textContent='Studio content';
+  const studioCalloutText=document.createElement('p');studioCalloutText.textContent='Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.';
+  const studioCalloutBtn=document.createElement('button');studioCalloutBtn.type='button';studioCalloutBtn.className='secondary classes2-edit-in-studio';studioCalloutBtn.textContent='Edit in Studio';
+  studioCalloutBtn.onclick=()=>void openEntryInStudio();
+  studioCallout.append(studioCalloutHeading,studioCalloutText,studioCalloutBtn);
+  $('teaching-library-validation-error').before(assessmentHost,studioCallout);
+  let assessmentEditor=null,assessmentError='';
+  function mountAssessmentEditor(){
+    assessmentHost.replaceChildren();assessmentError='';assessmentEditor=null;
+    if(currentType!=='assignment')return;
+    assessmentEditor=createAssessmentEditor({assessment:editor.assessment},{
+      onChange:()=>{
+        try{editor.assessment=assessmentEditor.getValue();assessmentError='';}
+        catch(err){assessmentError=err.message;}
+        updateEditorState();
+      }
+    });
+    assessmentHost.append(assessmentEditor.element);
+  }
+  async function openEntryInStudio(item=null){
+    if(saving)return;
+    if(item){
+      const url=libraryStudioEditUrl(item);
+      if(url&&confirmDiscard())location.assign(url);
+      return;
+    }
+    let id=selectedId;
+    if(!id||dirty()){
+      id=await saveEntry({keepOpen:false});
+      if(!id)return;
+    }
+    const url=libraryStudioEditUrl({id,library_type:currentType});
+    if(url)location.assign(url);
+  }
 
   const dirty = () => snapshot(editor)!==baseline;
   const mediaExists = item => !!(item.asset_id || item.job_id || item.local_id);
   const complete = item => !!String(item.title||'').trim() &&
-    (mediaExists(item) || hasTeachingDescription(item.description));
+    (studioAuthored() || mediaExists(item) || hasTeachingDescription(item.description));
   const duplicate = (title,exceptId=null) => entries().find(entry =>
     entry.library_type===currentType && entry.id!==exceptId &&
     normalizedTitle(entry.title)===normalizedTitle(title));
   const resetEditor = item => {
     editor=item ? {...item,editorKey:crypto.randomUUID(),
       tags:[...(item.tags||[])],description:structuredClone(item.description||[]),
+      comments:structuredClone(item.comments||[]),
+      assessment:assessmentForLibraryEntry(item),
       assignment:structuredClone(item.assignment||newEditor().assignment)} : newEditor();
     selectedId=item?.id||null;
     baseline=snapshot(editor);
-    assignmentControls.render();
+    mountAssessmentEditor();
     $('teaching-library-title').value=editor.title||'';
     $('teaching-library-new-tag-input').value='';
     $('teaching-library-validation-error').hidden=true;
@@ -211,9 +280,17 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     notify(message,true);
   };
   const updateEditorState = () => {
-    assignmentControls.root.hidden=currentType!=='assignment';assignmentControls.root.disabled=saving;
+    const isStudio=studioAuthored();
+    assessmentHost.hidden=currentType!=='assignment';
+    assessmentEditor?.setDisabled(saving);
+    studioCallout.hidden=!isStudio;
+    const previewLayout=panel.querySelector('.teaching-library-preview-layout');
+    if(previewLayout)previewLayout.hidden=isStudio;
+    $('teaching-library-record').hidden=isStudio;
+    $('teaching-library-upload').hidden=isStudio;
     const match=duplicate(editor.title,editor.id);
-    const isValid=complete(editor) && editor.title.trim().length<=200 && (currentType!=='assignment'||!assignmentControls.validate());
+    const isValid=complete(editor) && editor.title.trim().length<=200 && (currentType!=='assignment'||!assessmentError);
+    studioCalloutBtn.disabled=saving || !isValid || !!match;
     const hint=$('teaching-library-title-help');
     hint.hidden=!match;
     $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
@@ -255,7 +332,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     method: 'POST', body: JSON.stringify({
       id:item.id, library_type:item.library_type, asset_id:item.asset_id,
       title:item.title, tags:item.tags || [], description:item.description || [],favorite:!!item.favorite,
-      assignment:item.assignment||{}
+      comments:item.comments||[],
+      ...(item.library_type==='assignment'?{assessment:item.assessment||assessmentForLibraryEntry(item)}:{})
     })
   });
   async function refresh() {
@@ -281,7 +359,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if (!assetId) throw new Error('The upload has not committed an asset.');
       const latest=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if (!latest) return;
-      const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId,favorite:!!latest.favorite,assignment:latest.assignment||{}};
+      const payload={title:latest.title,tags:latest.tags||[],description:latest.description||[],asset_id:assetId,favorite:!!latest.favorite,comments:latest.comments||[],...(latest.library_type==='assignment'?{assessment:latest.assessment||assessmentForLibraryEntry(latest)}:{})};
       const patch=body=>request('/api/teaching-library/'+encodeURIComponent(latest.id),{
         method:'PATCH',body:JSON.stringify(body),skipImpactDialog:true
       });
@@ -295,7 +373,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       const current=pending.find(item=>item.id===entry.id && item.job_id===entry.job_id);
       if(current) {
         const finalPayload={title:current.title,tags:current.tags||[],
-          description:current.description||[],asset_id:assetId,favorite:!!current.favorite,assignment:current.assignment||{}};
+          description:current.description||[],asset_id:assetId,favorite:!!current.favorite,comments:current.comments||[],...(current.library_type==='assignment'?{assessment:current.assessment||assessmentForLibraryEntry(current)}:{})};
         // Reconcile metadata saved while R2 was committing, and ensure the
         // latest asset wins even if POST was an idempotent retry.
         if(!latest.replace || JSON.stringify(finalPayload)!==JSON.stringify(payload))
@@ -305,7 +383,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         if (selectedId===current.id && !dirty() && editor.job_id===current.job_id) {
           editor.asset_id=assetId;editor.job_id=null;editor.local_id=null;
           baseline=snapshot(editor);
-    assignmentControls.render();
+          mountAssessmentEditor();
         }
       }
       await refresh();
@@ -423,8 +501,15 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const selectionTarget=rowTarget(item,false);
     select.onclick=()=>{const latest=targetEntry(selectionTarget);if(latest)choose(latest);};
     media.append(select);
-    for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
-      const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
+    if(studioAuthored()){
+      const studio=document.createElement('button');studio.type='button';studio.className='secondary classes2-edit-in-studio';studio.textContent='Edit in Studio';studio.disabled=saving||!item.id;
+      studio.setAttribute('aria-label','Edit '+displayTitle(item)+' in Studio');
+      studio.onclick=()=>void openEntryInStudio(item);
+      media.append(studio);
+    }else{
+      for(const [label,action] of [['Record video',startRowRecording],['Upload video',startRowUpload]]){
+        const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.disabled=saving;button.onclick=()=>action(item,false);media.append(button);
+      }
     }
     const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='Edit';edit.disabled=saving;edit.setAttribute('aria-expanded','false');edit.onclick=()=>void preview(item);media.append(edit);
     extra.append(summary,menu);header.append(chevron,titleArea,media,favorite,extra);
@@ -686,32 +771,37 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const match=duplicate(editor.title,editor.id);
     if(match)void preview(match);
   }
-  async function saveEntry() {
-    if(saving||togglingFavorites.size)return;
-    descriptionEditor.flush();
-    try {editor.description=descriptionEditor.get();}
-    catch(error){showTitleError(error.message);return;}
+  async function saveEntry({keepOpen=false}={}) {
+    if(saving||togglingFavorites.size)return null;
+    if(!studioAuthored()){
+      descriptionEditor.flush();
+      try {editor.description=descriptionEditor.get();}
+      catch(error){showTitleError(error.message);return null;}
+    }
     editor.title=$('teaching-library-title').value.trim();
-    if(!editorOpen)return;
+    if(!editorOpen)return null;
     const asNew=!selectedId;
-    if(currentType==='assignment'){const error=assignmentControls.validate();if(error){showTitleError(error);return;}}
+    if(currentType==='assignment'&&assessmentEditor){
+      try{editor.assessment=assessmentEditor.getValue();assessmentError='';}
+      catch(error){assessmentError=error.message;showTitleError(error.message);return null;}
+    }
     if(!editor.title || editor.title.length>200){
       showTitleError('Enter a title of at most 200 characters.');
-      $('teaching-library-title').focus();return;
+      $('teaching-library-title').focus();return null;
     }
-    if(!mediaExists(editor)&&!hasTeachingDescription(editor.description)){
+    if(!studioAuthored()&&!mediaExists(editor)&&!hasTeachingDescription(editor.description)){
       showTitleError('Add a video or a description before saving.');
-      return;
+      return null;
     }
     if(editor.tags.length>12||editor.tags.some(t=>!t.trim()||t.length>60)){
       showTitleError('Use up to 12 tags, each no longer than 60 characters.');
-      return;
+      return null;
     }
     const conflict=duplicate(editor.title,editor.id);
     if(conflict){
       showTitleError(duplicateTitleError());
       updateEditorState();
-      $('teaching-library-title').focus();return;
+      $('teaching-library-title').focus();return null;
     }
     const id=asNew?crypto.randomUUID():editor.id;
     const storedOnServer=serverEntries.some(item=>item.id===id);
@@ -719,6 +809,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       ...editor,id,library_type:currentType,
       title:editor.title,tags:[...editor.tags],
       description:structuredClone(editor.description),
+      comments:structuredClone(editor.comments||[]),
+      ...(currentType==='assignment'?{assessment:structuredClone(editor.assessment||assessmentForLibraryEntry(editor))}:{}),
       added:true,updated_at:Date.now(),
       created_at:(!asNew&&selectedEntry()?.created_at)||Date.now()
     };
@@ -733,16 +825,19 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         pending=pending.filter(row=>row.id!==id);
         pending.push(pendingEntry);
         persist();
-        clearEditor({confirmChanges:false});
+        if(!keepOpen)clearEditor({confirmChanges:false});
         notify('Entry saved locally. Its video will sync to R2 in the background.');
         void synchronize(pendingEntry);
+        return id;
       } else {
         if(storedOnServer && !asNew) {
           await request('/api/teaching-library/'+encodeURIComponent(id),{
             method:'PATCH',
             body:JSON.stringify({
               title:item.title,tags:item.tags,description:item.description,
-              asset_id:item.asset_id||null,favorite:!!item.favorite,assignment:item.assignment||{}
+              asset_id:item.asset_id||null,favorite:!!item.favorite,
+              comments:item.comments||[],
+              ...(currentType==='assignment'?{assessment:item.assessment}:{})
             })
           });
         } else {
@@ -751,11 +846,13 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         pending=pending.filter(row=>row.id!==id);
         persist();
         await refresh();
-        clearEditor({confirmChanges:false});
+        if(!keepOpen)clearEditor({confirmChanges:false});
         notify(asNew?'New entry saved to Library.':'Entry changes saved.');
+        return id;
       }
     } catch(error){
       showTitleError(error.message);
+      return null;
     } finally {
       saving=false;
       render();
@@ -773,7 +870,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return true;
   }
   function isSelectable(item) {
-    return !!(choosing&&item?.id&&(mediaExists(item)||hasTeachingDescription(item.description))&&canChoose(item));
+    return !!(choosing&&item?.id&&(studioAuthored()||mediaExists(item)||hasTeachingDescription(item.description))&&canChoose(item));
   }
   function updateSelectButton(button,item,{draft=false}={}){
     // Visibility is independent of whether there is a receiving editor.

@@ -47,13 +47,13 @@ function check(label,value,hint){
 function number(value,min=0,step=1){
   const n=el('input');n.type='number';n.min=String(min);n.step=String(step);n.value=value??'';return n;
 }
-// Assignment response guidance and video recording restrictions in Classes2.
+// Assignment response guidance and video recording restrictions shared by Classes2 and Assignment Library.
 // Video prompts, rich text, and timestamped quiz checkpoints are authored in Studio.
-export function createAssessmentEditor(item){
+export function createAssessmentEditor(item,{onChange=()=>{}}={}){
   const root=el('section',null,'class-settings-section classes2-assessment-editor');root.dataset.editorSection='assessment';root.append(el('h3','Assignment options'));
   if(!item.assessment&&hasLegacyAssessment(item)){
     root.append(el('p','This assignment uses an older assessment definition. Its existing settings are retained; migration is not connected.'));
-    return {element:root,changedPatch:()=>({})};
+    return {element:root,changedPatch:()=>({}),getValue:()=>null,setDisabled:()=>{}};
   }
   const original=item.assessment??null;
   const active=original?.type==='submission'?structuredClone(original):defaultAssessment('submission');
@@ -75,15 +75,32 @@ export function createAssessmentEditor(item){
   const attemptsLabel=el('label','Maximum attempts');attemptsLabel.append(attempts);
   const attemptsWrap=el('div',null,'classes2-attempts-field');attemptsWrap.append(attemptsLabel,el('span','Leave blank for unlimited','classes2-field-note'));
   const row=el('div',null,'classes2-assessment-row');row.append(video,attemptsWrap);
-  function sync(){const isTimed=timed.input.checked;limitInline.hidden=!isTimed;limit.disabled=!isTimed;}
-  timed.input.onchange=sync;sync();
+  let locked=false;
+  function sync(){
+    const isTimed=timed.input.checked;
+    response.element.disabled=locked;
+    continuous.input.disabled=locked;
+    timed.input.disabled=locked;
+    limitInline.hidden=!isTimed;
+    limit.disabled=locked||!isTimed;
+    attempts.disabled=locked;
+  }
+  const notify=()=>{sync();onChange();};
+  response.onchange=timed.input.onchange=continuous.input.onchange=notify;
+  limit.oninput=attempts.oninput=()=>onChange();
+  sync();
   panel.append(response.element,row);
   const read=()=>{const isTimed=timed.input.checked;return {
     type:'submission',response_mode:response.value||'choice',continuous_recording:continuous.input.checked,
     timed_recording:isTimed,time_limit_seconds:isTimed?Number(limit.value):null,max_attempts:attempts.value===''?null:Number(attempts.value)
   };};
-  return {element:root,changedPatch(){
-    const value=validateAssessment(read());
-    return canonicalJson(value)===baseline?{}:{assessment:value};
-  }};
+  return {
+    element:root,
+    getValue:()=>validateAssessment(read()),
+    setDisabled(flag){locked=Boolean(flag);sync();},
+    changedPatch(){
+      const value=validateAssessment(read());
+      return canonicalJson(value)===baseline?{}:{assessment:value};
+    }
+  };
 }
