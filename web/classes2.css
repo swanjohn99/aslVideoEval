@@ -37,13 +37,48 @@ body.cloud-classes-mode.classes2-preview .browser-expanded-row>.browser-end-cell
 .classes2-preview .classes2-node-editor .classes2-assessment-editor,.classes2-preview .classes2-node-editor .classes2-studio-callout{border-top:0;padding-top:17px}
 .classes2-preview .classes2-node-editor .class-settings-section input[type=checkbox]{width:auto;min-height:0}
 
-/* Assignment specialization: response choices and deadline summary. */
-.classes2-preview .classes2-assessment-editor .classes2-response-choices{border:0;padding:0;margin:0}
-.classes2-preview .classes2-radio-group,.classes2-preview .classes2-assessment-panel,.classes2-preview .classes2-recording-settings{display:grid;gap:10px;min-width:0}
-.classes2-preview .classes2-response-choices label,.classes2-preview .classes2-check{display:flex;align-items:center;gap:8px}
-.classes2-preview .classes2-response-choices input[type=radio]{width:16px;min-height:0;height:16px}
-.classes2-preview .classes2-recording-settings,.classes2-preview .classes2-deadline-preview{padding:12px;border:1px solid #d9e0e8;border-radius:8px;background:#f6f8fa}
-.classes2-preview .classes2-deadline-preview p{margin:4px 0}
+/* Assignment specialization: compact Option A response choices, video rules, and deadline summary. */
+.classes2-preview .classes2-assessment-editor .classes2-response-choices{border:0;padding:0;margin:0;display:grid;gap:8px}
+.classes2-preview .classes2-assessment-editor .classes2-response-choices legend{font-size:14px;font-weight:600;color:#243b53;padding:0;margin:0 0 2px}
+.classes2-preview .classes2-assessment-panel{display:grid;gap:12px;min-width:0}
+.classes2-preview .classes2-choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.classes2-preview .classes2-choice-card{position:relative;display:flex;align-items:center;gap:8px;min-height:42px;padding:8px 11px;border:1.5px solid #c6d2df;border-radius:8px;background:#fff;color:#172b44;font-size:13.5px;font-weight:500;line-height:1.3;cursor:pointer;box-sizing:border-box;transition:border-color .12s,background-color .12s}
+.classes2-preview .classes2-choice-card:hover{border-color:#075b9d;background:#f4f8fc}
+.classes2-preview .classes2-choice-card:has(.classes2-choice-input:checked){border-color:#075b9d;background:#e8f2fc;color:#054477;font-weight:600;box-shadow:inset 0 0 0 1px #075b9d}
+.classes2-preview .classes2-choice-card:has(.classes2-choice-input:focus-visible){outline:3px solid #93b4ff;outline-offset:2px}
+.classes2-preview .classes2-choice-input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.classes2-preview .classes2-choice-icon{width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.classes2-preview .classes2-choice-label{min-width:0}
+.classes2-preview .classes2-field-note{margin:0;font-size:12.5px;line-height:1.35;color:#486581}
+.classes2-preview .classes2-assessment-row{display:grid;grid-template-columns:minmax(0,1fr) 172px;gap:12px;align-items:start;min-width:0}
+.classes2-preview .classes2-recording-settings{display:grid;gap:6px;min-width:0;padding:10px 12px;border:1px solid #d0dce8;border-radius:8px;background:#f7f9fc}
+.classes2-preview .classes2-recording-settings h4{margin:0 0 2px;font-size:13px;font-weight:700;color:#243b53}
+.classes2-preview .classes2-timed-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.classes2-preview .classes2-check{display:inline-flex;align-items:center;gap:8px;min-height:36px;font-size:14px;font-weight:500;color:#172b44;cursor:pointer}
+.classes2-preview .classes2-check input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:#075b9d;cursor:pointer;flex:0 0 auto}
+.classes2-preview .classes2-check-hint{font-size:13px;font-weight:400;color:#486581}
+.classes2-preview .classes2-limit-inline{display:inline-flex;align-items:center;gap:6px}
+.classes2-preview .classes2-compact-num{width:76px!important;min-height:36px!important;height:36px;padding:0 8px;text-align:center;font-size:14px;font-weight:600;border:1.5px solid #9fb2c7;border-radius:7px;background:#fff;color:#172b44}
+.classes2-preview .classes2-unit{font-size:13.5px;color:#334e68}
+.classes2-preview .classes2-attempts-field{display:grid;gap:4px;min-width:0}
+.classes2-preview .classes2-attempts-field label{display:grid;gap:6px;margin:0;font-size:14px;font-weight:600;color:#243b53}
+.classes2-preview .classes2-attempts-input{min-height:38px!important;height:38px;padding:0 10px;font-size:14px;border:1.5px solid #9fb2c7;border-radius:7px}
+.classes2-preview .classes2-attempts-input::placeholder{font-weight:400;color:#627488}
+.classes2-preview .classes2-deadline-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:10px}
+.classes2-preview .classes2-deadline-head h3{margin:0}
+.classes2-preview .classes2-deadline-clock{margin:0;font-size:13px;color:#334e68}
+.classes2-preview .classes2-deadline-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;min-width:0}
+.classes2-preview .classes2-grace-inline{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;color:#243b53;white-space:nowrap}
+.classes2-preview .classes2-deadline-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:9px 12px;border:1px solid #d0dce8;border-radius:8px;background:#f7f9fc;min-width:0}
+.classes2-preview .classes2-deadline-stat{display:grid;gap:2px;min-width:0}
+.classes2-preview .classes2-deadline-stat:nth-child(2){border-left:1px solid #d0dce8;padding-left:12px}
+.classes2-preview .classes2-stat-label{font-size:12px;font-weight:500;color:#486581}
+.classes2-preview .classes2-stat-value{font-size:13.5px;font-weight:700;color:#102a43;overflow-wrap:anywhere}
+.classes2-preview .classes2-deadline-manual{grid-column:1/-1;margin:2px 0 0;font-size:12.5px;color:#486581}
+@media(max-width:560px){
+  .classes2-preview .classes2-choice-grid,.classes2-preview .classes2-assessment-row,.classes2-preview .classes2-deadline-row,.classes2-preview .classes2-deadline-preview{grid-template-columns:1fr}
+  .classes2-preview .classes2-deadline-stat:nth-child(2){border-left:0;border-top:1px solid #d0dce8;padding-left:0;padding-top:8px}
+}
 
 /* Node names are edit actions; only the adjacent chevron expands children. */
 body.cloud-classes-mode.classes2-preview :is(.accordion-name-button,.content-title):not(:disabled){color:#174d76;cursor:pointer;text-decoration:underline;text-underline-offset:2px}

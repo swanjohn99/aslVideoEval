@@ -29,11 +29,17 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
   }
   const result={element:root,changedPatch};
   if(kind==='assignment'){
-    const extension=section('assignment-deadline','Submission deadline');
-    const grace=el('input');grace.type='number';grace.min='0';grace.step='1';grace.required=true;grace.value=String(item.grace_days??0);
-    const academic=el('p','form-note'),cutoff=el('p','form-note'),manual=el('p','form-note'),deadlineNote=el('p','form-note','Class submission time: '+deadline+' · '+zone);
-    const summary=el('div','classes2-deadline-preview');summary.setAttribute('aria-live','polite');summary.append(academic,cutoff,manual);
-    extension.append(field('Grace period (calendar days)',grace),deadlineNote,summary);
+    const extension=section('assignment-deadline','');
+    const head=el('div','classes2-deadline-head'),deadlineNote=el('p','form-note classes2-deadline-clock','Class time: '+deadline+' · '+zone);
+    head.append(el('h3','','Submission deadline'),deadlineNote);
+    const grace=el('input','classes2-compact-num');grace.type='number';grace.min='0';grace.step='1';grace.required=true;grace.value=String(item.grace_days??0);grace.setAttribute('aria-label','Grace period (calendar days)');
+    const graceField=el('label','classes2-grace-inline');graceField.append(el('span','','Grace period'),grace,el('span','classes2-unit','days'));
+    const academicVal=el('strong','classes2-stat-value'),cutoffVal=el('strong','classes2-stat-value'),manual=el('p','form-note classes2-deadline-manual');
+    const academicStat=el('div','classes2-deadline-stat');academicStat.append(el('span','classes2-stat-label','Academic due'),academicVal);
+    const cutoffStat=el('div','classes2-deadline-stat');cutoffStat.append(el('span','classes2-stat-label','Submission closes'),cutoffVal);
+    const summary=el('div','classes2-deadline-preview');summary.setAttribute('aria-live','polite');summary.append(academicStat,cutoffStat,manual);
+    const row=el('div','classes2-deadline-row');row.append(graceField,summary);
+    extension.append(head,row);
     function daysValue(){
       const days=Number(grace.value);
       if(grace.value===''||!Number.isSafeInteger(days)||days<0)throw Error('Choose a nonnegative whole-day grace period.');
@@ -44,11 +50,11 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
         const days=daysValue(),end=period.changedEnd();
         const due='end' in end?scheduleTimestamp(end.end,zone,true,deadline):item.due_at??null;
         const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:'end' in end||days!==(item.grace_days??0),timezone:zone});
-        academic.textContent='Academic due: '+(due==null?'No due date':lifecycleDate(due,zone));
-        cutoff.textContent='Submission closes: '+(preview.actual==null?'No cutoff':lifecycleDate(preview.actual,zone));
+        academicVal.textContent=due==null?'No due date':lifecycleDate(due,zone);
+        cutoffVal.textContent=preview.actual==null?'No cutoff':lifecycleDate(preview.actual,zone);
         manual.hidden=!preview.manual;
         manual.textContent=preview.manual?'Existing manual cutoff is preserved. Academic due and grace are separate.':'';
-      }catch{academic.textContent='Choose a valid due date and grace period.';cutoff.textContent='';manual.hidden=true;}
+      }catch{academicVal.textContent='Invalid due date or grace period';cutoffVal.textContent='';manual.hidden=true;}
     };
     grace.addEventListener('input',updateDeadline);updateDeadline();
     result.assignmentDeadline={element:extension,changedPatch(){
