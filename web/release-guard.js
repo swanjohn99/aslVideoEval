@@ -4,7 +4,6 @@ export const RELEASE_HEADER = 'X-ClipResponse-Release';
 const CHANNEL_NAME = 'clipresponse-release';
 const STORAGE_KEY = 'clipresponse:release-reload';
 const ACTIVE_RELEASE_KEY = 'clipresponse:active-release-id';
-const POLL_INTERVAL_MS = 60_000;
 const FOCUS_THROTTLE_MS = 5_000;
 const LOOP_WINDOW_MS = 30_000;
 const MAX_AUTO_RELOADS = 2;
@@ -152,7 +151,6 @@ export function installReleaseGuard({
   navigator: nav = globalThis.navigator,
   releaseId = RELEASE_ID,
   BroadcastChannelImpl = globalThis.BroadcastChannel,
-  pollIntervalMs = POLL_INTERVAL_MS,
   focusThrottleMs = FOCUS_THROTTLE_MS,
   retryDelayMs = RETRY_DELAY_MS,
   now = Date.now,
@@ -319,12 +317,6 @@ export function installReleaseGuard({
   win.addEventListener?.('online', onOnline);
   win.addEventListener?.('pageshow', onPageShow);
 
-  const timer = pollIntervalMs > 0
-    ? win.setInterval?.(() => {
-        if (doc?.visibilityState !== 'hidden') void checkRelease({force: true});
-      }, pollIntervalMs)
-    : null;
-
   // On built releases, verify immediately on load so stale Service Worker shells
   // (e.g. /classes2) detect a newer deployment right away when online.
   if (currentRelease && (!nav || nav.onLine !== false)) {
@@ -336,7 +328,6 @@ export function installReleaseGuard({
     didReleaseChange: () => releaseChanged,
     checkRelease,
     dispose() {
-      if (timer != null) win.clearInterval?.(timer);
       win.removeEventListener?.('focus', onFocus);
       doc?.removeEventListener?.('visibilitychange', onVisibility);
       win.removeEventListener?.('online', onOnline);

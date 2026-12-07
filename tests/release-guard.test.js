@@ -60,7 +60,7 @@ function makeFakeBrowser({releaseId = 'release-v1', onLine = true, visibilitySta
     removeEventListener(type, fn) {
       listeners.get(type)?.delete(fn);
     },
-    setInterval() { return 1; },
+    setInterval() { throw new Error('Release guard must not register a background polling timer.'); },
     clearInterval() {},
   };
 
@@ -221,7 +221,6 @@ test('Client release guard attaches release header on same-origin /api/* and rel
     navigator: browser.nav,
     releaseId: 'release-v1',
     BroadcastChannelImpl: browser.FakeBroadcastChannel,
-    pollIntervalMs: 0,
     retryDelayMs: 0,
   });
 
@@ -268,7 +267,6 @@ test('Client release guard reloads on BroadcastChannel notification without re-b
     navigator: browser.nav,
     releaseId: 'release-v1',
     BroadcastChannelImpl: browser.FakeBroadcastChannel,
-    pollIntervalMs: 0,
     retryDelayMs: 0,
   });
   await new Promise(r => setTimeout(r, 10));
@@ -290,7 +288,6 @@ test('Client release guard skips polling while offline, checks on reconnect, and
     navigator: browser.nav,
     releaseId: 'release-v1',
     BroadcastChannelImpl: browser.FakeBroadcastChannel,
-    pollIntervalMs: 0,
     retryDelayMs: 0,
   });
   await new Promise(r => setTimeout(r, 10));
@@ -384,7 +381,6 @@ test('Release guard sweeps stale pending localStorage payloads when browser rele
     navigator: browser.nav,
     releaseId: 'release-v2',
     BroadcastChannelImpl: browser.FakeBroadcastChannel,
-    pollIntervalMs: 0,
     retryDelayMs: 0,
   });
   await new Promise(r => setTimeout(r, 10));
