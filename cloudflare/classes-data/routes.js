@@ -1,4 +1,4 @@
-import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers} from '../class-blobs.js';
+import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponse,saveStudentResponse,
   loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
@@ -172,6 +172,23 @@ export async function handleClasses2(req,env,user,path){
     }
   }
 
+  if(route==='/teacher/activity'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const classId=new URL(req.url).searchParams.get('class_id');
+      if(classId){
+        const activity=await loadTeacherClassAssignmentActivity(env.DB,owner,classId);
+        if(!activity)return error('NOT_FOUND','Class not found.',404);
+        return reply(activity);
+      }
+      const classes=await loadTeacherWorkspaceActivity(env.DB,owner);
+      return reply({classes});
+    }catch(e){
+      console.error('Classes2 teacher assignment activity load failed',e);
+      return error('RETRYABLE','Assignment activity request failed.',503);
+    }
+  }
+
   if(route==='/student/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
@@ -320,6 +337,9 @@ export async function handleClasses2(req,env,user,path){
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }catch(e){
     if(e.code==='WORKSPACE_CHANGED')return error(e.code,e.message,409);
+    if(e.code==='ASSIGNMENT_LOCKED'){
+      return reply({error:{code:e.code,message:e.message,locked_assignment_ids:e.locked_assignment_ids||[]}},409);
+    }
     if(e.status===400||e.status===413)return error('INVALID_DOCUMENT',e.message,e.status);
     console.error('Classes2 class request failed',e);
     return error('RETRYABLE','Class request failed.',503);

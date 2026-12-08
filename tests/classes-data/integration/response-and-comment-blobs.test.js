@@ -16,8 +16,39 @@ const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blob
 const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
+const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 
-function setupEnv(t){
+async function gzipJsonBytes(value){
+  const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+const defaultPublishedClassBytes=await gzipJsonBytes({
+  id:'c1',
+  title:'ASL 101',
+  publication_state:'published',
+  starts_at:1000,
+  ends_at:null,
+  timezone:'UTC',
+  deadline_time:'23:59',
+  units:[
+    {
+      id:'u1',
+      title:'Unit 1',
+      publication_state:'published',
+      starts_at:1000,
+      ends_at:null,
+      items:[
+        {id:'a1',type:'assignment',title:'Assignment 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
+        {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
+        {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
+        {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null}
+      ]
+    }
+  ]
+});
+
+function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec('PRAGMA foreign_keys = ON;');
@@ -25,6 +56,7 @@ function setupEnv(t){
   db.exec(m0128);
   db.exec(m0129);
   db.exec(m0130);
+  db.exec(m0131);
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
@@ -36,11 +68,10 @@ function setupEnv(t){
   db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(studentB.id,studentB.display_name);
 
   // Seed one published class in class_blobs and enroll studentA & studentB.
-  const dummyBlob=new Uint8Array([31,139,8,0,0,0,0,0,0,0]);
   db.prepare(`
     INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
     VALUES('c1','teacher-1',1,1,1,'s1',?,?,0,1000)
-  `).run(dummyBlob,dummyBlob);
+  `).run(classBytes,classBytes);
   db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m1','c1','a@example.edu','student-a',1000)").run();
   db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m2','c1','b@example.edu','student-b',1000)").run();
 
@@ -563,3 +594,143 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
   const tViewAfter=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
   assert.deepEqual(tViewAfter.student_threads.find(x=>x.student_id==='student-a').comments,[]);
 });
+
+test('markAssignmentStarted and saveStudentResponse enforce publication, eligibility, participation window, and definition version',async t=>{
+  const now=Date.now();
+  const classBytes=await gzipJsonBytes({
+    id:'c1',
+    title:'ASL 101',
+    publication_state:'published',
+    starts_at:now-60_000,
+    ends_at:null,
+    timezone:'UTC',
+    deadline_time:'23:59',
+    units:[
+      {
+        id:'u1',
+        title:'Published Unit',
+        publication_state:'published',
+        starts_at:now-60_000,
+        ends_at:null,
+        items:[
+          {
+            id:'a-eligible',type:'assignment',title:'Subset Only',publication_state:'published',
+            starts_at:now-60_000,ends_at:null,closes_at:now+60_000,
+            submission_student_ids:['student-a'],definition_revision:'rev-exact-1'
+          },
+          {
+            id:'a-draft',type:'assignment',title:'Draft Assignment',publication_state:'draft',
+            starts_at:null,ends_at:null,closes_at:null,submission_student_ids:[],definition_revision:'rev-draft'
+          },
+          {
+            id:'a-future',type:'assignment',title:'Future Assignment',publication_state:'published',
+            starts_at:now+3_600_000,ends_at:null,closes_at:null,submission_student_ids:[],definition_revision:'rev-future'
+          },
+          {
+            id:'a-closed',type:'assignment',title:'Closed Assignment',publication_state:'published',
+            starts_at:now-120_000,ends_at:null,closes_at:now-1_000,submission_student_ids:[],definition_revision:'rev-closed'
+          }
+        ]
+      }
+    ]
+  });
+  const {call}=setupEnv(t,{classBytes});
+
+  // Draft or missing assignment -> 404 ASSIGNMENT_NOT_FOUND
+  let res=await call('/student/responses/a-draft/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-draft'}});
+  assert.equal(res.status,404);
+  assert.equal((await res.json()).error.code,'ASSIGNMENT_NOT_FOUND');
+
+  // Ineligible student (studentB not in submission_student_ids) -> 403 NOT_ELIGIBLE
+  res=await call('/student/responses/a-eligible/start',{method:'POST',user:studentB,body:{class_id:'c1',assignment_version:'rev-exact-1'}});
+  assert.equal(res.status,403);
+  assert.equal((await res.json()).error.code,'NOT_ELIGIBLE');
+
+  // Not yet open -> 403 PARTICIPATION_NOT_OPEN
+  res=await call('/student/responses/a-future/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-future'}});
+  assert.equal(res.status,403);
+  assert.equal((await res.json()).error.code,'PARTICIPATION_NOT_OPEN');
+
+  // Closed -> 403 PARTICIPATION_CLOSED
+  res=await call('/student/responses/a-closed/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-closed'}});
+  assert.equal(res.status,403);
+  assert.equal((await res.json()).error.code,'PARTICIPATION_CLOSED');
+
+  // Stale definition revision -> 409 VERSION_MISMATCH
+  res=await call('/student/responses/a-eligible/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-old'}});
+  assert.equal(res.status,409);
+  const mismatch=await res.json();
+  assert.equal(mismatch.error.code,'VERSION_MISMATCH');
+  assert.equal(mismatch.error.server_assignment_version,'rev-exact-1');
+
+  // Eligible student with matching version within window -> 200
+  res=await call('/student/responses/a-eligible/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-exact-1'}});
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).response.assignment_id,'a-eligible');
+});
+
+test('createStudentResponseStore: persists offline start signals in pending_start and flushes on reconnect',async t=>{
+  const {call}=setupEnv(t);
+  let offline=true;
+
+  const store=createStudentResponseStore({
+    accountId:studentA.id,
+    storage:createMemoryClassStorage(),
+    transport:{
+      async readRevisions(classId){
+        if(offline)throw new TypeError('Offline');
+        const query=classId?'?class_id='+encodeURIComponent(classId):'';
+        return (await (await call('/student/responses/revisions'+query,{user:studentA})).json()).responses;
+      },
+      async readResponse(assignmentId){
+        if(offline)throw new TypeError('Offline');
+        return (await (await call('/student/responses/'+encodeURIComponent(assignmentId),{user:studentA})).json()).response;
+      },
+      async markStarted(payload){
+        if(offline)throw new TypeError('Offline');
+        const res=await call('/student/responses/'+encodeURIComponent(payload.assignment_id)+'/start',{
+          method:'POST',user:studentA,body:{class_id:payload.class_id,assignment_version:payload.assignment_version}
+        });
+        const data=await res.json();
+        if(!res.ok)throw Object.assign(new Error(data.error.message),data.error,{status:res.status});
+        return data.response;
+      },
+      async saveResponse(assignmentId,payload){
+        if(offline)throw new TypeError('Offline');
+        const res=await call('/student/responses/'+encodeURIComponent(assignmentId),{method:'POST',user:studentA,body:payload});
+        const data=await res.json();
+        if(!res.ok)throw Object.assign(new Error(data.error.message),data.error,{status:res.status});
+        return data;
+      }
+    }
+  });
+
+  // 1. Offline start returns null and persists pending_start locally
+  const offStart=await store.markStarted({assignment_id:'a1',class_id:'c1',assignment_version:'v1'});
+  assert.equal(offStart,null);
+  const localBefore=await store.getResponse('a1');
+  assert.equal(localBefore.pending_start.class_id,'c1');
+  assert.equal(localBefore.pending_start.assignment_version,'v1');
+  assert.ok(localBefore.pending_start.started_at>0);
+
+  // Also queue an offline start for a non-existent assignment to verify permanent 4xx clears pending_start cleanly
+  await store.markStarted({assignment_id:'missing-assign',class_id:'c1',assignment_version:'v1'});
+  assert.ok((await store.getResponse('missing-assign')).pending_start);
+
+  // 2. Reconnect and sync -> pending_start flushes to server and clears locally
+  offline=false;
+  const synced=await store.sync('c1');
+  assert.equal(synced.changed,true);
+  const localAfter=await store.getResponse('a1');
+  assert.equal(localAfter.pending_start,null);
+  assert.ok(localAfter.server.started_at>0);
+
+  // Permanent 404 cleared missing-assign pending_start without throwing
+  assert.equal((await store.getResponse('missing-assign')).pending_start,null);
+
+  // Server has the durable start row
+  const remote=(await (await call('/student/responses/a1',{user:studentA})).json()).response;
+  assert.equal(remote.assignment_id,'a1');
+  assert.ok(remote.started_at>0);
+});
+

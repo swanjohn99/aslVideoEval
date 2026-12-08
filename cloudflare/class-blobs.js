@@ -1,7 +1,14 @@
 // Per-class compressed blob persistence in D1 (class_blobs).
 // Callers authenticate teacherId / student enrollment before calling this module.
+import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
+import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
+
 const MAX_CLASS_BLOB_BYTES=1_800_000;
+const MAX_CLASS_JSON_BYTES=10_000_000;
+const MAX_INLINE_LOCK_IDS=80;
 const changed=()=>Object.assign(new Error('A newer version of this class was saved. Load the latest version before saving.'),{code:'WORKSPACE_CHANGED',status:409});
+const assignmentLocked=(lockedIds,message='Students have already started working on a modified or deleted assignment. Create a replacement instead.')=>
+  Object.assign(new Error(message),{code:'ASSIGNMENT_LOCKED',status:409,locked_assignment_ids:[...new Set(lockedIds)].sort()});
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
 const primary=db=>db.withSession?.('first-primary')??db;
@@ -14,6 +21,94 @@ function bytesEqual(a,b){
   if(ua.byteLength!==ub.byteLength)return false;
   for(let i=0;i<ua.byteLength;i++)if(ua[i]!==ub[i])return false;
   return true;
+}
+
+async function gunzipClassJson(blob){
+  const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
+  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_CLASS_JSON_BYTES);
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+}
+
+function indexAssignments(course){
+  const map=new Map();
+  if(!course||typeof course!=='object'||!Array.isArray(course.units))return map;
+  for(const unit of course.units){
+    if(!unit||typeof unit!=='object'||!Array.isArray(unit.items))continue;
+    for(const item of unit.items){
+      if(!item||typeof item!=='object'||item.type!=='assignment'||!validId(item.id))continue;
+      map.set(item.id,{
+        unit_id:unit.id??null,
+        snapshot:protectedAssignmentSnapshot(item)
+      });
+    }
+  }
+  return map;
+}
+
+function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
+  const existingMap=indexAssignments(existingCourse);
+  const incomingMap=indexAssignments(incomingCourse);
+  const changedIds=[];
+  for(const [assignmentId,oldInfo] of existingMap.entries()){
+    const newInfo=incomingMap.get(assignmentId);
+    if(!newInfo||newInfo.unit_id!==oldInfo.unit_id||newInfo.snapshot!==oldInfo.snapshot){
+      changedIds.push(assignmentId);
+    }
+  }
+  return changedIds;
+}
+
+async function loadStartedAssignmentIds(db,classId){
+  const {results}=await db.prepare(
+    'SELECT DISTINCT assignment_id FROM assignment_response_blobs WHERE class_id=? ORDER BY assignment_id'
+  ).bind(classId).all();
+  return new Set((results||[]).map(r=>r.assignment_id));
+}
+
+export async function loadTeacherClassAssignmentActivity(database,teacherId,classId){
+  if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
+  const db=primary(database);
+  const owned=await db.prepare(
+    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+  ).bind(classId,teacherId).first();
+  if(!owned)return null;
+  const {results}=await db.prepare(`
+    SELECT assignment_id, COUNT(*) AS students_started, COUNT(submitted_at) AS students_submitted
+    FROM assignment_response_blobs
+    WHERE class_id=?
+    GROUP BY assignment_id
+    ORDER BY assignment_id
+  `).bind(classId).all();
+  return {
+    class_id:classId,
+    assignments:(results||[]).map(row=>({
+      assignment_id:row.assignment_id,
+      students_started:Number(row.students_started||0),
+      students_submitted:Number(row.students_submitted||0)
+    }))
+  };
+}
+
+export async function loadTeacherWorkspaceActivity(database,teacherId){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  const {results}=await db.prepare(`
+    SELECT r.class_id, r.assignment_id, COUNT(*) AS students_started, COUNT(r.submitted_at) AS students_submitted
+    FROM assignment_response_blobs r
+    JOIN class_blobs b ON b.class_id=r.class_id
+    WHERE b.teacher_id=? AND b.marked_for_deletion=0
+    GROUP BY r.class_id, r.assignment_id
+    ORDER BY r.class_id, r.assignment_id
+  `).bind(teacherId).all();
+  const byClass={};
+  for(const row of results||[]){
+    if(!byClass[row.class_id])byClass[row.class_id]={};
+    byClass[row.class_id][row.assignment_id]={
+      students_started:Number(row.students_started||0),
+      students_submitted:Number(row.students_submitted||0)
+    };
+  }
+  return byClass;
 }
 
 export async function loadTeacherClassRevisions(database,teacherId,{publishedOnly=false}={}){
@@ -133,17 +228,56 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   }
   if(existing.teacher_revision!==base_revision)throw changed();
 
+  // Authoritative assignment-lock check: only inspect class JSON when the class is
+  // published (students could start concurrently) or already has started assignments.
+  const startedIds=await loadStartedAssignmentIds(db,classId);
+  let changedOrDeletedIds=[];
+  if(existing.student_data!==null||startedIds.size>0){
+    const existingTeacherRow=await db.prepare(
+      'SELECT teacher_data FROM class_blobs WHERE class_id=? AND teacher_id=?'
+    ).bind(classId,teacherId).first();
+    if(!existingTeacherRow?.teacher_data)throw changed();
+    let existingCourse,incomingCourse;
+    try{
+      [existingCourse,incomingCourse]=await Promise.all([
+        gunzipClassJson(existingTeacherRow.teacher_data),
+        gunzipClassJson(teacher_data)
+      ]);
+    }catch{
+      throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
+    }
+    changedOrDeletedIds=findChangedOrDeletedAssignments(existingCourse,incomingCourse);
+    const alreadyLocked=changedOrDeletedIds.filter(id=>startedIds.has(id));
+    if(alreadyLocked.length){
+      throw assignmentLocked(alreadyLocked);
+    }
+  }
+
   const oldStudent=existing.student_data?new Uint8Array(existing.student_data):null;
   const studentChanged=!bytesEqual(oldStudent,student_data);
   const nextStudentRevision=studentChanged?existing.student_revision+1:existing.student_revision;
+
+  // Build atomic SQL activity guard so a concurrent student start cannot be overwritten.
+  let activityGuardSql='';
+  let activityGuardParams=[];
+  if(changedOrDeletedIds.length>0){
+    if(changedOrDeletedIds.length<=MAX_INLINE_LOCK_IDS){
+      const placeholders=changedOrDeletedIds.map(()=>'?').join(',');
+      activityGuardSql=` AND NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE class_id=? AND assignment_id IN (${placeholders}))`;
+      activityGuardParams=[classId,...changedOrDeletedIds];
+    }else{
+      activityGuardSql=' AND (SELECT COUNT(DISTINCT assignment_id) FROM assignment_response_blobs WHERE class_id=?)=?';
+      activityGuardParams=[classId,startedIds.size];
+    }
+  }
 
   let receipt=null;
   try{
     const result=await db.prepare(`
       UPDATE class_blobs
       SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?
-      WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0
-    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,classId,teacherId,base_revision).run();
+      WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
+    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,classId,teacherId,base_revision,...activityGuardParams).run();
     const changes=result?.meta?.changes??result?.changes??0;
     if(changes===0){
       const head=await db.prepare(
@@ -152,11 +286,16 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(head&&head.teacher_revision===revision&&head.last_save_id===save_id){
         return {class_id:classId,revision:head.teacher_revision,student_revision:head.student_revision,active:head.active,save_id};
       }
+      if(changedOrDeletedIds.length>0){
+        const latestStarted=await loadStartedAssignmentIds(db,classId);
+        const nowLocked=changedOrDeletedIds.filter(id=>latestStarted.has(id));
+        if(nowLocked.length)throw assignmentLocked(nowLocked);
+      }
       throw changed();
     }
     receipt={class_id:classId,revision,student_revision:nextStudentRevision,active,save_id};
   }catch(error){
-    if(error?.code==='WORKSPACE_CHANGED')throw error;
+    if(error?.code==='WORKSPACE_CHANGED'||error?.code==='ASSIGNMENT_LOCKED')throw error;
     const head=await db.prepare(
       'SELECT teacher_revision,student_revision,active,last_save_id FROM class_blobs WHERE class_id=? AND teacher_id=?'
     ).bind(classId,teacherId).first();
@@ -188,24 +327,36 @@ export async function deleteTeacherClass(database,teacherId,classId,{base_revisi
   if(existing.teacher_id!==teacherId)throw changed();
   if(existing.teacher_revision!==base_revision)throw changed();
 
+  const startedIds=await loadStartedAssignmentIds(db,classId);
+  if(startedIds.size>0){
+    throw assignmentLocked([...startedIds],'Cannot delete this class because students have started working on one or more assignments.');
+  }
+
   try{
-    // Atomically mark for deletion (enforcing base_revision via trigger) and clean up the row.
+    // Atomically mark for deletion (enforcing base_revision and zero started assignments) and clean up the row.
     const statements=[
       db.prepare(`
         UPDATE class_blobs
         SET teacher_revision=?,last_save_id=?,student_data=NULL,marked_for_deletion=1,updated_at=?
         WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0
-      `).bind(revision,save_id,now,classId,teacherId,base_revision),
+          AND NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE class_id=?)
+      `).bind(revision,save_id,now,classId,teacherId,base_revision,classId),
       db.prepare(
         'DELETE FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=1'
       ).bind(classId,teacherId)
     ];
     const results=await db.batch(statements);
     const updated=results?.[0]?.meta?.changes??results?.[0]?.changes??0;
-    if(updated===0)throw changed();
+    if(updated===0){
+      const latestStarted=await loadStartedAssignmentIds(db,classId);
+      if(latestStarted.size>0){
+        throw assignmentLocked([...latestStarted],'Cannot delete this class because students have started working on one or more assignments.');
+      }
+      throw changed();
+    }
     return {class_id:classId,deleted:true,revision,save_id};
   }catch(error){
-    if(error?.code==='WORKSPACE_CHANGED')throw error;
+    if(error?.code==='WORKSPACE_CHANGED'||error?.code==='ASSIGNMENT_LOCKED')throw error;
     const head=await db.prepare('SELECT teacher_id FROM class_blobs WHERE class_id=?').bind(classId).first();
     if(!head)return {class_id:classId,deleted:true,revision,save_id};
     if(String(error).includes('WORKSPACE_CHANGED'))throw changed();

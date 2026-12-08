@@ -68,6 +68,37 @@ export function createStudentResponseStore({
     return db.updateClass(assignmentId,updater);
   }
 
+  async function flushPendingStart(assignmentId){
+    const record=await readRecord(assignmentId);
+    const pending=record?.pending_start;
+    if(!pending||!pending.class_id||!pending.assignment_version)return {flushed:false,record};
+    if(record?.server?.started_at){
+      const updated=await writeRecord(assignmentId,prev=>({...(prev||{}),pending_start:null}));
+      return {flushed:false,record:updated};
+    }
+    try{
+      const row=await transport.markStarted({
+        assignment_id:assignmentId,
+        class_id:pending.class_id,
+        assignment_version:pending.assignment_version
+      });
+      const updated=await writeRecord(assignmentId,prev=>({
+        ...(prev||{}),
+        server:row?{...(prev?.server||{}),...row}:(prev?.server||null),
+        pending_start:null
+      }));
+      return {flushed:Boolean(row),record:updated};
+    }catch(error){
+      // Clear permanently rejected starts (e.g. version mismatch, closed window,
+      // or ineligible student) while preserving any local drafts.
+      if(error?.status&&error.status<500){
+        const updated=await writeRecord(assignmentId,prev=>({...(prev||{}),pending_start:null}));
+        return {flushed:false,rejected:true,error,record:updated};
+      }
+      throw error;
+    }
+  }
+
   async function flushPendingQuiz(assignmentId){
     const record=await readRecord(assignmentId);
     const pending=record?.pending_quiz;
@@ -93,6 +124,7 @@ export function createStudentResponseStore({
         locked:receipt.locked,
         submitted_data:receipt.submitted_data
       },
+      pending_start:null,
       pending_quiz:null
     }));
   }
@@ -108,7 +140,7 @@ export function createStudentResponseStore({
         try{
           const remote=await transport.readResponse(assignmentId);
           if(remote){
-            await writeRecord(assignmentId,prev=>({...(prev||{}),server:remote}));
+            await writeRecord(assignmentId,prev=>({...(prev||{}),server:remote,pending_start:remote.started_at?null:(prev?.pending_start??null)}));
           }
         }catch(error){
           if(error?.status&&error.status<500)throw error;
@@ -131,17 +163,29 @@ export function createStudentResponseStore({
           (existing.published_at??null)===(meta.published_at??null)&&
           Boolean(existing.locked)===Boolean(meta.locked)&&
           existing.assignment_version===meta.assignment_version;
-        if(upToDate)continue;
+        if(upToDate){
+          if(meta.started_at&&localMap[meta.assignment_id]?.pending_start){
+            await writeRecord(meta.assignment_id,prev=>({...(prev||{}),pending_start:null}));
+          }
+          continue;
+        }
         const full=await transport.readResponse(meta.assignment_id);
         if(full){
-          await writeRecord(meta.assignment_id,prev=>({...(prev||{}),server:full}));
+          await writeRecord(meta.assignment_id,prev=>({...(prev||{}),server:full,pending_start:full.started_at?null:(prev?.pending_start??null)}));
           changed=true;
         }
       }
 
-      // Attempt to flush any offline quiz answers queued locally.
-      for(const [assignmentId,record] of Object.entries(localMap)){
-        if(record?.pending_quiz?.answers?.length){
+      // Flush any offline start signals queued locally before flushing quiz checkpoints.
+      const latestMap=(await db.readAll()).classes||{};
+      for(const [assignmentId,record] of Object.entries(latestMap)){
+        if(record?.pending_start&&(!classId||record.pending_start.class_id===classId)){
+          try{
+            const res=await flushPendingStart(assignmentId);
+            if(res.flushed)changed=true;
+          }catch{}
+        }
+        if(record?.pending_quiz?.answers?.length&&(!classId||record.pending_quiz.class_id===classId)){
           try{await flushPendingQuiz(assignmentId);changed=true;}catch{}
         }
       }
@@ -153,22 +197,37 @@ export function createStudentResponseStore({
       if(!assignment_id||!class_id||!assignment_version)return null;
       const key=`${assignment_id}:${assignment_version}`;
       const existing=await readRecord(assignment_id);
-      if(startedInSession.has(key)||existing?.server?.started_at)return existing?.server||null;
+      if(existing?.server?.started_at)return existing.server;
+      if(startedInSession.has(key))return existing?.server||null;
       startedInSession.add(key);
       try{
         const row=await transport.markStarted({assignment_id,class_id,assignment_version});
         if(row){
           await writeRecord(assignment_id,prev=>({
             ...(prev||{}),
-            server:{...(prev?.server||{}),...row}
+            server:{...(prev?.server||{}),...row},
+            pending_start:null
           }));
         }
         return row;
       }catch(error){
         startedInSession.delete(key);
-        // Offline start is tolerated for ordinary/quiz assignments; it will be
-        // recorded when the student reconnects or submits.
-        if(!error?.status)return null;
+        // Offline or transient 5xx: persist pending_start in IndexedDB so sync()
+        // flushes it automatically upon reconnect.
+        if(!error?.status||error.status>=500){
+          await writeRecord(assignment_id,prev=>{
+            if(prev?.server?.started_at)return prev;
+            return {
+              ...(prev||{}),
+              pending_start:{
+                class_id,
+                assignment_version,
+                started_at:prev?.pending_start?.started_at||Date.now()
+              }
+            };
+          });
+          return null;
+        }
         throw error;
       }
     },
@@ -195,7 +254,8 @@ export function createStudentResponseStore({
           student_revision:receipt.student_revision,
           locked:receipt.locked,
           submitted_data:receipt.submitted_data
-        }
+        },
+        pending_start:null
       }));
       return receipt;
     },
@@ -222,7 +282,8 @@ export function createStudentResponseStore({
           student_revision:receipt.student_revision,
           locked:receipt.locked,
           submitted_data:receipt.submitted_data
-        }
+        },
+        pending_start:null
       }));
       return receipt;
     },

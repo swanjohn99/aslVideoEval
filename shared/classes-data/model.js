@@ -67,11 +67,17 @@ function itemHeader(v,parent){
 }
 // Definition identity deliberately excludes display ID/version, title, roster,
 // publication and schedule. Opaque supported response/quiz metadata is retained.
-export async function definitionRevision(item){
+function protectedAssignmentBody(item){
   object(item);
   const body={type:item.type,description:item.description,asset_id:item.asset_id};
   for(const field of additionalAssignmentFields)if(own(item,field))body[field]=item[field];
-  return hashJson(body);
+  return body;
+}
+export function protectedAssignmentSnapshot(item){
+  return canonicalJson(protectedAssignmentBody(item));
+}
+export async function definitionRevision(item){
+  return hashJson(protectedAssignmentBody(item));
 }
 export function* classRecords(course){
   object(course);

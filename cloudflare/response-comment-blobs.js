@@ -4,9 +4,11 @@
 // - lesson_student_comment_blobs (student_comments_data | teacher_replies_data)
 // See docs/student-response-and-lesson-comment-blobs.md.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
+import {isPublished} from '../shared/classes-data/model.js';
 
 const MAX_COMPRESSED_BLOB_BYTES=512*1024;
 const MAX_JSON_BLOB_BYTES=2*1024*1024;
+const MAX_CLASS_JSON_BYTES=10*1024*1024;
 const MAX_WRITTEN_CHARS=20_000;
 const MAX_COMMENT_CHARS=5_000;
 const MAX_COMMENTS_PER_BLOB=500;
@@ -23,11 +25,11 @@ async function gzipJson(value){
   return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_COMPRESSED_BLOB_BYTES);
 }
 
-async function gunzipJson(blob,fallback=null){
+async function gunzipJson(blob,fallback=null,maxBytes=MAX_JSON_BLOB_BYTES){
   if(blob===null||blob===undefined)return fallback;
   const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
   if(!bytes.byteLength)return fallback;
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_BLOB_BYTES);
+  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),maxBytes);
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
 }
 
@@ -45,6 +47,53 @@ async function isEnrolledStudent(db,userId,classId){
     WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
   `).bind(classId,userId).first();
   return Boolean(row);
+}
+
+async function verifyStudentAssignmentParticipation(db,studentId,classId,assignmentId,assignmentVersion,now){
+  const row=await db.prepare(`
+    SELECT b.teacher_data
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+  `).bind(classId,studentId).first();
+  if(!row){
+    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
+  }
+  const course=await gunzipJson(row.teacher_data,null,MAX_CLASS_JSON_BYTES);
+  let matchedUnit=null;
+  let matchedItem=null;
+  for(const unit of Array.isArray(course?.units)?course.units:[]){
+    for(const item of Array.isArray(unit?.items)?unit.items:[]){
+      if(item?.type==='assignment'&&item.id===assignmentId){
+        matchedUnit=unit;
+        matchedItem=item;
+        break;
+      }
+    }
+    if(matchedItem)break;
+  }
+  if(!matchedUnit||!matchedItem||!isPublished(course,matchedUnit,matchedItem)){
+    throw err('ASSIGNMENT_NOT_FOUND','This published assignment is unavailable.',404);
+  }
+  const eligible=!Array.isArray(matchedItem.submission_student_ids)||
+    matchedItem.submission_student_ids.length===0||
+    matchedItem.submission_student_ids.includes(studentId);
+  if(!eligible){
+    throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
+  }
+  const start=Math.max(course.starts_at??0,matchedUnit.starts_at??0,matchedItem.starts_at??0);
+  if(now<start){
+    throw err('PARTICIPATION_NOT_OPEN','This assignment is not open for participation yet.',403);
+  }
+  if(matchedItem.closes_at!==null&&matchedItem.closes_at!==undefined&&now>=matchedItem.closes_at){
+    throw err('PARTICIPATION_CLOSED','This assignment is closed for new submissions.',403);
+  }
+  if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
+    throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
+      server_assignment_version:matchedItem.definition_revision
+    });
+  }
+  return matchedItem;
 }
 
 async function resolveUserNames(db,userIds){
@@ -68,9 +117,7 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
     throw err('INVALID_REQUEST','Invalid assignment start parameters.',400);
   }
   const db=primary(database);
-  if(!await isEnrolledStudent(db,studentId,class_id)){
-    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
-  }
+  await verifyStudentAssignmentParticipation(db,studentId,class_id,assignment_id,assignment_version,now);
   await db.prepare(`
     INSERT OR IGNORE INTO assignment_response_blobs(
       assignment_id,student_id,class_id,assignment_version,
@@ -285,6 +332,8 @@ export async function saveStudentResponse(
       student_revision:currentRev
     });
   }
+
+  await verifyStudentAssignmentParticipation(db,studentId,class_id,assignmentId,assignment_version,now);
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const nextData=applyStudentPatch(currentData,patch,now);
