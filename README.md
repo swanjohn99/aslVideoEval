@@ -66,8 +66,8 @@ Cloudflare publication and browser-folder exports render in the browser with the
 - `extension/` — Chrome extension for local Slide Recorder window arrangement and shortcuts (load unpacked in Chrome)
 - `slide-recorder/` — local-only slide/camera recording web app served at `/slide-recorder/`; MP4 files download to the computer (no R2 upload)
 - `cloudflare/` — Worker API, authentication, D1, and R2 integration
-- `docs/` — product and technical documentation, including the [application business rules](docs/business-rules.md)
-- [Classes2 workspace storage](docs/classes2-workspace-versioning-migration.md) and [local-first startup](docs/classes2-local-first-startup.md) — browser-first compressed workspace persistence and offline shell
+- `docs/` — product and technical documentation, including the [application business rules](docs/business-rules.md) and [software design guidelines](docs/software-design-guidelines.md)
+- [Classes2 per-class storage](docs/classes2-per-class-storage.md) and [local-first startup](docs/classes2-local-first-startup.md) — browser-first per-class persistence and offline shell
 - `web/` — shared browser UI and storage adapters
 - `migrations/` and `migrations-personal/` — D1 migrations
 - `scripts/` — Node-based build, deployment, and browser-test helpers

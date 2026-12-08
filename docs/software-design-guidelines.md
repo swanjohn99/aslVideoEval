@@ -1,0 +1,77 @@
+# Software design guidelines
+
+These guidelines define the default architecture for new features, schemas,
+APIs, and storage mechanisms. Business rules remain authoritative for product
+behavior. Justify deviations with a concrete requirement or measured limitation.
+These defaults do not by themselves require rewriting existing storage.
+
+## 1. Browser-first processing
+
+Perform searching, filtering, sorting, grouping, and data manipulation in the
+browser wherever practical. Introduce server-side processing when required by
+correctness, access rules, or a concrete performance or scale requirement.
+
+The server remains authoritative for authorization, publication visibility,
+submission eligibility, and protection of accepted student work. Never send
+private content to an unauthorized browser and rely on browser filtering to
+hide it. Browser validation does not replace authoritative server checks.
+
+## 2. JSON-first persistence
+
+Prefer a single JSON document over normalized child rows when the collection:
+
+- Belongs to one user or logical entity.
+- Shares an authorization boundary and is normally loaded and saved as a unit.
+- Is searched and manipulated in the browser.
+- Does not require independent server-side querying of its individual records.
+
+Choose document boundaries by how data is authorized, loaded, and saved, not
+ownership alone. Class structure uses one JSON document per class, matching
+per-class saves and conflict detection. Keep independently controlled student
+work and access records separate from the editable class definition.
+
+## 3. D1 as persistence and synchronization
+
+Minimize D1 operations by design rather than optimizing unnecessary database
+operations afterward. Reuse cached data and check lightweight revision metadata
+before downloading unchanged documents where practical.
+
+Use IndexedDB for local drafts and cached application data; browser code
+performs local processing. Use D1 for durable server state and synchronization
+metadata, with authorization and authoritative validation enforced by server
+code. Store media bytes in R2.
+
+Document saves must be atomic and detect conflicting changes without silently
+overwriting newer work. Preserve local drafts when saving fails or conflicts
+occur. Follow the existing business rules for retries and manual recovery;
+these guarantees do not require speculative history or recovery systems.
+
+## 4. Relational storage requires justification
+
+Individual database rows are appropriate when the server must independently
+query, authorize, update, or enforce constraints on individual records, or when
+document size and concurrent editing justify them. Record the concrete reason
+in the relevant design document or change description.
+
+| Data | Preferred storage |
+| --- | --- |
+| Student personal tags | JSON per student |
+| Teacher personal preferences | JSON per teacher |
+| Class structure | JSON document per class |
+| UI preferences | JSON per user |
+| Enrollment and access control | Relational records |
+| Account, identity, and session records | Relational records |
+| Independent student submissions | Relational records |
+| Videos and attachments | File bytes in R2; ownership and access metadata in appropriate server storage |
+
+These are defaults, not a requirement to create a separate table or document
+for every entry. Reuse an existing document when its authorization and save
+boundaries fit. File references alone never grant access.
+
+## 5. Keep storage simple
+
+Use plain JSON by default. Introduce compression, chunking, additional indexes,
+or tables only when a concrete requirement or measured limitation justifies
+them. Reuse existing data and mechanisms before introducing new abstractions.
+Simplicity must preserve authorization, atomic writes, conflict detection, and
+protection against data loss.

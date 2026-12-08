@@ -3,7 +3,7 @@
 **Scope:** Classes 2 (the experimental, offline-first teacher workspace), with guidance for the eventual consolidation of the original Classes interface.  
 **Baseline:** main after [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252), commit `d2b478c`, December 5, 2026.
 
-This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Workspace versioning](classes2-workspace-versioning-migration.md) specify the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
+This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Per-class storage](classes2-per-class-storage.md) describes the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
 
 ## 1. Programming paradigm
 
@@ -290,16 +290,16 @@ Lifecycle commands now update the local tree. Protected student-work replacement
 
 ## 6. Offline workspace, media and student state
 
-1. A teacher edits a local working tree through explicit commands. Dialog Done updates that working copy; Save Workspace commits the frozen workspace and its explicit lifecycle intentions.
+1. A teacher edits a local working tree through explicit commands. Completed actions autosave the affected class; offline or failed saves preserve its local draft.
 2. IndexedDB retains the working copy and unsaved draft. The adapter updates the view from local state. Editing one browser tab at a time and cross-device version checks avoid silent loss.
-3. The browser validates, serializes and compresses the complete workspace once, then slices the compressed bytes into ordered parts of at most 1.8 MB. D1 stores the parts in `teacher_workspaces`.
+3. The browser validates, serializes and compresses each class independently. D1 stores per-class teacher and sanitized student payloads in `class_blobs`; see the per-class storage design for the protocol.
 4. The Worker persists opaque compressed bytes in one atomic revision-guarded D1 batch. The browser accepts only a matching save ID and next revision. Conflicts retain local drafts until explicit discard and reload; there is no comparison or forced overwrite.
 5. Student-facing documents are separately projected from published teacher content, with per-student access, eligibility and activity kept separate. Do not deliver the full private teacher workspace to students or merely hide answer keys in their UI.
 6. In the intended media integration, binary files are saved locally first, uploaded asynchronously to R2 and resolved through authorized references. A common media service handles caching, upload state, retries, retention, deduplication and access. A text-only edit need not upload a media file. The current isolated preview accepts synthetic references only and does not implement this full upload/playback pipeline.
 
 Assignment attempts, accepted student submissions, membership and teacher feedback are not editable properties of the teacher's instructional definition. They remain independently controlled records, referencing the assignment and version. `definition_revision` hashes instructional content and assessment fields; a meaningful change can require a new immutable definition. The planner preserves existing protected versions and creates a draft replacement when required. Old work remains attached to the original version.
 
-See [Workspace versioning](classes2-workspace-versioning-migration.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
+See [Per-class storage](classes2-per-class-storage.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
 
 ## 7. Further consolidation (not yet implemented)
 

@@ -1,20 +1,20 @@
 # Classes2 local-first startup and offline shell
 
 - The authenticated account identity is embedded in the `/classes2` HTML shell (`<meta name="classes2-account">` and `<meta name="classes2-user">`) after session verification so IndexedDB and the shared account header hydrate before any workspace API request. Unauthenticated requests redirect to `/login?next=%2Fclasses2`.
-- Independent IndexedDB records (`state` for active `active=1`, `inactive` for past `active=0`) are hydrated and rendered before contacting the server.
-- Dirty or pending startup and ordinary refresh make zero workspace API requests (no `/status`, no `/revisions`, no workspace `GET`, and no automatic save retries).
-- Offline startup makes zero server requests and renders locally cached active and inactive workspaces.
-- Clean online startup and refresh perform one lightweight `GET /api/classes-data/teacher/workspace/revisions` metadata check and conditionally download active (`active=1`) and/or inactive (`active=0`) compressed workspaces only when their server revision differs from the locally cached revision.
-- Explicit **Discard changes and reload** downloads the latest server active workspace first and replaces local IndexedDB state only after the download succeeds; failed downloads leave unsaved local drafts intact.
+- Per-class IndexedDB records are hydrated and rendered before contacting the server. See [per-class storage](classes2-per-class-storage.md) for persistence and synchronization details.
+- Online startup and refresh check `GET /api/classes-data/teacher/classes/revisions` and conditionally download new or changed clean classes. Dirty classes and classes with pending saves retain their local drafts while other classes refresh.
+- Offline startup renders locally cached classes without workspace API requests.
+- Completed actions autosave the affected class. Offline or failed saves retain local work for reconnect or **Save changes**; conflicts stop automatic saving for that class.
+- **Discard local changes and load latest** fetches the selected saved class before replacing its local draft; failed downloads leave unsaved changes intact. Discarding a new, never-saved class removes it locally.
 - `scripts/classes2-offline-build.mjs` builds a release-hashed asset closure from `classes2.html`, CSS links, ES module imports, and dedicated Web Worker URLs (`workspace-compression-worker.js`) into `/classes2-offline-sw.js`. Only `/classes2` navigations and its static assets (including its Web Worker module imports) are served from Cache Storage; API calls, writes, media, and original `/classes` remain network-only.
 
 ## Staging browser verification
 
 1. Open `/classes2` online and wait for "Ready for offline workspace editing (page and assets cached)."
-2. Create/edit a class without saving. Reload online; confirm the local draft renders with zero workspace API calls.
-3. Switch offline, reload `/classes2`, expand a class, open an editor, edit, and reload again; confirm assets and drafts survive offline with zero API calls.
-4. Reconnect and click **Save workspace**; verify revision advances, repeated saves replace rows, and normal saves never upload `active=0` or inactive classes.
-5. Verify clean reload performs only `/teacher/workspace/revisions` and skips downloading unchanged active/inactive workspaces.
-6. End/close a published class and save; verify `active=0` is saved and acknowledged first, then `active=1` is saved without the ended class, and the past class renders read-only (searchable, expandable, copyable, non-editable).
-7. Edit another class and click **Discard changes and reload**; confirm server state replaces local draft only after successful download.
+2. Go offline, edit a class, and reload; confirm cached assets and the local draft survive without workspace API requests.
+3. Reconnect and save pending changes; verify only the affected classes are saved and each accepted save advances its class revision.
+4. Refresh unchanged classes; confirm the per-class revisions check skips unnecessary payload downloads.
+5. Refresh while one class has a local draft; confirm it is preserved while changed clean classes update.
+6. End a published class and save; confirm its per-class active flag changes and it appears read-only in the archive without a transfer between workspace blobs.
+7. Create a cross-device save conflict; confirm automatic saving stops for that class and its local draft remains available. Use **Discard local changes and load latest** and verify replacement occurs only after a successful fetch.
 8. Open original `/classes` and confirm unrelated routes and assets remain unaffected.

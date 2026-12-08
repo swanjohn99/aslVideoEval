@@ -8,12 +8,16 @@ These instructions apply only to this repository and its subdirectories.
 - Do not add speculative abstractions, extra storage tables, version history, hashes, recovery systems, or compatibility layers for hypothetical future needs. Reuse existing data and mechanisms when they are sufficient.
 - Simplicity must preserve correctness, authorization, atomic writes, and protection against data loss required by the task. Explain any material tradeoff before implementing extra guarantees beyond the agreed scope.
 
+## Software design guidelines
+
+- Review [docs/software-design-guidelines.md](docs/software-design-guidelines.md) before proposing, designing, or implementing any new feature, database schema, API, or storage mechanism. Start with browser-first processing and JSON document persistence. Justify deviations with a concrete requirement or measured limitation. Preserve server-enforced authorization, atomic saves, conflict detection, and protection of accepted student work.
+
 ## Application business rules
 
 - Review [docs/business-rules.md](docs/business-rules.md) when discussing, planning, or changing product behavior.
 - Identify app-wide rules from confirmed decisions about user-visible behavior, permissions, or policy that hold regardless of implementation. When a discussion settles or changes such a rule, update that file as part of the same task. Replace any superseded rule and honor any narrower scope the user specifies.
 - Keep open proposals and technical choices in the relevant plan or design document. Recording the decision is a documentation change. Implement the behavior when the user requests implementation.
-- For Classes2 local-first workspace storage and startup architecture, review [docs/classes2-workspace-versioning-migration.md](docs/classes2-workspace-versioning-migration.md) and [docs/classes2-local-first-startup.md](docs/classes2-local-first-startup.md).
+- For Classes2 local-first workspace storage and startup architecture, review [docs/classes2-per-class-storage.md](docs/classes2-per-class-storage.md) and [docs/classes2-local-first-startup.md](docs/classes2-local-first-startup.md).
 - Review [docs/ui-design-guide.md](docs/ui-design-guide.md) when designing, proposing, or implementing UI changes.
 
 ## Pull before implementing
