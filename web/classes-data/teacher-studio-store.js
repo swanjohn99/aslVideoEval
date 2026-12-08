@@ -126,6 +126,15 @@ export function createTeacherBlobTransport({
       }
       const data=await res.json();
       return Array.isArray(data?.assets)?data.assets:[];
+    },
+    async readActivity(){
+      const res=await fetchImpl(API_PREFIX+'/teacher/activity',{credentials:'same-origin',cache:'no-store'});
+      if(!res.ok){
+        const body=await res.json().catch(()=>({}));
+        throw Object.assign(Error(body?.error?.message||'Teacher assignment activity failed'),body?.error||{},{status:res.status});
+      }
+      const data=await res.json();
+      return data?.classes&&typeof data.classes==='object'?data.classes:{};
     }
   };
 }
@@ -177,6 +186,8 @@ export function createTeacherStudioStore({
     }
   });
 
+  let activityByClass={};
+
   function recordCourse(record){
     if(!record||record.marked_for_deletion)return null;
     if(record.saved)return record.working||record.saved;
@@ -194,7 +205,7 @@ export function createTeacherStudioStore({
       }
     }
     const assets=Array.isArray(raw.meta?.assets)?raw.meta.assets:[];
-    return {courses,assets,memberCounts};
+    return {courses,assets,memberCounts,activityByClass:structuredClone(activityByClass)};
   }
 
   return {
@@ -233,7 +244,19 @@ export function createTeacherStudioStore({
           console.warn('Teacher asset metadata refresh deferred:',error.message);
           return {ok:false,assets:null};
         });
-      const [local,remoteRevisions]=await Promise.all([localPromise,transport.readRevisions()]);
+      const activityPromise=typeof transport.readActivity==='function'
+        ? Promise.resolve()
+            .then(()=>transport.readActivity())
+            .then(classes=>({ok:true,classes:classes&&typeof classes==='object'?classes:{}}))
+            .catch(error=>{
+              console.warn('Teacher assignment activity refresh deferred:',error.message);
+              return {ok:false,classes:null};
+            })
+        : Promise.resolve({ok:false,classes:null});
+      const [local,remoteRevisions,activityResult]=await Promise.all([localPromise,transport.readRevisions(),activityPromise]);
+      if(activityResult.ok){
+        activityByClass=activityResult.classes;
+      }
       const localClasses=local.classes||{};
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;

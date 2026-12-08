@@ -23,10 +23,18 @@ export function createClassesAdapter({
   const classStore=store||createClassStore(namespace,{
     ...(globalThis.indexedDB?{}:{storage:createMemoryClassStorage()})
   });
-  let records={},meta={organizer_preferences:{}},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
+  let records={},meta={organizer_preferences:{}},assignmentActivity={},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
   const sendingClasses=new Set();
   const memberCounts=new Map();
   const reprocessAfterRelease=new Set();
+  const lockedIdsForClass=classId=>{
+    const map=assignmentActivity[classId]||{};
+    const ids=new Set();
+    for(const [assignmentId,counts] of Object.entries(map)){
+      if(Number(counts?.students_started||0)>0)ids.add(assignmentId);
+    }
+    return ids;
+  };
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
   const controller=createClassBlobController({
@@ -141,6 +149,7 @@ export function createClassesAdapter({
       conflictCount:conflictList.length,
       rejectedCount:rejectedList.length,
       classStates,
+      assignmentActivity:structuredClone(assignmentActivity),
       dashboard:rendered,
       studioClasses:filterTeacherStudioClasses(savedAll)
     };
@@ -252,8 +261,14 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      const remoteList=await transport.readRevisions();
+      const activityPromise=typeof transport.readActivity==='function'
+        ? Promise.resolve().then(()=>transport.readActivity()).catch(()=>null)
+        : Promise.resolve(null);
+      const [remoteList,remoteActivity]=await Promise.all([transport.readRevisions(),activityPromise]);
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
+      if(remoteActivity&&typeof remoteActivity==='object'){
+        assignmentActivity=remoteActivity;
+      }
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
 
       // Remove clean local classes that were deleted on the server.
@@ -344,6 +359,7 @@ export function createClassesAdapter({
     const isClassCreate=command.type==='create'&&command.kind==='class';
     const isClassCopy=command.type==='copy';
     const targetClassId=isClassCreate?null:findClassIdForTarget(command.target_id);
+    const classLockedIds=targetClassId?lockedIdsForClass(targetClassId):new Set();
     const isClassDelete=command.type==='delete'&&targetClassId&&command.target_id===targetClassId;
 
     if(!isClassCreate&&!isClassCopy&&targetClassId){
@@ -351,7 +367,7 @@ export function createClassesAdapter({
       if(targetRec?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
     }
 
-    if(isClassDelete){
+    if(isClassDelete&&classLockedIds.size===0){
       const targetRec=records[targetClassId];
       const next=await classStore.markClassForDeletion(targetClassId,targetRec.serial);
       if(next===null){
@@ -369,7 +385,7 @@ export function createClassesAdapter({
 
     const existingIds=new Set(Object.keys(records));
     const currentWorkspace={schema_version:1,teacher_id:String(namespace.accountId),revision:0,classes:active};
-    const {workspace:nextWorkspace}=applyCommand(currentWorkspace,command,{now,inactiveClasses:inactive});
+    const {workspace:nextWorkspace}=applyCommand(currentWorkspace,command,{now,inactiveClasses:inactive,lockedIds:classLockedIds});
 
     let affectedClass=null;
     if(isClassCreate||isClassCopy){

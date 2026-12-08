@@ -267,14 +267,20 @@ export class CloudflareStorage extends CloudCacheStorage {
       snapshot = await this.teacherClassStore.hydrate();
     }
     this.lastTeacherSnapshot = snapshot;
-    const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {memberCounts: snapshot.memberCounts});
+    const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {
+      memberCounts: snapshot.memberCounts,
+      activityByClass: snapshot.activityByClass
+    });
     this.lastTeacherProjection = projected;
     return projected;
   }
   async findTeacherDraftTarget(target = {}) {
     if (!this.teacherClassStore) return null;
     const snapshot = this.lastTeacherSnapshot || await this.teacherClassStore.hydrate();
-    return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {memberCounts: snapshot.memberCounts});
+    return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {
+      memberCounts: snapshot.memberCounts,
+      activityByClass: snapshot.activityByClass
+    });
   }
   prefetchOperationalState(view = this.view) {
     if (!view || studioConnectivity.isOffline()) return null;

@@ -326,3 +326,8 @@ body.written-only-review .bottom-bar{display:none}
 .studio-library-menu>nav a{display:block;padding:8px 10px;border-radius:5px;color:var(--text);text-decoration:none;font-size:.82rem;white-space:nowrap}
 .studio-library-menu>nav a:hover,.studio-library-menu>nav a:focus-visible{background:var(--soft)}
 @media(max-width:800px){.studio-library-menu>nav{left:auto;right:0}}
+
+/* Distinct indicator separating instructional study material from discussion comments */
+.unit-comment.is-instruction{border-left:3px solid var(--warm);background:#252f28}
+.unit-instruction-badge{display:inline-flex;align-items:center;padding:2px 8px;border:1px solid var(--warm);border-radius:999px;background:rgba(240,185,90,.16);color:var(--warm);font-size:.66rem;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+

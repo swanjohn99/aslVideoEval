@@ -53,6 +53,10 @@ export function createPreviewTransport(){
         };
       });
     },
+    async readActivity(){
+      const data=await request('/teacher/activity');
+      return data?.classes&&typeof data.classes==='object'?data.classes:{};
+    },
     async readClass(classId){
       const res=await fetch(api+'/teacher/classes/'+encodeURIComponent(classId),{credentials:'same-origin',cache:'no-store'});
       if(res.status===404)return null;

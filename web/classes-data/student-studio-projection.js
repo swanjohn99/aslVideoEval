@@ -64,7 +64,7 @@ function projectAssessmentFields(assessment){
   };
 }
 
-function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null,includeDrafts=false}={}){
+function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null,activityByClass=null,includeDrafts=false}={}){
   const isTeacher=relationship==='teaching';
   const allowDrafts=isTeacher&&includeDrafts;
   const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
@@ -126,6 +126,9 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
             const assessmentFields=projectAssessmentFields(item.assessment);
             const videoAsset=item.asset_id?assetById.get(item.asset_id):null;
             const groupId=item.group_id??item.id;
+            const activity=isTeacher?activityByClass?.[course.id]?.[item.id]:null;
+            const studentsStarted=Number(activity?.students_started||0);
+            const studentsSubmitted=Number(activity?.students_submitted||0);
             const assignment={
               id:item.id,
               unit_id:unit.id,
@@ -157,6 +160,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               ...assessmentFields,
               assessment:item.assessment??null,
               ...(isTeacher&&Array.isArray(item.submission_student_ids)?{submission_student_ids:[...item.submission_student_ids]}:{}),
+              ...(isTeacher?{students_started:studentsStarted,students_submitted:studentsSubmitted,student_started:studentsStarted>0}:{}),
               group_id:groupId,
               replacement_group_id:groupId,
               version:Number.isSafeInteger(item.version)?item.version:1,
@@ -245,15 +249,15 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
   return {classes_participating:classes,...rest};
 }
 
-export function projectTeacherStudioData(courses=[],assets=[],now=Date.now(),{memberCounts=null,includeDrafts=false}={}){
-  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'teaching',memberCounts,includeDrafts});
+export function projectTeacherStudioData(courses=[],assets=[],now=Date.now(),{memberCounts=null,activityByClass=null,includeDrafts=false}={}){
+  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'teaching',memberCounts,activityByClass,includeDrafts});
   return {classes_teaching:classes,...rest};
 }
 
-export function findTeacherStudioDraftTarget(courses=[],assets=[],target={},now=Date.now(),{memberCounts=null}={}){
+export function findTeacherStudioDraftTarget(courses=[],assets=[],target={},now=Date.now(),{memberCounts=null,activityByClass=null}={}){
   const {classId=null,unitId=null,lessonId=null,assignmentId=null}=target||{};
   if(!lessonId&&!assignmentId)return null;
-  const full=projectTeacherStudioData(courses,assets,now,{memberCounts,includeDrafts:true});
+  const full=projectTeacherStudioData(courses,assets,now,{memberCounts,activityByClass,includeDrafts:true});
   for(const course of full.classes_teaching||[]){
     if(classId&&course.id!==classId)continue;
     for(const unit of course.units||[]){

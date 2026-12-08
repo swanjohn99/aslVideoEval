@@ -219,7 +219,7 @@ test('Classes2 enables Delete class for inactive classes while keeping edits and
   const deleted=applyCommand(workspace,{type:'delete',target_id:'c-past'},{now:()=>now}).workspace;
   assert.deepEqual(deleted.classes,[]);
 
-  assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled\)/);
+  assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null\)/);
   assert.match(entry,/Delete '\+kind,[^]+?!canDelete\]/);
   assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
   assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
@@ -266,5 +266,66 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   );
   assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
 });
+
+test('Classes2 lock-safe delete preserves locked assignments and ancestors, replace closes predecessor and creates draft v2, and UI warns on unpublish',()=>{
+  const now=Date.UTC(2026,11,8,12,0);
+  const workspace={
+    classes:[{
+      id:'c1',title:'ASL 101',publication_state:'published',starts_at:now-10_000,ends_at:null,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,revision:1,
+      units:[
+        {
+          id:'u1',title:'Unit 1',publication_state:'published',starts_at:now-10_000,ends_at:null,
+          items:[
+            {id:'a-locked',type:'assignment',title:'Locked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Original',asset_id:null,group_id:'a-locked',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:['s1','s2','s3'],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
+            {id:'a-open',type:'assignment',title:'Unlocked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Open',asset_id:null,group_id:'a-open',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:[],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
+            {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Read',asset_id:null}
+          ]
+        },
+        {
+          id:'u-empty',title:'Unit 2',publication_state:'published',starts_at:now-10_000,ends_at:null,
+          items:[{id:'l2',type:'lesson',title:'Lesson 2',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Read 2',asset_id:null}]
+        }
+      ]
+    }]
+  };
+  const lockedIds=new Set(['a-locked']);
+
+  assert.throws(()=>applyCommand(workspace,{type:'delete',target_id:'a-locked'},{now:()=>now,lockedIds}),{code:'ASSIGNMENT_LOCKED'});
+
+  const afterUnitDelete=applyCommand(workspace,{type:'delete',target_id:'u1'},{now:()=>now,lockedIds}).workspace;
+  assert.deepEqual(afterUnitDelete.classes[0].units[0].items.map(i=>i.id),['a-locked']);
+
+  const afterClassDelete=applyCommand(workspace,{type:'delete',target_id:'c1'},{now:()=>now,lockedIds}).workspace;
+  assert.equal(afterClassDelete.classes.length,1);
+  assert.deepEqual(afterClassDelete.classes[0].units.map(u=>u.id),['u1']);
+  assert.deepEqual(afterClassDelete.classes[0].units[0].items.map(i=>i.id),['a-locked']);
+
+  const afterReplace=applyCommand(workspace,{
+    type:'replace',
+    target_id:'a-locked',
+    new_id:'a-locked-v2',
+    submitted_student_ids:['s1'],
+    fields:{assessment:{type:'submission',response_mode:'video',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}}
+  },{now:()=>now,lockedIds}).workspace;
+  const items=afterReplace.classes[0].units[0].items;
+  assert.equal(items[0].id,'a-locked');
+  assert.equal(items[0].closes_at,now);
+  assert.equal(items[0].close_origin,'manual_close');
+  assert.deepEqual(items[0].submission_student_ids,['s1']);
+  assert.equal(items[1].id,'a-locked-v2');
+  assert.equal(items[1].publication_state,'draft');
+  assert.equal(items[1].group_id,'a-locked');
+  assert.equal(items[1].version,2);
+  assert.equal(items[1].predecessor_id,'a-locked');
+  assert.deepEqual(items[1].submission_student_ids,['s2','s3']);
+  assert.equal(items[1].assessment.continuous_recording,true);
+
+  const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
+  assert.match(entry,/classes2-activity-meta/);
+  assert.match(entry,/confirmUnpublishIfLocked/);
+  assert.match(entry,/type:'replace'/);
+  assert.match(nodeEditor,/classes2-lock-banner/);
+});
+
 
 

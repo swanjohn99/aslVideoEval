@@ -39,7 +39,7 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   }
   return sections;
 }
-export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,canEdit,onDone,onEditInStudio}){
+export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
   const dialog=el('dialog','class-settings-dialog classes2-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);msg.setAttribute('role','alert');
@@ -47,6 +47,17 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   const details=section('details',item&&!renameOnly?'Details':'');
   details.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
   const sections=composeNodeSections({kind,item,course,renameOnly,classOptions});
+  if(kind==='assignment'&&item&&!renameOnly&&Number(lockedActivity?.students_started||0)>0){
+    const started=Number(lockedActivity.students_started);
+    const submitted=Number(lockedActivity.students_submitted||0);
+    const banner=el('div','classes2-lock-banner');
+    banner.setAttribute('role','note');
+    banner.append(
+      el('strong','',`Students have started this assignment (${started} started · ${submitted} submitted).`),
+      el('p','','Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement for students who have not yet submitted.')
+    );
+    body.append(banner);
+  }
   body.append(details,...sections.map(s=>s.element));
   if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
     const callout=section('studio-authoring','Studio content');

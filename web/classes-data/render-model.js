@@ -107,7 +107,7 @@ function copyClass(source,id,name,allocate){
 }
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
-export function applyCommand(input,command,{allocate=newId,now=Date.now,inactiveClasses=[]}={}){
+export function applyCommand(input,command,{allocate=newId,now=Date.now,inactiveClasses=[],lockedIds=new Set()}={}){
   const workspace=copy(input);
   let hit=command.target_id?locate(workspace,command.target_id):null;
   const inactiveHit=!hit&&command.target_id?locateInClasses(inactiveClasses,command.target_id):null;
@@ -120,6 +120,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
   if(hit&&command.type!=='copy'&&!(command.type==='delete'&&hit.kind==='class')&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
+  const isLocked=id=>lockedIds instanceof Set?lockedIds.has(id):Array.isArray(lockedIds)?lockedIds.includes(id):false;
   switch(command.type){
     case 'patch':{
       need();const fields=command.fields||{};
@@ -135,6 +136,47 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         }
       }
       if(entity.type==='lesson'||entity.type==='assignment')validateInstructionalContent(entity);
+      break;
+    }
+    case 'replace':{
+      need();
+      if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
+      const instant=now();
+      const priorRoster=Array.isArray(entity.submission_student_ids)?copy(entity.submission_student_ids):[];
+      const submittedSet=new Set(Array.isArray(command.submitted_student_ids)?command.submitted_student_ids:[]);
+      // Close the previous version to new submissions.
+      entity.closes_at=Math.min(entity.closes_at??instant,instant);
+      entity.close_origin='manual_close';
+      if(submittedSet.size){
+        entity.submission_student_ids=priorRoster.filter(id=>submittedSet.has(id));
+      }
+      // Build the draft replacement starting from the previous version's definition and eligible list.
+      const replacementId=command.new_id||allocate();
+      if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
+      const nextVersion=Math.max(1,Number(entity.version)||1)+1;
+      const replacement={
+        ...copy(entity),
+        id:replacementId,
+        publication_state:'draft',
+        group_id:entity.group_id||entity.id,
+        version:nextVersion,
+        predecessor_id:entity.id,
+        closes_at:null,
+        close_origin:null,
+        submission_student_ids:submittedSet.size?priorRoster.filter(id=>!submittedSet.has(id)):priorRoster
+      };
+      delete replacement.definition_revision;
+      const fields=command.fields||{};
+      patch(replacement,fields);
+      if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
+      if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
+      if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='scheduled';
+      else if(replacement.due_at!=null){
+        replacement.closes_at=shiftCalendarDays(replacement.due_at,replacement.grace_days??0,hit.course?.timezone||'UTC');
+        replacement.close_origin='scheduled';
+      }
+      validateInstructionalContent(replacement);
+      hit.records.splice(hit.index+1,0,replacement);
       break;
     }
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
@@ -165,7 +207,34 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     case 'copy':need();if(hit.kind!=='class')fail('INVALID_EDIT','Copy requires a class.');
       {const id=command.new_id||allocate();if(locate(workspace,id))fail('INVALID_EDIT','Duplicate copy ID.');
       workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',allocate));}break;
-    case 'delete':need();hit.records.splice(hit.index,1);break;
+    case 'delete':{
+      need();
+      if(hit.kind==='assignment'&&isLocked(entity.id)){
+        fail('ASSIGNMENT_LOCKED','Cannot delete this assignment because students have already started working on it.');
+      }
+      if(hit.kind==='unit'){
+        const lockedItems=arrays(entity.items).filter(i=>i.type==='assignment'&&isLocked(i.id));
+        if(lockedItems.length){
+          entity.items=lockedItems;
+          break;
+        }
+      }
+      if(hit.kind==='class'){
+        const retainedUnits=[];
+        for(const unit of arrays(entity.units)){
+          const lockedItems=arrays(unit.items).filter(i=>i.type==='assignment'&&isLocked(i.id));
+          if(lockedItems.length){
+            retainedUnits.push({...unit,items:lockedItems});
+          }
+        }
+        if(retainedUnits.length){
+          entity.units=retainedUnits;
+          break;
+        }
+      }
+      hit.records.splice(hit.index,1);
+      break;
+    }
     case 'lifecycle':{
       need();const operation=command.operation;
       if(!['draft','publish','publish_all','close'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');

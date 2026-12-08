@@ -608,4 +608,73 @@ test('createTeacherStudioStore.sync fetches revisions/assets and changed classes
   assert.equal(maxConcurrentClasses,2,'changed classes should download concurrently');
 });
 
+test('Teacher Studio projects student_started from activityByClass, switches Instruction vs Comment labels for lessons & assignments, and timed evaluations require online start',async()=>{
+  const quizItem={
+    id:'pub-quiz',type:'assignment',title:'Published Quiz',publication_state:'published',
+    starts_at:1000,ends_at:null,description:'Quiz prompt',asset_id:null,
+    group_id:'pub-quiz',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    submission_student_ids:[],
+    assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
+  };
+  quizItem.definition_revision=await definitionRevision(quizItem);
+  const c1=await makeCourse('c-act','ASL Activity',{
+    units:[{id:'u-act',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[quizItem]}]
+  });
+  const memory=createMemoryClassStorage();
+  const store=createTeacherStudioStore({
+    accountId:'teacher-act',
+    origin:'https://example.test',
+    storage:memory,
+    transport:{
+      async readRevisions(){return [{class_id:'c-act',active:1,revision:1,student_revision:1,updated_at:100,member_count:3}];},
+      async readAssets(){return [];},
+      async readActivity(){return {'c-act':{'pub-quiz':{students_started:2,students_submitted:1}}};},
+      async readClass(){return {class_id:'c-act',active:1,revision:1,student_revision:1,course:c1};}
+    }
+  });
+  const synced=await store.sync();
+  assert.deepEqual(synced.activityByClass,{'c-act':{'pub-quiz':{students_started:2,students_submitted:1}}});
+
+  const projected=projectTeacherStudioData(synced.courses,synced.assets,Date.now(),{
+    memberCounts:synced.memberCounts,
+    activityByClass:synced.activityByClass
+  });
+  const quiz=projected.assignments.find(a=>a.id==='pub-quiz');
+  assert.equal(quiz.students_started,2);
+  assert.equal(quiz.students_submitted,1);
+  assert.equal(quiz.student_started,true);
+
+  const {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem,composerModeLabels}=await import('../../../web/unit-discussion.js');
+  // Student start locks the assignment even before any thread comment exists
+  assert.equal(hasStudentSubmissionLock(quiz,[]),true);
+  assert.equal(shouldStoreTeacherCommentInItem({item:quiz,studentThreads:[]}),false);
+
+  // Unlocked assignment and draft lesson both use Instruction mode labels
+  const unlockedAssign={...quiz,student_started:false,students_started:0};
+  assert.equal(shouldStoreTeacherCommentInItem({item:unlockedAssign,studentThreads:[]}),true);
+  const draftLesson={id:'l-draft',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'draft'};
+  assert.equal(shouldStoreTeacherCommentInItem({item:draftLesson,studentThreads:[],isDraftIsolated:true}),true);
+  const pubLesson={id:'l-pub',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'published'};
+  assert.equal(shouldStoreTeacherCommentInItem({item:pubLesson,studentThreads:[],isDraftIsolated:false}),false);
+
+  const instrLabels=composerModeLabels({isStudyMaterial:true,hasVideo:false});
+  assert.equal(instrLabels.openButton,'+ Add instructions');
+  assert.equal(instrLabels.recordButton,'Record instruction video');
+  assert.equal(instrLabels.uploadButton,'Upload instruction video');
+
+  const commentLabels=composerModeLabels({isStudyMaterial:false,hasVideo:false});
+  assert.equal(commentLabels.openButton,'+ Add comment');
+  assert.equal(commentLabels.recordButton,'Record video comment');
+  assert.equal(commentLabels.uploadButton,'Upload video comment');
+
+  const {readFileSync}=await import('node:fs');
+  const discussionSrc=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(discussionSrc,/unit-instruction-badge/);
+  assert.match(discussionSrc,/Instruction video/);
+  const timedSrc=readFileSync(new URL('../../../web/timed-evaluation.js',import.meta.url),'utf8');
+  assert.match(timedSrc,/studentResponseStore\.markStarted/);
+  assert.match(timedSrc,/Timed evaluations require an internet connection to start/);
+});
+
+
 

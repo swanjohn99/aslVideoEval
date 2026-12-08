@@ -120,8 +120,8 @@ function summarizeRichText(description, fallback = '') {
 }
 
 // Pre-lock teacher videos and text comments on an assignment belong to the assignment itself
-// (its study material). Once the first student submission locks the assignment, subsequent
-// teacher comments belong to the separate comments thread as clarifications or replies.
+// (its study material). Once the first student starts working and locks the assignment,
+// subsequent teacher comments belong to the separate comments thread as clarifications or replies.
 export function hasStudentSubmissionLock(item, studentThreads = []) {
   if (!item?.is_assignment) return false;
   if (item.locked || item.student_started) return true;
@@ -134,6 +134,31 @@ export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDr
   if (!item.class_blobs || !item.class_id || !item.id) return false;
   if (item.is_assignment) return !hasStudentSubmissionLock(item, studentThreads);
   return Boolean(isDraftIsolated || item.publication_state === 'draft');
+}
+
+export function composerModeLabels({isStudyMaterial = false, hasVideo = false} = {}) {
+  if (isStudyMaterial) {
+    return {
+      openButton: '+ Add instructions',
+      stageButton: 'Add instructions',
+      heading: hasVideo ? 'Add timestamped instructions' : 'Add instructions',
+      placeholder: 'Add instructions for students…',
+      recordButton: 'Record instruction video',
+      uploadButton: 'Upload instruction video',
+      recordTitle: 'Record instruction video',
+      previewTitle: 'Preview instruction video'
+    };
+  }
+  return {
+    openButton: '+ Add comment',
+    stageButton: 'Add comment',
+    heading: hasVideo ? 'Add a timestamped comment' : 'Add a comment',
+    placeholder: 'Share what you noticed…',
+    recordButton: 'Record video comment',
+    uploadButton: 'Upload video comment',
+    recordTitle: 'Record video comment',
+    previewTitle: 'Preview video comment'
+  };
 }
 
 export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null}) {
@@ -426,11 +451,40 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
     $('[data-preview-feedback]').hidden = !attached;
     $('[data-remove-feedback]').hidden = !attached;
+    syncComposerLabels();
     for (const selector of ['[data-record-feedback]', '[data-quick-record]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) {
       $(selector).disabled = posting || !!(selected && readPending(selected));
     }
     for (const node of root.querySelectorAll('[data-timestamp]')) {
       node.classList.toggle('active', Math.abs(Number(node.dataset.timestamp) - player.currentTime) < 2);
+    }
+  }
+
+  function isInstructionAuthoringMode() {
+    return Boolean(isTeacher && !replyTarget && usesStudyComments(selected, blobState));
+  }
+
+  function syncComposerLabels() {
+    const labels = composerModeLabels({
+      isStudyMaterial: isInstructionAuthoringMode(),
+      hasVideo: hasStageVideo()
+    });
+    const openBtn = $('[data-open-composer]');
+    if (openBtn) openBtn.textContent = labels.openButton;
+    const stageBtn = $('[data-feedback]');
+    if (stageBtn) stageBtn.textContent = labels.stageButton;
+    const heading = $('[data-composer-heading]');
+    if (heading) heading.textContent = labels.heading;
+    const bodyInput = $('#unit-comment-body');
+    if (bodyInput) bodyInput.placeholder = labels.placeholder;
+    const recordBtn = $('[data-record-feedback]');
+    if (recordBtn) recordBtn.textContent = labels.recordButton;
+    const uploadBtn = $('[data-upload-feedback]');
+    if (uploadBtn) uploadBtn.textContent = labels.uploadButton;
+    const quickRecordBtn = $('[data-quick-record]');
+    if (quickRecordBtn) {
+      const icon = quickRecordBtn.querySelector('svg');
+      quickRecordBtn.replaceChildren(...(icon ? [icon, document.createTextNode(' ' + labels.recordButton)] : [labels.recordButton]));
     }
   }
 
@@ -721,7 +775,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-composer-timestamp]').hidden = !hasVideo;
     $('[data-capture]').hidden = !hasVideo;
     $('[data-captured]').hidden = !hasVideo;
-    $('[data-composer-heading]').textContent = hasVideo ? 'Add a timestamped comment' : 'Add a comment';
+    syncComposerLabels();
 
     if (focusedComment) {
       $('[data-description]').hidden = true;
@@ -739,7 +793,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         });
       } else {
         focusedTextSection.hidden = false;
-        focusedTextHeading.textContent = `Comment by ${focusedComment.author_name}`;
+        focusedTextHeading.textContent = focusedComment.is_study_material
+          ? `Instructions by ${focusedComment.author_name}`
+          : `Comment by ${focusedComment.author_name}`;
         focusedTextBody.textContent = focusedComment.body || '';
       }
     } else {
@@ -776,6 +832,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   function renderComments() {
     const list = $('[data-comments]');
     list.replaceChildren();
+    syncComposerLabels();
     const {items: visible, hiddenByStudent} = sortAndFilterThreadComments(comments, {
       filter: commentFilter,
       sortMode: commentSort,
@@ -793,7 +850,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     for (const item of visible) {
       const article = document.createElement('article');
       const isSelected = (item.is_prompt && !focusedComment) || (focusedComment && focusedComment.id === item.id);
-      article.className = `unit-comment${isSelected ? ' selected' : ''}${item.status === 'draft' ? ' is-draft' : ''}${item.is_prompt ? ' is-prompt' : ''}`;
+      article.className = `unit-comment${isSelected ? ' selected' : ''}${item.status === 'draft' ? ' is-draft' : ''}${item.is_prompt ? ' is-prompt' : ''}${item.is_study_material ? ' is-instruction' : ''}`;
       if (item.timestamp != null && !focusedComment && selected?.asset_id) article.dataset.timestamp = item.timestamp;
 
       const heading = document.createElement('header');
@@ -802,8 +859,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       heading.append(author);
       if (item.is_prompt) {
         const badge = document.createElement('span');
-        badge.className = 'unit-teacher-badge';
-        badge.textContent = selected?.is_assignment ? 'Assignment' : 'Prompt';
+        badge.className = 'unit-instruction-badge';
+        badge.textContent = selected?.is_assignment ? 'Assignment' : 'Instructions';
+        heading.append(badge);
+      } else if (item.is_study_material) {
+        const badge = document.createElement('span');
+        badge.className = 'unit-instruction-badge';
+        badge.textContent = item.asset_id ? 'Instruction video' : 'Instruction';
         heading.append(badge);
       } else if (item.is_teacher) {
         const badge = document.createElement('span');
@@ -1344,7 +1406,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (!selected || posting) return;
     captureForVideo();
     const id = draftKey(selected);
-    void recordStudentSubmission({title: 'Record video comment', onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
+    const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: hasStageVideo()});
+    void recordStudentSubmission({title: labels.recordTitle, onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
       .catch(error => say(error.message, true));
   };
   $('[data-record-feedback]').onclick = startCommentRecording;
@@ -1355,11 +1418,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     event.target.value = '';
     if (!id || !file || posting) return;
     if (!isVideoFile(file)) { say('Choose a video file.', true); return; }
-    openVideoPopup({file, title: 'Preview video comment', onUse: () => saveCommentFile(file, id, {autoPublish: true}), isUploader: true});
+    const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: hasStageVideo()});
+    openVideoPopup({file, title: labels.previewTitle, onUse: () => saveCommentFile(file, id, {autoPublish: true}), isUploader: true});
   };
   $('[data-preview-feedback]').onclick = () => {
     const localId = draft()?.localId;
-    if (localId) openVideoPopup({assetId: localId, storage, title: 'Preview video comment', isUploader: true});
+    const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: hasStageVideo()});
+    if (localId) openVideoPopup({assetId: localId, storage, title: labels.previewTitle, isUploader: true});
   };
   $('[data-remove-feedback]').onclick = () => {
     const entryDraft = draft();
