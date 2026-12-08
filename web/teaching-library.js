@@ -168,9 +168,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   async function openEntryInStudio(item=null){
     if(saving)return;
+    const onStatus=(message,info)=>notify(message,Boolean(info?.isError));
     if(item){
       const url=libraryStudioEditUrl(item);
-      if(url&&confirmDiscard())openStudioTab(url);
+      if(url&&confirmDiscard())await openStudioTab(url,{onStatus});
       return;
     }
     let id=selectedId;
@@ -179,7 +180,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(!id)return;
     }
     const url=libraryStudioEditUrl({id,library_type:currentType});
-    if(url)openStudioTab(url);
+    if(url)await openStudioTab(url,{onStatus});
   }
 
   const dirty = () => snapshot(editor)!==baseline;

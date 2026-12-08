@@ -279,7 +279,7 @@ async function openInStudio({kind,item,unit,course}){
     const after=classState(course.id);
     if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
   }
-  openStudioTab(url);
+  await openStudioTab(url,{accountId:account,onStatus:message=>error(message)});
 }
 function contentRow(item,unit,course,enabled,match){
   const group=el('div','ordered-content-group'),row=el('div','ordered-content-row');
