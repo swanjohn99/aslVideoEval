@@ -5,8 +5,7 @@ import {
   saveComposerDraft,
   loadComposerDraft,
   clearComposerDraft,
-  hasUnsavedComposerDraft,
-  isPromptEditorDirty
+  hasUnsavedComposerDraft
 } from '../web/studio-draft-state.js';
 
 function memoryStorage() {
@@ -58,15 +57,4 @@ test('composer drafts persist text, video metadata, and replyTarget locally and 
   saveComposerDraft(store, 'teacher-1', 'assignment:a-1', {body: 'Draft'}, null);
   clearComposerDraft(store, 'teacher-1', 'assignment:a-1');
   assert.equal(loadComposerDraft(store, 'teacher-1', 'assignment:a-1'), null);
-});
-
-test('isPromptEditorDirty detects unsaved title, body, or prompt video changes', () => {
-  const baseline = {title: 'Week 1', body: 'Sign hello', assetId: 'asset-1'};
-  assert.equal(isPromptEditorDirty(baseline, {title: 'Week 1', body: 'Sign hello', assetId: 'asset-1'}), false);
-  assert.equal(isPromptEditorDirty(baseline, {title: ' Week 1 ', body: 'Sign hello', assetId: 'asset-1'}), false);
-  assert.equal(isPromptEditorDirty(baseline, {title: 'Week 2', body: 'Sign hello', assetId: 'asset-1'}), true);
-  assert.equal(isPromptEditorDirty(baseline, {title: 'Week 1', body: 'Sign goodbye', assetId: 'asset-1'}), true);
-  assert.equal(isPromptEditorDirty(baseline, {title: 'Week 1', body: 'Sign hello', assetId: 'asset-2'}), true);
-  assert.equal(isPromptEditorDirty(baseline, {title: 'Week 1', body: 'Sign hello', assetId: null}), true);
-  assert.equal(isPromptEditorDirty(null, baseline), false);
 });

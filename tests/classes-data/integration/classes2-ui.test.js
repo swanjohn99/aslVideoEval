@@ -252,8 +252,14 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   assert.doesNotMatch(nodeEditor,/instructional-editor/);
   assert.doesNotMatch(assessment,/quizQuestionEditor|classes2-type-switch/);
   assert.doesNotMatch(css,/classes2-instructional-editor|classes2-rich-text|classes2-type-switch/);
-  assert.match(app,/pendingStudioEditPrompt = studioStartupParams\.get\('edit'\) === '1'/);
-  assert.match(discussion,/initialEditPrompt = false/);
+  assert.doesNotMatch(discussion,/Edit prompt|data-prompt-editor|Instructions \/ text|unit-prompt-editor/);
+  assert.match(discussion,/data-edit-title-btn[^>]*aria-label="Edit title"/);
+  assert.match(discussion,/data-title-editor/);
+  assert.ok(
+    discussion.indexOf('<form data-form>') < discussion.indexOf('<div class="unit-comment-list" data-comments></div>'),
+    'Comment composer (Add a comment + record/upload) should appear above the comments list'
+  );
+  assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
 });
 
 

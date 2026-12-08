@@ -159,7 +159,6 @@ const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 claimStudioWindowName();
 const studioStartupParams = new URLSearchParams(location.search);
-let pendingStudioEditPrompt = studioStartupParams.get('edit') === '1';
 let pendingStudioFromClasses = studioStartupParams.get('from') === 'classes2';
 let pendingStudioFromLibrary = studioStartupParams.get('from') === 'library';
 const requestedLibraryEntryId = studioStartupParams.get('library_entry');
@@ -2311,7 +2310,7 @@ function emptyClassesMode() {
 function syncWrittenReviewPanel(){
   let pane=$('written-review-panel');
   const context=lmsAssignmentContext(state?.session.assignment_id);
-  const show=cloudStorage&&isLmsTeacher&&context&&(!studioTabbed()||studioKind==='assignments')&&!unitDiscussionContext;
+  const show=cloudStorage&&isLmsTeacher&&context&&(!studioTabbed()||studioKind==='assignments')&&!unitDiscussionContext&&!context.assignment?.class_blobs&&!studioLibraryEntry;
   const writtenOnly=!!(show&&context.assignment.text_response_required&&!context.assignment.video_response_required&&!Number(context.assignment.quiz_question_count)&&!state.submissions.some(row=>row.assignment_id===context.assignment.id&&row.asset_id));
   document.body.classList.toggle('written-only-review',writtenOnly);
   if(!show){if(pane)pane.hidden=true;return;}
@@ -2500,13 +2499,11 @@ function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
   const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
-  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
   const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
-  pendingStudioEditPrompt = false;
   pendingStudioFromClasses = false;
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,
-    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,initialEditPrompt,fromClasses
+    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,fromClasses
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2536,9 +2533,7 @@ function renderAssignmentDiscussion(context) {
       }))
     )
   );
-  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
   const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
-  pendingStudioEditPrompt = false;
   pendingStudioFromClasses = false;
   unitDiscussion = mountUnitDiscussion(root, {
     entry,
@@ -2552,7 +2547,6 @@ function renderAssignmentDiscussion(context) {
       else applyAssignmentSelection(neighbor.item.id);
     },
     onItemUpdated: syncEditedStudioItem,
-    initialEditPrompt,
     fromClasses
   });
 }
@@ -2612,9 +2606,7 @@ function renderLibraryDiscussion() {
     video_asset_id: studioLibraryEntry.asset_id || null,
     comments_private: studioLibraryEntry.library_type === 'assignment'
   };
-  const initialEditPrompt = Boolean(pendingStudioEditPrompt && isLmsTeacher);
   const backHref = libraryUrl(studioLibraryEntry.library_type === 'assignment' ? 'assignment' : 'unit');
-  pendingStudioEditPrompt = false;
   pendingStudioFromLibrary = false;
   unitDiscussion = mountUnitDiscussion(root, {
     entry,
@@ -2622,7 +2614,6 @@ function renderLibraryDiscussion() {
     userId: lmsUser?.id,
     storage,
     entries: [],
-    initialEditPrompt,
     backHref,
     backLabel: 'Back to Library',
     onSavePrompt: patch => saveLibraryEntryContent(patch),

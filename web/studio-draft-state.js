@@ -71,12 +71,3 @@ export function clearComposerDraft(storage, userId, targetId) {
     storage.removeItem(composerDraftKey(userId, targetId));
   } catch {}
 }
-
-export function isPromptEditorDirty(baseline, current) {
-  if (!baseline || !current) return false;
-  return (
-    String(baseline.title || '').trim() !== String(current.title || '').trim() ||
-    String(baseline.body || '').trim() !== String(current.body || '').trim() ||
-    (baseline.assetId || null) !== (current.assetId || null)
-  );
-}
