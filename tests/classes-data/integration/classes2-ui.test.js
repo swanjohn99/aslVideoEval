@@ -28,12 +28,12 @@ test('Experimental entry only uses the binary transport and adapter for writes',
   assert.match(entry,/Unsupported Classes 2 operation/);
 });
 
-test('Classes2 activates the exact shared Classes CSS scope and control hooks',()=>{
-  const original=readFileSync(new URL('../../../web/cloud-portal.html',import.meta.url),'utf8');
-  const portal=readFileSync(new URL('../../../web/cloud-portal.js',import.meta.url),'utf8');
+test('Classes2 activates the shared Classes CSS scope and control hooks',()=>{
   const styles=s=>[...s.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m=>m[1].replace(/^\.\//,'/'));
-  assert.deepEqual(styles(html).filter(p=>p!=='/classes2.css'),styles(original));
-  assert.match(portal,/classList\.add\('cloud-classes-mode'\)/);
+  const loaded=styles(html);
+  assert.ok(loaded.includes('/lms.css'));
+  assert.ok(loaded.some(p=>p.startsWith('/classes-workspace.css')));
+  assert.ok(loaded.includes('/classes2.css'));
   assert.match(html,/<body class="[^"]*\bcloud-classes-mode\b/);
   assert.match(entry,/browser-status-target/);
   assert.match(entry,/dataset\.publicationState/);

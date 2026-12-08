@@ -347,11 +347,9 @@ test('All hosted web HTML pages include /release-guard.js', async () => {
     'web/cloud-portal.html',
     'web/classes2.html',
     'web/library.html',
-    'web/quiz.html',
     'web/grant.html',
     'web/welcome.html',
     'web/class-invitation.html',
-    'web/lms.html',
   ];
   for (const page of pages) {
     const html = await readFile(page, 'utf8');

@@ -48,14 +48,9 @@ async function fixture({sharedContent=true}={}) {
 }
 const sessionCookie = response => response.headers.getSetCookie().find(value => value.startsWith('still_session=')).split(';')[0];
 
-test('Google sign-in creates a verified account without granting pending class access and starts a revocable session', async () => {
+test('Google sign-in creates a verified account and starts a revocable session', async () => {
   const app = await fixture();
   try {
-    const teacher = await app.account('teacher');
-    const course = await app.ok('/api/classes', {cookie: teacher.cookie, body: {name: 'Google class'}}, 201);
-    await app.db.prepare("UPDATE classes SET publication_state='published' WHERE id=?").bind(course.id).run();
-    assert.equal((await app.api(`/api/classes/${course.id}/members`, {cookie:teacher.cookie,body:{emails:['learner@gmail.com']}})).status,410);
-    await app.db.prepare('INSERT INTO class_memberships(id,class_id,email,created_at) VALUES(?,?,?,?)').bind('legacy-pending',course.id,'learner@gmail.com',Date.now()).run();
     const attempt = await app.begin(), response = await app.finish(attempt);
     assert.equal(response.status, 302, await response.clone().text());
     assert.equal(new URL(response.headers.get('location')).pathname, '/studio');
@@ -64,9 +59,6 @@ test('Google sign-in creates a verified account without granting pending class a
     const cookie = sessionCookie(response), status = await app.ok('/api/auth/status', {cookie});
     assert.equal(status.user.email, 'learner@gmail.com');
     assert.equal(status.user.display_name, 'Google Learner');
-    const dashboard = await app.ok('/api/lms/dashboard', {cookie});
-    assert.equal(dashboard.classes_participating.length,0);
-    assert.equal((await app.db.prepare('SELECT user_id FROM class_memberships WHERE id=?').bind('legacy-pending').first()).user_id,null);
     const again = await app.finish(await app.begin());
     assert.equal((await app.ok('/api/auth/status', {cookie: sessionCookie(again)})).user.id, status.user.id);
     assert.equal((await app.finish(attempt)).status, 400, 'a completed callback cannot be replayed');
@@ -82,15 +74,18 @@ test('Google sign-in retains existing users and ownership, and binds later login
   try {
     const existing = await app.account('legacy');
     await app.db.prepare('UPDATE users SET email=? WHERE id=?').bind('learner@gmail.com', existing.id).run();
-    const course = await app.ok('/api/classes', {cookie: existing.cookie, body: {name: 'Existing class'}}, 201);
+    const classId = 'class-existing-1';
+    await app.db.prepare('INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,teacher_data,updated_at) VALUES(?,?,1,1,0,?,?)')
+      .bind(classId, existing.id, new Uint8Array([31, 139, 8, 0]), Date.now()).run();
     let response = await app.finish(await app.begin());
     assert.equal(response.status, 302, await response.clone().text());
     assert.equal((await app.ok('/api/auth/status', {cookie: sessionCookie(response)})).user.id, existing.id);
     response = await app.finish(await app.begin({claims: {email: 'renamed@gmail.com'}}));
-    const dashboard = await app.ok('/api/lms/dashboard', {cookie: sessionCookie(response)});
-    assert.equal(dashboard.user.id, existing.id);
-    assert.equal(dashboard.user.email, 'renamed@gmail.com');
-    assert.equal(dashboard.classes_teaching[0].id, course.id);
+    const renamed = await app.ok('/api/auth/status', {cookie: sessionCookie(response)});
+    assert.equal(renamed.user.id, existing.id);
+    assert.equal(renamed.user.email, 'renamed@gmail.com');
+    const owned = await app.db.prepare('SELECT class_id FROM class_blobs WHERE teacher_id=?').bind(existing.id).first();
+    assert.equal(owned.class_id, classId);
     response = await app.finish(await app.begin({claims: {sub: 'different-google-user', email: 'renamed@gmail.com'}}));
     assert.equal(response.status, 409, 'another Google subject cannot take over the same email');
   } finally {await app.close();}

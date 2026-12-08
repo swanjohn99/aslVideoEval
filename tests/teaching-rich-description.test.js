@@ -27,17 +27,13 @@ test('malformed nodes do not falsely count as description content',()=>{
 });
 
 test('teaching Libraries use a navigable full page instead of a modal',()=>{
-  const html=readFileSync(new URL('../web/cloud-portal.html',import.meta.url),'utf8');
-  const portal=readFileSync(new URL('../web/cloud-portal.js',import.meta.url),'utf8');
+  const html=readFileSync(new URL('../web/library.html',import.meta.url),'utf8');
   const library=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
   const markup=readFileSync(new URL('../web/teaching-library-markup.js',import.meta.url),'utf8');
   assert.match(library,/mountTeachingLibrary/);
   assert.match(markup,/teaching-library-page/);
   assert.doesNotMatch(html,/id="teaching-library-dialog"/);
   assert.match(markup,/teaching-library-close[\s\S]*Back to Classes/);
-  assert.match(portal,/history\.pushState\(/);
-  assert.match(portal,/addEventListener\('popstate',syncTeachingLibraryRoute\)/);
-  assert.match(portal,/skipNextEditorClose/);
   assert.match(library,/page\.hidden\s*=\s*false/);
   assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
   assert.doesNotMatch(library,/page\.showModal\(\)/);
@@ -96,7 +92,7 @@ test('shared rich-text controls preserve focus, dispatch changes and respect loc
 });
 
 test('all teaching rich-text editors delegate toolbar commands to the common editor',()=>{
-  for(const file of ['lesson-content-editor.js','unit-lesson-editor.js','teaching-library.js']){
+  for(const file of ['lesson-content-editor.js','teaching-library.js']){
     const source=readFileSync(new URL('../web/'+file,import.meta.url),'utf8');
     assert.match(source,/createTeachingDescriptionEditor\(/);
     assert.match(source,/toolbar:\s*\{/);

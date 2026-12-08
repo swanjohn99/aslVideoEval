@@ -26,7 +26,7 @@ test('local responses retain the existing media job instead of duplicating the v
 test('standalone response mutations read the current library revision and preserve Studio session',async()=>{
   let revision=2,session={assignment_id:'a',submission_id:'s'},rows=[{id:'existing',title:'Existing',asset_id:'asset'}];
   const request=createStandaloneResponseRequest({requestId:()=> 'request-id',request:async(path,options={})=>{
-    if(path==='/api/state?view=teaching')return {revision,state:{library:structuredClone(rows),session:structuredClone(session)}};
+    if(path==='/api/teacher/workspace-metadata'&&(!options.method||options.method==='GET'))return {revision,state:{library:structuredClone(rows),session:structuredClone(session)}};
     const body=JSON.parse(options.body);
     assert.equal(body.revision,revision);
     if(path==='/api/teacher/workspace-metadata'){

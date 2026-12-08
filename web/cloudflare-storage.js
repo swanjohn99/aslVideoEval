@@ -282,16 +282,16 @@ export class CloudflareStorage extends CloudCacheStorage {
       activityByClass: snapshot.activityByClass
     });
   }
-  prefetchOperationalState(view = this.view) {
-    if (!view || studioConnectivity.isOffline()) return null;
-    if (this.pendingOperationalState?.view === view) return this.pendingOperationalState.promise;
-    const promise = this.request('/api/state?view=' + encodeURIComponent(view)).catch(error => {
+  prefetchTeacherWorkspaceMetadata() {
+    if (this.view !== 'teaching' || studioConnectivity.isOffline()) return null;
+    if (this.pendingOperationalState?.view === 'teaching') return this.pendingOperationalState.promise;
+    const promise = this.request('/api/teacher/workspace-metadata').catch(error => {
       if (error?.status && error.status < 500) throw error;
       return null;
     });
     // Prevent unhandled rejection if caller skips consuming the prefetched promise.
     void promise.catch(() => {});
-    this.pendingOperationalState = {view, promise};
+    this.pendingOperationalState = {view: 'teaching', promise};
     return promise;
   }
   async loadWorkspace({skipOperational = false} = {}) {
@@ -300,32 +300,16 @@ export class CloudflareStorage extends CloudCacheStorage {
     if (this.view === 'participating') {
       const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
       this.lastStudentProjection = null;
-      let operational = null;
-      if (!skipOperational && !studioConnectivity.isOffline()) {
-        try {
-          if (this.pendingOperationalState?.view === 'participating') {
-            const pending = this.pendingOperationalState.promise;
-            this.pendingOperationalState = null;
-            operational = await pending;
-          } else {
-            operational = await this.request('/api/state?view=participating');
-          }
-        } catch (error) {
-          if (error?.status && error.status < 500) throw error;
-        }
-      }
       const mergedAssets = new Map();
-      for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
       for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
-      const submissions = operational?.state?.submissions || [];
       data = {
-        revision: operational?.revision || 0,
+        revision: 0,
         unit_lessons: projected.unit_lessons,
         unit_videos: projected.unit_lessons,
-        pending_media: operational?.pending_media || [],
+        pending_media: [],
         state: {
           assignments: projected.assignments,
-          submissions,
+          submissions: [],
           library: [],
           session: {
             scale: 1,
@@ -333,24 +317,24 @@ export class CloudflareStorage extends CloudCacheStorage {
             gamepad: {},
             shortcuts: {},
             assignment_id: projected.assignments[0]?.id || null,
-            submission_id: submissions[0]?.id || null,
+            submission_id: null,
             feedback_id: null,
             source_folder: ''
           }
         },
         assets: [...mergedAssets.values()],
-        capabilities: operational?.capabilities || {
+        capabilities: {
           cloudflare: true, r2: true, cleanup: false, delete_library: false,
           open_folder: false, ffmpeg: false, ffprobe: false
         },
         r2_hierarchy: true,
         source_folder: '',
         output_folder: 'Chrome local storage',
-        categories: operational?.categories || ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
-        purposes: operational?.purposes || ['Correction', 'Practice suggestion', 'Question', 'Strength'],
+        categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
+        purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'],
         not_submitted: []
       };
-    } else if (this.view === 'teaching') {
+    } else {
       const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
       this.lastTeacherProjection = null;
       let operational = null;
@@ -361,7 +345,7 @@ export class CloudflareStorage extends CloudCacheStorage {
             this.pendingOperationalState = null;
             operational = await pending;
           } else {
-            operational = await this.request('/api/state?view=teaching');
+            operational = await this.request('/api/teacher/workspace-metadata');
           }
         } catch (error) {
           if (error?.status && error.status < 500) throw error;
@@ -370,7 +354,6 @@ export class CloudflareStorage extends CloudCacheStorage {
       const mergedAssets = new Map();
       for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
       for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
-      const submissions = operational?.state?.submissions || [];
       const savedSession = operational?.state?.session || {};
       const validAssignmentId = projected.assignments.some(a => a.id === savedSession.assignment_id)
         ? savedSession.assignment_id : (projected.assignments[0]?.id || null);
@@ -378,10 +361,10 @@ export class CloudflareStorage extends CloudCacheStorage {
         revision: operational?.revision || 0,
         unit_lessons: projected.unit_lessons,
         unit_videos: projected.unit_lessons,
-        pending_media: operational?.pending_media || [],
+        pending_media: [],
         state: {
           assignments: projected.assignments,
-          submissions,
+          submissions: [],
           library: operational?.state?.library || [],
           session: {
             scale: 1,
@@ -390,25 +373,23 @@ export class CloudflareStorage extends CloudCacheStorage {
             shortcuts: {},
             ...savedSession,
             assignment_id: validAssignmentId,
-            submission_id: savedSession.submission_id ?? submissions[0]?.id ?? null,
-            feedback_id: savedSession.feedback_id ?? null,
+            submission_id: null,
+            feedback_id: null,
             source_folder: ''
           }
         },
         assets: [...mergedAssets.values()],
-        capabilities: operational?.capabilities || {
+        capabilities: {
           cloudflare: true, r2: true, cleanup: false, delete_library: true,
           open_folder: false, ffmpeg: false, ffprobe: false
         },
         r2_hierarchy: true,
         source_folder: '',
         output_folder: 'Chrome local storage',
-        categories: operational?.categories || ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
-        purposes: operational?.purposes || ['Correction', 'Practice suggestion', 'Question', 'Strength'],
-        not_submitted: operational?.not_submitted || []
+        categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
+        purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'],
+        not_submitted: []
       };
-    } else {
-      data = await this.request('/api/state?view=' + encodeURIComponent(this.view));
     }
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     if(this.lifecycle) await this.lifecycle.hydrate(data);

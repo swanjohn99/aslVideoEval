@@ -1,87 +1,75 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifecycleMiniflareFixture,seedLegacyLifecycleData} from './helpers/lifecycle-miniflare.mjs';
-import {handleLifecycleRoute,lifecycleCapabilities} from '../cloudflare/lifecycle-routes.js';
+import {DatabaseSync} from 'node:sqlite';
+import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
 
-const req=(path,method='GET',body)=>new Request('https://lms.example.test'+path,
-  {method,headers:body===undefined?{}:{'Content-Type':'application/json'},
-    ...(body===undefined?{}:{body:JSON.stringify(body)})});
+function createDb(){
+  const db=new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE lifecycle_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),active_protocol INTEGER NOT NULL DEFAULT 2,writes_available INTEGER NOT NULL DEFAULT 1,activated_at INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+    INSERT INTO lifecycle_policy VALUES(1,2,1,1,1,1);
+    CREATE TABLE workspace_states(user_id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0,library_json TEXT NOT NULL DEFAULT '[]',session_json TEXT NOT NULL DEFAULT '{}',write_token TEXT);
+    CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT NOT NULL,object_key TEXT,filename TEXT,mime TEXT,size INTEGER,duration REAL,width INTEGER,height INTEGER,archived_at INTEGER,archive_expires_at INTEGER,archive_deleted_at INTEGER);
+    CREATE TABLE media_workflows(id TEXT PRIMARY KEY,asset_id TEXT,status TEXT);
+  `);
+  const wrap=sql=>({
+    bind:(...args)=>({
+      first:async()=>db.prepare(sql).get(...args)??null,
+      all:async()=>({results:db.prepare(sql).all(...args)}),
+      run:async()=>({meta:{changes:db.prepare(sql).run(...args).changes}})
+    })
+  });
+  return {
+    raw:db,
+    prepare:wrap,
+    batch:async stmts=>{
+      const out=[];
+      for(const s of stmts)out.push(await s.run());
+      return out;
+    }
+  };
+}
 
-test('capabilities use v2 on a fresh database and obsolete writes are rejected',async t=>{
-  const {db,close}=await lifecycleMiniflareFixture();t.after(close);
-  const env={DB:db},user={id:'teacher'};
-  const r=await handleLifecycleRoute(req('/api/lifecycle/capabilities'),env,user,'/api/lifecycle/capabilities');
-  assert.equal(r.status,200);
-  const caps=await r.json();
-  assert.equal(caps.protocol_version,2);
-  assert.equal(caps.writes_available,true);
-  assert.deepEqual(caps.required_capabilities,
-    {manifest_sha256:true,persistent_uploads:true,single_active_tab:true});
-  const legacy=await handleLifecycleRoute(req('/api/state','POST',{state:{}}),env,user,'/api/state');
-  assert.equal(legacy.status,426);
+const req=(path,method='GET',body)=>new Request('https://example.test'+path,{
+  method,
+  headers:{'Content-Type':'application/json'},
+  body:body?JSON.stringify(body):undefined
 });
 
-test('future v2 activation fences every obsolete mutation path, not only known review endpoints',async t=>{
-  const {db,close}=await lifecycleMiniflareFixture();t.after(close);
-  await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
-    .bind(Date.now()).run();
-  const env={DB:db},user={id:'teacher'};
-  for(const path of ['/api/state','/api/teacher/publish','/api/teacher/review-in-progress','/api/student/submit']){
-    const response=await handleLifecycleRoute(req(path,'POST',{}),env,user,path);
-    assert.equal(response.status,426,path);
-    assert.equal((await response.json()).error.code,'CLIENT_UPDATE_REQUIRED');
-  }
-  for(const path of ['/api/classes','/api/assignments/a/quiz/questions'])
-    assert.equal(await handleLifecycleRoute(req(path,'POST',{}),env,user,path),null);
-  const r=await handleLifecycleRoute(req('/api/lifecycle/capabilities'),env,user,'/api/lifecycle/capabilities');
-  assert.deepEqual([ (await r.json()).protocol_version, lifecycleCapabilities({active_protocol:2,writes_available:1}).writes_available ],
-    [2,true]);
-});
+test('handleLifecycleRoute serves capabilities and GET/POST /api/teacher/workspace-metadata without legacy tables',async()=>{
+  const DB=createDb();
+  const env={DB,LIFECYCLE_RELEASE_ID:'rel-1'};
+  const user={id:'teacher-1'};
 
-test('activated teacher review reads retain owner authorization and canonical revision',async t=>{
-  const {db,close}=await lifecycleMiniflareFixture();t.after(close);
-  await seedLegacyLifecycleData(db);
-  await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
-    .bind(Date.now()).run();
-  const env={DB:db},path='/api/teacher/reviews/submission';
-  const r=await handleLifecycleRoute(req(path),env,{id:'teacher'},path);
-  assert.equal(r.status,200);
-  const review=await r.json();
-  assert.equal(review.review_id,'submission');
-  assert.equal(review.source_asset_id,'asset');
-  assert.equal(review.review_edit_revision,0);
-  assert.ok(Array.isArray(review.media_bindings));
-  const forbidden=await handleLifecycleRoute(req(path),env,{id:'student'},path);
-  assert.equal(forbidden.status,403);
-  const wrong=await handleLifecycleRoute(req(path+'/done','POST',{protocol_version:2,client_request_id:'a',
-    review_id:'wrong'}),env,{id:'teacher'},path+'/done');
-  assert.equal(wrong.status,409);
-  assert.equal((await wrong.json()).error.code,'SOURCE_CHANGED');
-});
+  const caps=await handleLifecycleRoute(req('/api/lifecycle/capabilities'),env,user,'/api/lifecycle/capabilities');
+  assert.equal(caps.status,200);
+  const capsBody=await caps.json();
+  assert.equal(capsBody.protocol_version,2);
+  assert.equal(capsBody.writes_available,true);
 
-test('teacher tile GET reports D1 last-updated timestamp and Save replaces the review',async t=>{
-  const {db,close}=await lifecycleMiniflareFixture();t.after(close);
-  await seedLegacyLifecycleData(db);
-  await db.prepare('UPDATE lifecycle_policy SET active_protocol=2,activated_at=?,writes_available=1 WHERE singleton=1')
-    .bind(Date.now()).run();
-  await db.prepare('INSERT INTO assignments(id,unit_id,title,position) VALUES(?,?,?,?)')
-    .bind('assignment-new','unit','New review',1).run();
-  await db.prepare('INSERT INTO submissions(id,assignment_id,participant_id,asset_id,render_key,created_at) VALUES(?,?,?,?,?,?)')
-    .bind('new-review','assignment-new','student','asset','initial',1700000000000).run();
-  const env={DB:db},teacher={id:'teacher'},path='/api/teacher/reviews/new-review';
-  const started=await handleLifecycleRoute(req(path+'/start','POST',{
-    protocol_version:2,client_request_id:'start-one',source_asset_id:'asset'}),env,teacher,path+'/start');
-  assert.equal(started.status,200);
-  const data={protocol_version:2,client_request_id:'save-one',source_asset_id:'asset',
-    expected_review_edit_revision:999,review_updated_at_ms:1700000005000,
-    review:{status:'In progress',feedback:[{id:'f1',start:1,end:1,note:'saved',clips:[]}]}};
-  const saved=await handleLifecycleRoute(req(path+'/save','POST',data),env,teacher,path+'/save');
+  const initial=await handleLifecycleRoute(req('/api/teacher/workspace-metadata'),env,user,'/api/teacher/workspace-metadata');
+  assert.equal(initial.status,200);
+  assert.deepEqual(await initial.json(),{revision:0,state:{library:[],session:{}},assets:[]});
+
+  const saved=await handleLifecycleRoute(req('/api/teacher/workspace-metadata','POST',{
+    protocol_version:2,
+    client_request_id:'req-1',
+    revision:0,
+    state:{library:[],session:{scale:1.25}}
+  }),env,user,'/api/teacher/workspace-metadata');
   assert.equal(saved.status,200);
-  const get=await handleLifecycleRoute(req(path),env,teacher,path);
-  assert.equal(get.status,200);
-  const remote=await get.json();
-  assert.equal(remote.review_updated_at_ms,1700000005000);
-  assert.equal(remote.review.feedback[0].note,'saved');
-  const locked=await db.prepare('SELECT in_progress_locked FROM submissions WHERE id=?').bind('new-review').first();
-  assert.equal(locked.in_progress_locked,1);
+  assert.deepEqual(await saved.json(),{revision:1});
+
+  const after=await handleLifecycleRoute(req('/api/teacher/workspace-metadata'),env,user,'/api/teacher/workspace-metadata');
+  assert.deepEqual((await after.json()).state.session,{scale:1.25});
+
+  // Maintenance blocks mutating requests.
+  DB.raw.exec('UPDATE lifecycle_policy SET writes_available=0 WHERE singleton=1');
+  const blocked=await handleLifecycleRoute(req('/api/teacher/workspace-metadata','POST',{
+    protocol_version:2,
+    client_request_id:'req-2',
+    revision:1,
+    state:{library:[],session:{scale:1.5}}
+  }),env,user,'/api/teacher/workspace-metadata');
+  assert.equal(blocked.status,426);
 });

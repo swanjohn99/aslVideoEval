@@ -228,7 +228,7 @@ async function changeStudentWorkspace(course,patch){
   try{await studentPreferenceClient.mutate(course,patch);await afterStudentPreference(course,patch);}
   catch(error){notify(error.message,true);render();}
 }
-function openStudentClasses(){location.assign(lmsDashboard?.content_lifecycle_active?'/classes2?view=participating':'/classes?view=participating');}
+function openStudentClasses(){location.assign('/classes2?view=participating');}
 function renderStudentWorkspaceActions(box,course){
   if(!studentWorkspaceEnabled()||!course?.student_organization||course.student_organization.active)return;
   const added=course.student_organization.explicitly_added;
@@ -697,7 +697,7 @@ function restorePendingLibrary() {
 async function saveStudioMetadata(snapshot,baseLibrary) {
   if(!cloudStorage)return storage.saveWorkspace(snapshot,revision);
   for(let attempt=0;attempt<3;attempt++){
-    const latest=await storage.request('/api/state?view='+encodeURIComponent(storage.view));
+    const latest=await storage.request('/api/teacher/workspace-metadata');
     const merged=rebaseMediaWorkspace({base:{library:baseLibrary},local:{library:snapshot.library},
       remote:{library:latest.state.library},collections:['library']}).state.library;
     try {
@@ -2239,35 +2239,6 @@ function renderStudentAssignmentLanding() {
     placeContentPanel(landing, {nodes: [lessonVideo]});
     assignmentVideoNodes.push(lessonVideo, attachPlaybackSpeedControls(lessonVideo));
     if(storage.authorizeMedia)mountMediaAvailability(landing,assetId,storage,lessonVideo);
-    installMediaFreshnessGate(lessonVideo, {
-      enabled: () => cloudStorage && isLmsStudent,
-      identity: () => context.assignment.id + ':' + assetId,
-      check: async () => {
-        if (studioConnectivity.isOffline()) return {status:'offline'};
-        // Read the authoritative assignment-to-asset association from D1.
-        // Do not load or hash the video itself.
-        const current = await storage.request('/api/assignments/' +
-          encodeURIComponent(context.assignment.id) + '/media-freshness');
-        if (!current.asset_id) return {status:'pending'};
-        if (current.asset_id !== assetId)
-          return {status:'stale', assetId:current.asset_id};
-        return {status:'current'};
-      },
-      onStale: async result => {
-        if (!lessonVideo.isConnected) return;
-        context.assignment.video_asset_id = result.assetId;
-        // Rebuild the assignment player using the new immutable asset ID.
-        renderStudentAssignmentLanding();
-      },
-      onPending: async () => {
-        lessonVideo.removeAttribute('src');
-        lessonVideo.load();
-      },
-      onError: error => {
-        console.warn('Assignment video freshness check failed:', error);
-        notify('Could not verify the current assignment video. Try Play again.', true);
-      },
-    });
     // Auto-download obeys the student's device retention preference. An
     // older lesson can still be requested explicitly without re-enabling
     // automatic downloads for other old videos.
@@ -3614,17 +3585,6 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       return true;
     }
     const data = await readWorkspace();
-    // Refresh server-owned attempt status/count after upload, so the next allowed
-    // attempt is available immediately without forcing a page reload.
-    if (evaluationAttemptId) {
-      try {
-        const response = await fetch('/api/lms/dashboard', {credentials:'same-origin',cache:'no-store'});
-        if (response.ok) {
-          lmsDashboard = studioReleaseFilter(await response.json());
-          lmsClassTree = {classes:lmsDashboard.classes_participating};
-        }
-      } catch (error) {console.warn('Could not refresh attempt count:', error.message);}
-    }
     state.session.assignment_id = assignmentId;
     applyWorkspace(data);
     state.session.assignment_id = assignmentId;
@@ -4964,7 +4924,6 @@ async function loadLmsContext() {
       const requestedAssignment = params.get('assignment'), requestedClass = params.get('class');
       requestedUnitLessonId = params.get('unit_lesson'); requestedUnitId = params.get('unit');
       if (resolvedView === 'participating') {
-        storage.prefetchOperationalState('participating');
         const studentData = await storage.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
         lmsDashboard = {
           content_lifecycle_active: false,
@@ -5001,7 +4960,7 @@ async function loadLmsContext() {
         } else if (requestedUnitLessonId || requestedAssignment) {
           // Local-first check: when opening a draft from Classes2 or refreshing a draft URL,
           // IndexedDB already holds the latest saved class, so we can render immediately without
-          // blocking on remote class sync or /api/state.
+          // blocking on remote class sync or teacher metadata.
           const localData = await storage.loadTeacherClassBlobs({sync: false});
           const localTarget = typeof storage.findTeacherDraftTarget === 'function'
             ? await storage.findTeacherDraftTarget({
@@ -5019,11 +4978,11 @@ async function loadLmsContext() {
               void storage.teacherClassStore.sync().catch(error => console.warn('Background teacher class sync deferred:', error.message));
             }
           } else {
-            storage.prefetchOperationalState('teaching');
+            storage.prefetchTeacherWorkspaceMetadata();
             teacherData = await storage.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
           }
         } else {
-          storage.prefetchOperationalState('teaching');
+          storage.prefetchTeacherWorkspaceMetadata();
           teacherData = await storage.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
         }
         lmsDashboard = {
@@ -5061,16 +5020,6 @@ async function loadLmsContext() {
         isLmsTeacher = true;
         isLmsStudent = false;
       }
-    } else {
-      const response = await fetch('/api/lms/dashboard');
-      if (!response.ok) {
-        const body=await response.json().catch(()=>null);
-        throw new Error('Could not load class navigation (HTTP '+response.status+'): '+(body?.error?.message||body?.error||'Retry or contact support.'));
-      }
-      lmsDashboard = studioReleaseFilter(await response.json());
-      lmsClassTree = lmsDashboard;
-      isLmsTeacher = lmsUser?.role === 'teacher';
-      isLmsStudent = lmsUser?.role === 'student';
     }
   } catch (error) {
     isLmsTeacher = isLmsStudent = false;
@@ -5351,7 +5300,7 @@ async function switchStudioView(next) {
     throw error;
   }
 }
-bindClick('classes-link', () => location.assign('/classes'));
+bindClick('classes-link', () => location.assign('/classes2'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
@@ -5445,20 +5394,6 @@ attachPlaybackSpeedControls($('clip-video'));
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback); // Kept for non-Cloudflare/local review; hidden in cloud Studio.
-// Refresh the student studio when a teacher reset changes the active attempt.
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !isLmsStudent || !cloudStorage || !state?.session.assignment_id || lmsDashboard?.class_blobs_student) return;
-  const activeId = state.session.assignment_id;
-  const before = lmsAssignmentContext(activeId)?.assignment?.evaluation_attempt?.id || null;
-  void fetch('/api/lms/dashboard', {credentials: 'same-origin', cache: 'no-store'})
-    .then(response => response.ok ? response.json() : null)
-    .then(dashboard => {
-      if (!dashboard || state?.session.assignment_id !== activeId) return;
-      const next = dashboard.classes_participating.flatMap(course => course.units.flatMap(unit => unit.assignments))
-        .find(item => item.id === activeId);
-      if (next && (next.evaluation_attempt?.id || null) !== before) location.reload();
-    }).catch(error => console.warn('Could not check evaluation reset:', error.message));
-});
 function currentBreadcrumbUploadAssignment() {
   if (!cloudStorage || !isLmsTeacher || unitDiscussionContext || (studioTabbed()&&(studioKind!=='assignments'||studioEmptyContext))) return null;
   // Read the actual breadcrumb selection instead of relying on saved studio
@@ -5896,27 +5831,6 @@ async function refreshLmsNavigation() {
       location.assign('/studio');
       return;
     }
-    return;
-  }
-  const response = await fetch('/api/lms/dashboard', {cache: 'no-store'});
-  if (!response.ok) throw new Error('Class navigation could not be refreshed.');
-  const dashboard=studioReleaseFilter(await response.json());
-  if(studioTransition)return;
-  const selectedClassId=state&&studioTabbed()?studioContext().classId:null;
-  lmsDashboard=dashboard;
-  lmsClassTree = {classes: storage.view === 'teaching' ? lmsDashboard.classes_teaching : lmsDashboard.classes_participating};
-  if(studentWorkspaceEnabled()){
-    const current=lmsClassTree.classes.find(c=>c.id===selectedClassId);
-    if(selectedClassId&&!current){temporaryStudentClassId=null;location.assign('/studio?view=participating');return;}
-    temporaryStudentClassId=current&&!current.student_organization?.in_workspace?current.id:null;
-    scheduleStudentOrganizationRefresh();
-  }
-  if(studioTabbed() && studioEmptyContext && !studioEmptyContext.unitId && studioContext().unitId){
-    setStudioEmpty(studioKind,studioContext());
-  }
-  if (isLmsStudent && state) cacheCurrentTeacherAssignment();
-  if (!allParticipating && lmsClassId && !allLmsClasses().some(course => course.id === lmsClassId && course.relationship === storage.view)) {
-    location.assign('/studio');
     return;
   }
 }

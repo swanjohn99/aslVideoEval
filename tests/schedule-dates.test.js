@@ -4,7 +4,6 @@ import {scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTime
 import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks} from '../web/schedule-dates.js';
 import {createScheduleEditor} from '../web/schedule-editor.js';
 import {createPeriodForm, periodDefaults} from '../web/schedule-period-fields.js';
-import {openContentLifecycleAction, lifecycleScheduleText} from '../web/content-lifecycle-controls.js';
 test('fixed class timezone and daylight saving offsets',()=>{
   assert.equal(scheduleTimestamp('2027-01-11','America/New_York'),Date.UTC(2027,0,11,6));
   assert.equal(scheduleTimestamp('2027-05-21','America/New_York',true),Date.UTC(2027,4,22,4));
@@ -100,7 +99,6 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
     assert.deepEqual(editor.changedPatch(), {});
     assert.equal(due.value, '2027-03-21');
     assert.equal(editor.validate(), true);
-    assert.match(lifecycleScheduleText(assignment, 'UTC'), /manual early cutoff/);
     due.value = ''; due.listeners.input(); grace.value = '5';
     assert.deepEqual(editor.changedPatch(), {due: null, grace_days: 5});
     grace.value = '-1';
@@ -124,46 +122,6 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
       startField.value='2027-03-09';startField.listeners.input();
       assert.match(e.element.children.at(-1).children[0].textContent,/moves 1 calendar days/);
     }
-  } finally { globalThis.document = old; }
-});
-
-test('schedule commands retain original edits, refresh fences, and retry verbatim', async () => {
-  const old = globalThis.document; globalThis.document = mockDocument();
-  try {
-    const base = {item: assignment, hierarchy_revision: 4, subtree_summary: {assignment: 1}, descendants: []};
-    const fresh = {...base, item: {...assignment, lifecycle_revision: 3}, hierarchy_revision: 5};
-    const posts = []; let gets = 0, saved = 0;
-    const request = async (path, options) => {
-      assert.equal(path, '/api/content/assignment/a/lifecycle');
-      if (!options) return gets++ ? fresh : base;
-      posts.push(options.body);
-      if (posts.length === 1) throw Object.assign(new Error('Revision conflict'), {status: 409});
-      if (posts.length === 2) throw new Error('Network error');
-      return {};
-    };
-    await openContentLifecycleAction({kind: 'assignment', id: 'a', course: {schedule_timezone: 'UTC'}, request, onChange: () => saved++});
-    const dialog = document.body.children[0], form = dialog.children[0];
-    const fields = assignmentInputs(form);
-    fields[1].value = '2027-03-22'; fields[1].listeners.input();
-    const [cancel, reload, save] = form.children.at(-1).children;
-    const submit = () => form.onsubmit({preventDefault() {}});
-    await submit();
-    assert.deepEqual(JSON.parse(posts[0]).schedule, {due: '2027-03-22'});
-    assert.equal(JSON.parse(posts[0]).expected_revision, 2);
-    assert.equal(reload.hidden, false);
-    assert.equal(fields[1].value, '2027-03-22');
-    await reload.onclick();
-    await submit();
-    assert.equal(JSON.parse(posts[1]).expected_revision, 3);
-    assert.equal(JSON.parse(posts[1]).expected_hierarchy_revision, 5);
-    assert.deepEqual(JSON.parse(posts[1]).schedule, {due: '2027-03-22'});
-    assert.equal(save.textContent, 'Retry same command');
-    assert.ok(fields.every(input => input.disabled));
-    await submit();
-    assert.equal(posts[2], posts[1]);
-    assert.equal(saved, 1);
-    assert.equal(dialog.open, false);
-    assert.equal(cancel.disabled, false);
   } finally { globalThis.document = old; }
 });
 
@@ -199,7 +157,6 @@ test('assignment preview distinguishes manual cutoff and proposed due plus calen
     assert.deepEqual(e.changedPatch(),{grace_days:2});
     const preview=e.element.children.at(-1).children.map(x=>x.textContent).join(' ');
     assert.match(preview,/stored manual cutoff/);
-    assert.ok(preview.includes(lifecycleScheduleText({...item,closes_at:scheduleTimestamp('2027-03-15',zone,true,'17:00')},zone).split('Submission closes: ')[1].split(' (')[0]));
   }finally{globalThis.document=old;}
 });
 

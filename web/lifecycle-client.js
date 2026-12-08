@@ -127,13 +127,6 @@ export function createLifecycleClient(storage) {
     // These uploads finish asynchronously. Use the original browser Blob,
     // never fetch the committed R2 video just to create thumbnail images.
     storage.queueThumbnailsForJob(receipt.jobId, file);
-    if(details.evaluation_attempt_id) {
-      const assignment=lastData?.state.assignments.find(a=>a.id===details.assignment_id);
-      const dashboard=await json('/api/lms/dashboard');
-      const remote=dashboard.classes_participating.flatMap(c=>c.units.flatMap(u=>u.assignments)).find(a=>a.id===details.assignment_id);
-      if(remote?.evaluation_attempt?.attempt_count >= (assignment?.max_attempts||1))
-        await controller.submit({expectedTakeId:takeId,automatic:true});
-    }
     notify();
     return {...receipt,pending:true,draft:controller.snapshot().ordinary,submitted:!details.evaluation_attempt_id&&!controller.snapshot().ordinary,job_id:receipt.jobId};
   }

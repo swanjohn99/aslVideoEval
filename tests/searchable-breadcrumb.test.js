@@ -36,11 +36,9 @@ test('all four Studio switchers retain native fallback without Popover support',
     else globalThis.document = original;
   }
 });
-test('both studio paths and the legacy student path use the shared component', () => {
+test('both studio paths use the shared component', () => {
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const lms = readFileSync(new URL('../web/lms.js', import.meta.url), 'utf8');
   assert.equal((app.match(/box\.append\(searchableBreadcrumb\(control, label\)\)/g) || []).length, 2);
-  assert.match(lms, /return searchableBreadcrumb\(select, label\)/);
 });
 
 test('switchers preserve native selection, filter hidden choices and handle rejected navigation', () => {

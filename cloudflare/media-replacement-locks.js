@@ -52,14 +52,3 @@ export async function setReplacementNotAllowed(env, options) {
     newly_locked:Boolean(result?.meta?.changes)};
 }
 
-// Specialized review adapter, still using the shared permanent lock and
-// its automatic D1 lifecycle-event trigger. The source-asset fence ensures
-// no lock is recorded for a review that lost to a replacement.
-export function lockReviewedSubmissionStatement(env, {reviewId,assetId,triggeredBy,triggerKind,stamp = Date.now(),writeToken = null,revision = null}) {
-  const writeFence = writeToken === null ? '' : ' AND s.review_write_token=? AND s.review_edit_revision=?';
-  return env.DB.prepare(
-    'INSERT OR IGNORE INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) ' +
-    "SELECT 'submission:' || s.assignment_id || ':' || s.participant_id,?,?,? FROM submissions s " +
-    'WHERE s.id=? AND s.asset_id=? AND s.in_progress_locked=1' + writeFence
-  ).bind(stamp,triggerKind,triggeredBy,reviewId,assetId,...(writeToken===null?[]:[writeToken,revision]));
-}

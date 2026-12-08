@@ -54,9 +54,7 @@ async function execute(sql){
 }
 const literal=value=>"'"+String(value).replaceAll("'","''")+"'";
 async function policy(){
-  return (await execute(`SELECT p.active_protocol,p.writes_available,c.active AS content_active,o.active AS submission_active,r.*
-    FROM lifecycle_policy p JOIN content_lifecycle_policy c USING(singleton) JOIN ordinary_submission_policy o USING(singleton)
-    JOIN lifecycle_rollout r USING(singleton) WHERE p.singleton=1`))[0];
+  return (await execute('SELECT active_protocol,writes_available,activated_at,created_at,updated_at FROM lifecycle_policy WHERE singleton=1'))[0];
 }
 async function maintenance(){
   // Migration 0104 enables old media-v2 writes. Hold maintenance across that
@@ -71,13 +69,9 @@ async function verifySchema(){
   const actual=(await execute('SELECT name FROM d1_migrations ORDER BY name')).map(row=>row.name).sort();
   if(JSON.stringify(expected)!==JSON.stringify(actual))throw new Error('Applied migration identifiers differ from this release. Keep maintenance enabled.');
   if((await execute('PRAGMA foreign_key_check')).length)throw new Error('Foreign key violations require repair in maintenance.');
-  for(const view of ['effective_assignments','effective_unit_lessons','assignment_retained_sources','assignment_student_targets','content_assignment_participation','assignment_frozen_submissions'])
-    await execute('SELECT * FROM '+view+' LIMIT 0');
-  for(const table of ['content_schedule_guards','content_transition_guards','content_schedule_conflicts'])
-    if((await execute('SELECT COUNT(*) AS count FROM '+table))[0].count)throw new Error('Unresolved lifecycle guards or schedule conflicts: '+table);
   const state=await policy();
-  if(!state||state.active_protocol!==2||state.content_active!==state.submission_active||!!state.content_active!==(state.stage!=='inactive'))
-    throw new Error('Lifecycle policies are incomplete or inconsistent.');
+  if(!state||state.active_protocol!==2)
+    throw new Error('Lifecycle policy is incomplete or inconsistent.');
   return {state,migrations:expected};
 }
 async function verifyRelease(){
@@ -125,10 +119,7 @@ if(mode==='prepare'){
   await maintenance();await report({writes_available:0});
 }else if(mode==='status'){
   await report({policy:await policy(),monitor:(await execute(`SELECT
-    (SELECT COUNT(*) FROM submission_intents WHERE status='pending_media') AS pending_media,
-    (SELECT COUNT(*) FROM assignment_submission_revisions r JOIN media_workflows w ON w.id=r.workflow_id AND w.generation=r.workflow_generation WHERE w.status NOT IN ('committed')) AS unfinished_accepted_sources,
-    (SELECT COUNT(*) FROM assignments a WHERE deleted_at IS NULL AND archived_at IS NULL AND closes_at<=${Date.now()} AND NOT EXISTS(SELECT 1 FROM assignment_closures c WHERE c.assignment_id=a.id AND c.window_generation=a.window_generation)) AS unmaterialized_closures,
-    (SELECT COUNT(*) FROM review_publications WHERE status='blocked') AS blocked_publications,
+    (SELECT COUNT(*) FROM class_blobs WHERE marked_for_deletion=0) AS class_blobs,
     (SELECT COUNT(*) FROM object_deletions) AS queued_deletions`))[0]});
 }else{
   if(mode==='activate'&&environment!=='production')throw new Error('Use preview for owner acceptance on isolated staging.');
@@ -139,15 +130,6 @@ if(mode==='prepare'){
   else{
     let acceptance=null;
     if(mode==='activate'||environment==='production')acceptance=await ownerAcceptance(manifest);
-    if(mode==='resume'){
-      if(schema.state.stage==='inactive'||schema.state.release_id!==manifest.release_id||schema.state.schema_fingerprint!==manifest.schema_fingerprint)
-        throw new Error('Resume requires the same previously activated release. Use preview/activate for a new release.');
-    }else{
-      const stage=mode==='preview'?'preview':'active';
-      await execute(`UPDATE lifecycle_rollout SET stage=${literal(stage)},release_id=${literal(manifest.release_id)},schema_fingerprint=${literal(manifest.schema_fingerprint)},acceptance_sha256=${acceptance?literal(acceptance):'NULL'},updated_at=${Date.now()} WHERE singleton=1`);
-    }
-    const ready=await policy();
-    if(ready.content_active!==1||ready.submission_active!==1||ready.release_id!==manifest.release_id)throw new Error('Activation acknowledgement mismatch; maintenance remains enabled.');
     await execute(`DROP TRIGGER IF EXISTS lifecycle_initialization_hold; UPDATE lifecycle_policy SET writes_available=1,updated_at=${Date.now()} WHERE singleton=1`);
     const active=await policy();if(active.writes_available!==1)throw new Error('Write availability acknowledgement failed.');
     await report({policy:active,migrations:schema.migrations,release_id:manifest.release_id,owner_acceptance_sha256:acceptance,

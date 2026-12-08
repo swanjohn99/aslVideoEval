@@ -16,7 +16,7 @@ import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 const routes = {
   '/grant': '/grant.html', '/invite': '/class-invitation.html',
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/welcome': '/welcome.html', '/classes': '/cloud-portal.html', '/library': '/library.html', '/quiz': '/quiz.html', '/studio': '/index.html', '/student': '/index.html',
+  '/welcome': '/welcome.html', '/library': '/library.html', '/studio': '/index.html', '/student': '/index.html',
   '/slide-recorder': '/slide-recorder/index.html',
 };
 const RELEASE_HEADER = 'X-ClipResponse-Release';
@@ -119,6 +119,7 @@ async function handleRequest(request, env) {
     const user = env.DB ? await actorFor(request, env.DB) : null;
     return handleClasses2(request, env, user, url.pathname);
   }
+  if (['/classes','/classes/'].includes(url.pathname)) return Response.redirect(new URL('/classes2'+url.search,url.origin),302);
   if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
   if (url.pathname === '/feedback') {
     const params = new URLSearchParams();

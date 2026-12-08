@@ -9,14 +9,18 @@ test('grant context requires authentication and a class ID; submissions are defe
  assert.equal((await handleGrant(new Request(url),null,{id:'u'})).status,400);
  assert.equal((await handleGrant(new Request(url,{method:'POST'}),null,{id:'u'})).status,405);
 });
+import {gzipSync} from 'node:zlib';
 test('class context is limited to owned published nondeleted classes and derives account identity from session',async()=>{
- let sql,args;const db={prepare:s=>{sql=s;return {bind:(...a)=>{args=a;return {first:async()=>({id:'c',name:'Independent ASL'})}}}}};
+ let sql,args;
+ const student_data=gzipSync(JSON.stringify({id:'c',title:'Independent ASL'}));
+ const db={prepare:s=>{sql=s;return {bind:(...a)=>{args=a;return {first:async()=>({class_id:'c',student_data})}}}}};
  const response=await handleGrant(new Request(url+'?class_id=c&account_id=spoof'),db,{id:'u'});
  assert.equal(response.status,200);
  assert.deepEqual(args,['c','u']);
- assert.match(sql,/owner_id=\?/);
- assert.match(sql,/publication_state='published'/);
- assert.match(sql,/deleted_at IS NULL/);
+ assert.match(sql,/FROM class_blobs/);
+ assert.match(sql,/teacher_id=\?/);
+ assert.match(sql,/student_data IS NOT NULL/);
+ assert.match(sql,/marked_for_deletion=0/);
  assert.deepEqual(await response.json(),{account_id:'u',class_id:'c',class_name:'Independent ASL'});
  const missing={prepare:()=>({bind:()=>({first:async()=>null})})};
  assert.equal((await handleGrant(new Request(url+'?class_id=other'),missing,{id:'u'})).status,404);
@@ -67,13 +71,9 @@ test('grant page discloses eligibility and defers submission',()=>{
  assert.doesNotMatch(js,/method:\s*['"]POST/);
 });
 
-test('class-specific menu link opens a separate tab and verified ID is included in the future application form',()=>{
- const portal=readFileSync(new URL('../web/cloud-portal.js',import.meta.url),'utf8');
+test('verified class ID is included in the future application form',()=>{
  const html=readFileSync(new URL('../web/grant.html',import.meta.url),'utf8');
  const js=readFileSync(new URL('../web/grant.js',import.meta.url),'utf8');
- assert.match(portal,/grantLink\.href='\/grant\?'\+new URLSearchParams\(\{class_id:course\.id\}\)/);
- assert.match(portal,/grantLink\.target='_blank'/);
- assert.match(portal,/grantLink\.rel='noopener noreferrer'/);
  assert.match(html,/id="grant-application-class-id" type="hidden" name="class_id" disabled/);
  assert.match(js,/data\.class_id!==classId/);
  assert.match(js,/applicationClass\.value=data\.class_id;applicationClass\.disabled=false/);

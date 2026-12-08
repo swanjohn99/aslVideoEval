@@ -37,8 +37,6 @@ export async function personalCloudflareFixture({bindings = {}, outboundService,
       }
     await db.exec((await readFile(resolve(root, 'migrations-personal', file), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
   }
-  await db.prepare("UPDATE lifecycle_rollout SET stage='preview',release_id=?,schema_fingerprint=? WHERE singleton=1")
-    .bind('a'.repeat(64), 'b'.repeat(24)).run();
   await db.prepare('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1').run();
   const origin = String(await mf.ready).replace(/\/$/, '');
   async function api(path, {cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {}, redirect} = {}) {

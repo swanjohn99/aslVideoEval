@@ -49,7 +49,7 @@ export function createResponseLibraryRequest({read,write,remove}) {
 // Each mutation starts with the current account workspace and uses its revision.
 export function createStandaloneResponseRequest({request,requestId=()=>crypto.randomUUID(),onWorkspace=()=>{}}) {
   let tail=Promise.resolve();
-  const load=()=>request('/api/state?view=teaching');
+  const load=()=>request('/api/teacher/workspace-metadata');
   return (path,options={})=>{
     const run=async()=>{
       const data=await load();onWorkspace(data);

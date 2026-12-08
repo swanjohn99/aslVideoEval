@@ -440,15 +440,21 @@ export async function loadEnrolledStudentAssets(database,userId){
   const db=primary(database);
   const {results}=await db.prepare(`
     SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
-    FROM class_blob_memberships m
-    JOIN class_blobs b ON b.class_id=m.class_id
-    JOIN class_blob_assets ba ON ba.class_id=b.class_id
-    JOIN assets v ON v.id=ba.asset_id
-    WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-      AND v.archive_deleted_at IS NULL
+    FROM assets v
+    WHERE v.archive_deleted_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
+      AND (
+        v.owner_id=?
+        OR EXISTS(
+          SELECT 1 FROM class_blob_memberships m
+          JOIN class_blobs b ON b.class_id=m.class_id
+          JOIN class_blob_assets ba ON ba.class_id=b.class_id
+          WHERE ba.asset_id=v.id AND m.user_id=?
+            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        )
+      )
     ORDER BY v.id
-  `).bind(userId).all();
+  `).bind(userId,userId).all();
   return (results||[]).map(row=>({
     id:row.id,
     kind:row.kind,
@@ -468,14 +474,20 @@ export async function loadTeacherPublishedAssets(database,teacherId){
   const db=primary(database);
   const {results}=await db.prepare(`
     SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
-    FROM class_blobs b
-    JOIN class_blob_assets ba ON ba.class_id=b.class_id
-    JOIN assets v ON v.id=ba.asset_id
-    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-      AND v.archive_deleted_at IS NULL
+    FROM assets v
+    WHERE v.archive_deleted_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
+      AND (
+        v.owner_id=?
+        OR EXISTS(
+          SELECT 1 FROM class_blobs b
+          JOIN class_blob_assets ba ON ba.class_id=b.class_id
+          WHERE ba.asset_id=v.id AND b.teacher_id=?
+            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        )
+      )
     ORDER BY v.id
-  `).bind(teacherId).all();
+  `).bind(teacherId,teacherId).all();
   return (results||[]).map(row=>({
     id:row.id,
     kind:row.kind,

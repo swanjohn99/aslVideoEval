@@ -3,21 +3,14 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ClipResponse · Video feedback for language learning</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261127-visible-select"><link rel="stylesheet" href="/teaching-library.css?v=20261127-visible-select">
-<link rel="stylesheet" href="/classes-workspace.css?v=20261202-shared-outline"><link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="./video-interface.css"><link rel="stylesheet" href="/lifecycle-ui.css?v=20261201-visible-controls"><link rel="stylesheet" href="/student-workspace.css"><script type="module" src="/release-guard.js"></script></head>
-<body class="cloud-portal">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
+  <link rel="stylesheet" href="/cloud-portal.css">
+  <script type="module" src="/release-guard.js"></script>
+</head>
+<body class="landing-mode">
   <header class="portal-topbar">
     <a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
-    <nav id="landing-nav" class="landing-nav" aria-label="Homepage navigation" hidden><a href="#how-it-works">How it works</a><a href="#feedback-library">Feedback library</a><a class="landing-nav-signin" href="#login-card">Sign in</a></nav>
-    <div id="classes-header-controls" class="classes-toolbar" hidden>
-        <div class="classes-title"><h1>Classes</h1></div>
-        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
-        <button id="add-class" class="primary">Create class</button>
-        <details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><button id="import-course" type="button">Import from LMS</button></nav></details>
-      </div>
-    <nav id="account-actions" class="account-actions" aria-label="Account" hidden><div id="account-menu-host" hidden></div></nav>
-    <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
+    <nav id="landing-nav" class="landing-nav" aria-label="Homepage navigation"><a href="#how-it-works">How it works</a><a href="#feedback-library">Feedback library</a><a class="landing-nav-signin" href="#login-card">Sign in</a></nav>
   </header>
   <main class="cloud-main">
     <section id="auth" class="landing-home" hidden>
@@ -59,8 +52,7 @@
                 <path d="M524 261c65 3 105-38 113-101" fill="none" stroke="#bc795d" stroke-width="34" stroke-linecap="round"/>
                 <path d="M637 161l-9-58m13 57 17-55m-12 59 40-42m-35 49 52-20" fill="none" stroke="#bc795d" stroke-width="13" stroke-linecap="round"/>
               </svg>
-              <div class="preview-play" aria-hidden="true">Ⅱ</div>
-              <div class="preview-controls"><span>▶</span><span>0:18 / 1:27</span><i><b></b></i><span>◖</span><span>CC</span><span>⛶</span></div>
+              <div class="preview-scrubber"><span>▶</span><span>0:18 / 1:42</span><i><b></b></i><span>🔊</span></div>
             </div>
             <div class="feedback-preview">
               <h3>My Feedback</h3>
@@ -85,163 +77,7 @@
         <article><div class="example-thumb spanish"><span class="example-person" aria-hidden="true"></span><small>2:05</small></div><div><h2>Spanish conversation</h2><p>Spoken-language guidance lands at the exact moment it is needed.</p><i></i><i></i><i class="short"></i></div></article>
       </section>
     </section>
-    <section id="dashboard" hidden>
-      <section id="class-organizer" aria-label="Personal class organization" hidden></section>
-      <section class="classes-section" aria-label="Classes you teach"><div class="class-period-filters" role="group" aria-label="Class periods"><button type="button" data-class-period="current" aria-pressed="true">Current</button><button type="button" data-class-period="future" aria-pressed="true">Future</button><button type="button" data-class-period="past" aria-pressed="false">Past</button><button type="button" data-class-period="archived" aria-pressed="false">Archived</button><button id="class-search-reset" type="button" class="quiet">Reset filters</button></div><div id="class-search-status" class="form-note" role="status" aria-live="polite"></div><div id="teaching-classes" class="class-grid"></div></section>
-    </section>
-  <div id="teaching-library-host"></div>
-    <p id="message" role="status" hidden></p>
   </main>
-  <dialog id="unit-lessons-dialog" class="unit-lessons-dialog" aria-labelledby="unit-lessons-heading">
-    <div class="unit-lessons-heading">
-      <div><p class="eyebrow">UNIT LESSONS</p><h2 id="unit-lessons-heading">Edit lessons</h2></div><button type="button" id="lesson-dialog-close" class="quiet" aria-label="Close lesson editor" hidden>×</button>
-    </div>
-    <input id="unit-lessons-unit-title" type="hidden">
-    <section id="unit-lesson-preview" class="unit-lesson-preview" aria-label="Selected lesson preview and editor">
-      <div class="unit-lesson-preview-head">
-        <strong>Lesson preview / editor</strong><span id="unit-lesson-selection-hint" class="form-note"></span>
-      </div>
-      <label>Lesson title <input id="unit-lesson-title" maxlength="200" placeholder="Lesson title"></label>
-      <div class="unit-lesson-video-frame">
-        <video id="unit-lesson-video-preview" controls playsinline preload="none"></video>
-        <p id="unit-lesson-no-video" class="form-note">No video attached</p>
-      </div>
-      <div class="unit-lesson-video-actions">
-        <button id="unit-lesson-record" type="button" class="secondary">Record</button>
-        <button id="unit-lesson-upload" type="button" class="secondary">Upload</button>
-        <button id="unit-lesson-remove-video" type="button" class="secondary">Remove video</button>
-        <input id="unit-lesson-video-file" type="file" accept="video/*" hidden>
-        <span id="unit-lesson-media-status" class="form-note" role="status"></span>
-      </div>
-      <label id="unit-lesson-description-label">Description (rich text, images, attachments)</label>
-      <div class="teaching-library-formatting unit-lesson-formatting" role="toolbar" aria-label="Lesson description formatting">
-        <button type="button" data-unit-format="bold" class="secondary"><strong>B</strong></button>
-        <button type="button" data-unit-format="italic" class="secondary"><em>I</em></button>
-        <button type="button" data-unit-format="underline" class="secondary"><u>U</u></button>
-        <button type="button" data-unit-format="insertUnorderedList" class="secondary">• List</button>
-        <button type="button" data-unit-format="insertOrderedList" class="secondary">1. List</button>
-        <button type="button" id="unit-lesson-insert-image" class="secondary">Insert image</button>
-        <input type="file" id="unit-lesson-image-file" accept="image/*" multiple hidden>
-      </div>
-      <div id="unit-lesson-description" class="teaching-library-description-editor"
-        role="textbox" aria-multiline="true" aria-labelledby="unit-lesson-description-label"
-        contenteditable="false" data-placeholder="Write this lesson’s description…"></div>
-      <div class="unit-lesson-preview-actions">
-        <button id="unit-lesson-clear-description" type="button" class="secondary">Remove description</button>
-        <button id="unit-lesson-from-unit" type="button">Import from Lesson Library</button>
-        <button id="unit-lesson-from-assignment" type="button">Import from Assignment Library</button>
-        <button id="unit-lesson-save-library" type="button" title="Save to Lesson Library">Save to Library</button>
-      </div>
-    </section>
-    <p id="unit-lesson-error" class="teaching-library-error" role="alert" hidden></p>
-    <div class="unit-lesson-dialog-footer">
-      <button type="button" id="unit-lesson-delete" class="quiet danger" hidden>Delete</button>
-      <button type="button" id="unit-lessons-cancel" class="secondary">Cancel</button>
-      <button type="button" id="unit-lessons-save" class="primary">Save</button>
-    </div>
-  </dialog>
-  <dialog id="text-dialog">
-    <form id="text-form">
-      <div class="text-editor-header">
-        <button type="button" id="creation-collapse" class="secondary library-chevron" aria-label="Cancel creation" aria-expanded="true" aria-controls="text-form" hidden>⌄</button>
-        <h2 id="text-title"></h2><button type="button" id="assignment-dialog-close" class="quiet" data-close aria-label="Close assignment editor" hidden>×</button>
-        <label id="name-label"><span id="text-name-label">Name</span><input name="name" required maxlength="200" autocomplete="off"></label>
-      </div>
-      <input type="hidden" name="action"><input type="hidden" name="parent">
-      <label id="description-label" hidden>Description
-        <textarea name="description" rows="4" maxlength="10000"></textarea>
-      </label>
-      <details id="class-creation-settings" hidden><summary>Class settings</summary>
-      <label id="class-video-retention-label" hidden>Delete student and feedback videos after
-        <select id="class-video-retention" name="video_retention_days">
-          <option value="60">60 days (default)</option><option value="90">90 days</option>
-          <option value="180">180 days</option><option value="365">365 days</option>
-          <option value="730">730 days</option>
-        </select>
-      </label>
-      <fieldset id="class-period-fields" hidden><legend>Teaching period</legend>
-        <div class="assignment-mode-buttons"><button type="button" id="class-ongoing" aria-pressed="true">Ongoing</button><button type="button" id="class-scheduled" class="secondary" aria-pressed="false">Scheduled</button></div>
-        <div id="class-schedule-dates" hidden></div><button type="button" id="class-creation-timezone" class="secondary" aria-haspopup="dialog">Set submission deadline</button>
-        <p id="class-creation-help" class="form-note">Ongoing classes stay under Current. Dates organize navigation and provide assignment deadline guidance.</p>
-      </fieldset>
-      </details>
-      <div id="unit-creation-dates" hidden></div>
-      <p id="creation-status" class="form-note" role="status" hidden></p>
-      <p id="creation-error" class="teaching-library-error" role="alert" hidden></p>
-      <div id="assignment-video-actions" hidden>
-        <p id="assignment-lock-notice" class="assignment-lock-notice" role="status" hidden>Student submission already started. Modification no longer possible</p>
-        <!-- The same Lesson Content markup used by the Unit editor is cloned here.
-             No second authoring component, preview, or rich text renderer. -->
-        <div id="assignment-lesson-host"></div>
-        <details id="assignment-schedule-disclosure" class="authoring-schedule" hidden><summary>Schedule</summary><section id="assignment-edit-schedule"></section></details>
-        <section id="assignment-extras" class="assignment-extras" hidden>
-          <h3>Assignment options</h3>
-          <fieldset id="assignment-response-requirements" class="assignment-mode">
-            <legend>Student response requirements</legend>
-            <label id="assignment-text-required-label"><input id="assignment-text-required" type="checkbox"> Make text response mandatory</label>
-            <label id="assignment-video-required-label"><input id="assignment-video-required" type="checkbox" checked> Make video response mandatory</label>
-            <p id="assignment-response-note" class="form-note"></p>
-          </fieldset>
-          <label id="assignment-continuous-label" class="assignment-continuous-option">
-            <input id="assignment-continuous-recording" type="checkbox">
-            <span>Continuous recording only</span>
-          </label>
-          <p id="assignment-continuous-note" class="form-note">Students cannot pause ClipResponse recordings. Uploaded videos cannot be verified as continuous.</p>
-          <div id="assignment-quiz-controls" class="assignment-quiz-controls" hidden>
-            <button id="create-quiz" type="button" class="secondary" disabled>Create quiz</button>
-            <p id="assignment-quiz-note" class="form-note">Record or upload a video to enable Create quiz.</p>
-          </div>
-          <div id="assignment-evaluation-controls">
-            <fieldset class="assignment-mode">
-              <legend>Assignment type</legend>
-              <div class="assignment-mode-buttons">
-                <button type="button" id="assignment-regular-toggle" class="secondary" aria-pressed="true">Regular assignment</button>
-                <button type="button" id="assignment-timed-toggle" class="secondary"
-                  aria-controls="assignment-attempts-label" aria-expanded="false" aria-pressed="false">Turn into a Timed Assignment</button>
-              </div>
-              <p id="assignment-timing-note" class="form-note"></p>
-              <label id="assignment-extra-time-label" hidden>Extra seconds after video playback
-                <input id="assignment-extra-time" name="extra_time_seconds" type="number" min="0" max="3600" step="1" inputmode="numeric" value="0">
-              </label>
-              <label id="assignment-attempts-label" hidden>Number of attempts
-                <input id="assignment-max-attempts" name="max_attempts" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required>
-              </label>
-            </fieldset>
-          </div>
-        </section>
-      </div>
-      <p id="assignment-edit-error" class="teaching-library-error" role="alert" hidden></p>
-      <p id="assignment-delete-error" class="teaching-library-error" role="alert" hidden></p>
-      <div class="actions"><button type="button" id="assignment-delete" class="quiet danger" hidden>Delete</button><button type="button" data-close>Cancel</button><button>Save</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="import-dialog"><form id="import-form"><h2>Import classes from your LMS</h2><p>Choose an IMS/Common Cartridge, Moodle, Google Classroom, CSV, or JSON export. The package is read locally and only class structure and instructions are uploaded.</p><label>Course export<input id="import-file" type="file" accept=".zip,.imscc,.mbz,.xml,.json,.csv,application/zip" required></label><p id="import-status" class="status"></p><div class="actions"><button type="button" data-close>Cancel</button><button id="import-submit">Import courses</button></div></form></dialog>
-  <dialog id="class-settings-dialog" class="class-settings-dialog" aria-labelledby="class-settings-title">
-    <form id="class-settings-form">
-      <header class="class-settings-head"><div><p class="eyebrow">CLASS SETTINGS</p><h2 id="class-settings-title">Edit class</h2></div><button type="button" id="class-settings-close" class="quiet" aria-label="Close class settings">×</button></header>
-      <div class="class-settings-body">
-        <section class="class-settings-section" aria-labelledby="class-settings-details-heading">
-          <h3 id="class-settings-details-heading">Class details</h3>
-          <label>Class name<input id="class-settings-name" maxlength="200" required></label>
-          <div id="class-settings-dates"></div>
-        </section>
-        <section class="class-settings-section" aria-label="Submission settings">
-          <div class="class-settings-pair class-submission-inline"><label>Submission at<input id="class-settings-deadline" type="time" required></label><select id="class-settings-timezone" aria-label="Submission timezone" required><option value="America/New_York">Eastern Time</option><option value="America/Chicago">Central Time</option><option value="America/Denver">Mountain Time</option><option value="America/Los_Angeles">Pacific Time</option><option value="Europe/London">United Kingdom</option><option value="Asia/Kolkata">India Standard Time</option><option value="UTC">UTC</option></select></div>
-          <label>Student video retention<select id="class-settings-retention"><option value="60">60 days (default)</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option><option value="730">730 days</option></select></label>
-          <p class="form-note">The class timezone and deadline apply consistently to students, regardless of their location.</p>
-        </section>
-        <section id="class-settings-tags" class="class-settings-section" aria-label="Class tags" hidden></section>
-        <section id="class-settings-roster" class="class-settings-section" aria-labelledby="class-settings-roster-heading">
-          <h3 id="class-settings-roster-heading" tabindex="-1">Student access</h3>
-          <p class="form-note">Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.</p>
-          <div class="class-settings-roster-head"><strong id="class-settings-roster-count">Students with access</strong><span>Select students to remove when you save.</span></div>
-          <div id="class-settings-roster-list" class="class-settings-roster-list"></div>
-        </section>
-      </div>
-      <p id="class-settings-error" class="teaching-library-error" role="alert" hidden></p>
-      <footer class="class-settings-footer"><button type="button" id="class-settings-cancel" class="secondary">Cancel</button><button type="submit" id="class-settings-save" class="primary">Save class</button></footer>
-    </form>
-  </dialog>
-  <script type="module" src="/cloud-portal.js?v=20261202-content-modals"></script>
-</body></html>
+  <script type="module" src="/cloud-portal.js"></script>
+</body>
+</html>

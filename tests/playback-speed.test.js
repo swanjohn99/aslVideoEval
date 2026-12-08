@@ -60,7 +60,7 @@ test('standalone feedback embeds the exact shared implementation and style',asyn
 test('all ordinary player entry points use shared speed controls',async()=>{
   const {readFileSync}=await import('node:fs');
   const read=name=>readFileSync(new URL('../web/'+name,import.meta.url),'utf8');
-  for(const name of ['app.js','teaching-library.js','lesson-content-editor.js','unit-discussion.js','lms.js','unit-lesson-view.js','cloud-portal.js','student-recorder.js','unified-recorder.js','quiz-editor.js','quiz-student.js']){
+  for(const name of ['app.js','teaching-library.js','lesson-content-editor.js','unit-discussion.js','unit-lesson-view.js','student-recorder.js','unified-recorder.js','quiz-student.js']){
     assert.match(read(name),/import \{attachPlaybackSpeedControls\} from '\.\/playback-speed\.js';/,name);
     assert.match(read(name),/attachPlaybackSpeedControls\(/,name);
   }
