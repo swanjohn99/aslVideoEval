@@ -36,6 +36,7 @@ export function saveComposerDraft(storage, userId, targetId, draft, replyTarget 
       body,
       timestamp: draft?.timestamp ?? 0,
       captured: Boolean(draft?.captured),
+      standalone: Boolean(draft?.standalone),
       commentId: draft?.commentId || null,
       localId: draft?.localId || null,
       jobId: draft?.jobId || null,
