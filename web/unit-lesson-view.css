@@ -156,7 +156,7 @@
 .unit-discussion .unit-status{min-height:0;margin:0;font-size:.74rem}
 .unit-discussion .unit-status:empty{display:none}
 .unit-quick-bar{
-  display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:0 0 auto;
+  display:grid;flex:0 0 auto;
 }
 .unit-quick-bar button{
   min-height:38px;padding:6px 8px;font-size:.8rem;
