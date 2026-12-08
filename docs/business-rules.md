@@ -11,6 +11,8 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 ## Student visibility and participation
 
 - **Publication controls visibility.** A student with class access can see published material when all its parents are published. A draft item and the material under it stay hidden. Published material stays visible before its participation window opens and after it closes.
+- Future published classes appear under **Published** and in Student Studio as read-only: students can preview published material, but no participation (submissions, quiz attempts, or comments) is permitted until the class and item start times arrive.
+- Students can organize all of their visible published and inactive classes with personal tags and favorites (starred classes) without modifying teacher-owned class structure. Favorites remain a dedicated one-click toggle separate from custom tags so students can combine favorite filtering with tags.
 - Publishing a class, unit, lesson, or assignment initializes its start to the actual publication date and time only if no start is already set. Preserve existing starts, including future scheduled starts and starts retained through Draft and republish. Publish All applies the same rule to the nodes it publishes. Date-only displays do not discard the underlying time. Parent publication and participation restrictions still apply.
 - **Timing controls participation.** Use the assignment's effective schedule and the student's eligibility to decide when they can start an attempt or submit. Participation opens on schedule. New participation closes at the effective cutoff, including applicable grace or an individual extension. An upload for a submission already accepted can finish afterward.
 - Interpret schedule dates and times in the class's time zone. Preserve deliberate manual closures when other schedule details change.
@@ -33,7 +35,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 ## Class archives and student history
 
-- An ended class stays available to authorized readers and becomes read-only for teacher edits, except that teachers can still delete the ended class (subject to protected assignment rules) or copy it. A previously scheduled assignment can open for participation after the class ends. Eligible students can work through that assignment's own cutoff.
+- An ended class moves to **Inactive**, stays available to authorized readers, and becomes read-only for teacher edits, except that teachers can still delete the ended class (subject to protected assignment rules) or copy it. Ending a class does not cut off participation on published lessons or assignments whose own participation window is still open—including items whose end or due date extends beyond the class end date, items with no end or due date set (unlimited time), or items with an individual extension. Eligible students can continue participating through each lesson's or assignment's own cutoff.
 - Teachers can find archived classes by title before opening their contents.
 - Archive search follows the existing Classes search behavior and presentation, consistent with the similar search in Library. Results show the full class row, which already includes its dates.
 - Keep accepted student work attached to the original assignment version, including when the teacher later publishes a replacement. Let eligible students reopen the instructions for that version.
