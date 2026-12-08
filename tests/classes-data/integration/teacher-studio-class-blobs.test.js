@@ -659,11 +659,14 @@ test('Teacher Studio projects student_started from activityByClass, switches Ins
 
   const instrLabels=composerModeLabels({isStudyMaterial:true,hasVideo:false});
   assert.equal(instrLabels.openButton,'+ Add instructions');
+  assert.equal(instrLabels.stageButton,'Add timestamped instructions');
+  assert.equal(composerModeLabels({isStudyMaterial:true,hasVideo:true}).heading,'Add timestamped instructions');
   assert.equal(instrLabels.recordButton,'Record instruction video');
   assert.equal(instrLabels.uploadButton,'Upload instruction video');
 
   const commentLabels=composerModeLabels({isStudyMaterial:false,hasVideo:false});
   assert.equal(commentLabels.openButton,'+ Add comment');
+  assert.equal(commentLabels.stageButton,'Add timestamped comment');
   assert.equal(commentLabels.recordButton,'Record video comment');
   assert.equal(commentLabels.uploadButton,'Upload video comment');
 
@@ -678,3 +681,25 @@ test('Teacher Studio projects student_started from activityByClass, switches Ins
 
 
 
+
+
+test('Teacher Studio standalone composer replaces the stage and does not inherit video timestamps or reply targets',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const src=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../../../web/unit-lesson-view.css',import.meta.url),'utf8');
+  assert.match(src,/\[data-open-composer\]'\)\.onclick = \(\) => openComposer\(\{focus: true, standalone: isTeacher\}\)/);
+  assert.match(src,/\[data-feedback\]'\)\.onclick = \(\) => openComposer\(\{focus: true\}\)/);
+  assert.match(src,/classList\.toggle\('composer-standalone', standalone\)/);
+  assert.match(src,/if \(standalone\) player\.pause\(\)/);
+  assert.match(src,/classList\.remove\('composer-open', 'composer-standalone'\)/);
+  assert.match(src,/composerHasVideo = \(\) => !draft\(\)\?\.standalone && hasStageVideo\(\)/);
+  assert.match(src,/timestamp: composerHasVideo\(\) \? entryDraft\.timestamp : null/);
+  assert.match(src,/parentCommentId = !entryDraft\.standalone &&/);
+  assert.match(src,/effectiveReplyTarget = isTeacher && !entryDraft\.standalone/);
+  assert.match(css,/\.unit-watch\.composer-standalone>:is\([^\n]*\.unit-player[^\n]*\)\{\s*display:none!important/);
+  const {saveComposerDraft,loadComposerDraft}=await import('../../../web/studio-draft-state.js');
+  const memory=new Map();
+  const storage={setItem:(k,v)=>memory.set(k,v),getItem:k=>memory.get(k),removeItem:k=>memory.delete(k)};
+  saveComposerDraft(storage,'teacher','assignment:example',{body:'New instructions',standalone:true,timestamp:null});
+  assert.equal(loadComposerDraft(storage,'teacher','assignment:example').standalone,true);
+});
