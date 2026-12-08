@@ -62,9 +62,11 @@ test('Teaching Library reuses Classes2 assessment editor and Studio edit mode wi
   assert.match(appJs,/requestedLibraryEntryId = studioStartupParams\.get\('library_entry'\)/);
   assert.match(appJs,/backLabel: 'Back to Library'/);
   assert.match(appJs,/onSaveLibraryComments/);
+  assert.match(libraryJs,/clipresponse:teaching-library:sync/);
+  assert.match(appJs,/clipresponse:teaching-library:sync/);
   assert.match(discussionJs,/isLibraryEntry/);
-  assert.match(discussionJs,/onSavePrompt/);
   assert.match(discussionJs,/onSaveLibraryComments/);
+  assert.doesNotMatch(discussionJs,/onSavePrompt/);
 });
 
 test('shared-content persists unified assessment options and teacher thread/quiz comments for Library entries',async()=>{

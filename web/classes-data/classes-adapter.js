@@ -1,6 +1,7 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
-import {createClassStore,createMemoryClassStorage,namespaceKey,classSyncChannelName,workspaceError} from './workspace-store.js';
+import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
+import {createClassBlobController} from './class-blob-controller.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -28,25 +29,25 @@ export function createClassesAdapter({
   const reprocessAfterRelease=new Set();
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
-  let syncChannel=null;
-  try{
-    if(typeof globalThis.BroadcastChannel==='function'){
-      syncChannel=new globalThis.BroadcastChannel(classSyncChannelName(namespace));
-      syncChannel.unref?.();
-      syncChannel.onmessage=event=>{
-        if(closed||!hydrated)return;
-        if(event?.data?.type==='class-updated'){
-          void serial(async()=>{
-            await hydrateLocal();
-            publish();
-          }).catch(()=>{});
-        }
-      };
+  const controller=createClassBlobController({
+    namespace,
+    classStore,
+    transport,
+    prepareSave,
+    releaseId:activeReleaseId,
+    online,
+    onUpdate:()=>{
+      if(closed||!hydrated)return;
+      void serial(async()=>{
+        await hydrateLocal();
+        publish();
+      }).catch(()=>{});
+    },
+    onError:error=>{
+      if(!closed)onError(error);
     }
-  }catch{syncChannel=null;}
-  const notifyClassUpdated=classId=>{
-    try{syncChannel?.postMessage({type:'class-updated',classId});}catch{}
-  };
+  });
+  const notifyClassUpdated=(classId,reason='updated')=>controller.notify(classId,reason);
 
   const owns=()=>!closed&&editable&&gate.snapshot().active;
   const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
@@ -204,54 +205,23 @@ export function createClassesAdapter({
 
   async function commitClassInternal(classId){
     requireEdit();
-    let rec=records[classId];
-    if(!rec)return 'clean';
-    if(isStaleOutbox(rec.outbox)&&typeof classStore.discardOutbox==='function'){
-      rec=await classStore.discardOutbox(classId,rec.serial);
-      records[classId]=rec;
-    }
-    if(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status))return rec.outbox.status;
-    if(!rec.dirty&&!rec.outbox)return 'clean';
-    if(!online())return 'pending-offline';
-
-    if(!rec.outbox){
-      const prepareWithCurrentCode=async current=>{
-        if(current.working&&!current.marked_for_deletion){
-          for(const u of current.working.units||[]){
-            for(const item of u.items||[]){
-              if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
-            }
-          }
-        }
-        return prepareSave(current);
-      };
-      rec=await classStore.freezeClassSave(classId,prepareWithCurrentCode,{releaseId:activeReleaseId});
-      if(!rec)return 'clean';
-      records[classId]=rec;
-    }
-    const box=rec.outbox;
-    if(!box)return 'clean';
-
-    sendingClasses.add(classId);
-    publish('sending');
-    try{
-      const receipt=await transport.commitClass(box.request);
-      requireEdit();
-      const updated=await classStore.acknowledgeClassSave(classId,receipt,rec.serial);
-      if(updated===null)delete records[classId];
-      else records[classId]=updated;
+    const outcome=await controller.commitClass(classId,{
+      onSending:(id,rec)=>{
+        records[id]=rec;
+        sendingClasses.add(id);
+        publish('sending');
+      },
+      afterCommit:()=>{
+        requireEdit();
+      }
+    });
+    sendingClasses.delete(classId);
+    if(outcome.record===null)delete records[classId];
+    else if(outcome.record)records[classId]=outcome.record;
+    if(outcome.status==='saved'){
       reprocessAfterRelease.delete(classId);
-      sendingClasses.delete(classId);
-      notifyClassUpdated(classId);
-      return 'saved';
-    }catch(e){
-      sendingClasses.delete(classId);
-      requireEdit();
-      const nextStatus=e.code==='WORKSPACE_CHANGED'?'conflict':[400,413,415,422].includes(e.status)?'rejected':'pending';
-      records[classId]=await classStore.markClassOutbox(classId,box.request.save_id,nextStatus,{code:e.code,message:e.message},rec.serial);
-      onError(e);
-      return nextStatus;
     }
+    return outcome.status;
   }
 
   async function saveInternal(targetClassId){
@@ -418,6 +388,7 @@ export function createClassesAdapter({
     requireEdit();
     const prevRec=records[affectedClass.id];
     records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);
+    notifyClassUpdated(affectedClass.id,'edited');
     publish(deriveOverallStatus('dirty'));
 
     if(autosave&&online()){
@@ -523,6 +494,6 @@ export function createClassesAdapter({
       return snapshot();
     }),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    close(){closed=true;try{syncChannel?.close();}catch{}syncChannel=null;gate.release();classStore.close?.();}
+    close(){closed=true;controller.close();gate.release();classStore.close?.();}
   };
 }

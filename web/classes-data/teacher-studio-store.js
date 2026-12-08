@@ -1,10 +1,13 @@
 // Local-first per-class IndexedDB store and sync client for Teacher Studio (class_blobs).
 // Queries teacher classes (including drafts) and downloads teacher_data blobs
 // so quiz answer keys (correct_choice) and teacher fields are available client-side,
-// and supports saving in-place lesson/assignment edits directly from Studio.
-import {createClassStore,createIndexedClassStorage,teacherClassNamespace,classSyncChannelName} from './workspace-store.js';
+// and routes Studio instructional content saves through the shared class-blob controller
+// (Edit -> IndexedDB -> Outbox -> D1 -> Acknowledge) with two-way tab sync.
+import {createClassStore,createIndexedClassStorage,teacherClassNamespace,workspaceError} from './workspace-store.js';
+import {createClassBlobController} from './class-blob-controller.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
+import {RELEASE_ID} from '../release-id.js';
 
 const API_PREFIX='/api/classes-data';
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
@@ -133,26 +136,51 @@ export function createTeacherStudioStore({
   namespace,
   storage,
   transport=createTeacherBlobTransport(),
-  encode
+  encode,
+  releaseId=RELEASE_ID,
+  online=()=>globalThis.navigator?.onLine!==false,
+  onChange=null
 }){
   const resolvedNamespace=namespace||teacherClassNamespace({accountId,origin});
   const classStore=createClassStore(resolvedNamespace,{
     storage:storage||createIndexedClassStorage(resolvedNamespace,globalThis.indexedDB)
   });
   const encodeCourse=encode||transport.encode||encodeTeacherClassInWorker;
-  let syncChannel=null;
-  try{
-    if(typeof globalThis.BroadcastChannel==='function'){
-      syncChannel=new globalThis.BroadcastChannel(classSyncChannelName(resolvedNamespace));
-      syncChannel.unref?.();
+  const prepareSave=async record=>{
+    const base_revision=record.revision;
+    const save_id=crypto.randomUUID();
+    if(record.marked_for_deletion){
+      return {class_id:record.class_id,base_revision,save_id,action:'delete'};
     }
-  }catch{syncChannel=null;}
-  const notifyClassUpdated=classId=>{
-    try{syncChannel?.postMessage({type:'class-updated',classId});}catch{}
+    const {teacher_bytes,student_bytes,active,student_asset_ids}=await encodeCourse(record.working,Date.now());
+    return {
+      class_id:record.class_id,
+      base_revision,
+      save_id,
+      action:'save',
+      active,
+      teacher_bytes,
+      student_bytes,
+      student_asset_ids:student_asset_ids||[]
+    };
   };
 
+  const controller=createClassBlobController({
+    namespace:resolvedNamespace,
+    classStore,
+    transport,
+    prepareSave,
+    releaseId,
+    online,
+    onUpdate:detail=>{
+      if(typeof onChange==='function')onChange(detail);
+    }
+  });
+
   function recordCourse(record){
-    return record?.saved||record?.course||null;
+    if(!record||record.marked_for_deletion)return null;
+    if(record.saved)return record.working||record.saved;
+    return record.course||null;
   }
 
   function extractSnapshot(raw){
@@ -172,11 +200,31 @@ export function createTeacherStudioStore({
   return {
     namespace:resolvedNamespace,
 
+    subscribe(listener){
+      return controller.subscribe(listener);
+    },
+
     async hydrate(){
       return extractSnapshot(await classStore.hydrate());
     },
 
+    async flushPending(options={}){
+      return controller.flushPending(options);
+    },
+
     async sync(){
+      // Flush any previously queued outbox saves before pulling remote updates.
+      if(online()&&transport.commitClass){
+        const beforeSync=await classStore.hydrate();
+        const pendingOutboxIds=Object.keys(beforeSync.classes||{}).filter(id=>{
+          const rec=beforeSync.classes[id];
+          return rec?.outbox?.status==='pending';
+        });
+        if(pendingOutboxIds.length){
+          await controller.flushPending({classIds:pendingOutboxIds});
+        }
+      }
+
       const localPromise=classStore.hydrate();
       const assetsPromise=Promise.resolve()
         .then(()=>transport.readAssets())
@@ -190,7 +238,7 @@ export function createTeacherStudioStore({
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;
 
-      // Evict only clean classes deleted remotely; preserve unsaved Classes2 drafts/outboxes.
+      // Evict only clean classes deleted remotely; preserve unsaved Classes2/Studio drafts/outboxes.
       for(const [localId,existing] of Object.entries(localClasses)){
         if(!remoteById.has(localId)&&!existing?.dirty&&!existing?.outbox){
           await classStore.removeCleanClass(localId,existing?.serial);
@@ -268,93 +316,67 @@ export function createTeacherStudioStore({
 
     async saveItemContent(classId,itemId,patch={},now=Date.now()){
       if(!transport.commitClass){
-        throw Object.assign(Error('Saving class changes is unavailable in this environment.'),{code:'UNSUPPORTED'});
+        throw workspaceError('UNSUPPORTED','Saving class changes is unavailable in this environment.');
       }
-      const local=await classStore.hydrate();
-      const record=local.classes?.[classId];
-      if(record&&(record.dirty||record.outbox)){
-        throw Object.assign(Error('This class has unsaved changes in Classes. Save or discard them in Classes before editing in Studio.'),{code:'LOCAL_CHANGED'});
+      if(patch.title!==undefined||patch.publication_state!==undefined){
+        throw workspaceError('READ_ONLY','Edit item titles and publication state in Classes.');
       }
-      const baseCourse=recordCourse(record);
-      if(!baseCourse){
-        throw Object.assign(Error('Class is not loaded locally. Refresh and try again.'),{code:'NOT_FOUND'});
-      }
-      if(baseCourse.ends_at!==null&&baseCourse.ends_at!==undefined&&now>=Number(baseCourse.ends_at)){
-        throw Object.assign(Error('Ended classes are read-only and cannot be edited.'),{code:'READ_ONLY'});
-      }
-
-      const updatedCourse=structuredClone(baseCourse);
-      let updatedItem=null;
-      for(const unit of updatedCourse.units||[]){
-        for(const item of unit.items||[]){
-          if(item.id!==itemId)continue;
-          const linkMode=item.source?.mode||item.reuse_mode||null;
-          const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
-          if(isLinkedLibrary&&(patch.title!==undefined||patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined)){
-            throw Object.assign(Error('Linked library items cannot be edited from a class in Studio; edit the original in the Library.'),{code:'READ_ONLY'});
-          }
-          if(patch.title!==undefined){
-            const title=String(patch.title||'').trim();
-            if(!title)throw Object.assign(Error('Title is required.'),{code:'INVALID_REQUEST'});
-            item.title=title;
-          }
-          if(patch.description!==undefined){
-            item.description=patch.description;
-          }
-          if(patch.asset_id!==undefined){
-            item.asset_id=patch.asset_id||null;
-          }
-          if(patch.comments!==undefined){
-            if(!Array.isArray(patch.comments))throw Object.assign(Error('Study comments must be an array.'),{code:'INVALID_REQUEST'});
-            item.comments=structuredClone(patch.comments);
-          }
-          if(patch.publication_state==='draft'||patch.publication_state==='published'){
-            item.publication_state=patch.publication_state;
-            // Per business-rules.md: publishing initializes starts_at only if unset.
-            if(patch.publication_state==='published'&&(item.starts_at===null||item.starts_at===undefined)){
-              item.starts_at=now;
-            }
-          }
-          if(item.type==='assignment'){
-            item.definition_revision=await definitionRevision(item);
-          }
-          updatedItem=item;
-          break;
+      const outcome=await controller.editAndCommitClass(classId,async record=>{
+        const baseCourse=recordCourse(record);
+        if(!baseCourse){
+          throw workspaceError('NOT_FOUND','Class is not loaded locally. Refresh and try again.');
         }
-        if(updatedItem)break;
-      }
-      if(!updatedItem){
-        throw Object.assign(Error('Lesson or assignment not found in this class.'),{code:'NOT_FOUND'});
-      }
+        if(baseCourse.ends_at!==null&&baseCourse.ends_at!==undefined&&now>=Number(baseCourse.ends_at)){
+          throw workspaceError('READ_ONLY','Ended classes are read-only and cannot be edited.');
+        }
+        const updatedCourse=structuredClone(baseCourse);
+        let updatedItem=null;
+        for(const unit of updatedCourse.units||[]){
+          for(const item of unit.items||[]){
+            if(item.id!==itemId)continue;
+            const linkMode=item.source?.mode||item.reuse_mode||null;
+            const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
+            if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined)){
+              throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class in Studio; edit the original in the Library.');
+            }
+            if(patch.description!==undefined){
+              item.description=patch.description;
+            }
+            if(patch.asset_id!==undefined){
+              item.asset_id=patch.asset_id||null;
+            }
+            if(patch.comments!==undefined){
+              if(!Array.isArray(patch.comments))throw workspaceError('INVALID_REQUEST','Study comments must be an array.');
+              item.comments=structuredClone(patch.comments);
+            }
+            if(item.type==='assignment'){
+              item.definition_revision=await definitionRevision(item);
+            }
+            updatedItem=item;
+            break;
+          }
+          if(updatedItem)break;
+        }
+        if(!updatedItem){
+          throw workspaceError('NOT_FOUND','Lesson or assignment not found in this class.');
+        }
+        return {course:updatedCourse,result:{item:updatedItem}};
+      },{autosave:true});
 
-      const encoded=await encodeCourse(updatedCourse,now);
-      const receipt=await transport.commitClass({
-        class_id:classId,
-        base_revision:record.revision,
-        save_id:crypto.randomUUID(),
-        action:'save',
-        active:encoded.active,
-        teacher_bytes:encoded.teacher_bytes,
-        student_bytes:encoded.student_bytes,
-        student_asset_ids:encoded.student_asset_ids||[]
-      });
-      const nextRevision=validRevision(receipt?.revision)?receipt.revision:record.revision+1;
-      const nextStudentRev=validRevision(receipt?.student_revision)?receipt.student_revision:(record.student_revision??0);
-      const savedCourse={...updatedCourse,revision:nextRevision};
-      await classStore.installCleanClass(classId,savedCourse,{
-        revision:nextRevision,
-        student_revision:nextStudentRev,
-        active:encoded.active,
-        updated_at:now,
-        member_count:record.member_count??0
-      },record.serial);
-      notifyClassUpdated(classId);
-      return {course:savedCourse,item:updatedItem,revision:nextRevision,student_revision:nextStudentRev};
+      const savedRecord=outcome.record;
+      const savedCourse=recordCourse(savedRecord);
+      return {
+        course:savedCourse,
+        item:outcome.result.item,
+        revision:savedRecord?.revision??0,
+        student_revision:savedRecord?.student_revision??0,
+        status:outcome.status,
+        offline:Boolean(outcome.offline)
+      };
     },
 
     close(){
-      try{syncChannel?.close();}catch{}
-      syncChannel=null;
+      controller.close();
       classStore.close?.();
     }
   };

@@ -49,6 +49,13 @@ export function assessmentForLibraryEntry(item){
 }
 
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
+  const librarySyncChannel = pendingNamespace === 'teaching' && typeof globalThis.BroadcastChannel === 'function'
+    ? new globalThis.BroadcastChannel('clipresponse:teaching-library:sync')
+    : null;
+  librarySyncChannel?.unref?.();
+  const notifyLibraryUpdated = (entryId, contentRevisionId = null) => {
+    try { librarySyncChannel?.postMessage({type: 'library-updated', entryId, content_revision_id: contentRevisionId}); } catch {}
+  };
   const legacyRequest=request;
   request=async(path,options={})=>{
     let metadataRequest=null;
@@ -82,6 +89,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
     const result=await legacyRequest(path,options);
     if(metadataRequest)await legacyRequest(path,metadataRequest);
+    if(['POST','PATCH','DELETE'].includes(options.method)&&path.startsWith('/api/teaching-library')){
+      const match=/^\/api\/teaching-library\/([^/]+)$/.exec(path);
+      const updatedId=result?.id||(match?decodeURIComponent(match[1]):null);
+      if(updatedId)notifyLibraryUpdated(updatedId,result?.content_revision_id||null);
+    }
     return result;
   };
   if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));
@@ -347,6 +359,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         render();
       }
     } catch (error) { console.warn('Library refresh deferred:', error.message); }
+  }
+  if (librarySyncChannel) {
+    librarySyncChannel.onmessage = event => {
+      if (event?.data?.type === 'library-updated') void refresh();
+    };
   }
   async function synchronize(entry) {
     if (!entry?.job_id || syncing.has(entry.id)) return;

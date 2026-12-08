@@ -97,7 +97,14 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.lifecycle=createLifecycleClient(this);
       this.studentClassStore = createStudentStudioStore({accountId:user.id});
       this.studentResponseStore = createStudentResponseStore({accountId:user.id});
-      this.teacherClassStore = createTeacherStudioStore({accountId:user.id});
+      this.teacherClassStore = createTeacherStudioStore({
+        accountId:user.id,
+        onChange:detail=>{
+          this.lastTeacherSnapshot = null;
+          this.lastTeacherProjection = null;
+          this.onTeacherClassUpdated?.(detail);
+        }
+      });
       this.attachmentUploads.start(this.mediaSession,user.id);
       // Queued uploads are recovered in the background; they do not interrupt
       // student or teacher workflows with global status banners or unload prompts.

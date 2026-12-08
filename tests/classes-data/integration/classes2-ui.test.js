@@ -255,8 +255,7 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   assert.doesNotMatch(discussion,/Edit prompt|data-prompt-editor|Instructions \/ text|unit-prompt-editor/);
   assert.doesNotMatch(discussion,/Previous \$\{unitKindLabel\}|Next \$\{unitKindLabel\}/);
   assert.doesNotMatch(discussion,/data-stage-banner|Back to prompt|'s note/);
-  assert.match(discussion,/data-edit-title-btn[^>]*aria-label="Edit title"/);
-  assert.match(discussion,/data-title-editor/);
+  assert.doesNotMatch(discussion,/data-edit-title-btn|data-title-editor|data-toggle-item-publish/);
   assert.match(discussion,/data-open-composer/);
   assert.match(discussion,/data-quick-record/);
   assert.match(discussion,/class="unit-stage-composer"/);

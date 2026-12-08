@@ -2619,8 +2619,67 @@ async function saveLibraryEntryContent(patch) {
     comments: result.content?.comments ?? nextComments,
     ...(result.content?.assessment ? {assessment: result.content.assessment} : {})
   };
+  notifyLibraryUpdated(studioLibraryEntry.id, studioLibraryEntry.content_revision_id);
   return {item: studioLibraryEntry};
 }
+const librarySyncChannel = typeof BroadcastChannel === 'function'
+  ? new BroadcastChannel('clipresponse:teaching-library:sync')
+  : null;
+function notifyLibraryUpdated(entryId, contentRevisionId = null) {
+  try { librarySyncChannel?.postMessage({type: 'library-updated', entryId, content_revision_id: contentRevisionId}); } catch {}
+}
+if (librarySyncChannel) {
+  librarySyncChannel.onmessage = event => {
+    if (event?.data?.type !== 'library-updated') return;
+    if (!studioLibraryEntry?.id || (event.data.entryId && event.data.entryId !== studioLibraryEntry.id)) return;
+    void storage.request('/api/teaching-library/' + encodeURIComponent(studioLibraryEntry.id))
+      .then(fresh => {
+        if (!fresh?.id || studioLibraryEntry?.id !== fresh.id) return;
+        studioLibraryEntry = fresh;
+        renderLibraryDiscussion();
+        renderProgress();
+        renderTeacherClassPath();
+      })
+      .catch(() => {});
+  };
+}
+storage.onTeacherClassUpdated = () => {
+  if (!isLmsTeacher || studioLibraryEntry || studioTransition) return;
+  if (studioDraftTarget) {
+    const target = {
+      itemId: studioDraftTarget.item?.id || null,
+      classId: studioDraftTarget.course?.id || null,
+      unitId: studioDraftTarget.unit?.id || null
+    };
+    void storage.findTeacherDraftTarget(target).then(found => {
+      if (!found || !studioDraftTarget || studioDraftTarget.item?.id !== found.item?.id) return;
+      studioDraftTarget = found;
+      renderDraftDiscussion();
+      renderProgress();
+      renderTeacherClassPath();
+    }).catch(() => {});
+    return;
+  }
+  void storage.loadTeacherClassBlobs({sync: false}).then(teacherData => {
+    if (!teacherData || studioDraftTarget || studioLibraryEntry || studioTransition) return;
+    lmsDashboard = {...(lmsDashboard || {}), content_lifecycle_active: true, class_blobs_teacher: true, classes_teaching: teacherData.classes_teaching};
+    lmsClassTree = {classes: teacherData.classes_teaching};
+    if (state) {
+      state = {
+        ...state,
+        unit_lessons: teacherData.unit_lessons || [],
+        videos: [...(teacherData.videos || []), ...((state.videos || []).filter(v => !v.class_blobs))]
+      };
+    }
+    renderProgress();
+    renderTeacherClassPath();
+    if (unitDiscussion && state) {
+      const activeId = activeLessonId();
+      const updatedEntry = activeId ? (state.unit_lessons || []).find(item => item.id === activeId) : null;
+      if (updatedEntry) renderUnitDiscussion(updatedEntry);
+    }
+  }).catch(() => {});
+};
 function renderLibraryDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
@@ -2641,7 +2700,6 @@ function renderLibraryDiscussion() {
     entries: [],
     backHref,
     backLabel: 'Back to Library',
-    onSavePrompt: patch => saveLibraryEntryContent(patch),
     onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
   });
 }

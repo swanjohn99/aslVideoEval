@@ -238,7 +238,7 @@ test('createTeacherStudioStore syncs teacher_data incrementally, updates member_
   assert.equal(third.assets.length,0);
 });
 
-test('createTeacherStudioStore.saveItemContent saves in-place prompt edits, initializes starts_at on publish, and blocks ended classes',async()=>{
+test('createTeacherStudioStore.saveItemContent uses shared IndexedDB -> outbox -> D1 path, blocks title/publish and ended classes, and queues offline edits',async()=>{
   const lesson={
     id:'l1',type:'lesson',title:'Draft Lesson',publication_state:'draft',
     starts_at:null,ends_at:null,description:'Initial text',asset_id:null
@@ -254,6 +254,7 @@ test('createTeacherStudioStore.saveItemContent saves in-place prompt edits, init
   const e1=await encodeClass(c1,1500);
   const eEnd=await encodeClass(endedCourse,3000);
 
+  let isOnline=true;
   const commits=[];
   const transport={
     async readRevisions(){
@@ -270,43 +271,72 @@ test('createTeacherStudioStore.saveItemContent saves in-place prompt edits, init
     async readAssets(){return [];},
     async commitClass(req){
       commits.push(req);
-      return {revision:req.base_revision+1,student_revision:2};
+      return {save_id:req.save_id,revision:req.base_revision+1,student_revision:2,active:req.active};
     }
   };
 
   const storage=createMemoryClassStorage();
-  const store=createTeacherStudioStore({accountId:'teacher-1',storage,transport,encode:encodeClass});
+  const store=createTeacherStudioStore({
+    accountId:'teacher-1',storage,transport,encode:encodeClass,online:()=>isOnline
+  });
   await store.sync();
 
-  // Edit title, description, video, and publish from Studio -> initializes starts_at and bumps revision
+  // Studio rejects title and publication_state mutations (Classes2 owns them)
+  await assert.rejects(
+    ()=>store.saveItemContent('c1','l1',{title:'Renamed in Studio'},5000),
+    err=>err.code==='READ_ONLY'
+  );
+  await assert.rejects(
+    ()=>store.saveItemContent('c1','l1',{publication_state:'published'},5000),
+    err=>err.code==='READ_ONLY'
+  );
+
+  // Edit description, video, and study comments from Studio -> goes through IndexedDB -> outbox -> D1
   const saved=await store.saveItemContent('c1','l1',{
-    title:'Published Lesson',
     description:[{type:'paragraph',children:[{text:'Updated instructions'}]}],
     asset_id:'vid-new',
-    publication_state:'published'
+    comments:[{id:'sc-1',body:'Study note',status:'published',created_at:5000}]
   },5000);
   assert.equal(commits.length,1);
   assert.equal(commits[0].base_revision,1);
+  assert.equal(saved.status,'saved');
   assert.equal(saved.revision,2);
-  assert.equal(saved.item.title,'Published Lesson');
   assert.equal(saved.item.asset_id,'vid-new');
-  assert.equal(saved.item.publication_state,'published');
-  assert.equal(saved.item.starts_at,5000);
+  assert.equal(saved.item.comments.length,1);
 
   // Local cache reflects the saved item immediately
   const hydrated=await store.hydrate();
   const cachedLesson=hydrated.courses.find(c=>c.id==='c1').units[0].items[0];
-  assert.equal(cachedLesson.title,'Published Lesson');
   assert.equal(cachedLesson.asset_id,'vid-new');
+  assert.equal(cachedLesson.comments[0].body,'Study note');
+
+  // Offline Studio edit persists durably in IndexedDB (dirty) and syncs when back online
+  isOnline=false;
+  const offlineSaved=await store.saveItemContent('c1','l1',{
+    comments:[{id:'sc-1',body:'Study note',status:'published',created_at:5000},{id:'sc-2',body:'Offline note',status:'published',created_at:5500}]
+  },5500);
+  assert.equal(offlineSaved.offline,true);
+  assert.equal(offlineSaved.status,'pending-offline');
+  assert.equal(commits.length,1);
+  const offlineHydrated=await store.hydrate();
+  assert.equal(offlineHydrated.courses.find(c=>c.id==='c1').units[0].items[0].comments.length,2);
+
+  // Reconnect and flushPending commits the queued IndexedDB edit to D1
+  isOnline=true;
+  const flushed=await store.flushPending();
+  assert.equal(flushed.length,1);
+  assert.equal(flushed[0].status,'saved');
+  assert.equal(commits.length,2);
+  assert.equal(commits[1].base_revision,2);
 
   // Ended class rejects in-place edits
   await assert.rejects(
-    ()=>store.saveItemContent('c-ended','l-end',{title:'Should fail'},5000),
+    ()=>store.saveItemContent('c-ended','l-end',{comments:[]},5000),
     err=>err.code==='READ_ONLY'
   );
 });
 
-test('linked Library items project linked_library=true and block Studio prompt edits while copies remain editable',async()=>{
+test('linked Library items project linked_library=true and block Studio content edits while copies remain editable',async()=>{
   const linkedLesson={
     id:'l-link',type:'lesson',title:'Linked Lesson',publication_state:'draft',
     starts_at:null,ends_at:null,description:'Library text',asset_id:null,
@@ -330,7 +360,7 @@ test('linked Library items project linked_library=true and block Studio prompt e
     async readRevisions(){return [{class_id:'c-lib',active:1,revision:1,student_revision:1,updated_at:100,member_count:1}];},
     async readClass(){const c=await decodeClass(encoded.teacher_bytes);return {class_id:'c-lib',active:1,revision:1,student_revision:1,course:{...c,revision:1}};},
     async readAssets(){return [];},
-    async commitClass(req){return {class_id:req.class_id,committed_revision:req.base_revision+1,student_revision:req.base_revision+1,active:1};}
+    async commitClass(req){return {save_id:req.save_id,class_id:req.class_id,committed_revision:req.base_revision+1,student_revision:req.base_revision+1,active:1};}
   };
   const storage=createMemoryClassStorage();
   const store=createTeacherStudioStore({
@@ -339,16 +369,18 @@ test('linked Library items project linked_library=true and block Studio prompt e
   await store.sync();
 
   await assert.rejects(
-    ()=>store.saveItemContent('c-lib','l-link',{title:'Changed Title'},2000),
+    ()=>store.saveItemContent('c-lib','l-link',{comments:[{id:'c1',body:'Blocked'}]},2000),
     err=>err.code==='READ_ONLY'
   );
-  const published=await store.saveItemContent('c-lib','l-link',{publication_state:'published'},2000);
-  assert.equal(published.item.publication_state,'published');
-  const editedCopy=await store.saveItemContent('c-lib','l-copy',{title:'Edited Copy'},2100);
-  assert.equal(editedCopy.item.title,'Edited Copy');
+  await assert.rejects(
+    ()=>store.saveItemContent('c-lib','l-link',{publication_state:'published'},2000),
+    err=>err.code==='READ_ONLY'
+  );
+  const editedCopy=await store.saveItemContent('c-lib','l-copy',{comments:[{id:'c1',body:'Edited Copy Comment',status:'published'}]},2100);
+  assert.equal(editedCopy.item.comments[0].body,'Edited Copy Comment');
 });
 
-test('Classes2 and Teacher Studio share the same class store without losing unsaved Classes2 drafts or redownloading blobs',async()=>{
+test('Classes2 and Teacher Studio share the same class store and controller without losing drafts or clashing',async()=>{
   const ns=teacherClassNamespace({accountId:'teacher-shared',origin:'https://example.test'});
   const sharedStorage=createMemoryClassStorage();
   const classes2Store=createClassStore(ns,{storage:sharedStorage});
@@ -374,6 +406,7 @@ test('Classes2 and Teacher Studio share the same class store without losing unsa
   await classes2Store.setOrganizerPreferences('teaching',{groupBy:'year'});
 
   const downloads=[];
+  const commits=[];
   const studioStore=createTeacherStudioStore({
     accountId:'teacher-shared',
     origin:'https://example.test',
@@ -391,7 +424,10 @@ test('Classes2 and Teacher Studio share the same class store without losing unsa
         return null;
       },
       async readAssets(){return [{id:'asset-1',filename:'a.mp4'}];},
-      async commitClass(req){return {class_id:req.class_id,revision:req.base_revision+1,student_revision:req.base_revision+1,active:req.active};}
+      async commitClass(req){
+        commits.push(req);
+        return {save_id:req.save_id,class_id:req.class_id,revision:req.base_revision+1,student_revision:req.base_revision+1,active:req.active};
+      }
     }
   });
 
@@ -399,11 +435,11 @@ test('Classes2 and Teacher Studio share the same class store without losing unsa
   assert.deepEqual(studioStore.namespace,ns);
 
   // Syncing in Studio does zero downloads for c-saved (already cached by Classes2),
-  // skips overwriting c-dirty, and never evicts unsaved new class c-new.
+  // skips overwriting c-dirty, never evicts unsaved new class c-new, and reflects live working title on c-dirty.
   const synced=await studioStore.sync();
   assert.deepEqual(downloads,[]);
   assert.equal(synced.memberCounts.get('c-saved'),7);
-  assert.equal(synced.courses.find(c=>c.id==='c-dirty')?.title,'Dirty Class'); // Studio sees saved, not dirty working edit
+  assert.equal(synced.courses.find(c=>c.id==='c-dirty')?.title,'Dirty Local Edit');
   assert.equal(synced.courses.find(c=>c.id==='c-new'),undefined); // Unsaved new class has no saved snapshot
 
   // Classes2 still has its unsaved local draft, unsaved new class, and organizer_preferences intact!
@@ -415,11 +451,17 @@ test('Classes2 and Teacher Studio share the same class store without losing unsa
   assert.deepEqual(afterClasses2.meta.organizer_preferences,{teaching:{groupBy:'year'}});
   assert.equal(afterClasses2.meta.assets.length,1);
 
-  // Studio refuses to edit a class that has unsaved Classes2 drafts
-  await assert.rejects(
-    ()=>studioStore.saveItemContent('c-dirty','l2',{title:'Studio Clash'},2000),
-    err=>err.code==='LOCAL_CHANGED'
-  );
+  // Studio edits pre-lock content on c-dirty through the shared controller: preserves Classes2's title edit AND commits both cleanly
+  const savedBoth=await studioStore.saveItemContent('c-dirty','l2',{
+    comments:[{id:'sc-1',body:'Pre-lock instruction',status:'published'}]
+  },2000);
+  assert.equal(commits.length,1);
+  assert.equal(savedBoth.course.title,'Dirty Local Edit');
+  assert.equal(savedBoth.item.comments[0].body,'Pre-lock instruction');
+  const finalState=await classes2Store.hydrate();
+  assert.equal(finalState.classes['c-dirty'].dirty,false);
+  assert.equal(finalState.classes['c-dirty'].revision,2);
+  assert.equal(finalState.classes['c-dirty'].saved.title,'Dirty Local Edit');
 });
 
 test('pre-lock assignment study comments are stored on the assignment itself, sanitized for students, and switch to separate comments after first student submission',async()=>{
