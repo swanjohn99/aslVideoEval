@@ -2498,12 +2498,11 @@ function syncEditedStudioItem(saved) {
 function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
-  const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
   const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
   pendingStudioFromClasses = false;
   unitDiscussion=mountUnitDiscussion(root,{
-    entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,entries,
-    onNavigate:navigateUnitEntry,onItemUpdated:syncEditedStudioItem,fromClasses
+    entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,
+    onItemUpdated:syncEditedStudioItem,fromClasses
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2518,21 +2517,6 @@ function renderAssignmentDiscussion(context) {
     comments_private: true,
     class_blobs: true
   };
-  const entries = (lmsClassTree?.classes || []).flatMap(course =>
-    course.units.flatMap(unit =>
-      (unit.assignments || []).map(item => ({
-        kind: 'assignment',
-        item: {
-          ...item,
-          asset_id: item.video_asset_id || item.asset_id || null,
-          description: item.description_rich || item.description || [],
-          is_assignment: true,
-          comments_private: true,
-          class_blobs: true
-        }
-      }))
-    )
-  );
   const fromClasses = Boolean(pendingStudioFromClasses && isLmsTeacher);
   pendingStudioFromClasses = false;
   unitDiscussion = mountUnitDiscussion(root, {
@@ -2540,12 +2524,6 @@ function renderAssignmentDiscussion(context) {
     isTeacher: !!isLmsTeacher,
     userId: lmsUser?.id,
     storage,
-    entries,
-    onNavigate: neighbor => {
-      if (!neighbor?.item?.id) return;
-      if (studioTabbed()) void navigateStudioAssignment(neighbor.item.id);
-      else applyAssignmentSelection(neighbor.item.id);
-    },
     onItemUpdated: syncEditedStudioItem,
     fromClasses
   });
