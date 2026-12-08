@@ -36,9 +36,12 @@ test('record and upload entry points save locally without awaiting R2',()=>{
   // brand-new assignments continue to stage privately until an ID exists.
   assert.match(portal,/kind:'reference'/);
   assert.match(portal,/\/api\/media\/attachments/);
-  assert.match(discussion,/saveVideo\(file, \{kind: 'unit_comment'/);
+  assert.match(discussion,/saveVideo\(file, uploadDetails\)/);
+  assert.match(discussion,/kind: 'reference'/);
+  assert.match(discussion,/kind: 'unit_comment'/);
+  assert.match(discussion,/saveCommentFile\(file, id, \{autoPublish: true\}\)/);
   assert.doesNotMatch(discussion,/saveVideo\(file, \{kind: 'unit_feedback'/,
-    'timestamped discussion videos use the local unit_comment destination');
+    'timestamped discussion videos do not use archived unit_feedback destination');
   assert.match(quiz,/saveVideo\(file,\{kind:'assignment'/);
   for (const value of [app,portal,discussion,quiz]) assert.doesNotMatch(value,/\.uploadVideo\(file/);
 });

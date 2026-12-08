@@ -384,7 +384,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   async function saveUpdatedTeacherComments(nextComments) {
     if (isLibraryEntry(selected) && onSaveLibraryComments) {
       const updated = await onSaveLibraryComments(nextComments);
-      selected = {...selected, ...(updated || {}), comments: nextComments};
+      selected = {...selected, ...(updated?.item || updated || {}), comments: nextComments};
       return;
     }
     await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/teacher-comments`, {
@@ -1172,27 +1172,32 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function captureForVideo() { if (selected && !draft()?.captured) $('[data-capture]').click(); }
 
-  async function saveCommentFile(file, id) {
+  const isVideoFile = file => Boolean(file && (file.type?.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i.test(file.name || '')));
+
+  async function saveCommentFile(file, id, {autoPublish = false} = {}) {
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
-    const saved = await storage.saveVideo(file, {
-      kind: 'unit_comment',
-      feedback_video_id: entryDraft.targetId,
-      filename: file.name || 'video-feedback.webm'
-    });
+    const target = selected && draftKey(selected) === id ? selected : null;
+    const uploadDetails = !target || isBlobLesson(target)
+      ? {kind: 'reference', filename: file.name || 'video-feedback.webm'}
+      : {kind: 'unit_comment', feedback_video_id: entryDraft.targetId, filename: file.name || 'video-feedback.webm'};
+    const saved = await storage.saveVideo(file, uploadDetails);
     entryDraft.file = file;
     entryDraft.localId = saved.id;
     entryDraft.jobId = saved.job_id;
     entryDraft.assetId = null;
     saveComposerDraft(localStorage, userId, entryDraft.targetId, entryDraft, selected && draftKey(selected) === id ? replyTarget : null);
-    if (selected && draftKey(selected) === id) updateTimeline();
+    if (selected && draftKey(selected) === id) {
+      updateTimeline();
+      if (autoPublish && !posting) submitComposer('published');
+    }
   }
 
   $('[data-record-feedback]').onclick = () => {
     if (!selected || posting) return;
     captureForVideo();
     const id = draftKey(selected);
-    void recordStudentSubmission({title: 'Record video comment', onSubmit: file => saveCommentFile(file, id)})
+    void recordStudentSubmission({title: 'Record video comment', onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
       .catch(error => say(error.message, true));
   };
   $('[data-upload-feedback]').onclick = () => { if (selected && !posting) { captureForVideo(); $('[data-comment-file]').click(); } };
@@ -1200,8 +1205,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting) return;
-    if (!file.type.startsWith('video/')) { say('Choose a video file.', true); return; }
-    openVideoPopup({file, title: 'Preview video comment', onUse: () => saveCommentFile(file, id), isUploader: true});
+    if (!isVideoFile(file)) { say('Choose a video file.', true); return; }
+    openVideoPopup({file, title: 'Preview video comment', onUse: () => saveCommentFile(file, id, {autoPublish: true}), isUploader: true});
   };
   $('[data-preview-feedback]').onclick = () => {
     const localId = draft()?.localId;
@@ -1234,9 +1239,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       task = (async () => {
         let assetId = record.assetId || null;
         if (record.jobId && !assetId) {
-          const synced = await session.awaitSynced(record.jobId);
+          let synced;
+          try {
+            synced = await session.awaitSynced(record.jobId);
+          } catch (uploadError) {
+            throw Object.assign(uploadError instanceof Error ? uploadError : new Error(String(uploadError)), {uploadFailed: true});
+          }
           assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
-          if (!assetId) throw new Error('The saved video has no server asset.');
+          if (!assetId) throw Object.assign(new Error('The saved video has no server asset.'), {uploadFailed: true});
         }
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
         if (isBlobLesson(target)) {
@@ -1354,7 +1364,17 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         say(record.status === 'draft' ? 'Draft saved.' : 'Comment published.');
       }
     } catch (error) {
-      if (!destroyed) say('Comment saved locally. Refresh to retry: ' + error.message, true);
+      if (error?.uploadFailed) {
+        if (readPending(target)?.commentId === record.commentId) localStorage.removeItem(pendingKey(target));
+        const entryDraft = commentDrafts.get(key);
+        if (entryDraft && entryDraft.jobId === record.jobId) {
+          entryDraft.file = null; entryDraft.localId = null; entryDraft.jobId = null; entryDraft.assetId = null;
+          persistComposerDraft(target, entryDraft);
+        }
+        if (!destroyed) say('Video upload failed: ' + error.message, true);
+      } else if (!destroyed) {
+        say('Comment saved locally. Refresh to retry: ' + error.message, true);
+      }
     } finally {
       posting = false;
       updateTimeline();
