@@ -38,6 +38,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = null;
     this.teacherClassStore = null;
     this.lastTeacherProjection = null;
+    this.pendingOperationalState = null;
     this.attachmentUploads=createAttachmentUploadAdapter(this);
     this.offlineMediaGrants = createOfflineMediaGrantStore();
     this.localVideoRetentionDays = null;
@@ -76,6 +77,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = null;
     this.teacherClassStore?.close(); this.teacherClassStore = null;
     this.lastTeacherProjection = null;
+    this.pendingOperationalState = null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
     this.thumbnailManager.reset();
@@ -267,17 +269,34 @@ export class CloudflareStorage extends CloudCacheStorage {
     const snapshot = this.lastTeacherSnapshot || await this.teacherClassStore.hydrate();
     return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {memberCounts: snapshot.memberCounts});
   }
-  async loadWorkspace() {
-    await this.legacyCacheCleanup;
-    await this.removeLegacyEvaluatedCaches();
+  prefetchOperationalState(view = this.view) {
+    if (!view || studioConnectivity.isOffline()) return null;
+    if (this.pendingOperationalState?.view === view) return this.pendingOperationalState.promise;
+    const promise = this.request('/api/state?view=' + encodeURIComponent(view)).catch(error => {
+      if (error?.status && error.status < 500) throw error;
+      return null;
+    });
+    // Prevent unhandled rejection if caller skips consuming the prefetched promise.
+    void promise.catch(() => {});
+    this.pendingOperationalState = {view, promise};
+    return promise;
+  }
+  async loadWorkspace({skipOperational = false} = {}) {
+    void this.legacyCacheCleanup?.catch(() => {});
     let data;
     if (this.view === 'participating') {
       const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
       this.lastStudentProjection = null;
       let operational = null;
-      if (!studioConnectivity.isOffline()) {
+      if (!skipOperational && !studioConnectivity.isOffline()) {
         try {
-          operational = await this.request('/api/state?view=participating');
+          if (this.pendingOperationalState?.view === 'participating') {
+            const pending = this.pendingOperationalState.promise;
+            this.pendingOperationalState = null;
+            operational = await pending;
+          } else {
+            operational = await this.request('/api/state?view=participating');
+          }
         } catch (error) {
           if (error?.status && error.status < 500) throw error;
         }
@@ -322,9 +341,15 @@ export class CloudflareStorage extends CloudCacheStorage {
       const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
       this.lastTeacherProjection = null;
       let operational = null;
-      if (!studioConnectivity.isOffline()) {
+      if (!skipOperational && !studioConnectivity.isOffline()) {
         try {
-          operational = await this.request('/api/state?view=teaching');
+          if (this.pendingOperationalState?.view === 'teaching') {
+            const pending = this.pendingOperationalState.promise;
+            this.pendingOperationalState = null;
+            operational = await pending;
+          } else {
+            operational = await this.request('/api/state?view=teaching');
+          }
         } catch (error) {
           if (error?.status && error.status < 500) throw error;
         }

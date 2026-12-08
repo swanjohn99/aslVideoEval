@@ -497,6 +497,8 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
 test('Studio app wires isolated draft mode immediately for breadcrumb and left panel with Return to published classes',()=>{
   const appJs=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
   const discussionJs=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  const indexHtml=readFileSync(new URL('../../../web/index.html',import.meta.url),'utf8');
+  const personalWorker=readFileSync(new URL('../../../cloudflare/personal-worker.js',import.meta.url),'utf8');
   assert.match(appJs,/let studioDraftTarget = null;/);
   assert.match(appJs,/function renderDraftDiscussion\(\)/);
   assert.match(appJs,/async function exitStudioDraftMode\(\)/);
@@ -505,5 +507,63 @@ test('Studio app wires isolated draft mode immediately for breadcrumb and left p
   assert.match(discussionJs,/isDraftIsolated = false/);
   assert.match(discussionJs,/onExitDraftMode = null/);
   assert.match(discussionJs,/saveUpdatedStudyComments/);
+
+  // Regression: isolated draft/library items must never fall into studioEmptyContext
+  // ("No assignments available in this unit") or overwrite the URL so refresh preserves the link.
+  assert.match(appJs,/function studioUrl\(\)\s*\{\s*if \(\(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\) \|\| \(typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry\)\) return;/);
+  assert.match(appJs,/if\(studioTabbed\(\)&&studioEmptyContext&&!studioDraftTarget&&!studioLibraryEntry\)/);
+  assert.match(appJs,/if\(studioDraftTarget \|\| studioLibraryEntry\)\{\s*studioEmptyContext=null;/);
+  assert.match(appJs,/if\(studioTabbed\(\) && !\(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\) && !\(typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry\)\)/);
+  assert.match(appJs,/studioTransition \|\| studioDraftTarget \|\| studioLibraryEntry/);
+
+  // Regression: fast startup embeds studio-user in HTML shell, checks local IndexedDB first for drafts,
+  // skips /api/state on draft boot, and does not await cacheTeacherMedia before render().
+  assert.match(indexHtml,/<meta name="studio-user" content="">/);
+  assert.match(personalWorker,/name="studio-user" content="/);
+  assert.match(appJs,/function readEmbeddedStudioUser\(\)/);
+  assert.match(appJs,/skippedOperationalStateOnBoot = true;/);
+  assert.doesNotMatch(appJs,/await storage\.cacheTeacherMedia\(\[submission\(\)\?\.asset_id\]\)/);
 });
+
+test('createTeacherStudioStore.sync fetches revisions/assets and changed classes concurrently',async()=>{
+  const memory=createMemoryClassStorage();
+  const c1=await makeCourse('c-par-1','Parallel 1');
+  const c2=await makeCourse('c-par-2','Parallel 2');
+  let inFlightClasses=0,maxConcurrentClasses=0,assetsStartedBeforeRevisionsResolved=false;
+  let resolveRevisions;
+  const revisionsPromise=new Promise(resolve=>{resolveRevisions=resolve;});
+
+  const store=createTeacherStudioStore({
+    accountId:'teacher-par',
+    origin:'https://example.test',
+    storage:memory,
+    transport:{
+      readRevisions:()=>revisionsPromise,
+      async readAssets(){
+        assetsStartedBeforeRevisionsResolved=true;
+        return [];
+      },
+      async readClass(classId){
+        inFlightClasses++;
+        maxConcurrentClasses=Math.max(maxConcurrentClasses,inFlightClasses);
+        await new Promise(resolve=>setTimeout(resolve,15));
+        inFlightClasses--;
+        const course=classId==='c-par-1'?c1:c2;
+        return {class_id:classId,active:1,revision:1,student_revision:1,course};
+      }
+    }
+  });
+
+  const syncTask=store.sync();
+  await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(assetsStartedBeforeRevisionsResolved,true,'readAssets should start in parallel with readRevisions');
+  resolveRevisions([
+    {class_id:'c-par-1',active:1,revision:1,student_revision:1,updated_at:100,member_count:0},
+    {class_id:'c-par-2',active:1,revision:1,student_revision:1,updated_at:100,member_count:0}
+  ]);
+  const result=await syncTask;
+  assert.equal(result.courses.length,2);
+  assert.equal(maxConcurrentClasses,2,'changed classes should download concurrently');
+});
+
 

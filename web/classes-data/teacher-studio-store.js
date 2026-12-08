@@ -177,9 +177,16 @@ export function createTeacherStudioStore({
     },
 
     async sync(){
-      const local=await classStore.hydrate();
+      const localPromise=classStore.hydrate();
+      const assetsPromise=Promise.resolve()
+        .then(()=>transport.readAssets())
+        .then(list=>({ok:true,assets:Array.isArray(list)?list:[]}))
+        .catch(error=>{
+          console.warn('Teacher asset metadata refresh deferred:',error.message);
+          return {ok:false,assets:null};
+        });
+      const [local,remoteRevisions]=await Promise.all([localPromise,transport.readRevisions()]);
       const localClasses=local.classes||{};
-      const remoteRevisions=await transport.readRevisions();
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;
 
@@ -192,6 +199,7 @@ export function createTeacherStudioStore({
       }
 
       // Download only clean classes whose teacher_revision changed or are not cached locally.
+      const toDownload=[];
       for(const remote of remoteRevisions){
         const existing=localClasses[remote.class_id];
         if(existing&&(existing.dirty||existing.outbox)){
@@ -215,35 +223,46 @@ export function createTeacherStudioStore({
           }
           continue;
         }
-        const downloaded=await transport.readClass(remote.class_id);
-        if(!downloaded){
-          if(existing&&!existing.dirty&&!existing.outbox){
-            await classStore.removeCleanClass(remote.class_id,existing.serial);
+        toDownload.push({remote,existing});
+      }
+
+      if(toDownload.length){
+        const concurrency=Math.min(4,toDownload.length);
+        let cursor=0;
+        const worker=async()=>{
+          while(cursor<toDownload.length){
+            const {remote,existing}=toDownload[cursor++];
+            const downloaded=await transport.readClass(remote.class_id);
+            if(!downloaded){
+              if(existing&&!existing.dirty&&!existing.outbox){
+                await classStore.removeCleanClass(remote.class_id,existing.serial);
+                changed=true;
+              }
+              continue;
+            }
+            await classStore.installCleanClass(remote.class_id,downloaded.course,{
+              revision:downloaded.revision,
+              student_revision:downloaded.student_revision??remote.student_revision??0,
+              active:downloaded.active,
+              updated_at:remote.updated_at??null,
+              member_count:remote.member_count??0
+            },existing?.serial);
             changed=true;
           }
-          continue;
-        }
-        await classStore.installCleanClass(remote.class_id,downloaded.course,{
-          revision:downloaded.revision,
-          student_revision:downloaded.student_revision??remote.student_revision??0,
-          active:downloaded.active,
-          updated_at:remote.updated_at??null,
-          member_count:remote.member_count??0
-        },existing?.serial);
-        changed=true;
+        };
+        await Promise.all(Array.from({length:concurrency},worker));
       }
 
       // Refresh indexed asset metadata for published teacher classes without disturbing organizer_preferences.
+      const assetResult=await assetsPromise;
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
-      try{
-        assets=await transport.readAssets();
-        await classStore.setAssets(assets);
-      }catch(error){
-        // Keep previously cached asset metadata if asset metadata lookup fails transiently.
-        console.warn('Teacher asset metadata refresh deferred:',error.message);
+      if(assetResult.ok){
+        assets=assetResult.assets;
+        try{await classStore.setAssets(assets);}
+        catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
       }
 
-      const next=extractSnapshot(await classStore.hydrate());
+      const next=extractSnapshot(changed?await classStore.hydrate():local);
       return {...next,assets,changed,synced:true};
     },
 

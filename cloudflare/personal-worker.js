@@ -171,8 +171,10 @@ async function handleRequest(request, env) {
     const user = env.DB ? await actorFor(request, env.DB) : null;
     if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
   }
+  let studioShellUser = null;
   if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
     const user = await actorFor(request,env.DB);
+    studioShellUser = user;
     const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
     const next=safeNext(url.searchParams.get('next'));
     const invitationNext=next&&new URL(next,url.origin).pathname==='/invite'?next:null;
@@ -193,6 +195,19 @@ async function handleRequest(request, env) {
       response.headers.set('Referrer-Policy','no-referrer');
       return response;
     }
+  }
+  // Embed the authenticated account identity in the Studio shell so IndexedDB
+  // hydrates without waiting on an extra /api/auth/status round-trip.
+  if (request.method === 'GET' && assetResponse.ok && path === '/index.html' &&
+      studioShellUser && !studioShellUser.submission_defaults_pending) {
+    const escaped = JSON.stringify(publicUser(studioShellUser))
+      .replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+    const html = (await assetResponse.text())
+      .replace('name="studio-user" content=""', () => `name="studio-user" content="${escaped}"`);
+    const headers = new Headers(assetResponse.headers);
+    for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
+    headers.set('Cache-Control', 'private, no-store, max-age=0');
+    return new Response(html, {status: assetResponse.status, headers});
   }
   // Studio JS/CSS modules must always revalidate after a deploy. Otherwise a
   // browser may run an obsolete app.js even when the Worker deployment succeeded.
