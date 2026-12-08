@@ -257,12 +257,14 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   assert.doesNotMatch(discussion,/data-stage-banner|Back to prompt|'s note/);
   assert.doesNotMatch(discussion,/data-edit-title-btn|data-title-editor|data-toggle-item-publish/);
   assert.match(discussion,/data-open-composer/);
-  assert.match(discussion,/data-quick-record/);
+  assert.doesNotMatch(discussion,/data-quick-record|quickRecordBtn/);
+  assert.match(discussion,/data-record-feedback/);
+  assert.match(discussion,/data-upload-feedback/);
   assert.match(discussion,/class="unit-stage-composer"/);
   assert.match(discussion,/createVideoThumbnailTile/);
   assert.ok(
     discussion.indexOf('data-quick-bar') < discussion.indexOf('<div class="unit-comment-list" data-comments></div>'),
-    'Right-panel quick action bar (+ Add comment / Record video) should appear above the comments list'
+    'Right-panel Add comment/instructions action should appear above the comments list'
   );
   assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
 });
