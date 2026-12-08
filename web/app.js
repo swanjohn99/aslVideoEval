@@ -228,7 +228,7 @@ async function changeStudentWorkspace(course,patch){
   try{await studentPreferenceClient.mutate(course,patch);await afterStudentPreference(course,patch);}
   catch(error){notify(error.message,true);render();}
 }
-function openStudentClasses(){location.assign('/classes?view=participating');}
+function openStudentClasses(){location.assign(lmsDashboard?.content_lifecycle_active?'/classes2?view=participating':'/classes?view=participating');}
 function renderStudentWorkspaceActions(box,course){
   if(!studentWorkspaceEnabled()||!course?.student_organization||course.student_organization.active)return;
   const added=course.student_organization.explicitly_added;

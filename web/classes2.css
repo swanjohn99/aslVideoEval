@@ -90,3 +90,27 @@ body.cloud-classes-mode.classes2-preview .accordion-toggle:focus-visible{outline
 .classes2-preview .classes2-lock-banner strong{color:#3d2400;font-weight:700}
 .classes2-preview .classes2-lock-banner p{margin:0;font-size:13.5px}
 
+/* Student Classes2 read-only tree, status badges, and Manage personal tags dialog. */
+.classes2-student-mode .classes2-student-btn{min-height:38px;padding:6px 12px;font-size:14px}
+.classes2-student-mode .classes2-student-title{text-decoration:none!important;color:#102a43!important;font-weight:600}
+.classes2-student-mode .classes2-student-item-title{font-size:14.5px;font-weight:500;color:#102a43}
+.classes2-student-mode .classes2-student-date{font-size:13px;color:#334e68;white-space:nowrap}
+.classes2-student-mode .classes2-student-status{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;margin-left:8px;background:#e2e8f0;color:#334155}
+.classes2-student-mode .classes2-student-status[data-tone=open]{background:#dcfce7;color:#166534}
+.classes2-student-mode .classes2-student-status[data-tone=muted]{background:#f1f5f9;color:#475569}
+.classes2-tag-manager-dialog{width:min(520px,92vw);padding:20px;border:1.5px solid #9fb2c7;border-radius:12px;background:#fff;color:#102a43;box-shadow:0 16px 40px rgba(16,42,67,.2)}
+.classes2-tag-manager-dialog::backdrop{background:rgba(16,42,67,.45)}
+.classes2-tag-manager-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.classes2-tag-manager-header h2{margin:0;font-size:1.15rem}
+.classes2-tag-create-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:12px}
+.classes2-tag-create-form label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.classes2-tag-create-form input,.classes2-tag-rename-form input{min-height:38px;padding:6px 10px;font-size:14px;border:1.5px solid #9fb2c7;border-radius:7px}
+.classes2-tag-manager-list{display:grid;gap:8px;max-height:50vh;overflow:auto;margin-top:8px}
+.classes2-tag-manager-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #d0dce8;border-radius:8px;background:#f7f9fc}
+.classes2-tag-manager-info{display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap}
+.classes2-tag-manager-actions{display:flex;gap:8px;flex-shrink:0}
+.classes2-tag-manager-actions button,.classes2-tag-create-form button,.classes2-tag-rename-form button{min-height:36px;padding:6px 12px;font-size:14px}
+.classes2-tag-rename-form{display:flex;align-items:center;gap:8px;width:100%}
+.classes2-tag-rename-form input{flex:1 1 auto;min-width:0}
+
+

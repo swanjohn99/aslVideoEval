@@ -5,6 +5,7 @@ import {
   loadLessonCommentRevisions,loadLessonComments,saveStudentLessonComments,
   saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy
 } from '../response-comment-blobs.js';
+import {loadStudentPreferences,loadStudentPreferencesRevision,saveStudentPreferences} from '../student-preferences.js';
 import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
@@ -209,6 +210,51 @@ export async function handleClasses2(req,env,user,path){
       console.error('Classes2 student assets load failed',e);
       return error('RETRYABLE','Student asset metadata request failed.',503);
     }
+  }
+
+  if(route==='/student/preferences'){
+    if(req.method==='GET'){
+      try{
+        const metaOnly=new URL(req.url).searchParams.get('meta')==='1';
+        const data=metaOnly
+          ? await loadStudentPreferencesRevision(env.DB,owner)
+          : await loadStudentPreferences(env.DB,owner);
+        return reply(data);
+      }catch(e){
+        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+        console.error('Classes2 student preferences load failed',e);
+        return error('RETRYABLE','Student preferences request failed.',503);
+      }
+    }
+    if(req.method==='PUT'){
+      let body;
+      try{body=await req.json();}
+      catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
+      const base_revision=Number.isSafeInteger(body?.base_revision)
+        ? body.base_revision
+        : req.headers.get('X-Base-Revision')!==null&&/^\d+$/.test(req.headers.get('X-Base-Revision'))
+          ? Number(req.headers.get('X-Base-Revision'))
+          : NaN;
+      const save_id=typeof body?.save_id==='string'&&body.save_id
+        ? body.save_id
+        : req.headers.get('X-Save-Id')||'';
+      try{
+        const saved=await saveStudentPreferences(env.DB,owner,{
+          base_revision,
+          save_id,
+          preferences:body?.preferences
+        });
+        return reply(saved);
+      }catch(e){
+        if(e?.status===409){
+          return reply({error:{code:e.code||'PREFERENCES_CHANGED',message:e.message},revision:e.revision??0},409);
+        }
+        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+        console.error('Classes2 student preferences save failed',e);
+        return error('RETRYABLE','Student preferences save failed.',503);
+      }
+    }
+    return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }
 
   const studentMatch=/^\/student\/classes\/([^/]+)$/.exec(route);

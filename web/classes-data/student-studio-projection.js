@@ -97,6 +97,9 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
           if(item.type==='lesson'){
             const effectiveStart=maxTimestamp(unitStart,item.starts_at);
+            const endsAt=finite(item.ends_at);
+            const scheduled=effectiveStart!==null&&now<effectiveStart;
+            const closed=endsAt!==null&&now>=endsAt;
             const lesson={
               id:item.id,
               unit_id:unit.id,
@@ -107,7 +110,11 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               position:itemIndex,
               publication_state:itemPubState,
               starts_at:finite(item.starts_at),
+              ends_at:endsAt,
               effective_starts_at:effectiveStart,
+              scheduled,
+              closed,
+              can_participate:itemPubState==='published'&&!scheduled&&!closed,
               asset_id:item.asset_id??null,
               comments_private:Boolean(item.comments_private),
               class_blobs:true,

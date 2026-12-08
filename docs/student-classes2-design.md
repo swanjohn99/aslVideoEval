@@ -1,6 +1,6 @@
 # Student Classes2 Design Specification
 
-Status: Reviewed and agreed design specification; not yet implemented.
+Status: Implemented (D1 migration, Worker routes, local-first preferences store, Student Classes2 UI, and server-side participation checks).
 
 Reuse the existing Classes2 tree and Studio components for students. The teacher owns the class structure; students can organize their own visible classes through personal tags and favorites (starred classes) without editing instructional data.
 

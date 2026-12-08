@@ -11,6 +11,7 @@ import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-edi
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {openStudioTab} from '../studio-tab.js';
+import {startStudentClasses2} from './student-classes-view.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -433,13 +434,21 @@ async function readStatusOrRedirect(){
     throw e;
   }
 }
+let studentMode=false;
+function resolveClasses2Mode(user){
+  const explicit=new URLSearchParams(location.search).get('view');
+  if(explicit==='participating')return 'participating';
+  if(explicit==='teaching')return 'teaching';
+  return user?.studio_view==='participating'?'participating':'teaching';
+}
 async function start(){
   // Authenticated account identity is embedded in the shell so IndexedDB and
   // the account menu hydrate before any workspace API request.
   account=document.querySelector('meta[name="classes2-account"]')?.content||'';
   const rawUser=document.querySelector('meta[name="classes2-user"]')?.content||'';
-  if(rawUser&&accountMenu){
-    try{accountMenu.setUser(JSON.parse(rawUser),{teacher:true});}catch{}
+  let parsedUser=null;
+  if(rawUser){
+    try{parsedUser=JSON.parse(rawUser);}catch{}
   }
   let initialStatus=null;
   if(!account){
@@ -447,7 +456,27 @@ async function start(){
     initialStatus=await readStatusOrRedirect();
     if(!initialStatus)return;
     account=initialStatus.account_id;
-    if(initialStatus.user&&accountMenu)accountMenu.setUser(initialStatus.user,{teacher:true});
+    parsedUser=initialStatus.user||parsedUser;
+  }
+  if(resolveClasses2Mode(parsedUser)==='participating'){
+    studentMode=true;
+    organizer.dispose();
+    await startStudentClasses2({
+      accountId:account,
+      user:parsedUser,
+      accountMenu,
+      onError:error,
+      setNotice:notice,
+      saveStatusEl:saveStatus,
+      saveLabelEl:saveLabel,
+      saveTimeEl:saveTime,
+      offlineReadinessEl:$('offline-readiness'),
+      isOfflineShellReady:()=>offlineShellReady
+    });
+    return;
+  }
+  if(parsedUser&&accountMenu){
+    accountMenu.setUser(parsedUser,{teacher:true});
   }
   writes=true;
   $('tools').hidden=false;
@@ -481,10 +510,11 @@ $('discard-reload').onclick=()=>run(()=>{
   return serverAction(()=>adapter.discardAndReload());
 });
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
-$('class-search').oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
+$('class-search').oninput=()=>{if(studentMode)return;searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
-window.addEventListener('offline',renderControls);
+window.addEventListener('offline',()=>{if(!studentMode)renderControls();});
 window.addEventListener('online',()=>{
+  if(studentMode)return;
   renderControls();
   if(!adapter||!latest?.dashboard)return;
   run(()=>serverAction(async()=>{
@@ -493,9 +523,9 @@ window.addEventListener('online',()=>{
   }));
 });
 window.addEventListener('beforeunload',e=>{
-  if(latest?.dirty||latest?.pending){e.preventDefault();e.returnValue='';}
+  if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
-window.addEventListener('pagehide',()=>{organizer.dispose();adapter?.close();});
+window.addEventListener('pagehide',()=>{if(!studentMode){organizer.dispose();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 run(start);
-registerClasses2Offline(ready=>{offlineShellReady=ready;renderOfflineReadiness();});
+registerClasses2Offline(ready=>{offlineShellReady=ready;if(!studentMode)renderOfflineReadiness();});

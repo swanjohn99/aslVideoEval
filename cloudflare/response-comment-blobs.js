@@ -708,6 +708,52 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
   };
 }
 
+async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,now=Date.now()){
+  const row=await db.prepare(`
+    SELECT b.student_data
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+  `).bind(classId,studentId).first();
+  if(!row){
+    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
+  }
+  let course=null;
+  try{course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);}catch{return;}
+  if(!course||typeof course!=='object')return;
+  if(course.publication_state!=='published'){
+    throw err('FORBIDDEN','This class is not published.',403);
+  }
+  const courseStart=course.starts_at??0;
+  let matchedUnit=null,matchedItem=null;
+  for(const unit of Array.isArray(course.units)?course.units:[]){
+    for(const item of Array.isArray(unit?.items)?unit.items:[]){
+      if(item?.id===lessonId){matchedUnit=unit;matchedItem=item;break;}
+    }
+    if(matchedItem)break;
+  }
+  if(matchedUnit&&matchedItem){
+    if(!isPublished(course,matchedUnit,matchedItem)){
+      throw err('FORBIDDEN','This published item is unavailable.',403);
+    }
+    const effectiveStart=Math.max(courseStart,matchedUnit.starts_at??0,matchedItem.starts_at??0);
+    if(now<effectiveStart){
+      throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
+    }
+    // Ending a class does not cut off lessons or assignments whose own window is still open
+    // (including items with no end/due date set for unlimited time).
+    if(matchedItem.type==='assignment'){
+      if(matchedItem.closes_at!==null&&matchedItem.closes_at!==undefined&&now>=matchedItem.closes_at){
+        throw err('PARTICIPATION_CLOSED','This assignment is closed for participation.',403);
+      }
+    }else if(matchedItem.ends_at!==null&&matchedItem.ends_at!==undefined&&now>=matchedItem.ends_at){
+      throw err('PARTICIPATION_CLOSED','This lesson is closed for participation.',403);
+    }
+  }else if(now<courseStart){
+    throw err('PARTICIPATION_NOT_OPEN','This class has not started yet.',403);
+  }
+}
+
 export async function saveStudentLessonComments(
   database,
   studentId,
@@ -720,9 +766,7 @@ export async function saveStudentLessonComments(
     throw err('INVALID_REQUEST','Invalid student comment save request.',400);
   }
   const db=primary(database);
-  if(!await isEnrolledStudent(db,studentId,class_id)){
-    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
-  }
+  await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
   const validated=validateCommentArray(comments,{requireTarget:false});
 
   const existing=await db.prepare(
