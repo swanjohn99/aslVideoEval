@@ -15,6 +15,14 @@ export function namespaceKey(namespace){
   return JSON.stringify(values.map(String));
 }
 
+export function teacherClassNamespace({accountId,origin=globalThis.location?.origin||'http://localhost'}={}){
+  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:3};
+}
+
+export function classSyncChannelName(namespace){
+  return 'clipresponse:classes-data:sync:'+namespaceKey(namespace);
+}
+
 const emptyMeta=()=>({organizer_preferences:{}});
 
 export function createMemoryClassStorage(){
@@ -162,7 +170,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
   return {
     hydrate,
-    installCleanClass:(classId,course,{revision,active=1,student_revision=0}={},serial)=>mutateClass(classId,cur=>{
+    installCleanClass:(classId,course,{revision,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');
       if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
         throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
@@ -174,6 +182,8 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         revision,
         active:active===0?0:1,
         student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
+        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
+        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
         dirty:false,
         marked_for_deletion:false,
         outbox:null,
@@ -188,7 +198,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return null;
     },serial),
 
-    discardAndInstallClass:(classId,course,{revision=0,active=1,student_revision=0}={},serial)=>mutateClass(classId,cur=>{
+    discardAndInstallClass:(classId,course,{revision=0,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
       if(cur?.outbox&&!['conflict','rejected'].includes(cur.outbox.status))
         throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
       if(course===null)return null;
@@ -202,6 +212,8 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         revision,
         active:active===0?0:1,
         student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
+        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
+        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
         dirty:false,
         marked_for_deletion:false,
         outbox:null,
@@ -221,6 +233,8 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         revision:baseRevision,
         active:cur?.active??1,
         student_revision:cur?.student_revision??0,
+        member_count:cur?.member_count??0,
+        updated_at:cur?.updated_at??null,
         dirty:true,
         marked_for_deletion:false,
         outbox:null,
@@ -292,6 +306,8 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         revision:receipt.revision,
         active:receipt.active===0?0:1,
         student_revision:Number.isSafeInteger(receipt.student_revision)?receipt.student_revision:cur.student_revision,
+        member_count:cur.member_count??0,
+        updated_at:cur.updated_at??null,
         dirty:false,
         marked_for_deletion:false,
         outbox:null,
@@ -299,6 +315,20 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         serial:cur.serial
       };
     },serial),
+
+    updateClassMeta:async(classId,{member_count,updated_at}={})=>{
+      check();
+      const result=await storage.updateClass(classId,cur=>{
+        if(!cur)return null;
+        return {
+          ...cur,
+          ...(member_count!==undefined?{member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur.member_count??0)}:{}),
+          ...(updated_at!==undefined?{updated_at}:{})
+        };
+      });
+      check();
+      return result===null?null:copy(result);
+    },
 
     releaseRejectedClass:(classId,serial)=>mutateClass(classId,cur=>{
       if(!cur||cur.outbox?.status!=='rejected')throw workspaceError('SAVE_PENDING','Cannot release this save.');
@@ -315,6 +345,16 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       check();
       const result=await storage.updateMeta(m=>{
         m.organizer_preferences={...(m.organizer_preferences||{}),[view]:copy(value)};
+        return m;
+      });
+      check();
+      return result;
+    },
+
+    setAssets:async assets=>{
+      check();
+      const result=await storage.updateMeta(m=>{
+        m.assets=Array.isArray(assets)?copy(assets):[];
         return m;
       });
       check();

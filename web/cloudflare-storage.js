@@ -14,7 +14,7 @@ import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRet
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
 import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
-import {projectStudentStudioData,projectTeacherStudioData} from './classes-data/student-studio-projection.js';
+import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from './classes-data/student-studio-projection.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -257,9 +257,15 @@ export class CloudflareStorage extends CloudCacheStorage {
     } else {
       snapshot = await this.teacherClassStore.hydrate();
     }
+    this.lastTeacherSnapshot = snapshot;
     const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {memberCounts: snapshot.memberCounts});
     this.lastTeacherProjection = projected;
     return projected;
+  }
+  async findTeacherDraftTarget(target = {}) {
+    if (!this.teacherClassStore) return null;
+    const snapshot = this.lastTeacherSnapshot || await this.teacherClassStore.hydrate();
+    return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {memberCounts: snapshot.memberCounts});
   }
   async loadWorkspace() {
     await this.legacyCacheCleanup;

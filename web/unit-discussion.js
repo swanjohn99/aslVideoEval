@@ -119,7 +119,24 @@ function summarizeRichText(description, fallback = '') {
   return fallback;
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSavePrompt = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes'}) {
+// Pre-lock teacher videos and text comments on an assignment belong to the assignment itself
+// (its study material). Once the first student submission locks the assignment, subsequent
+// teacher comments belong to the separate comments thread as clarifications or replies.
+export function hasStudentSubmissionLock(item, studentThreads = []) {
+  if (!item?.is_assignment) return false;
+  if (item.locked || item.student_started) return true;
+  return Array.isArray(studentThreads) && studentThreads.some(thread => Array.isArray(thread?.comments) && thread.comments.length > 0);
+}
+
+export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDraftIsolated = false} = {}) {
+  if (!item) return false;
+  if (item.is_library_entry && item.id) return true;
+  if (!item.class_blobs || !item.class_id || !item.id) return false;
+  if (item.is_assignment) return !hasStudentSubmissionLock(item, studentThreads);
+  return Boolean(isDraftIsolated || item.publication_state === 'draft');
+}
+
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSavePrompt = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
@@ -131,6 +148,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const isLibraryEntry = item => Boolean(item?.is_library_entry && item?.id);
   const isBlobLesson = item => Boolean((item?.class_blobs && item?.class_id && item?.id) || isLibraryEntry(item));
   const canSavePrompt = item => isLibraryEntry(item) ? Boolean(onSavePrompt) : Boolean(item?.class_blobs && item?.class_id && storage.teacherClassStore?.saveItemContent);
+  const usesStudyComments = (item, state) => shouldStoreTeacherCommentInItem({
+    item,
+    studentThreads: state?.student_threads || [],
+    isDraftIsolated
+  }) && (isLibraryEntry(item) ? Boolean(onSaveLibraryComments) : Boolean(storage.teacherClassStore?.saveItemContent));
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
 
   root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading unit-stage-heading"><div class="unit-title-group"><span class="unit-header-meta" data-eyebrow>LESSON</span><div class="unit-title-row" data-title-row><h1 data-title></h1><button type="button" class="icon-button unit-title-edit-btn" data-edit-title-btn aria-label="Edit title" title="Edit title" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg></button></div><form class="unit-title-editor" data-title-editor hidden><input type="text" data-edit-title-input maxlength="200" required aria-label="Title"><button type="submit" class="primary small" data-save-title>Save</button><button type="button" class="quiet small" data-cancel-title>Cancel</button></form></div><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-assignment-notice" data-assignment-notice role="note" hidden></div><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><h2 data-focused-text-heading>Comment</h2><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-video-warning" data-video-warning role="alert" hidden><div class="unit-video-warning-card"><span class="eyebrow">ASSIGNMENT RESTRICTIONS</span><ul class="unit-video-warning-list" data-video-warning-list></ul><button type="button" class="primary" data-video-warning-play>▶ Play video</button></div></div><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-stage-composer">Add comment</button></div></div><div class="unit-markers" data-markers></div><form data-form id="unit-stage-composer" class="unit-stage-composer" hidden><div class="unit-composer-header"><div class="unit-composer-title-wrap"><label for="unit-comment-body" data-composer-heading>Add a comment</label><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel reply</button></div></div><button type="button" class="quiet small" data-close-composer>Close</button></div><div class="unit-composer-timestamp" data-composer-timestamp hidden><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span></div><textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-composer-footer"><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div><div class="unit-compose-row"><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div></div></form></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header class="unit-comments-header"><div class="unit-comments-head-top"><h2>Comments</h2><span class="unit-thread-pill" data-thread-eyebrow>Class</span><button type="button" class="quiet small unit-refresh-btn" data-refresh>↻ Refresh</button></div><div class="unit-header-controls"><label class="unit-filter-label"><span>Show</span><select data-filter aria-label="Comment filter"><option value="all">Everyone</option><option value="mine">My comments</option><option value="other_role">${isTeacher ? 'Student comments' : 'Teacher comments'}</option></select></label><label class="unit-filter-label"><span>Sort</span><select data-sort aria-label="Comment sort"><option value="chronological">Chronological</option><option value="assignment_first">By student (1st + video)</option><option value="by_student">By student (all)</option></select></label></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-quick-bar" data-quick-bar><button type="button" class="primary small" data-open-composer aria-expanded="false" aria-controls="unit-stage-composer">+ Add comment</button><button type="button" class="small" data-quick-record><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg> Record video</button></div><div class="unit-comment-list" data-comments></div><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
@@ -437,19 +459,48 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function mergeBlobComments(state) {
     const merged = [];
+    const seenIds = new Set();
     const promptComment = buildPromptComment(selected, state);
-    if (promptComment) merged.push(promptComment);
-    for (const c of state?.teacher_comments || []) {
+    if (promptComment) {
+      merged.push(promptComment);
+      seenIds.add(promptComment.id);
+    }
+    const assignmentLocked = hasStudentSubmissionLock(selected, state?.student_threads || []);
+    const studyComments = isLibraryEntry(selected)
+      ? (state?.teacher_comments || [])
+      : (Array.isArray(selected?.comments) ? selected.comments : []);
+    for (const c of studyComments) {
+      if (!c || seenIds.has(c.id)) continue;
+      if (!isTeacher && c.status === 'draft') continue;
+      seenIds.add(c.id);
       merged.push({
         ...c,
         status: c.status === 'draft' ? 'draft' : 'published',
-        author_id: state.teacher_id,
-        author_name: state.teacher_name || 'Teacher',
+        author_id: state?.teacher_id || '__teacher__',
+        author_name: state?.teacher_name || 'Teacher',
         is_teacher: true,
-        can_delete: isTeacher,
-        can_toggle_status: isTeacher,
+        is_study_material: true,
+        can_delete: isTeacher && (!assignmentLocked || isLibraryEntry(selected)),
+        can_toggle_status: isTeacher && (!assignmentLocked || isLibraryEntry(selected)),
         teacher_replies: []
       });
+    }
+    if (!isLibraryEntry(selected)) {
+      for (const c of state?.teacher_comments || []) {
+        if (!c || seenIds.has(c.id)) continue;
+        seenIds.add(c.id);
+        merged.push({
+          ...c,
+          status: c.status === 'draft' ? 'draft' : 'published',
+          author_id: state.teacher_id,
+          author_name: state.teacher_name || 'Teacher',
+          is_teacher: true,
+          is_study_material: false,
+          can_delete: isTeacher,
+          can_toggle_status: isTeacher,
+          teacher_replies: []
+        });
+      }
     }
     for (const thread of state?.student_threads || []) {
       const repliesByTarget = new Map();
@@ -472,6 +523,17 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
     }
     return merged;
+  }
+
+  async function saveUpdatedStudyComments(nextComments) {
+    if (isLibraryEntry(selected) && onSaveLibraryComments) {
+      const updated = await onSaveLibraryComments(nextComments);
+      selected = {...selected, ...(updated?.item || updated || {}), comments: nextComments};
+      return;
+    }
+    const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {comments: nextComments});
+    selected = {...selected, comments: saved?.item?.comments || nextComments};
+    onItemUpdated?.(saved);
   }
 
   async function saveUpdatedTeacherComments(nextComments) {
@@ -518,7 +580,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   async function deleteBlobComment(item) {
     if (!selected || !blobState) return;
     if (item.is_teacher && isTeacher) {
-      await saveUpdatedTeacherComments((blobState.teacher_comments || []).filter(c => c.id !== item.id));
+      if (item.is_study_material) {
+        const current = isLibraryEntry(selected) ? (blobState.teacher_comments || []) : (selected.comments || []);
+        await saveUpdatedStudyComments(current.filter(c => c.id !== item.id));
+      } else {
+        await saveUpdatedTeacherComments((blobState.teacher_comments || []).filter(c => c.id !== item.id));
+      }
     } else if (!item.is_teacher && !isTeacher && item.author_id === userId) {
       const ownThread = (blobState.student_threads || []).find(t => t.student_id === userId);
       await saveUpdatedStudentComments(ownThread, (ownThread?.comments || []).filter(c => c.id !== item.id));
@@ -529,8 +596,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (!selected || !blobState) return;
     const nextStatus = item.status === 'draft' ? 'published' : 'draft';
     if (item.is_teacher && isTeacher) {
-      const next = (blobState.teacher_comments || []).map(c => c.id === item.id ? {...c, status: nextStatus} : c);
-      await saveUpdatedTeacherComments(next);
+      if (item.is_study_material) {
+        const current = isLibraryEntry(selected) ? (blobState.teacher_comments || []) : (selected.comments || []);
+        const next = current.map(c => c.id === item.id ? {...c, status: nextStatus} : c);
+        await saveUpdatedStudyComments(next);
+      } else {
+        const next = (blobState.teacher_comments || []).map(c => c.id === item.id ? {...c, status: nextStatus} : c);
+        await saveUpdatedTeacherComments(next);
+      }
     } else if (!item.is_teacher && !isTeacher && item.author_id === userId) {
       const ownThread = (blobState.student_threads || []).find(t => t.student_id === userId);
       const next = (ownThread?.comments || []).map(c => c.id === item.id ? {...c, status: nextStatus} : c);
@@ -1001,7 +1074,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       if (isBlobLesson(selected)) {
         const result = isLibraryEntry(selected)
           ? {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)}
-          : await request(blobCommentsPath(selected));
+          : isDraftIsolated
+            ? {teacher_comments: [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment || selected.comments_private)}
+            : await request(blobCommentsPath(selected));
         if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
         blobState = result;
         comments = mergeBlobComments(result);
@@ -1122,6 +1197,19 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const actions = $('[data-actions]');
     actions.replaceChildren();
     if (next) {
+      if (isTeacher && isDraftIsolated && onExitDraftMode) {
+        const exitDraftBtn = document.createElement('button');
+        exitDraftBtn.type = 'button';
+        exitDraftBtn.className = 'primary small';
+        exitDraftBtn.dataset.exitDraftStudio = '1';
+        exitDraftBtn.textContent = 'Return to published classes';
+        exitDraftBtn.onclick = () => {
+          if (hasUnsavedTitleEdit() && !confirm('You have unsaved title changes. Discard them and return to published classes?')) return;
+          persistComposerDraft();
+          void onExitDraftMode();
+        };
+        actions.append(exitDraftBtn);
+      }
       if (isTeacher && effectiveBackHref) {
         const backBtn = document.createElement('button');
         backBtn.type = 'button';
@@ -1351,7 +1439,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         if (isBlobLesson(target)) {
           const latest = isLibraryEntry(target)
             ? {teacher_comments: selected?.comments || [], teacher_revision: 0, student_threads: []}
-            : await request(blobCommentsPath(target));
+            : isDraftIsolated
+              ? {teacher_comments: [], teacher_revision: 0, student_threads: []}
+              : await request(blobCommentsPath(target));
           const createdAt = record.createdAt || Date.now();
           const bodyText = String(record.body || '').trim() || (assetId ? 'Video comment' : '');
           const statusValue = record.status === 'draft' ? 'draft' : 'published';
@@ -1379,23 +1469,34 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
               })
             });
           } else if (isTeacher) {
-            const existingComments = latest.teacher_comments || [];
-            const nextComments = existingComments.some(c => c.id === record.commentId)
-              ? existingComments
-              : [...existingComments, {
-                  id: record.commentId,
-                  timestamp: record.timestamp,
-                  parent_comment_id: record.parentCommentId || null,
-                  comment_kind: record.commentKind || (assetId ? 'video' : 'text'),
-                  ...(record.question ? {question: record.question} : {}),
-                  body: bodyText,
-                  asset_id: assetId,
-                  status: statusValue,
-                  created_at: createdAt
-                }];
+            const newComment = {
+              id: record.commentId,
+              timestamp: record.timestamp,
+              parent_comment_id: record.parentCommentId || null,
+              comment_kind: record.commentKind || (assetId ? 'video' : 'text'),
+              ...(record.question ? {question: record.question} : {}),
+              body: bodyText,
+              asset_id: assetId,
+              status: statusValue,
+              created_at: createdAt
+            };
             if (isLibraryEntry(target)) {
+              const existingComments = latest.teacher_comments || [];
+              const nextComments = existingComments.some(c => c.id === record.commentId)
+                ? existingComments
+                : [...existingComments, newComment];
               await saveUpdatedTeacherComments(nextComments);
+            } else if (usesStudyComments(target, latest)) {
+              const existingStudy = Array.isArray(selected?.comments) ? selected.comments : [];
+              const nextStudy = existingStudy.some(c => c.id === record.commentId)
+                ? existingStudy
+                : [...existingStudy, newComment];
+              await saveUpdatedStudyComments(nextStudy);
             } else {
+              const existingComments = latest.teacher_comments || [];
+              const nextComments = existingComments.some(c => c.id === record.commentId)
+                ? existingComments
+                : [...existingComments, newComment];
               await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/teacher-comments`, {
                 method: 'POST',
                 body: JSON.stringify({

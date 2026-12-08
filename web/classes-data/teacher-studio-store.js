@@ -2,7 +2,7 @@
 // Queries teacher classes (including drafts) and downloads teacher_data blobs
 // so quiz answer keys (correct_choice) and teacher fields are available client-side,
 // and supports saving in-place lesson/assignment edits directly from Studio.
-import {createIndexedClassStorage} from './workspace-store.js';
+import {createClassStore,createIndexedClassStorage,teacherClassNamespace,classSyncChannelName} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 
@@ -130,22 +130,39 @@ export function createTeacherBlobTransport({
 export function createTeacherStudioStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
+  namespace,
   storage,
   transport=createTeacherBlobTransport(),
   encode
 }){
-  const db=storage||createIndexedClassStorage(
-    {environment:'teacher-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1}
-  );
+  const resolvedNamespace=namespace||teacherClassNamespace({accountId,origin});
+  const classStore=createClassStore(resolvedNamespace,{
+    storage:storage||createIndexedClassStorage(resolvedNamespace,globalThis.indexedDB)
+  });
   const encodeCourse=encode||transport.encode||encodeTeacherClassInWorker;
+  let syncChannel=null;
+  try{
+    if(typeof globalThis.BroadcastChannel==='function'){
+      syncChannel=new globalThis.BroadcastChannel(classSyncChannelName(resolvedNamespace));
+      syncChannel.unref?.();
+    }
+  }catch{syncChannel=null;}
+  const notifyClassUpdated=classId=>{
+    try{syncChannel?.postMessage({type:'class-updated',classId});}catch{}
+  };
+
+  function recordCourse(record){
+    return record?.saved||record?.course||null;
+  }
 
   function extractSnapshot(raw){
     const courses=[];
     const memberCounts=new Map();
     for(const record of Object.values(raw.classes||{})){
-      if(record?.course){
-        courses.push(record.course);
-        memberCounts.set(record.course.id,Number(record.member_count||0));
+      const course=recordCourse(record);
+      if(course){
+        courses.push(course);
+        memberCounts.set(course.id,Number(record.member_count||0));
       }
     }
     const assets=Array.isArray(raw.meta?.assets)?raw.meta.assets:[];
@@ -153,66 +170,80 @@ export function createTeacherStudioStore({
   }
 
   return {
+    namespace:resolvedNamespace,
+
     async hydrate(){
-      return extractSnapshot(await db.readAll());
+      return extractSnapshot(await classStore.hydrate());
     },
 
     async sync(){
-      const local=await db.readAll();
+      const local=await classStore.hydrate();
       const localClasses=local.classes||{};
       const remoteRevisions=await transport.readRevisions();
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;
 
-      // Evict classes deleted remotely.
-      for(const localId of Object.keys(localClasses)){
-        if(!remoteById.has(localId)){
-          await db.updateClass(localId,()=>null);
+      // Evict only clean classes deleted remotely; preserve unsaved Classes2 drafts/outboxes.
+      for(const [localId,existing] of Object.entries(localClasses)){
+        if(!remoteById.has(localId)&&!existing?.dirty&&!existing?.outbox){
+          await classStore.removeCleanClass(localId,existing?.serial);
           changed=true;
         }
       }
 
-      // Download only classes whose teacher_revision changed or are not cached locally.
+      // Download only clean classes whose teacher_revision changed or are not cached locally.
       for(const remote of remoteRevisions){
         const existing=localClasses[remote.class_id];
-        if(existing&&existing.revision===remote.revision&&existing.active===remote.active&&existing.course){
+        if(existing&&(existing.dirty||existing.outbox)){
           if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null)){
-            await db.updateClass(remote.class_id,cur=>cur?{...cur,member_count:remote.member_count??0,updated_at:remote.updated_at??null}:cur);
+            await classStore.updateClassMeta(remote.class_id,{
+              member_count:remote.member_count??0,
+              updated_at:remote.updated_at??null
+            });
+            changed=true;
+          }
+          continue;
+        }
+        const existingCourse=recordCourse(existing);
+        if(existing&&existing.revision===remote.revision&&existing.active===remote.active&&existingCourse){
+          if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null)){
+            await classStore.updateClassMeta(remote.class_id,{
+              member_count:remote.member_count??0,
+              updated_at:remote.updated_at??null
+            });
             changed=true;
           }
           continue;
         }
         const downloaded=await transport.readClass(remote.class_id);
         if(!downloaded){
-          if(existing){
-            await db.updateClass(remote.class_id,()=>null);
+          if(existing&&!existing.dirty&&!existing.outbox){
+            await classStore.removeCleanClass(remote.class_id,existing.serial);
             changed=true;
           }
           continue;
         }
-        await db.updateClass(remote.class_id,()=>({
-          class_id:downloaded.class_id,
+        await classStore.installCleanClass(remote.class_id,downloaded.course,{
           revision:downloaded.revision,
           student_revision:downloaded.student_revision??remote.student_revision??0,
           active:downloaded.active,
           updated_at:remote.updated_at??null,
-          member_count:remote.member_count??0,
-          course:downloaded.course
-        }));
+          member_count:remote.member_count??0
+        },existing?.serial);
         changed=true;
       }
 
-      // Refresh indexed asset metadata for published teacher classes.
+      // Refresh indexed asset metadata for published teacher classes without disturbing organizer_preferences.
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       try{
         assets=await transport.readAssets();
-        await db.updateMeta(meta=>({...meta,assets}));
+        await classStore.setAssets(assets);
       }catch(error){
         // Keep previously cached asset metadata if asset metadata lookup fails transiently.
         console.warn('Teacher asset metadata refresh deferred:',error.message);
       }
 
-      const next=extractSnapshot(await db.readAll());
+      const next=extractSnapshot(await classStore.hydrate());
       return {...next,assets,changed,synced:true};
     },
 
@@ -220,23 +251,27 @@ export function createTeacherStudioStore({
       if(!transport.commitClass){
         throw Object.assign(Error('Saving class changes is unavailable in this environment.'),{code:'UNSUPPORTED'});
       }
-      const local=await db.readAll();
+      const local=await classStore.hydrate();
       const record=local.classes?.[classId];
-      if(!record?.course){
+      if(record&&(record.dirty||record.outbox)){
+        throw Object.assign(Error('This class has unsaved changes in Classes. Save or discard them in Classes before editing in Studio.'),{code:'LOCAL_CHANGED'});
+      }
+      const baseCourse=recordCourse(record);
+      if(!baseCourse){
         throw Object.assign(Error('Class is not loaded locally. Refresh and try again.'),{code:'NOT_FOUND'});
       }
-      if(record.course.ends_at!==null&&record.course.ends_at!==undefined&&now>=Number(record.course.ends_at)){
+      if(baseCourse.ends_at!==null&&baseCourse.ends_at!==undefined&&now>=Number(baseCourse.ends_at)){
         throw Object.assign(Error('Ended classes are read-only and cannot be edited.'),{code:'READ_ONLY'});
       }
 
-      const updatedCourse=structuredClone(record.course);
+      const updatedCourse=structuredClone(baseCourse);
       let updatedItem=null;
       for(const unit of updatedCourse.units||[]){
         for(const item of unit.items||[]){
           if(item.id!==itemId)continue;
           const linkMode=item.source?.mode||item.reuse_mode||null;
           const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
-          if(isLinkedLibrary&&(patch.title!==undefined||patch.description!==undefined||patch.asset_id!==undefined)){
+          if(isLinkedLibrary&&(patch.title!==undefined||patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined)){
             throw Object.assign(Error('Linked library items cannot be edited from a class in Studio; edit the original in the Library.'),{code:'READ_ONLY'});
           }
           if(patch.title!==undefined){
@@ -249,6 +284,10 @@ export function createTeacherStudioStore({
           }
           if(patch.asset_id!==undefined){
             item.asset_id=patch.asset_id||null;
+          }
+          if(patch.comments!==undefined){
+            if(!Array.isArray(patch.comments))throw Object.assign(Error('Study comments must be an array.'),{code:'INVALID_REQUEST'});
+            item.comments=structuredClone(patch.comments);
           }
           if(patch.publication_state==='draft'||patch.publication_state==='published'){
             item.publication_state=patch.publication_state;
@@ -283,20 +322,21 @@ export function createTeacherStudioStore({
       const nextRevision=validRevision(receipt?.revision)?receipt.revision:record.revision+1;
       const nextStudentRev=validRevision(receipt?.student_revision)?receipt.student_revision:(record.student_revision??0);
       const savedCourse={...updatedCourse,revision:nextRevision};
-      await db.updateClass(classId,cur=>({
-        ...(cur||record),
-        class_id:classId,
+      await classStore.installCleanClass(classId,savedCourse,{
         revision:nextRevision,
         student_revision:nextStudentRev,
         active:encoded.active,
         updated_at:now,
-        course:savedCourse
-      }));
+        member_count:record.member_count??0
+      },record.serial);
+      notifyClassUpdated(classId);
       return {course:savedCourse,item:updatedItem,revision:nextRevision,student_revision:nextStudentRev};
     },
 
     close(){
-      db.close?.();
+      try{syncChannel?.close();}catch{}
+      syncChannel=null;
+      classStore.close?.();
     }
   };
 }

@@ -1,4 +1,4 @@
-import {createClassStore} from './workspace-store.js';
+import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
 import {registerClasses2Offline} from './offline-shell.js';
@@ -393,7 +393,7 @@ async function start(){
     return true;
   };
   adapter?.close();
-  const namespace={environment:'staging-classes2',origin:location.origin,accountId:account,fixture:'basic',schema:3};
+  const namespace=teacherClassNamespace({accountId:account,origin:location.origin});
   adapter=createClassesAdapter({
     namespace,
     store:createClassStore(namespace),

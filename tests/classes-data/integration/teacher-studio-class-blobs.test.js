@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {readFileSync} from 'node:fs';
+import {createClassStore,createMemoryClassStorage,teacherClassNamespace} from '../../../web/classes-data/workspace-store.js';
 import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio-store.js';
-import {projectTeacherStudioData} from '../../../web/classes-data/student-studio-projection.js';
-import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {projectTeacherStudioData,findTeacherStudioDraftTarget} from '../../../web/classes-data/student-studio-projection.js';
+import {encodeClass,decodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
+import {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem} from '../../../web/unit-discussion.js';
 
 async function makeCourse(id,title,{publicationState='published',startsAt=1000,endsAt=null,units=[]}={}){
   return {
@@ -98,28 +100,21 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
     {memberCounts:new Map([['c1',14]])}
   );
 
-  // Both published and draft classes are visible in Teacher Studio
-  assert.equal(projected.classes_teaching.length,2);
-  const c=projected.classes_teaching.find(item=>item.id==='c1');
+  // Default Teacher Studio view hides draft classes, draft units, and draft lessons/assignments
+  assert.equal(projected.classes_teaching.length,1);
+  const c=projected.classes_teaching[0];
   assert.equal(c.id,'c1');
   assert.equal(c.name,'ASL 101');
   assert.equal(c.relationship,'teaching');
   assert.equal(c.status,'current');
   assert.equal(c.member_count,14);
-  const cd=projected.classes_teaching.find(item=>item.id==='c-draft');
-  assert.equal(cd.publication_state,'draft');
 
-  // Both published and draft units are visible in Teacher Studio
-  assert.equal(c.units.length,2);
-  const u=c.units.find(item=>item.id==='u1');
+  // Only published units and published items appear in the default dataset
+  assert.equal(c.units.length,1);
+  const u=c.units[0];
   assert.equal(u.id,'u1');
-  const du=c.units.find(item=>item.id==='draft-u');
-  assert.equal(du.publication_state,'draft');
-
-  // Draft lesson and draft assignment are included for Teacher Studio editing
-  assert.deepEqual(u.lessons.map(l=>l.id),['l1','draft-l']);
-  assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1','draft-a']);
-  assert.equal(u.assignments.find(a=>a.id==='draft-a').publication_state,'draft');
+  assert.deepEqual(u.lessons.map(l=>l.id),['l1']);
+  assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1']);
   assert.equal(u.assignments.find(a=>a.id==='a1').class_blobs,true);
 
   // Quiz answer key (correct_choice) IS preserved from teacher_data for automatic evaluation
@@ -129,10 +124,22 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   assert.deepEqual(pq1.submission_student_ids,['s1']);
 
   // Replacement version a2 is nested under a1 in content_items
-  assert.equal(u.content_items.length,5);
+  assert.equal(u.content_items.length,3);
   const a1Item=u.content_items.find(i=>i.id==='a1');
   assert.deepEqual(a1Item.replacement_children.map(r=>r.id),['a2']);
   assert.equal(a1Item.replacement_group_id,'g1');
+
+  // Explicit draft lookup isolates the draft item for temporary draft mode
+  const draftTarget=findTeacherStudioDraftTarget([teacherCourse,draftCourse],[],{classId:'c1',unitId:'u1',assignmentId:'draft-a'},3000);
+  assert.equal(draftTarget?.isDraft,true);
+  assert.equal(draftTarget?.kind,'assignment');
+  assert.equal(draftTarget?.item.id,'draft-a');
+
+  // A published item inside a draft unit is also treated as a draft target
+  const nestedDraft=findTeacherStudioDraftTarget([teacherCourse,draftCourse],[],{lessonId:'l-in-draft'},3000);
+  assert.equal(nestedDraft?.isDraft,true);
+  assert.equal(nestedDraft?.kind,'lesson');
+  assert.equal(nestedDraft?.unit.id,'draft-u');
 });
 
 test('createTeacherStudioStore syncs teacher_data incrementally, updates member_count without redownloading, evicts unpublished classes, and hydrates offline',async()=>{
@@ -314,7 +321,7 @@ test('linked Library items project linked_library=true and block Studio prompt e
     startsAt:1000,endsAt:null,
     units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[linkedLesson,copiedLesson]}]
   });
-  const projected=projectTeacherStudioData([course],[],{now:2000});
+  const projected=projectTeacherStudioData([course],[],2000,{includeDrafts:true});
   assert.equal(projected.unit_lessons.find(l=>l.id==='l-link')?.linked_library,true);
   assert.equal(projected.unit_lessons.find(l=>l.id==='l-copy')?.linked_library,false);
 
@@ -339,5 +346,164 @@ test('linked Library items project linked_library=true and block Studio prompt e
   assert.equal(published.item.publication_state,'published');
   const editedCopy=await store.saveItemContent('c-lib','l-copy',{title:'Edited Copy'},2100);
   assert.equal(editedCopy.item.title,'Edited Copy');
+});
+
+test('Classes2 and Teacher Studio share the same class store without losing unsaved Classes2 drafts or redownloading blobs',async()=>{
+  const ns=teacherClassNamespace({accountId:'teacher-shared',origin:'https://example.test'});
+  const sharedStorage=createMemoryClassStorage();
+  const classes2Store=createClassStore(ns,{storage:sharedStorage});
+
+  const savedClass=await makeCourse('c-saved','Saved Class',{
+    startsAt:1000,
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[
+      {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Hello',asset_id:null}
+    ]}]
+  });
+  const dirtyExisting=await makeCourse('c-dirty','Dirty Class',{
+    startsAt:1000,
+    units:[{id:'u2',title:'Unit 2',publication_state:'published',starts_at:1000,ends_at:null,items:[
+      {id:'l2',type:'lesson',title:'Lesson 2',publication_state:'published',starts_at:1000,ends_at:null,description:'Saved text',asset_id:null}
+    ]}]
+  });
+  const unsavedNew=await makeCourse('c-new','Unsaved Local Class',{publicationState:'draft',startsAt:null,units:[]});
+
+  await classes2Store.installCleanClass('c-saved',savedClass,{revision:2,active:1,student_revision:2});
+  await classes2Store.installCleanClass('c-dirty',dirtyExisting,{revision:1,active:1,student_revision:1});
+  await classes2Store.editClass('c-dirty',{...dirtyExisting,title:'Dirty Local Edit'});
+  await classes2Store.editClass('c-new',unsavedNew);
+  await classes2Store.setOrganizerPreferences('teaching',{groupBy:'year'});
+
+  const downloads=[];
+  const studioStore=createTeacherStudioStore({
+    accountId:'teacher-shared',
+    origin:'https://example.test',
+    storage:sharedStorage,
+    encode:encodeClass,
+    transport:{
+      async readRevisions(){
+        return [
+          {class_id:'c-saved',active:1,revision:2,student_revision:2,updated_at:500,member_count:7},
+          {class_id:'c-dirty',active:1,revision:2,student_revision:2,updated_at:600,member_count:3}
+        ];
+      },
+      async readClass(id){
+        downloads.push(id);
+        return null;
+      },
+      async readAssets(){return [{id:'asset-1',filename:'a.mp4'}];},
+      async commitClass(req){return {class_id:req.class_id,revision:req.base_revision+1,student_revision:req.base_revision+1,active:req.active};}
+    }
+  });
+
+  // Namespace matches Classes2 exactly
+  assert.deepEqual(studioStore.namespace,ns);
+
+  // Syncing in Studio does zero downloads for c-saved (already cached by Classes2),
+  // skips overwriting c-dirty, and never evicts unsaved new class c-new.
+  const synced=await studioStore.sync();
+  assert.deepEqual(downloads,[]);
+  assert.equal(synced.memberCounts.get('c-saved'),7);
+  assert.equal(synced.courses.find(c=>c.id==='c-dirty')?.title,'Dirty Class'); // Studio sees saved, not dirty working edit
+  assert.equal(synced.courses.find(c=>c.id==='c-new'),undefined); // Unsaved new class has no saved snapshot
+
+  // Classes2 still has its unsaved local draft, unsaved new class, and organizer_preferences intact!
+  const afterClasses2=await classes2Store.hydrate();
+  assert.equal(afterClasses2.classes['c-dirty'].dirty,true);
+  assert.equal(afterClasses2.classes['c-dirty'].working.title,'Dirty Local Edit');
+  assert.equal(afterClasses2.classes['c-new'].dirty,true);
+  assert.equal(afterClasses2.classes['c-new'].working.title,'Unsaved Local Class');
+  assert.deepEqual(afterClasses2.meta.organizer_preferences,{teaching:{groupBy:'year'}});
+  assert.equal(afterClasses2.meta.assets.length,1);
+
+  // Studio refuses to edit a class that has unsaved Classes2 drafts
+  await assert.rejects(
+    ()=>studioStore.saveItemContent('c-dirty','l2',{title:'Studio Clash'},2000),
+    err=>err.code==='LOCAL_CHANGED'
+  );
+});
+
+test('pre-lock assignment study comments are stored on the assignment itself, sanitized for students, and switch to separate comments after first student submission',async()=>{
+  const a1={
+    id:'a-study',type:'assignment',title:'Sign Demo',publication_state:'published',
+    starts_at:1000,ends_at:null,description:'Follow the example',asset_id:'vid-main',
+    group_id:'a-study',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    submission_student_ids:[],
+    assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
+  };
+  a1.definition_revision=await definitionRevision(a1);
+  const course=await makeCourse('c-study','ASL Study',{
+    startsAt:1000,
+    units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[a1]}]
+  });
+
+  // Pre-lock vs post-lock routing helper
+  const assignmentEntry={id:'a-study',class_id:'c-study',class_blobs:true,is_assignment:true,publication_state:'published'};
+  assert.equal(hasStudentSubmissionLock(assignmentEntry,[]),false);
+  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[]}),true);
+  assert.equal(hasStudentSubmissionLock(assignmentEntry,[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]),true);
+  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]}),false);
+
+  // Draft lesson stores study comments on the item; published lesson uses separate comments thread
+  const draftLesson={id:'l-d',class_id:'c-study',class_blobs:true,is_assignment:false,publication_state:'draft'};
+  const pubLesson={id:'l-p',class_id:'c-study',class_blobs:true,is_assignment:false,publication_state:'published'};
+  assert.equal(shouldStoreTeacherCommentInItem({item:draftLesson,isDraftIsolated:true}),true);
+  assert.equal(shouldStoreTeacherCommentInItem({item:pubLesson,isDraftIsolated:false}),false);
+
+  // Saving pre-lock study comments through createTeacherStudioStore persists them in the class blob,
+  // updates definition_revision, strips draft comments & quiz correct_choice from student_bytes,
+  // and grants student_asset_ids for published study videos.
+  const commits=[];
+  const ns=teacherClassNamespace({accountId:'teacher-study',origin:'https://example.test'});
+  const sharedStorage=createMemoryClassStorage();
+  const classes2Store=createClassStore(ns,{storage:sharedStorage});
+  await classes2Store.installCleanClass('c-study',course,{revision:1,active:1,student_revision:1});
+
+  const studioStore=createTeacherStudioStore({
+    accountId:'teacher-study',
+    origin:'https://example.test',
+    storage:sharedStorage,
+    encode:encodeClass,
+    transport:{
+      async readRevisions(){return [];},
+      async readClass(){return null;},
+      async readAssets(){return [];},
+      async commitClass(req){
+        commits.push(req);
+        return {class_id:req.class_id,revision:req.base_revision+1,student_revision:req.base_revision+1,active:req.active};
+      }
+    }
+  });
+
+  const studyComments=[
+    {id:'tc-1',comment_kind:'video',body:'Example clip',asset_id:'vid-study-pub',timestamp:null,status:'published',created_at:2000},
+    {id:'tc-2',comment_kind:'question',body:'Check?',asset_id:null,timestamp:4.2,status:'published',created_at:2001,question:{prompt:'Check?',choices:['A','B'],correct_choice:1}},
+    {id:'tc-3',comment_kind:'video',body:'Private draft clip',asset_id:'vid-study-draft',timestamp:null,status:'draft',created_at:2002}
+  ];
+  const saved=await studioStore.saveItemContent('c-study','a-study',{comments:studyComments},2500);
+  assert.equal(saved.item.comments.length,3);
+  assert.notEqual(saved.item.definition_revision,a1.definition_revision);
+  assert.equal(commits.length,1);
+  assert.ok(commits[0].student_asset_ids.includes('vid-main'));
+  assert.ok(commits[0].student_asset_ids.includes('vid-study-pub'));
+  assert.ok(!commits[0].student_asset_ids.includes('vid-study-draft'));
+
+  const studentDecoded=await decodeStudentClass(commits[0].student_bytes);
+  const studentItem=studentDecoded.units[0].items[0];
+  assert.equal(studentItem.comments.length,2);
+  assert.equal(studentItem.comments.some(c=>c.id==='tc-3'),false);
+  assert.equal(studentItem.comments.find(c=>c.id==='tc-2').question.correct_choice,undefined);
+});
+
+test('Studio app wires isolated draft mode immediately for breadcrumb and left panel with Return to published classes',()=>{
+  const appJs=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
+  const discussionJs=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(appJs,/let studioDraftTarget = null;/);
+  assert.match(appJs,/function renderDraftDiscussion\(\)/);
+  assert.match(appJs,/async function exitStudioDraftMode\(\)/);
+  assert.match(appJs,/Return to published classes/);
+  assert.match(appJs,/findTeacherDraftTarget/);
+  assert.match(discussionJs,/isDraftIsolated = false/);
+  assert.match(discussionJs,/onExitDraftMode = null/);
+  assert.match(discussionJs,/saveUpdatedStudyComments/);
 });
 

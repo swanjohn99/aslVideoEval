@@ -64,11 +64,12 @@ function projectAssessmentFields(assessment){
   };
 }
 
-function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null}={}){
+function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null,includeDrafts=false}={}){
   const isTeacher=relationship==='teaching';
+  const allowDrafts=isTeacher&&includeDrafts;
   const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
   const sortedCourses=[...(courses||[])]
-    .filter(c=>c&&(isTeacher||c.publication_state==='published'))
+    .filter(c=>c&&(allowDrafts||c.publication_state==='published'))
     .sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''))||String(a.id).localeCompare(String(b.id)));
 
   const unitLessons=[];
@@ -78,12 +79,12 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
     const courseStart=finite(course.starts_at);
     const courseEnd=finite(course.ends_at);
     const units=(Array.isArray(course.units)?course.units:[])
-      .filter(u=>u&&(isTeacher||u.publication_state==='published'))
+      .filter(u=>u&&(allowDrafts||u.publication_state==='published'))
       .map((unit,unitIndex)=>{
         const unitStart=maxTimestamp(courseStart,unit.starts_at);
         const unitStatus=classCategory({starts_at:unitStart,ends_at:courseEnd},now);
         const rawItems=(Array.isArray(unit.items)?unit.items:[])
-          .filter(item=>item&&(isTeacher||item.publication_state==='published'));
+          .filter(item=>item&&(allowDrafts||item.publication_state==='published'));
 
         const lessons=[];
         const assignments=[];
@@ -93,6 +94,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           const itemPubState=item.publication_state==='draft'?'draft':'published';
           const linkMode=item.source?.mode||item.reuse_mode||null;
           const linkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
+          const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
           if(item.type==='lesson'){
             const effectiveStart=maxTimestamp(unitStart,item.starts_at);
             const lesson={
@@ -110,7 +112,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               comments_private:Boolean(item.comments_private),
               class_blobs:true,
               linked_library:linkedLibrary,
-              description:normalizeRichDescription(item.description)
+              description:normalizeRichDescription(item.description),
+              comments:studyComments
             };
             lessons.push(lesson);
             unitLessons.push(lesson);
@@ -150,6 +153,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               description:plainDescription(item.description),
               instructions:plainDescription(item.description),
               description_rich:normalizeRichDescription(item.description),
+              comments:studyComments,
               ...assessmentFields,
               assessment:item.assessment??null,
               ...(isTeacher&&Array.isArray(item.submission_student_ids)?{submission_student_ids:[...item.submission_student_ids]}:{}),
@@ -241,7 +245,34 @@ export function projectStudentStudioData(courses=[],assets=[],now=Date.now()){
   return {classes_participating:classes,...rest};
 }
 
-export function projectTeacherStudioData(courses=[],assets=[],now=Date.now(),{memberCounts=null}={}){
-  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'teaching',memberCounts});
+export function projectTeacherStudioData(courses=[],assets=[],now=Date.now(),{memberCounts=null,includeDrafts=false}={}){
+  const {classes,...rest}=projectStudioTree(courses,assets,now,{relationship:'teaching',memberCounts,includeDrafts});
   return {classes_teaching:classes,...rest};
+}
+
+export function findTeacherStudioDraftTarget(courses=[],assets=[],target={},now=Date.now(),{memberCounts=null}={}){
+  const {classId=null,unitId=null,lessonId=null,assignmentId=null}=target||{};
+  if(!lessonId&&!assignmentId)return null;
+  const full=projectTeacherStudioData(courses,assets,now,{memberCounts,includeDrafts:true});
+  for(const course of full.classes_teaching||[]){
+    if(classId&&course.id!==classId)continue;
+    for(const unit of course.units||[]){
+      if(unitId&&unit.id!==unitId)continue;
+      if(lessonId){
+        const lesson=(unit.lessons||[]).find(item=>item.id===lessonId);
+        if(lesson){
+          const isDraft=course.publication_state==='draft'||unit.publication_state==='draft'||lesson.publication_state==='draft';
+          return {course,unit,item:lesson,kind:'lesson',isDraft};
+        }
+      }
+      if(assignmentId){
+        const assignment=(unit.assignments||[]).find(item=>item.id===assignmentId);
+        if(assignment){
+          const isDraft=course.publication_state==='draft'||unit.publication_state==='draft'||assignment.publication_state==='draft';
+          return {course,unit,item:assignment,kind:'assignment',isDraft};
+        }
+      }
+    }
+  }
+  return null;
 }

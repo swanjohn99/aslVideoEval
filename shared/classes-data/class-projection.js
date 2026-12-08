@@ -9,6 +9,22 @@ export function isInactiveClass(course,now=Date.now()){
   return Boolean(course&&course.publication_state!=='draft'&&course.ends_at!=null&&course.ends_at<=now);
 }
 
+function projectStudentStudyComments(comments){
+  if(!Array.isArray(comments))return null;
+  const visible=[];
+  for(const c of comments){
+    if(!c||typeof c!=='object'||c.status==='draft')continue;
+    const next={...c};
+    if(next.question&&typeof next.question==='object'){
+      const {correct_choice,...pubQuestion}=next.question;
+      void correct_choice;
+      next.question=pubQuestion;
+    }
+    visible.push(next);
+  }
+  return visible;
+}
+
 function projectStudentItem(item){
   if(!item||item.publication_state!=='published')return null;
   const base={
@@ -21,6 +37,9 @@ function projectStudentItem(item){
     description:item.description??null,
     asset_id:item.asset_id??null
   };
+  if(own(item,'comments')&&Array.isArray(item.comments)){
+    base.comments=projectStudentStudyComments(item.comments);
+  }
   if(own(item,'start_origin'))base.start_origin=item.start_origin;
   if(own(item,'end_origin'))base.end_origin=item.end_origin;
   if(item.type==='lesson'){
@@ -119,6 +138,9 @@ export function collectStudentAssetIds(studentCourse){
       if(!item||item.publication_state!=='published')continue;
       if(typeof item.asset_id==='string'&&item.asset_id.trim())ids.add(item.asset_id.trim());
       if(item.description!=null)collectDescriptionAssetIds(item.description,ids);
+      for(const c of arrays(item.comments)){
+        if(c&&c.status!=='draft'&&typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
+      }
     }
   }
   return [...ids].sort();

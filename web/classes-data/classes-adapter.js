@@ -1,6 +1,6 @@
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
-import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
+import {createClassStore,createMemoryClassStorage,namespaceKey,classSyncChannelName,workspaceError} from './workspace-store.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -28,6 +28,25 @@ export function createClassesAdapter({
   const reprocessAfterRelease=new Set();
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
+  let syncChannel=null;
+  try{
+    if(typeof globalThis.BroadcastChannel==='function'){
+      syncChannel=new globalThis.BroadcastChannel(classSyncChannelName(namespace));
+      syncChannel.unref?.();
+      syncChannel.onmessage=event=>{
+        if(closed||!hydrated)return;
+        if(event?.data?.type==='class-updated'){
+          void serial(async()=>{
+            await hydrateLocal();
+            publish();
+          }).catch(()=>{});
+        }
+      };
+    }
+  }catch{syncChannel=null;}
+  const notifyClassUpdated=classId=>{
+    try{syncChannel?.postMessage({type:'class-updated',classId});}catch{}
+  };
 
   const owns=()=>!closed&&editable&&gate.snapshot().active;
   const requireEdit=()=>{if(!owns())throw workspaceError('READ_ONLY','This tab is read-only.');};
@@ -223,6 +242,7 @@ export function createClassesAdapter({
       else records[classId]=updated;
       reprocessAfterRelease.delete(classId);
       sendingClasses.delete(classId);
+      notifyClassUpdated(classId);
       return 'saved';
     }catch(e){
       sendingClasses.delete(classId);
@@ -503,6 +523,6 @@ export function createClassesAdapter({
       return snapshot();
     }),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    close(){closed=true;gate.release();classStore.close?.();}
+    close(){closed=true;try{syncChannel?.close();}catch{}syncChannel=null;gate.release();classStore.close?.();}
   };
 }
