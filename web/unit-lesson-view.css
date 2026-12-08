@@ -246,11 +246,21 @@
   display:flex;flex-direction:column;gap:10px;
 }
 .unit-stage-composer[hidden]{display:none!important}
-.unit-watch.composer-open>.unit-player.video-shell{
+.unit-watch.composer-open:not(.composer-standalone)>.unit-player.video-shell{
   max-height:44vh;
 }
 .unit-watch.composer-open:has(>.unit-player[hidden])>.unit-stage-composer{
   flex:1 1 auto;min-height:280px;
+}
+/* Standalone authoring replaces only stage content, not its header or thread. */
+.unit-watch.composer-standalone>:is([data-description],[data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
+  display:none!important;
+}
+.unit-watch.composer-standalone>.unit-stage-composer{
+  flex:1 1 auto;min-height:280px;
+}
+.unit-watch.composer-standalone>.unit-stage-composer #unit-comment-body{
+  flex:1 1 auto;min-height:180px;
 }
 .unit-composer-header{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
