@@ -300,12 +300,6 @@
 .unit-composer-footer .unit-video-compose{margin-top:0}
 .unit-composer-footer .unit-compose-row{margin-top:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 
-.unit-stage-banner{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:8px 12px;margin-bottom:10px;
-  border:1px solid var(--line);border-radius:8px;background:var(--panel);
-  font-size:.78rem;color:var(--text);
-}
 .unit-assignment-notice{
   flex:0 0 auto;
   padding:10px 14px;margin-bottom:10px;
