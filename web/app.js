@@ -8,7 +8,7 @@ import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
 import {studioReleaseFilter,studioUnits} from './studio-publication.js';
-import {claimStudioWindowName} from './studio-tab.js';
+import {claimStudioWindowName, listenForStudioTabRequests} from './studio-tab.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -5151,6 +5151,10 @@ function cacheCurrentTeacherAssignment() {
 }
 
 async function boot() {
+  listenForStudioTabRequests({
+    getAccountId: () => lmsUser?.id || null,
+    canNavigate: () => !(renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive)
+  });
   try {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
