@@ -1,10 +1,21 @@
 // Local-first per-class IndexedDB store and sync client for Student Studio (class_blobs).
 // Reuses the Classes per-class IndexedDB storage and browser Web Worker gunzip.
-import {createIndexedClassStorage} from './workspace-store.js';
+import {createIndexedClassStorage, classSyncChannelName, namespaceKey} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
 const API_PREFIX='/api/classes-data';
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
+export const STUDENT_SYNC_MAX_AGE_MS=45_000;
+const localSyncLocks=new Map();
+function withSyncLock(name,lockManager,task){
+  if(lockManager?.request)return lockManager.request(name,task);
+  const previous=localSyncLocks.get(name)||Promise.resolve();
+  const next=previous.catch(()=>{}).then(task);
+  const tail=next.catch(()=>{});
+  localSyncLocks.set(name,tail);
+  void tail.then(()=>{if(localSyncLocks.get(name)===tail)localSyncLocks.delete(name);});
+  return next;
+}
 
 function decodeInWorker(bytes){
   return new Promise((resolve,reject)=>{
@@ -74,27 +85,38 @@ export function createStudentStudioStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
   storage,
-  transport=createStudentBlobTransport()
+  transport=createStudentBlobTransport(),
+  lockManager=globalThis.navigator?.locks,
+  channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null,
+  now=()=>Date.now()
 }){
-  const db=storage||createIndexedClassStorage(
-    {environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1}
-  );
+  const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1};
+  const db=storage||createIndexedClassStorage(namespace);
+  const lockName='clipresponse:student-class-sync:'+namespaceKey(namespace);
+  const listeners=new Set();
+  let channel=null,flight=null,closed=false;
+  try{
+    channel=channelFactory?.(classSyncChannelName(namespace))||null;
+    channel?.unref?.();
+    if(channel)channel.onmessage=event=>{
+      if(closed||event.data?.type!=='student-sync-completed')return;
+      for(const listener of listeners){
+        try{listener({...event.data,source:'broadcast'});}catch(error){console.warn('Student class sync listener:',error.message);}
+      }
+    };
+  }catch{channel=null;}
+
 
   function extractSnapshot(raw){
     const courses=Object.values(raw.classes||{})
       .map(record=>record?.course)
       .filter(course=>course&&course.publication_state==='published');
     const assets=Array.isArray(raw.meta?.assets)?raw.meta.assets:[];
-    return {courses,assets};
+    return {courses,assets,lastSyncedAt:Number(raw.meta?.student_last_synced_at||0)};
   }
 
-  return {
-    async hydrate(){
-      return extractSnapshot(await db.readAll());
-    },
-
-    async sync({forceAssets=false}={}){
-      const local=await db.readAll();
+  async function syncUnlocked(local,{forceAssets}){
+      if(closed)throw Error('Student class store closed');
       const localClasses=local.classes||{};
       const remoteRevisions=await transport.readRevisions();
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
@@ -141,10 +163,12 @@ export function createStudentStudioStore({
         ?JSON.stringify([classKey,remoteRevisions.assets_revision_key]):classKey;
       const hasCachedAssets=Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===assetsRevisionKey;
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
+      let assetsChanged=false;
       if(forceAssets||changed||!hasCachedAssets){
         try{
           const downloaded=await transport.readAssets();
           await db.updateMeta(meta=>({...meta,assets:downloaded,assets_revision_key:assetsRevisionKey}));
+          assetsChanged=JSON.stringify(downloaded)!==JSON.stringify(assets);
           assets=downloaded;
         }catch(error){
           // Keep previously cached asset metadata if asset metadata lookup fails transiently.
@@ -152,12 +176,46 @@ export function createStudentStudioStore({
         }
       }
 
+      const syncedAt=now();
+      await db.updateMeta(meta=>({...meta,student_last_synced_at:syncedAt,
+        student_sync_generation:Number(meta.student_sync_generation||0)+1}));
       const next=extractSnapshot(await db.readAll());
+      const event={type:'student-sync-completed',changed:changed||assetsChanged,syncedAt};
+      try{if(!closed)channel?.postMessage(event);}catch{}
       return {...next,assets,changed,synced:true};
-    },
+  }
 
+  return {
+    async hydrate(){return extractSnapshot(await db.readAll());},
+    subscribe(listener){
+      listeners.add(listener);
+      return ()=>listeners.delete(listener);
+    },
+    sync({forceAssets=false,maxAgeMs=0}={}){
+      if(closed)return Promise.reject(Error('Student class store closed'));
+      if(flight)return flight;
+      const run=(async()=>{
+        const before=await db.readAll();
+        return withSyncLock(lockName,lockManager,async()=>{
+          if(closed)throw Error('Student class store closed');
+          const local=await db.readAll();
+          const last=Number(local.meta?.student_last_synced_at||0);
+          const peerFinished=local.meta?.student_sync_generation!==before.meta?.student_sync_generation;
+          if(!forceAssets&&(peerFinished||(maxAgeMs>0&&last>0&&now()-last<maxAgeMs))){
+            return {...extractSnapshot(local),changed:false,synced:true,reused:true};
+          }
+          return syncUnlocked(local,{forceAssets});
+        });
+      })();
+      flight=run;
+      void run.then(()=>{if(flight===run)flight=null;},()=>{if(flight===run)flight=null;});
+      return run;
+    },
     close(){
-      db.close?.();
+      if(closed)return;
+      closed=true;listeners.clear();channel?.close?.();
+      if(flight)void flight.then(()=>db.close?.(),()=>db.close?.());
+      else db.close?.();
     }
   };
 }

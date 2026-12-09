@@ -1,7 +1,7 @@
 // Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
-import {createStudentStudioStore} from './student-studio-store.js';
+import {createStudentStudioStore, STUDENT_SYNC_MAX_AGE_MS} from './student-studio-store.js';
 import {projectStudentStudioData} from './student-studio-projection.js';
 import {createStudentPreferencesStore,studentOrganizerData} from './student-preferences-store.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -22,7 +22,7 @@ export function studentStudioUrl({course,unit=null,item=null}={}){
   if(unit?.id)params.set('unit',unit.id);
   if(item?.id){
     if(item.kind==='assignment'||item.is_assignment)params.set('assignment',item.id);
-    else params.set('lesson',item.id);
+    else params.set('unit_lesson',item.id);
   }
   params.set('from','classes');
   return '/studio?'+params.toString();
@@ -521,7 +521,7 @@ export async function startStudentClasses({
     refreshOrganizer();
   }
 
-  async function refreshAll(){
+  async function refreshAll({maxAgeMs=0}={}){
     if(busy)return;
     busy=true;
     onError('');
@@ -533,7 +533,7 @@ export async function startStudentClasses({
       }
       setNotice('Syncing your classes and personal tags…');
       const [syncedClasses]=await Promise.all([
-        classStore.sync(),
+        classStore.sync({maxAgeMs}),
         prefsStore.sync()
       ]);
       applyClasses(syncedClasses);
@@ -562,12 +562,18 @@ export async function startStudentClasses({
     renderConflictBanner();
     void refreshAll();
   };
+  const unsubscribeClasses=classStore.subscribe?.(event=>{
+    if(!event.changed)return;
+    void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
+  });
   const onVisibility=()=>{
     if(document.visibilityState==='hidden')void prefsStore.flush();
+    else void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
   };
   const onPageHide=()=>{
     void prefsStore.flush();
     organizer.dispose();
+    unsubscribeClasses?.();
     classStore.close();
     prefsStore.close();
   };
@@ -592,7 +598,7 @@ export async function startStudentClasses({
       ? `Offline · Showing ${projectedCourses.length} cached class${projectedCourses.length===1?'':'es'}.`
       : 'Offline with no cached classes yet. Open My Classes online once to sync.');
   }else{
-    await refreshAll();
+    await refreshAll({maxAgeMs:STUDENT_SYNC_MAX_AGE_MS});
   }
 
   return {

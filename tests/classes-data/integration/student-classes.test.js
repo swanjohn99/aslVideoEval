@@ -447,6 +447,6 @@ test('server lesson comments & projection enforce future read-only and ended-cla
   );
   assert.equal(
     studentStudioUrl({course:futProj,unit:futProj.units[0],item:futLesson}),
-    '/studio?view=participating&class=class-future&unit=u-fut&lesson=l-fut&from=classes'
+    '/studio?view=participating&class=class-future&unit=u-fut&unit_lesson=l-fut&from=classes'
   );
 });
