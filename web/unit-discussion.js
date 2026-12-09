@@ -188,7 +188,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const $ = selector => children.map(node => node.matches(selector) ? node : node.querySelector(selector)).find(Boolean);
   let destroyed = false;
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
-  const unbindStudioAspect = isTeacher ? bindStudioVideoAspect(player, $('.unit-player')) : null;
+  const unbindStudioAspect = bindStudioVideoAspect(player, $('.unit-player'));
   syncStudioPositionButtons(root, root.closest('.workspace')?.dataset.studioPanelSide || 'right');
   const overlay = $('[data-reply-overlay]'), overlayVideo = $('[data-overlay-video]'), overlayTitle = $('[data-overlay-title]');
 
@@ -902,8 +902,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     instructionGroup.className = 'unit-student-review unit-instruction-group';
     const assignment = Boolean(selected?.is_assignment);
     const collapseKey = instructionCollapseKey(selected);
-    let instructionsOpen = false;
-    try { instructionsOpen = localStorage.getItem(collapseKey) === 'false'; } catch {}
+    let instructionsOpen = !isTeacher;
+    try { const saved=localStorage.getItem(collapseKey);if(saved!==null)instructionsOpen=saved==='false'; } catch {}
     const rememberOpen = open => {
       try { localStorage.setItem(collapseKey, String(!open)); } catch {}
     };
@@ -941,7 +941,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       list.prepend(instructionGroup);
       const submissionsHeading = document.createElement('h3');
       submissionsHeading.className = 'unit-submissions-heading';
-      submissionsHeading.textContent = 'Student Submissions';
+      submissionsHeading.textContent = isTeacher ? 'Student Submissions' : 'Your responses';
       list.insertBefore(submissionsHeading, quickBar);
     } else {
       const details = document.createElement('details');
@@ -1311,7 +1311,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-discussion-heading]').hidden = assignmentDiscussion;
     $('[data-assignment-instructions-heading]').hidden = !assignmentDiscussion;
     $('.unit-comments-header').classList.toggle('assignment-instructions-header', assignmentDiscussion);
-    $('[data-panel-side-toggle]').hidden = !isTeacher;
+    $('[data-panel-side-toggle]').hidden = !root.closest('.workspace')?.classList.contains('teacher-right-navigation');
     $('[data-description-heading]').textContent = next?.is_assignment ? 'Assignment prompt' : 'Lesson description';
     const displayTitle = next?.title || (next?.is_assignment ? 'Choose an assignment' : 'Choose a lesson');
     $('[data-title]').textContent = displayTitle;
@@ -1895,6 +1895,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const unsubscribeMedia=isTeacher?storage.mediaSession?.subscribe(renderPendingVideoComments):null;
   void choose(entry);
   return {
+    hasPendingWork(){return posting||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
     updateEntryComments(next){
       if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
       // Preserve the editor only for comment-only changes. Other class

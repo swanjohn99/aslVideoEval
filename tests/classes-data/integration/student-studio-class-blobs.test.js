@@ -197,3 +197,33 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   assert.equal(third.assets.length,0);
   assert.equal(readAssetsCalls,2,'readAssets should refresh when class revisions change');
 });
+
+test('student class store coalesces concurrent tab syncs and broadcasts cache changes',async()=>{
+  const storage=createMemoryClassStorage();
+  const channels=new Set();
+  const channelFactory=()=>{
+    const ch={postMessage(data){for(const other of channels)if(other!==ch)other.onmessage?.({data});},
+      close(){channels.delete(ch);}};
+    channels.add(ch);return ch;
+  };
+  const course=await makePublishedCourse('c1','ASL');
+  let reads=0,downloads=0,assetReads=0;
+  const transport={
+    async readRevisions(){reads++;return [{class_id:'c1',revision:1,active:1}];},
+    async readClass(){downloads++;return {class_id:'c1',revision:1,active:1,course};},
+    async readAssets(){assetReads++;return [];}
+  };
+  const options={accountId:'concurrent',storage,transport,channelFactory,lockManager:null,now:()=>100};
+  const a=createStudentStudioStore(options),b=createStudentStudioStore(options);
+  const notifications=[];b.subscribe(event=>notifications.push(event));
+  try{
+    await Promise.all([a.sync(),a.sync(),b.sync()]);
+    assert.equal(reads,1);assert.equal(downloads,1);assert.equal(assetReads,1);
+    assert.equal(notifications.length,1);assert.equal(notifications[0].changed,true);
+    assert.equal((await b.hydrate()).courses[0].id,'c1');
+    assert.equal((await b.hydrate()).lastSyncedAt,100);
+    await b.sync({maxAgeMs:45_000});
+    assert.equal(reads,1);
+    await b.sync();assert.equal(reads,2);
+  }finally{a.close();b.close();}
+});

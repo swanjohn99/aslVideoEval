@@ -30,6 +30,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     assert.equal(await assignments.getAttribute('aria-controls'),'video-list');
     assert.equal(await page.locator('#video-list').getAttribute('role'),'tabpanel');
     const compact=await page.locator('.workspace.teacher-content-compact').count()>0;
+    if(view==='participating')assert.equal(compact,true,'student class-blob Studio uses compact navigation');
     if(compact){
       const header=page.locator('#teacher-expanded-content button');
       await header.waitFor({state:'visible'});
@@ -39,8 +40,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       const video=await page.locator('#unit-discussion .unit-player video').elementHandle();
       const discussion=await page.locator('#unit-comments-panel').elementHandle();
       const divider=page.locator('#studio-panel-divider');
-      const left=page.locator('[data-studio-panel-side="left"]');
-      const right=page.locator('[data-studio-panel-side="right"]');
+      const left=page.locator('[data-studio-panel-side="left"]:visible');
+      const right=page.locator('[data-studio-panel-side="right"]:visible');
       await right.click();
       await divider.dblclick();
       const initial=await page.locator('#unit-comments-panel').boundingBox();
@@ -92,7 +93,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     await lessons.click();
     await page.waitForFunction(()=>document.querySelector('#studio-lessons-tab')?.getAttribute('aria-selected')==='true');
     assert.equal(await value('Lesson'),lessonId);
-    if(view==='participating'){
+    if(!compact&&view==='participating'){
       await page.locator('#sidebar-toggle').click();
       assert.equal(await page.locator('#video-list-panel').isVisible(),false);
       await page.locator('#sidebar-toggle').click();
@@ -115,7 +116,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       await item.click();
       assert.equal(await header.getAttribute('aria-expanded'),'true');
       assert.equal(await page.locator('#video-list').isVisible(),false);
-      assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
+      // Ordinary assignments use discussion; timed and quiz assignments retain the main stage.
+      assert.ok(await page.locator('#unit-comments-panel').isVisible() || await page.locator('#review-stage').isVisible());
     }
     assert.deepEqual(errors,[]);
   });

@@ -36,6 +36,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.studentClassStore = null;
     this.studentResponseStore = null;
     this.lastStudentProjection = null;
+    this.lastStudentSyncAt = 0;
     this.teacherClassStore = null;
     this.lastTeacherProjection = null;
     this.lastTeacherSyncAt = 0;
@@ -76,6 +77,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.studentClassStore?.close(); this.studentClassStore = null;
     this.studentResponseStore?.close(); this.studentResponseStore = null;
     this.lastStudentProjection = null;
+    this.lastStudentSyncAt = 0;
     this.teacherClassStore?.close(); this.teacherClassStore = null;
     this.lastTeacherProjection = null;
     this.lastTeacherSyncAt = 0;
@@ -98,6 +100,13 @@ export class CloudflareStorage extends CloudCacheStorage {
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
       this.studentClassStore = createStudentStudioStore({accountId:user.id});
+      this.studentClassStore.subscribe(detail=>{
+        this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
+        if(detail.changed){
+          this.lastStudentProjection=null;
+          this.onStudentClassUpdated?.(detail);
+        }
+      });
       this.studentResponseStore = createStudentResponseStore({accountId:user.id});
       this.teacherClassStore = createTeacherStudioStore({
         accountId:user.id,
@@ -236,12 +245,12 @@ export class CloudflareStorage extends CloudCacheStorage {
     }).catch(() => {});
     return {id:localId,job_id:receipt.job_id,local:true};
   }
-  async loadStudentClassBlobs({sync = true} = {}) {
+  async loadStudentClassBlobs({sync = true, maxAgeMs = 0} = {}) {
     if (!this.studentClassStore) throw new Error('Sign in is required.');
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
-        snapshot = await this.studentClassStore.sync();
+        snapshot = await this.studentClassStore.sync({maxAgeMs});
         studioConnectivity.reportSuccess();
         void this.studentResponseStore?.sync().catch(error => console.warn('Student response sync deferred:', error.message));
       } catch (error) {
@@ -252,6 +261,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     } else {
       snapshot = await this.studentClassStore.hydrate();
     }
+    this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(snapshot.lastSyncedAt||0));
     const projected = projectStudentStudioData(snapshot.courses, snapshot.assets);
     this.lastStudentProjection = projected;
     return projected;
