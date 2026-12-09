@@ -16,7 +16,7 @@ const STUDENT_ASSETS_LIMIT=65_536;
 const reply=(value,status=200,extraHeaders={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extraHeaders}});
 const error=(code,message,status)=>reply({error:{code,message}},status);
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const publicClasses2User=user=>({
+const publicClassesUser=user=>({
   id:user.id,
   email:user.email,
   display_name:user.display_name,
@@ -24,24 +24,24 @@ const publicClasses2User=user=>({
   onboarding_pending:Boolean(user.onboarding_pending),
   ...submissionDefaults(user)
 });
-export const isClasses2Host=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
+export const isClassesHost=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
 
-export async function classes2Page(req,env,resolveActor){
-  if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
+export async function classesPage(req,env,resolveActor){
+  if(!isClassesHost(req,env))return error('NOT_FOUND','Not found',404);
   if(!['GET','HEAD'].includes(req.method))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   if(!env.DB)return error('RETRYABLE','Database unavailable.',503);
   const url=new URL(req.url);
   const user=typeof resolveActor==='function'?await resolveActor(req,env.DB):null;
-  if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/classes2'+url.search),url.origin),302);
+  if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/classes'+url.search),url.origin),302);
   if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
-  const response=await env.ASSETS.fetch(new Request(new URL('/classes2.html',req.url),req));
+  const response=await env.ASSETS.fetch(new Request(new URL('/classes.html',req.url),req));
   const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');
   // Embed the authenticated account identity in the shell so IndexedDB and the
   // shared account header hydrate before any workspace API request.
   if(req.method==='GET'&&response.ok){
     const html=(await response.text())
-      .replace('name="classes2-account" content=""',()=>'name="classes2-account" content="'+escapeHtml(user.id)+'"')
-      .replace('name="classes2-user" content=""',()=>'name="classes2-user" content="'+escapeHtml(JSON.stringify(publicClasses2User(user)))+'"');
+      .replace('name="classes-account" content=""',()=>'name="classes-account" content="'+escapeHtml(user.id)+'"')
+      .replace('name="classes-user" content=""',()=>'name="classes-user" content="'+escapeHtml(JSON.stringify(publicClassesUser(user)))+'"');
     for(const name of ['Content-Length','Content-Encoding','ETag','Last-Modified'])headers.delete(name);
     return new Response(html,{status:response.status,headers});
   }
@@ -132,14 +132,14 @@ function decodeClassId(segment){
   return id;
 }
 
-export async function handleClasses2(req,env,user,path){
-  if(!isClasses2Host(req,env))return error('NOT_FOUND','Not found',404);
-  if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes2 staging is not enabled.',503);
+export async function handleClasses(req,env,user,path){
+  if(!isClassesHost(req,env))return error('NOT_FOUND','Not found',404);
+  if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes staging is not enabled.',503);
   if(!user?.id)return error('UNAUTHENTICATED','Sign in is required.',401);
   if(user.onboarding_pending)return error('FORBIDDEN','Complete account setup first.',403);
   const owner=user.id;
   const route=path.slice(PREFIX.length);
-  if(route==='/status'&&req.method==='GET')return reply({account_id:owner,user:publicClasses2User(user),writes_available:true,initialized:true});
+  if(route==='/status'&&req.method==='GET')return reply({account_id:owner,user:publicClassesUser(user),writes_available:true,initialized:true});
 
   if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
@@ -166,7 +166,7 @@ export async function handleClasses2(req,env,user,path){
         inactive_classes_revision:syncRevs.inactive_classes_revision
       });
     }catch(e){
-      console.error('Classes2 class revision check failed',e);
+      console.error('Classes class revision check failed',e);
       return error('RETRYABLE','Class revision check failed.',503);
     }
   }
@@ -183,7 +183,7 @@ export async function handleClasses2(req,env,user,path){
       const assets=await loadTeacherPublishedAssets(env.DB,owner);
       return reply({assets_revision,unchanged:false,assets});
     }catch(e){
-      console.error('Classes2 teacher assets load failed',e);
+      console.error('Classes teacher assets load failed',e);
       return error('RETRYABLE','Teacher asset metadata request failed.',503);
     }
   }
@@ -203,7 +203,7 @@ export async function handleClasses2(req,env,user,path){
       const classes=await loadTeacherWorkspaceActivity(env.DB,owner,{activeOnly,publishedOnly});
       return reply({classes});
     }catch(e){
-      console.error('Classes2 teacher assignment activity load failed',e);
+      console.error('Classes teacher assignment activity load failed',e);
       return error('RETRYABLE','Assignment activity request failed.',503);
     }
   }
@@ -215,7 +215,7 @@ export async function handleClasses2(req,env,user,path){
       const classes=await loadEnrolledStudentClassRevisions(env.DB,owner,{includeAssetRevisions});
       return reply({classes,...(includeAssetRevisions?{assets_revision_key:classes.assets_revision_key}:{})});
     }catch(e){
-      console.error('Classes2 student revision check failed',e);
+      console.error('Classes student revision check failed',e);
       return error('RETRYABLE','Student class revision check failed.',503);
     }
   }
@@ -226,7 +226,7 @@ export async function handleClasses2(req,env,user,path){
       const assets=await loadEnrolledStudentAssets(env.DB,owner);
       return reply({assets});
     }catch(e){
-      console.error('Classes2 student assets load failed',e);
+      console.error('Classes student assets load failed',e);
       return error('RETRYABLE','Student asset metadata request failed.',503);
     }
   }
@@ -241,7 +241,7 @@ export async function handleClasses2(req,env,user,path){
         return reply(data);
       }catch(e){
         if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-        console.error('Classes2 student preferences load failed',e);
+        console.error('Classes student preferences load failed',e);
         return error('RETRYABLE','Student preferences request failed.',503);
       }
     }
@@ -269,7 +269,7 @@ export async function handleClasses2(req,env,user,path){
           return reply({error:{code:e.code||'PREFERENCES_CHANGED',message:e.message},revision:e.revision??0},409);
         }
         if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-        console.error('Classes2 student preferences save failed',e);
+        console.error('Classes student preferences save failed',e);
         return error('RETRYABLE','Student preferences save failed.',503);
       }
     }
@@ -293,7 +293,7 @@ export async function handleClasses2(req,env,user,path){
         }
       });
     }catch(e){
-      console.error('Classes2 student class load failed',e);
+      console.error('Classes student class load failed',e);
       return error('RETRYABLE','Student class request failed.',503);
     }
   }
@@ -312,7 +312,7 @@ export async function handleClasses2(req,env,user,path){
       const inviteUrl=new URL(invitePath,req.url).href;
       return reply({url:inviteUrl,path:invitePath},200,{'Referrer-Policy':'no-referrer'});
     }catch(e){
-      console.error('Classes2 invitation load failed',e);
+      console.error('Classes invitation load failed',e);
       return error('RETRYABLE','Invitation request failed.',503);
     }
   }
@@ -327,7 +327,7 @@ export async function handleClasses2(req,env,user,path){
         if(!result)return error('NOT_FOUND','Class not found.',404);
         return reply({class_id:classId,members:result.members});
       }catch(e){
-        console.error('Classes2 class members load failed',e);
+        console.error('Classes class members load failed',e);
         return error('RETRYABLE','Student list request failed.',503);
       }
     }
@@ -343,7 +343,7 @@ export async function handleClasses2(req,env,user,path){
         if(!result)return error('NOT_FOUND','Class not found.',404);
         return reply({class_id:classId,removed:result.removed,members:result.members});
       }catch(e){
-        console.error('Classes2 class member removal failed',e);
+        console.error('Classes class member removal failed',e);
         return error('RETRYABLE','Student removal failed.',503);
       }
     }
@@ -354,7 +354,7 @@ export async function handleClasses2(req,env,user,path){
   if(blobResponse)return blobResponse;
 
   const teacherMatch=/^\/teacher\/classes\/([^/]+)$/.exec(route);
-  if(!teacherMatch)return error('NOT_FOUND','Classes2 endpoint unavailable.',404);
+  if(!teacherMatch)return error('NOT_FOUND','Classes endpoint unavailable.',404);
   const classId=decodeClassId(teacherMatch[1]);
   if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
 
@@ -406,7 +406,7 @@ export async function handleClasses2(req,env,user,path){
       return reply({error:{code:e.code,message:e.message,locked_assignment_ids:e.locked_assignment_ids||[]}},409);
     }
     if(e.status===400||e.status===413)return error('INVALID_DOCUMENT',e.message,e.status);
-    console.error('Classes2 class request failed',e);
+    console.error('Classes class request failed',e);
     return error('RETRYABLE','Class request failed.',503);
   }
 }

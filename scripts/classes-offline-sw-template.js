@@ -1,13 +1,14 @@
 // Generated release-specific worker. Keep API calls and writes network-only.
-const CACHE=__CLASSES2_CACHE__;
-const ASSETS=__CLASSES2_ASSETS__;
+const CACHE=__CLASSES_CACHE__;
+const ASSETS=__CLASSES_ASSETS__;
+// Retain the existing cache family so activation removes obsolete releases.
 const PREFIX='clipresponse-classes2-shell-';
-const PAGES=new Set(['/classes2','/classes2/','/classes2.html']);
+const PAGES=new Set(['/classes','/classes/','/classes.html']);
 const assets=new Set(ASSETS);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   try{
-    await cache.addAll(['/classes2',...ASSETS].map(path=>new Request(path,{cache:'reload',credentials:'same-origin'})));
+    await cache.addAll(['/classes',...ASSETS].map(path=>new Request(path,{cache:'reload',credentials:'same-origin'})));
   }catch(error){await caches.delete(CACHE);throw error;}
 })()));
 // Do not skipWaiting: keep the old release intact while its pages are open.
@@ -21,13 +22,13 @@ self.addEventListener('message',event=>{
     return;
   }
   const port=event.ports[0];
-  if(event.data!=='CHECK_CLASSES2_OFFLINE'||!port)return;
+  if(event.data!=='CHECK_CLASSES_OFFLINE'||!port)return;
   event.waitUntil((async()=>{
     let ready=false;
     try{
       if(await caches.has(CACHE)){
         const cache=await caches.open(CACHE);
-        const entries=await Promise.all(['/classes2',...ASSETS].map(path=>cache.match(path)));
+        const entries=await Promise.all(['/classes',...ASSETS].map(path=>cache.match(path)));
         ready=entries.every(response=>response?.ok);
       }
     }catch{}
@@ -40,7 +41,7 @@ self.addEventListener('fetch',event=>{
   if(request.mode==='navigate'&&PAGES.has(url.pathname)){
     event.respondWith((async()=>{
       const cache=await caches.open(CACHE);
-      return (await cache.match('/classes2'))||fetch(request);
+      return (await cache.match('/classes'))||fetch(request);
     })());
     return;
   }

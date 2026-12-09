@@ -1,4 +1,4 @@
-import {handleClasses2, classes2Page} from './classes-data/routes.js';
+import {handleClasses, classesPage} from './classes-data/routes.js';
 import {handleGrant} from './grant.js';
 import {classInvitationRoute} from './class-invitations.js';
 import {PROTECTED_RELEASE_ASSETS} from './protected-release-assets.js';
@@ -118,10 +118,10 @@ async function handleRequest(request, env) {
   }
   if (url.pathname === '/api/classes-data' || url.pathname.startsWith('/api/classes-data/')) {
     const user = env.DB ? await actorFor(request, env.DB) : null;
-    return handleClasses2(request, env, user, url.pathname);
+    return handleClasses(request, env, user, url.pathname);
   }
-  if (['/classes','/classes/'].includes(url.pathname)) return Response.redirect(new URL('/classes2'+url.search,url.origin),302);
-  if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return classes2Page(request,env,actorFor);
+  if (['/classes2','/classes2/','/classes2.html'].includes(url.pathname)) return Response.redirect(new URL('/classes'+url.search,url.origin),302);
+  if (['/classes','/classes/','/classes.html'].includes(url.pathname)) return classesPage(request,env,actorFor);
   if (url.pathname === '/feedback') {
     const params = new URLSearchParams();
     for (const key of ['view','class','unit']) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));

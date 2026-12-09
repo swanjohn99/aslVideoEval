@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {handleClasses} from '../../../cloudflare/classes-data/routes.js';
 import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
 import {createStudentResponseStore} from '../../../web/classes-data/student-response-store.js';
 
@@ -97,7 +97,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
   const call=(path,{method='GET',body=null,user=studentA}={})=>{
     const full=new URL(prefix+path,origin);
     const headers=body?{'Content-Type':'application/json','Origin':origin}:{};
-    return handleClasses2(new Request(full,{method,headers,body:body?JSON.stringify(body):undefined}),env,user,full.pathname);
+    return handleClasses(new Request(full,{method,headers,body:body?JSON.stringify(body):undefined}),env,user,full.pathname);
   };
   return {db,env,call,queries};
 }

@@ -164,7 +164,7 @@ const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
 claimStudioWindowName();
 const studioStartupParams = new URLSearchParams(location.search);
-let pendingStudioFromClasses = studioStartupParams.get('from') === 'classes2';
+let pendingStudioFromClasses = ['classes','classes2'].includes(studioStartupParams.get('from'));
 let pendingStudioFromLibrary = studioStartupParams.get('from') === 'library';
 teacherContentExpanded = pendingStudioFromClasses || studioStartupParams.has('assignment') || studioStartupParams.has('unit_lesson');
 const requestedLibraryEntryId = studioStartupParams.get('library_entry');
@@ -234,7 +234,7 @@ async function changeStudentWorkspace(course,patch){
   try{await studentPreferenceClient.mutate(course,patch);await afterStudentPreference(course,patch);}
   catch(error){notify(error.message,true);render();}
 }
-function openStudentClasses(){location.assign('/classes2?view=participating');}
+function openStudentClasses(){location.assign('/classes?view=participating');}
 function renderStudentWorkspaceActions(box,course){
   if(!studentWorkspaceEnabled()||!course?.student_organization||course.student_organization.active)return;
   const added=course.student_organization.explicitly_added;
@@ -5063,7 +5063,7 @@ async function loadLmsContext() {
           skippedOperationalStateOnBoot = true;
           teacherData = await storage.loadTeacherClassBlobs({sync: false});
         } else if (requestedUnitLessonId || requestedAssignment) {
-          // Local-first check: when opening a draft from Classes2 or refreshing a draft URL,
+          // Local-first check: when opening a draft from Classes or refreshing a draft URL,
           // IndexedDB already holds the latest saved class, so we can render immediately without
           // blocking on remote class sync or teacher metadata.
           const localData = await storage.loadTeacherClassBlobs({sync: false});
@@ -5405,7 +5405,7 @@ async function switchStudioView(next) {
     throw error;
   }
 }
-bindClick('classes-link', () => location.assign('/classes2'));
+bindClick('classes-link', () => location.assign('/classes'));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});

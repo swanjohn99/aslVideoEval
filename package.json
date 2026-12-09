@@ -10,7 +10,7 @@
     "test:invitations": "node --test tests/class-invitations.test.js tests/google-auth.test.js tests/microsoft-auth.test.js",
     "test:personal": "node --test tests/google-auth.test.js",
     "test:library:browser": "node --test tests/teaching-library-browser.test.js",
-    "test:classes2:staging": "node tests/classes-data/manual/staging-stress.mjs",
+    "test:classes:staging": "node tests/classes-data/manual/staging-stress.mjs",
     "test:captions": "node scripts/test-caption-layout.cjs",
     "test:all": "npm run test:classes-data && npm run test:availability && npm run test:core && npm run test:cloudflare && npm run test:personal && node --test tests/class-invitations.test.js tests/app-auth.test.js tests/microsoft-auth.test.js tests/camera-recorder.test.js tests/response-library-adapter.test.js tests/lifecycle-routes.test.js tests/lifecycle-app-gate.test.js tests/release-verification.test.mjs tests/submission-defaults.test.js tests/library-studio-editing.test.js",
     "build:video": "node scripts/build-video-vendor.mjs",

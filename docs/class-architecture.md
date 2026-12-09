@@ -1,9 +1,9 @@
 # Class architecture — ClipResponse
 
-**Scope:** Classes 2 (the experimental, offline-first teacher workspace), with guidance for the eventual consolidation of the original Classes interface.  
+**Scope:** Classes (the experimental, offline-first teacher workspace), with guidance for the eventual consolidation of the original Classes interface.  
 **Baseline:** main after [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252), commit `d2b478c`, December 5, 2026.
 
-This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Per-class storage](classes2-per-class-storage.md) describes the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
+This document describes the logical architecture and implementation boundaries. It is intentionally not a second business-rule specification. [Business rules](business-rules.md) remain authoritative for expected product behavior. [Per-class storage](classes-per-class-storage.md) describes the persistence and wire protocol. Source code and executable tests are the primary technical reference. Distinguish implemented behavior from target architecture throughout this document.
 
 ## 1. Programming paradigm
 
@@ -227,7 +227,7 @@ Quiz assessment example (an alternative value of the same field):
 }
 ```
 
-Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes2 projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
+Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
 
 The common instructional description may still contain general explanatory instructions for either assessment type. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
 
@@ -235,7 +235,7 @@ See [instructional-content.js](../shared/classes-data/instructional-content.js) 
 
 ## 4. MVC-inspired responsibility boundaries
 
-MVC (Model–View–Controller) separates responsibilities; it is independent of whether code uses inheritance or composition. Classes 2 is MVC-inspired, but also has an offline workspace adapter and a small opaque binary persistence layer.
+MVC (Model–View–Controller) separates responsibilities; it is independent of whether code uses inheritance or composition. Classes is MVC-inspired, but also has an offline workspace adapter and a small opaque binary persistence layer.
 
 ```mermaid
 flowchart TD
@@ -251,7 +251,7 @@ flowchart TD
     R --> O[R2 assets / local media cache]
 ```
 
-The media service path is the intended integration boundary; actual R2 authoring and playback are not wired to the isolated Classes 2 preview.
+The media service path is the intended integration boundary; actual R2 authoring and playback are not wired to the isolated Classes preview.
 
 | Responsibility | Current code |
 |---|---|
@@ -264,7 +264,7 @@ The media service path is the intended integration boundary; actual R2 authoring
 | Local commands and render-model transformations | [web/classes-data/render-model.js](../web/classes-data/render-model.js) |
 | Workspace state, revision sync, and archival | [web/classes-data/classes-adapter.js](../web/classes-data/classes-adapter.js) |
 | Local active/inactive persistence | [web/classes-data/workspace-store.js](../web/classes-data/workspace-store.js) |
-| Offline shell registration and build | [web/classes-data/offline-shell.js](../web/classes-data/offline-shell.js), [scripts/classes2-offline-build.mjs](../scripts/classes2-offline-build.mjs) |
+| Offline shell registration and build | [web/classes-data/offline-shell.js](../web/classes-data/offline-shell.js), [scripts/classes-offline-build.mjs](../scripts/classes-offline-build.mjs) |
 | Preview network transport and compression | [preview-transport.js](../web/classes-data/preview-transport.js), [workspace-compression-worker.js](../web/classes-data/workspace-compression-worker.js) |
 | Server binary storage | [teacher-workspaces.js](../cloudflare/teacher-workspaces.js) |
 
@@ -282,11 +282,11 @@ The edit dialog is composed in [views/node-editor.js](../web/classes-data/views/
 
 PR #250 changed publication to initialize an unset start timestamp only. PR #251 consolidated the date-range display and schedule field selection across class, unit, lesson and assignment. Publishing preserves a previously configured start, including a future date; Draft does not erase it. The underlying timestamp retains its time of day.
 
-All four node types use the common lifecycle controls in Classes 2. `classes2ScheduleFields()` selects the same fields for the compact row and edit dialog, and `classes2ScheduleRange()` displays their calendar dates in the class timezone. Branch and leaf rows share `browserScheduleCell()`; expanded branches keep their date range visible. Classes, units and lessons display start to end; assignments display start to due date, not their submission cutoff. Date-only formatting does not change the stored timestamp. Assignment grace and manual cutoff are separate from the academic due date.
+All four node types use the common lifecycle controls in Classes. `classesScheduleFields()` selects the same fields for the compact row and edit dialog, and `classesScheduleRange()` displays their calendar dates in the class timezone. Branch and leaf rows share `browserScheduleCell()`; expanded branches keep their date range visible. Classes, units and lessons display start to end; assignments display start to due date, not their submission cutoff. Date-only formatting does not change the stored timestamp. Assignment grace and manual cutoff are separate from the academic due date.
 
 Publication controls visibility through all ancestors. The effective start for participation is constrained by ancestor starts. An assignment can remain independently available for eligible submission after class end, subject to its actual cutoff and protected-work rules. Follow the canonical business rules for the distinction between viewing and participating.
 
-Lifecycle commands now update the local tree. Protected student-work replacement and roster integration are not implemented by the Classes2 staging binary storage path; the original Classes implementation is unaffected.
+Lifecycle commands now update the local tree. Protected student-work replacement and roster integration are not implemented by the Classes staging binary storage path; the original Classes implementation is unaffected.
 
 ## 6. Offline workspace, media and student state
 
@@ -299,7 +299,7 @@ Lifecycle commands now update the local tree. Protected student-work replacement
 
 Assignment attempts, accepted student submissions, membership and teacher feedback are not editable properties of the teacher's instructional definition. They remain independently controlled records, referencing the assignment and version. `definition_revision` hashes instructional content and assessment fields; a meaningful change can require a new immutable definition. The planner preserves existing protected versions and creates a draft replacement when required. Old work remains attached to the original version.
 
-See [Per-class storage](classes2-per-class-storage.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
+See [Per-class storage](classes-per-class-storage.md) for protocol details and [business rules](business-rules.md) for conflict recovery, publication, archive access and replacements.
 
 ## 7. Further consolidation (not yet implemented)
 
@@ -326,6 +326,6 @@ The repository should be understandable from code, module names and tests withou
 ### Verification and current limits
 
 - [PR #251](https://github.com/swanjohn99/aslVideoEval/pull/251) and [PR #252](https://github.com/swanjohn99/aslVideoEval/pull/252) are merged; their overlapping schedule/editor changes were reconciled.
-- Regression tests: [classes2-ui.test.js](../tests/classes-data/integration/classes2-ui.test.js) and [instructional-content.test.js](../tests/classes-data/integration/instructional-content.test.js). The staging workflow includes both suites; execution and deployment had not been verified at this baseline.
+- Regression tests: [classes-ui.test.js](../tests/classes-data/integration/classes-ui.test.js) and [instructional-content.test.js](../tests/classes-data/integration/instructional-content.test.js). The staging workflow includes both suites; execution and deployment had not been verified at this baseline.
 - New assessment definitions are validated in both browser and server model code. Legacy definitions and their hashes are preserved; legacy assessment migration is not wired. Structured descriptions are edited in the common preview editor; unsupported legacy formats are retained.
 - The preview remains isolated and synthetic. R2 upload/playback, full legacy editor/library integration, live student quiz execution and production migration are not completed by these PRs. No production database schema migration was introduced for the new assessment object.

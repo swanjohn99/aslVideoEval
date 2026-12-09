@@ -1,7 +1,7 @@
-// Only the public staging Classes2 page registers this worker.
-export async function registerClasses2Offline(onReady=()=>{}){
+// Only the authenticated staging Classes page registers this worker.
+export async function registerClassesOffline(onReady=()=>{}){
   if(location.hostname!=='clipresponse-staging.michelle-boruah.workers.dev'||!navigator.serviceWorker){onReady(false);return;}
-  const script=new URL('/classes2-offline-sw.js',location.origin).href;
+  const script=new URL('/classes-offline-sw.js',location.origin).href;
   let sequence=0;
   const report=()=>{
     const id=++sequence, controller=navigator.serviceWorker.controller;
@@ -13,14 +13,18 @@ export async function registerClasses2Offline(onReady=()=>{}){
     };
     const timeout=setTimeout(()=>finish(false),5000);
     channel.port1.onmessage=event=>finish(event.data?.ready===true);
-    try{controller.postMessage('CHECK_CLASSES2_OFFLINE',[channel.port2]);}catch{finish(false);}
+    try{controller.postMessage('CHECK_CLASSES_OFFLINE',[channel.port2]);}catch{finish(false);}
   };
   navigator.serviceWorker.addEventListener('controllerchange',report);
   report();
   try{
-    // A document under /classes2 can cache its dependencies anywhere on the
-    // origin. There is no need to control the original Classes or Studio.
-    await navigator.serviceWorker.register(script,{scope:'/classes2',updateViaCache:'none'});
+    // Keep the offline worker scoped to Classes; Studio remains network-only.
+    await navigator.serviceWorker.register(script,{scope:'/classes',updateViaCache:'none'});
+    // Retire the old, more-specific scope so cached legacy pages cannot intercept redirects.
+    const legacyScope=new URL('/classes2',location.origin).href;
+    for(const registration of await navigator.serviceWorker.getRegistrations()){
+      if(registration.scope===legacyScope||registration.scope===legacyScope+'/')await registration.unregister();
+    }
     report();
   }catch{report();}
 }

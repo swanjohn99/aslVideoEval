@@ -1,5 +1,5 @@
 // Local-first IndexedDB store, debounced autosave, conflict recovery, and multi-tab sync
-// for Student Classes2 personal tags and favorites (student_preferences).
+// for Student Classes personal tags and favorites (student_preferences).
 import {createIndexedClassStorage} from './workspace-store.js';
 import {organizerSelection} from '../class-organization.js';
 

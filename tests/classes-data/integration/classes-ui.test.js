@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {classes2ScheduleFields,classes2ScheduleRange} from '../../../web/schedule-summary.js';
+import {classesScheduleFields,classesScheduleRange} from '../../../web/schedule-summary.js';
 import {browserScheduleCell} from '../../../web/class-browser.js';
 import {scheduleDate} from '../../../web/schedule-dates.js';
 import {sortBrowserItems} from '../../../web/class-organization.js';
 import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
-const html=readFileSync(new URL('../../../web/classes2.html',import.meta.url),'utf8');
+const html=readFileSync(new URL('../../../web/classes.html',import.meta.url),'utf8');
 const entry=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
-test('Classes 2 loads shared Classes presentation without legacy portal bootstrap',()=>{
+test('Classes loads shared Classes presentation without legacy portal bootstrap',()=>{
   for(const file of ['cloud-portal.css','classes-workspace.css','teaching-library.css','lifecycle-ui.css','media-sync.css','video-interface.css','student-workspace.css'])assert.ok(html.includes(file));
-  assert.match(html,/class="cloud-portal cloud-classes-mode classes2-preview"/);
+  assert.match(html,/class="cloud-portal cloud-classes-mode classes-preview"/);
   assert.match(html,/id="class-organizer"/);
   assert.match(html,/id="teaching-classes"/);
   assert.doesNotMatch(html,/src="[^"]*cloud-portal\.js/);
@@ -27,23 +27,23 @@ test('Experimental entry only uses the binary transport and adapter for writes',
   assert.match(entry,/writes=status\.writes_available===true/);
 });
 
-test('Classes2 activates the shared Classes CSS scope and control hooks',()=>{
+test('Classes activates the shared Classes CSS scope and control hooks',()=>{
   const styles=s=>[...s.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m=>m[1].replace(/^\.\//,'/'));
   const loaded=styles(html);
   assert.ok(loaded.includes('/lms.css'));
   assert.ok(loaded.some(p=>p.startsWith('/classes-workspace.css')));
-  assert.ok(loaded.includes('/classes2.css'));
+  assert.ok(loaded.includes('/classes.css'));
   assert.match(html,/<body class="[^"]*\bcloud-classes-mode\b/);
   assert.match(entry,/browser-status-target/);
   assert.match(entry,/dataset\.publicationState/);
   assert.match(entry,/['"]chevron['"]/);
-  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/\.classes-toolbar\s*\{/);
 });
 
-test('Classes2 retains the rename pencil on expanded rows and restores controls after a server action',()=>{
-  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
-  assert.match(css,/body\.cloud-classes-mode\.classes2-preview \.browser-expanded-row \.rename-trigger\{display:inline-flex/);
+test('Classes retains the rename pencil on expanded rows and restores controls after a server action',()=>{
+  const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
+  assert.match(css,/body\.cloud-classes-mode\.classes-preview \.browser-expanded-row \.rename-trigger\{display:inline-flex/);
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
   assert.match(entry,/writes&&latest\?\.editable&&!busy/);
   assert.match(entry,/'rename-trigger',!enabled/);
@@ -54,7 +54,7 @@ test('Classes2 retains the rename pencil on expanded rows and restores controls 
   assert.match(entry,/adapter\.save\(c\.id\)/);
 });
 
-test('Classes2 outer schedule labels use the published start immediately, including expanded branches',()=>{
+test('Classes outer schedule labels use the published start immediately, including expanded branches',()=>{
   const timezone='America/New_York',now=Date.UTC(2026,11,5,2,11,42,123);
   const common={publication_state:'draft',starts_at:null,ends_at:null};
   const workspace={classes:[{...common,id:'c',title:'Class',timezone,units:[{...common,id:'u',title:'Unit',items:[{...common,id:'l',type:'lesson',title:'Lesson'},{...common,id:'a',type:'assignment',title:'Assignment',due_at:null}]}]}]};
@@ -62,25 +62,25 @@ test('Classes2 outer schedule labels use the published start immediately, includ
     const next=applyCommand(workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
     const c=renderWorkspace(next).classes_teaching[0],u=c.units[0];
     const row=kind==='class'?c:kind==='unit'?u:u.content_items.find(i=>i.id===id);
-    assert.equal(classes2ScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='assignment'?'No due date':'No end date'));
+    assert.equal(classesScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='assignment'?'No due date':'No end date'));
     assert.equal(row.starts_at,now);
-    const fields=classes2ScheduleFields(kind,row,c);
+    const fields=classesScheduleFields(kind,row,c);
     assert.equal(fields.start,now);
     assert.equal(fields.timezone,timezone);
     assert.equal(scheduleDate(fields.start,fields.timezone),'2026-12-04');
     assert.equal(fields.endKey,kind==='assignment'?'due_at':'ends_at');
-    assert.equal(classes2ScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
+    assert.equal(classesScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
     const dated=applyCommand(workspace,{type:'patch',target_id:id,fields:{starts_at:now+86400000}}).workspace;
     const published=applyCommand(dated,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
     const pc=renderWorkspace(published).classes_teaching[0],pu=pc.units[0];
     const scheduled=kind==='class'?pc:kind==='unit'?pu:pu.content_items.find(i=>i.id===id);
     assert.equal(scheduled.starts_at,now+86400000);
-    assert.match(classes2ScheduleRange(kind,scheduled,timezone,'en-US'),/^Dec 5, 2026 to /);
+    assert.match(classesScheduleRange(kind,scheduled,timezone,'en-US'),/^Dec 5, 2026 to /);
     const republished=applyCommand(applyCommand(next,{type:'lifecycle',target_id:id,operation:'draft'}).workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now+86400000}).workspace;
     const rc=renderWorkspace(republished).classes_teaching[0],ru=rc.units[0];
     const repeated=kind==='class'?rc:kind==='unit'?ru:ru.content_items.find(i=>i.id===id);
     assert.equal(repeated.starts_at,now);
-    assert.equal(classes2ScheduleRange(kind,repeated,timezone,'en-US'),classes2ScheduleRange(kind,row,timezone,'en-US'));
+    assert.equal(classesScheduleRange(kind,repeated,timezone,'en-US'),classesScheduleRange(kind,row,timezone,'en-US'));
   }
   for(const target_id of ['c','u']){
     const published=applyCommand(workspace,{type:'lifecycle',target_id,operation:'publish_all'},{now:()=>now}).workspace;
@@ -90,18 +90,18 @@ test('Classes2 outer schedule labels use the published start immediately, includ
     if(target_id==='u')assert.equal(c.starts_at,null);
   }
   const end=Date.UTC(2026,11,12,5);
-  assert.equal(classes2ScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');
-  assert.equal(classes2ScheduleRange('assignment',{starts_at:now,due_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
+  assert.equal(classesScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');
+  assert.equal(classesScheduleRange('assignment',{starts_at:now,due_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
   assert.match(entry,/renderBrowserRows\([^\n]+preserveScheduleLabels:true/);
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
   assert.match(browser,/preserveScheduleLabels\?lifecycle\?\.querySelector\('\.schedule-date-button'\)/);
   assert.match(browser,/browserScheduleCell\(date\)/);
   assert.match(browser,/browserScheduleCell\(preserveScheduleLabels&&!student\?period:null\)/);
-  assert.equal([...entry.matchAll(/classes2ScheduleRange\(/g)].length,1,'one schedule formatter call for every node');
+  assert.equal([...entry.matchAll(/classesScheduleRange\(/g)].length,1,'one schedule formatter call for every node');
   const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
-  assert.match(scheduleView,/schedule=classes2ScheduleFields\(kind,item,course\)/);
-  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
-  assert.match(css,/\.classes2-preview \.browser-expanded-row>\.browser-end-cell\{display:block\}/);
+  assert.match(scheduleView,/schedule=classesScheduleFields\(kind,item,course\)/);
+  const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
+  assert.match(css,/\.classes-preview \.browser-expanded-row>\.browser-end-cell\{display:block\}/);
 });
 
 test('shared schedule cell preserves the original clickable control and label',()=>{
@@ -109,7 +109,7 @@ test('shared schedule cell preserves the original clickable control and label',(
   try{
     globalThis.document={createElement:tag=>({tagName:tag,children:[],append(node){this.children.push(node);}})};
     for(const kind of ['class','unit','lesson','assignment']){
-      const date={textContent:classes2ScheduleRange(kind,{starts_at:Date.UTC(2026,11,5)},'UTC','en-US'),disabled:false,onclick:()=>kind};
+      const date={textContent:classesScheduleRange(kind,{starts_at:Date.UTC(2026,11,5)},'UTC','en-US'),disabled:false,onclick:()=>kind};
       const cell=browserScheduleCell(date);
       assert.equal(cell.className,'browser-end-cell');
       assert.equal(cell.children.length,1);
@@ -119,7 +119,7 @@ test('shared schedule cell preserves the original clickable control and label',(
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 
-test('Classes2 names edit while only the dedicated chevrons toggle branch expansion',()=>{
+test('Classes names edit while only the dedicated chevrons toggle branch expansion',()=>{
   const names=entry.slice(entry.indexOf('function nameControl('),entry.indexOf('function branchRow('));
   const branches=entry.slice(entry.indexOf('function branchRow('),entry.indexOf('function contentRow('));
   assert.match(names,/button\(item\.title\|\|item\.name,open,[^\n]+,!enabled\)/);
@@ -135,7 +135,7 @@ test('Classes2 names edit while only the dedicated chevrons toggle branch expans
   assert.match(browser,/expander\?\.getAttribute\('aria-expanded'\)\?\?title\?\.getAttribute\('aria-expanded'\)/);
 });
 
-test('Classes2 renders a single top-level sort header and applies that sort to expanded children',()=>{
+test('Classes renders a single top-level sort header and applies that sort to expanded children',()=>{
   const headers=[...entry.matchAll(/browserSortHeader\([^)]*\)/g)].map(m=>m[0]);
   assert.deepEqual(headers,["browserSortHeader(organizer,'classes')"]);
   assert.match(entry,/const activeSort=organizer\.sortFor\('classes'\)/);
@@ -187,7 +187,7 @@ test('Classes2 renders a single top-level sort header and applies that sort to e
   assert.deepEqual(sortBrowserItems(items,def,'content').map(x=>x.id),['l1','a1','l2']);
 });
 
-test('Classes2 exposes Copy invitation link without hardcoding worker origin and renders live student count and roster',()=>{
+test('Classes exposes Copy invitation link without hardcoding worker origin and renders live student count and roster',()=>{
   assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\)/);
   assert.match(entry,/new URL\(invitation\.path,location\.origin\)\.href/);
   assert.doesNotMatch(entry,/workers\.dev/);
@@ -202,7 +202,7 @@ test('Classes2 exposes Copy invitation link without hardcoding worker origin and
   assert.match(settingsView,/selectedRemovalIds/);
 });
 
-test('Classes2 enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{
+test('Classes enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{
   const now=Date.UTC(2026,11,6);
   const pastClass={
     id:'c-past',
@@ -224,8 +224,8 @@ test('Classes2 enables Delete class for inactive classes while keeping edits and
   assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
 });
 
-test('Classes2 uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
-  assert.match(html,/name="classes2-user" content=""/);
+test('Classes uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
+  assert.match(html,/name="classes-user" content=""/);
   assert.match(html,/id="account-actions" class="account-actions" aria-label="Account"/);
   assert.match(html,/id="account-menu-host"/);
   assert.match(html,/id="classes-back"[^>]*href="\/studio"/);
@@ -233,13 +233,13 @@ test('Classes2 uses the shared Classes header with account menu and omits obsole
   assert.match(html,/href="\/library\?type=lesson"/);
   assert.doesNotMatch(html,/Public shared test workspace/);
   assert.match(entry,/mountAccountMenu/);
-  assert.match(entry,/location\.assign\('\/login\?next='\+encodeURIComponent\('\/classes2'\+location\.search\)\)/);
+  assert.match(entry,/location\.assign\('\/login\?next='\+encodeURIComponent\('\/classes'\+location\.search\)\)/);
 });
 
-test('Classes2 provides Edit in Studio for lessons and assignments and delegates prompt/video/quiz authoring to Studio',()=>{
+test('Classes provides Edit in Studio for lessons and assignments and delegates prompt/video/quiz authoring to Studio',()=>{
   const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
   const assessment=readFileSync(new URL('../../../web/classes-data/assessment-editor.js',import.meta.url),'utf8');
-  const css=readFileSync(new URL('../../../web/classes2.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
   const app=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
   const discussion=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(entry,/studioEditUrl/);
@@ -249,8 +249,8 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   assert.match(nodeEditor,/!isLinkedLibraryItem\(item\)/);
   assert.match(nodeEditor,/button\('Edit in Studio'/);
   assert.doesNotMatch(nodeEditor,/instructional-editor/);
-  assert.doesNotMatch(assessment,/quizQuestionEditor|classes2-type-switch/);
-  assert.doesNotMatch(css,/classes2-instructional-editor|classes2-rich-text|classes2-type-switch/);
+  assert.doesNotMatch(assessment,/quizQuestionEditor|classes-type-switch/);
+  assert.doesNotMatch(css,/classes-instructional-editor|classes-rich-text|classes-type-switch/);
   assert.doesNotMatch(discussion,/Edit prompt|data-prompt-editor|Instructions \/ text|unit-prompt-editor/);
   assert.doesNotMatch(discussion,/Previous \$\{unitKindLabel\}|Next \$\{unitKindLabel\}/);
   assert.doesNotMatch(discussion,/data-stage-banner|Back to prompt|'s note/);
@@ -268,7 +268,7 @@ test('Classes2 provides Edit in Studio for lessons and assignments and delegates
   assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
 });
 
-test('Classes2 lock-safe delete preserves locked assignments and ancestors, replace closes predecessor and creates draft v2, and UI warns on unpublish',()=>{
+test('Classes lock-safe delete preserves locked assignments and ancestors, replace closes predecessor and creates draft v2, and UI warns on unpublish',()=>{
   const now=Date.UTC(2026,11,8,12,0);
   const workspace={
     classes:[{
@@ -322,16 +322,16 @@ test('Classes2 lock-safe delete preserves locked assignments and ancestors, repl
   assert.equal(items[1].assessment.continuous_recording,true);
 
   const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
-  assert.match(entry,/classes2-activity-meta/);
+  assert.match(entry,/classes-activity-meta/);
   assert.match(entry,/confirmUnpublishIfLocked/);
   assert.match(entry,/type:'replace'/);
-  assert.match(nodeEditor,/classes2-lock-banner/);
+  assert.match(nodeEditor,/classes-lock-banner/);
 });
 
 
 
 
-test('Classes2 organizers use direct operations, without emulated legacy API endpoints',()=>{
+test('Classes organizers use direct operations, without emulated legacy API endpoints',()=>{
   const organizer=readFileSync(new URL('../../../web/class-organizer-ui.js',import.meta.url),'utf8');
   const student=readFileSync(new URL('../../../web/classes-data/student-classes-view.js',import.meta.url),'utf8');
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');

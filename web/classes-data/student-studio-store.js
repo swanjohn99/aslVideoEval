@@ -1,5 +1,5 @@
 // Local-first per-class IndexedDB store and sync client for Student Studio (class_blobs).
-// Reuses the Classes2 per-class IndexedDB storage and browser Web Worker gunzip.
+// Reuses the Classes per-class IndexedDB storage and browser Web Worker gunzip.
 import {createIndexedClassStorage} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 

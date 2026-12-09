@@ -11,7 +11,7 @@ export function createClassSettingsSection(item,options={}){
   pair.append(field('Submission at',deadline),field('Timezone',zone));root.append(pair);
   root.append(el('p','form-note','The class timezone and deadline apply to students regardless of their location. Existing dates are reconciled by the workspace when saved.'));
   const retention=el('select');retention.disabled=true;
-  const unavailable=el('option','','Not connected in Classes 2');retention.append(unavailable);
+  const unavailable=el('option','','Not connected in Classes');retention.append(unavailable);
   const rosterHeading=el('h3','','Student access');rosterHeading.tabIndex=-1;
   const rosterNote=el('p','form-note','Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.');
   const rosterHead=el('div','class-settings-roster-head');

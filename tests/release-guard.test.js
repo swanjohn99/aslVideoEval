@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import vm from 'node:vm';
 import worker from '../cloudflare/personal-worker.js';
 import {installReleaseGuard, RELEASE_HEADER} from '../web/release-guard.js';
-import {buildClasses2Offline} from '../scripts/classes2-offline-build.mjs';
+import {buildClassesOffline} from '../scripts/classes-offline-build.mjs';
 import {createClassStore, createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
 import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
 
@@ -183,12 +183,12 @@ test('Worker attaches X-ClipResponse-Release to HTML and API responses and rejec
   assert.equal(staleBody.release_id, 'release-v2');
 
   // Stale POST to /api/classes-data/* is also rejected with 426.
-  const staleClasses2 = await worker.fetch(new Request('https://app.clipresponse.test/api/classes-data/teacher/classes/c1', {
+  const staleClasses = await worker.fetch(new Request('https://app.clipresponse.test/api/classes-data/teacher/classes/c1', {
     method: 'POST',
     headers: {[RELEASE_HEADER]: 'release-v1'},
   }), env);
-  assert.equal(staleClasses2.status, 426);
-  assert.equal(staleClasses2.headers.get(RELEASE_HEADER), 'release-v2');
+  assert.equal(staleClasses.status, 426);
+  assert.equal(staleClasses.headers.get(RELEASE_HEADER), 'release-v2');
 
   // Stale GET is NOT rejected with 426 (returns normal 503 due to missing DB, with the new release header).
   const staleGet = await worker.fetch(new Request('https://app.clipresponse.test/api/auth/status', {
@@ -312,17 +312,17 @@ test('Client release guard skips polling while offline, checks on reconnect, and
   guard.dispose();
 });
 
-test('Classes2 offline SW handles SKIP_WAITING and caches release-guard.js + release-id.js', async () => {
+test('Classes offline SW handles SKIP_WAITING and caches release-guard.js + release-id.js', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'release-guard-sw-'));
   try {
     await cp('web', dir, {recursive: true});
     await mkdir(join(dir, 'shared'), {recursive: true});
     await cp('shared/classes-data', join(dir, 'shared/classes-data'), {recursive: true});
-    const assets = await buildClasses2Offline(dir);
-    assert.ok(assets.includes('/release-guard.js'), 'Expected /release-guard.js in Classes2 offline assets');
-    assert.ok(assets.includes('/release-id.js'), 'Expected /release-id.js in Classes2 offline assets');
+    const assets = await buildClassesOffline(dir);
+    assert.ok(assets.includes('/release-guard.js'), 'Expected /release-guard.js in Classes offline assets');
+    assert.ok(assets.includes('/release-id.js'), 'Expected /release-id.js in Classes offline assets');
 
-    const source = await readFile(join(dir, 'classes2-offline-sw.js'), 'utf8');
+    const source = await readFile(join(dir, 'classes-offline-sw.js'), 'utf8');
     const callbacks = new Map();
     let skipped = false;
     const self = {
@@ -345,7 +345,7 @@ test('All hosted web HTML pages include /release-guard.js', async () => {
   const pages = [
     'web/index.html',
     'web/cloud-portal.html',
-    'web/classes2.html',
+    'web/classes.html',
     'web/library.html',
     'web/grant.html',
     'web/welcome.html',
@@ -391,7 +391,7 @@ test('Release guard sweeps stale pending localStorage payloads when browser rele
   guard.dispose();
 });
 
-test('Classes2 discards pending outbox from an older release and reprocesses local edits with the new code before sending', async () => {
+test('Classes discards pending outbox from an older release and reprocesses local edits with the new code before sending', async () => {
   const namespace = {environment: 'test', origin: 'https://app.clipresponse.test', accountId: 't1', fixture: 'f1', schema: 's1'};
   const storage = createMemoryClassStorage();
   const store = createClassStore(namespace, {storage});

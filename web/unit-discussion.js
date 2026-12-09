@@ -171,7 +171,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   let activeCheckpoint = null, checkpointSubmitting = false;
   let videoWarningDismissed = false;
   const instructionCollapseKey = item => `clipresponse:instructions-collapsed:${userId || ''}:${commentVideoId(item)}`;
-  const effectiveBackHref = backHref || (fromClasses ? '/classes2' : null);
+  const effectiveBackHref = backHref || (fromClasses ? '/classes' : null);
   const isLibraryEntry = item => Boolean(item?.is_library_entry && item?.id);
   const isBlobLesson = item => Boolean((item?.class_blobs && item?.class_id && item?.id) || isLibraryEntry(item));
   const usesStudyComments = (item, state) => shouldStoreTeacherCommentInItem({

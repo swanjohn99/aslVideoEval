@@ -1,6 +1,6 @@
-# Classes2 per-class storage, Studio sync, and autosave design
+# Classes per-class storage, Studio sync, and autosave design
 
-This document records the agreed technical direction for moving Classes2 from
+This document records the agreed technical direction for moving Classes from
 per-teacher workspace blobs (`teacher_workspaces`) to per-class blobs, sharing
 them cleanly with Teacher Studio and Student Studio, and enabling per-class
 autosave on completed actions.
@@ -76,7 +76,7 @@ One row per `class_id`:
 - **Teacher Studio (`web/classes-data/teacher-studio-store.js`):**
   - Uses its own per-class IndexedDB namespace (`environment: 'teacher-studio'`)
     so Studio stays aligned with saved published state and never collides with
-    unsaved local authoring drafts in Classes2.
+    unsaved local authoring drafts in Classes.
   - Online startup/refresh calls
     `GET /api/classes-data/teacher/classes/revisions?published=1`, which runs a
     zero-BLOB-read metadata query with the same `student_data IS NOT NULL AND

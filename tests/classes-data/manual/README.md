@@ -1,16 +1,16 @@
-# Manual staging Classes2 stress test
+# Manual staging Classes stress test
 
-Run via the **Test Classes2 on staging** GitHub Actions workflow (`.github/workflows/test-classes2-staging.yml`), or locally with `STAGING_TEST_AUTH_SECRET` set:
+Run via the **Test Classes on staging** GitHub Actions workflow (`.github/workflows/test-classes-staging.yml`), or locally with `STAGING_TEST_AUTH_SECRET` set:
 
 ```powershell
 $env:STAGING_TEST_AUTH_SECRET = "<staging-secret>"
-npm run test:classes2:staging
+npm run test:classes:staging
 ```
 
 The runner authenticates as the preconfigured staging test teacher via the
 staging-only `POST /api/auth/test-session` endpoint, then launches headless
 Chrome through Playwright. After sign-in, all class creation, edits,
-publication, deletion, and checks are browser interactions on `/classes2`. It
+publication, deletion, and checks are browser interactions on `/classes`. It
 signs out at the end of the run and does not take screenshots.
 
 **This destroys all existing classes owned by the dedicated staging test

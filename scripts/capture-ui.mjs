@@ -25,8 +25,8 @@ const MIME_TYPES = {
 };
 
 const ROUTE_HTML_MAP = {
-  '/classes2': '/classes2.html',
-  '/classes2/': '/classes2.html',
+  '/classes': '/classes.html',
+  '/classes/': '/classes.html',
   '/studio': '/index.html',
 };
 
@@ -62,7 +62,7 @@ function resolveTarget(rawPath) {
   if (url.origin !== DEFAULT_ORIGIN) {
     throw new Error(`Refusing to authenticate against unexpected origin: ${url.origin} (expected ${DEFAULT_ORIGIN})`);
   }
-  if (url.pathname === '/classes' || url.pathname === '/classes/') url.pathname = '/classes2';
+  if (url.pathname === '/classes' || url.pathname === '/classes/') url.pathname = '/classes';
   return url;
 }
 

@@ -18,7 +18,7 @@ test('initials handle single names, multiple words, local users and missing name
   assert.equal(accountIdentity(null).initials,'?');
 });
 test('authenticated page headers use the shared menu rather than duplicated markup', () => {
-  for (const [html,js] of [['index.html','app.js'],['classes2.html','classes-data/preview.js'],['library.html','library-page.js'],['grant.html','grant.js']]) {
+  for (const [html,js] of [['index.html','app.js'],['classes.html','classes-data/preview.js'],['library.html','library-page.js'],['grant.html','grant.js']]) {
     const read = path => readFileSync(new URL('../web/'+path,import.meta.url),'utf8');
     assert.match(read(html), /id="account-menu-host"/);
     assert.doesNotMatch(read(html), /id="logout"|id="account-initials"/);

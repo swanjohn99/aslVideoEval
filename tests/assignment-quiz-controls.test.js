@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createAssessmentEditor} from '../web/classes-data/assessment-editor.js';
 import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
 
-// Minimal DOM for exercising the real Classes2 configuration controls.
+// Minimal DOM for exercising the real Classes configuration controls.
 function withEditor(item,fn){
   const original=globalThis.document;
   const node=tag=>({tag,textContent:'',children:[],dataset:{},checked:false,value:'',
@@ -14,7 +14,7 @@ function withEditor(item,fn){
 }
 const all=node=>[node,...node.children.flatMap(all)];
 
-test('Classes2 exposes four response guidance choices without changing the default',()=>{
+test('Classes exposes four response guidance choices without changing the default',()=>{
   withEditor({assessment:defaultAssessment()},editor=>{
     const nodes=all(editor.element);
     assert.deepEqual(nodes.filter(n=>n.type==='radio').map(n=>n.value),['video','written','both','choice']);
@@ -26,7 +26,7 @@ test('Classes2 exposes four response guidance choices without changing the defau
   });
 });
 
-test('Classes2 recording limits and attempts remain independent of response guidance',()=>{
+test('Classes recording limits and attempts remain independent of response guidance',()=>{
   withEditor({assessment:{...defaultAssessment(),response_mode:'written',timed_recording:true,time_limit_seconds:90,continuous_recording:true,max_attempts:2}},editor=>{
     const nodes=all(editor.element),limit=nodes.find(n=>n['aria-label']==='Time limit in seconds');
     const attempts=nodes.find(n=>n.placeholder==='Unlimited');
@@ -43,7 +43,7 @@ test('Classes2 recording limits and attempts remain independent of response guid
   });
 });
 
-test('quiz checkpoints are authored in Studio and untouched Classes2 configuration does not replace them',()=>{
+test('quiz checkpoints are authored in Studio and untouched Classes configuration does not replace them',()=>{
   const quiz={...defaultAssessment('quiz'),questions:[{id:'q1',timestamp_ms:1000,type:'multiple_choice',question:'Choose one',choices:['A','B'],correct_choice:0}]};
   withEditor({assessment:quiz},editor=>{
     assert.ok(all(editor.element).some(n=>n.textContent.includes('authored directly on the video in Studio')));

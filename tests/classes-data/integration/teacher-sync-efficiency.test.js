@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {handleClasses} from '../../../cloudflare/classes-data/routes.js';
 import {loadWorkspaceMetadata} from '../../../cloudflare/review-lifecycle.js';
 import {createD1MetricsCollector,instrumentD1} from '../../../cloudflare/d1-metrics.js';
 import {encodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
@@ -113,7 +113,7 @@ function setupSqliteEnv(t){
   return {db,queries,env:{APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',DB:d1}};
 }
 
-const call=(path,options,envObj)=>handleClasses2(
+const call=(path,options,envObj)=>handleClasses(
   new Request(new URL(prefix+path,origin),options),
   envObj,
   teacher,
@@ -252,7 +252,7 @@ test('P0/P1/P2 server: incremental activity counts, incremental member_count, as
   assert.ok(!queries.some(q=>q.includes('FROM assets')),'includeAssets=false must skip assets query');
 });
 
-test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision matches, preserves inactive classes on activeOnly sync, and shares sync results with Classes2',async()=>{
+test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision matches, preserves inactive classes on activeOnly sync, and shares sync results with Classes',async()=>{
   const storage=createMemoryClassStorage();
   const ns=teacherClassNamespace({accountId:'t-share',origin:'https://example.test'});
   const cActive=await makeCourse('c-act','Active Class',{active:true});
@@ -319,7 +319,7 @@ test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision mat
   assert.equal(assetCalls,2,'changed assets_revision must re-fetch assets');
   assert.deepEqual(revisionCalls,[1,0],'changed inactive_classes_revision must also fetch active=0');
 
-  // Shared IndexedDB: Classes2 hydrates member_count and assignmentActivity persisted by Teacher Studio!
+  // Shared IndexedDB: Classes hydrates member_count and assignmentActivity persisted by Teacher Studio!
   const sharedStore=createClassStore(ns,{storage});
   const adapter=createClassesAdapter({
     namespace:ns,
@@ -329,7 +329,7 @@ test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision mat
   });
   revisionCalls=[];
   const loaded=await adapter.load();
-  assert.deepEqual(revisionCalls,[1],'Classes2 must reuse the cached archive revision from Studio');
+  assert.deepEqual(revisionCalls,[1],'Classes must reuse the cached archive revision from Studio');
   assert.equal(loaded.classStates['c-inact'].memberCount,5);
   assert.equal(loaded.classStates['c-act'].memberCount,3);
   assert.equal(loaded.assignmentActivity['c-act']['a-c-act'].students_started,2);
@@ -390,7 +390,7 @@ test('0136: student response index, revision triggers and unchanged request skip
   const student={...teacher,id:'s1',studio_view:'participating'};
   const response=async path=>{
     const url=new URL(prefix+path,origin);
-    const res=await handleClasses2(new Request(url),env,student,url.pathname);
+    const res=await handleClasses(new Request(url),env,student,url.pathname);
     assert.equal(res.status,200);
     return res.json();
   };
@@ -418,7 +418,7 @@ test('0136: enrolled asset key changes on archive metadata and class-asset link 
   const student={...teacher,id:'s1',studio_view:'participating'};
   const read=async()=>{
     const url=new URL(prefix+'/student/classes/revisions?asset_revisions=1',origin);
-    const res=await handleClasses2(new Request(url),env,student,url.pathname);
+    const res=await handleClasses(new Request(url),env,student,url.pathname);
     assert.equal(res.status,200);
     return res.json();
   };

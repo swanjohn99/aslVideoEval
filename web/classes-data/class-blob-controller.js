@@ -1,8 +1,8 @@
-// Shared local-first class-blob write controller used by both Classes2 and Teacher Studio.
+// Shared local-first class-blob write controller used by both Classes and Teacher Studio.
 // Enforces one pipeline for all class_blobs mutations:
 //   Edit -> IndexedDB (working + dirty) -> Prepare outbox (freezeClassSave) -> Sync to D1 -> Acknowledge in IndexedDB
 // Uses per-class Web Locks (with an in-process fallback) and a shared BroadcastChannel so
-// Classes2 and Studio tabs stay strictly serialized and synchronized in both directions.
+// Classes and Studio tabs stay strictly serialized and synchronized in both directions.
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {
   classSyncChannelName,

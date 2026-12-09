@@ -25,7 +25,7 @@ export function resourceNames(fingerprint) {
   return {database: baseDb + '-' + fingerprint, bucket: baseBucket + '-' + fingerprint};
 }
 
-export function validClasses2Binding(config) {
+export function validClassesBinding(config) {
   return config.d1_databases?.length===1;
 }
 
@@ -33,7 +33,7 @@ export function assertStaging(config, names = {database: baseDb, bucket: baseBuc
   const db = config.d1_databases?.[0];
   const bucket = config.r2_buckets?.[0];
   if (config.name !== baseDb || config.vars?.APP_ORIGIN !== stagingOrigin ||
-      !validClasses2Binding(config) || config.r2_buckets.length !== 1 ||
+      !validClassesBinding(config) || config.r2_buckets.length !== 1 ||
       db?.binding !== 'DB' || db.database_name !== names.database ||
       !uuid.test(db.database_id) || db.migrations_dir !== 'migrations-personal' ||
       bucket?.binding !== 'VIDEOS' || bucket.bucket_name !== names.bucket)

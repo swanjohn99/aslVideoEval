@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {classes2Page,handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {classesPage,handleClasses} from '../../../cloudflare/classes-data/routes.js';
 import worker from '../../../cloudflare/personal-worker.js';
 import {classInvitationRoute} from '../../../cloudflare/class-invitations.js';
 import {loadStudentClassRevisions} from '../../../cloudflare/class-blobs.js';
@@ -15,7 +15,7 @@ const defaultTeacher={id:'teacher',email:'prof@example.edu',display_name:'Prof R
 const env={APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',DB:{}};
 const call=(path,options={},context=env,user=defaultTeacher)=>{
   const full=new URL(prefix+path,origin);
-  return handleClasses2(new Request(full,options),context,user,full.pathname);
+  return handleClasses(new Request(full,options),context,user,full.pathname);
 };
 
 const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
@@ -110,7 +110,7 @@ function baseClass(id='c1',overrides={}){
   };
 }
 
-test('Classes2 requires authentication, embeds signed-in identity in shell, and returns 404 on production or old workspace routes',async()=>{
+test('Classes requires authentication, embeds signed-in identity in shell, and returns 404 on production or old workspace routes',async()=>{
   assert.equal((await call('/status',{},env,null)).status,401);
   assert.equal((await call('/status',{},env,{...defaultTeacher,onboarding_pending:1})).status,403);
   const r=await call('/status');
@@ -122,20 +122,24 @@ test('Classes2 requires authentication, embeds signed-in identity in shell, and 
     assert.equal((await call(path)).status,404);
   assert.equal((await call('/status',{},{...env,APP_ORIGIN:'https://production.example'})).status,404);
 
-  const assets={fetch:async()=>new Response('<meta name="classes2-account" content=""><meta name="classes2-user" content="">',{headers:{'Content-Type':'text/html'}})};
-  const unauthPage=await classes2Page(new Request(origin+'/classes2'),{...env,ASSETS:assets},async()=>null);
-  assert.equal(unauthPage.status,302);
-  assert.equal(unauthPage.headers.get('Location'),origin+'/login?next=%2Fclasses2');
+  const redirect=await worker.fetch(new Request(origin+'/classes2?view=participating'),env);
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get('Location'),origin+'/classes?view=participating');
 
-  const onboardingPage=await classes2Page(new Request(origin+'/classes2'),{...env,ASSETS:assets},async()=>({...defaultTeacher,onboarding_pending:1}));
+  const assets={fetch:async()=>new Response('<meta name="classes-account" content=""><meta name="classes-user" content="">',{headers:{'Content-Type':'text/html'}})};
+  const unauthPage=await classesPage(new Request(origin+'/classes'),{...env,ASSETS:assets},async()=>null);
+  assert.equal(unauthPage.status,302);
+  assert.equal(unauthPage.headers.get('Location'),origin+'/login?next=%2Fclasses');
+
+  const onboardingPage=await classesPage(new Request(origin+'/classes'),{...env,ASSETS:assets},async()=>({...defaultTeacher,onboarding_pending:1}));
   assert.equal(onboardingPage.status,302);
   assert.equal(onboardingPage.headers.get('Location'),origin+'/welcome');
 
-  const page=await classes2Page(new Request(origin+'/classes2'),{...env,ASSETS:assets},async()=>defaultTeacher);
+  const page=await classesPage(new Request(origin+'/classes'),{...env,ASSETS:assets},async()=>defaultTeacher);
   assert.equal(page.status,200);
   const html=await page.text();
-  assert.match(html,/name="classes2-account" content="teacher"/);
-  assert.match(html,/name="classes2-user" content="[^"]*prof@example\.edu/);
+  assert.match(html,/name="classes-account" content="teacher"/);
+  assert.match(html,/name="classes-user" content="[^"]*prof@example\.edu/);
 });
 
 async function buildSaveRequest(course,{baseRevision,saveId,now,extraAssetIds=[]}={}){
@@ -386,7 +390,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   assert.equal(delRetry.status,200);
 });
 
-test('Classes 2 generates unique stable invitation links, enrolls students, tracks member_count, and blocks removed students',async t=>{
+test('Classes generates unique stable invitation links, enrolls students, tracks member_count, and blocks removed students',async t=>{
   const {context,db,d1}=sqliteEnv(t);
   // Only the lifecycle policy is needed in addition to the blob schema.
   db.exec(`
@@ -479,7 +483,7 @@ test('Classes 2 generates unique stable invitation links, enrolls students, trac
   assert.equal((await inviteCall(student2)).status,404);
 });
 
-test('staging-only /api/auth/test-session is 404 on production and mints a real session cookie for Classes2 on staging',async t=>{
+test('staging-only /api/auth/test-session is 404 on production and mints a real session cookie for Classes on staging',async t=>{
   const {db,d1}=sqliteEnv(t);
   db.exec(`
     CREATE TABLE users (
@@ -503,7 +507,7 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
     );
   `);
   const secret='a'.repeat(40);
-  const assets={fetch:async()=>new Response('<meta name="classes2-account" content=""><meta name="classes2-user" content="">',{headers:{'Content-Type':'text/html'}})};
+  const assets={fetch:async()=>new Response('<meta name="classes-account" content=""><meta name="classes-user" content="">',{headers:{'Content-Type':'text/html'}})};
   const stagingEnv={
     APP_ORIGIN:origin,
     CLASSES_DATA_ENABLED:'1',
@@ -532,8 +536,8 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'POST',headers:{Authorization:'Bearer '+'b'.repeat(40)}}),stagingEnv)).status,401);
   assert.equal((await worker.fetch(new Request(origin+'/api/auth/test-session',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({user:'admin'})}),stagingEnv)).status,400);
 
-  // Unauthenticated /classes2 redirects to /login and API returns 401
-  assert.equal((await worker.fetch(new Request(origin+'/classes2'),stagingEnv)).status,302);
+  // Unauthenticated /classes redirects to /login and API returns 401
+  assert.equal((await worker.fetch(new Request(origin+'/classes'),stagingEnv)).status,302);
   assert.equal((await worker.fetch(new Request(origin+'/api/classes-data/status'),stagingEnv)).status,401);
 
   // 1. Fresh DB: valid staging test-session creates the email user and mints a real session cookie
@@ -550,10 +554,10 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   assert.match(cookie,/^still_session=[a-f0-9-]+; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=3600$/);
   const sessionHeader=cookie.split(';')[0];
 
-  // Cookie authenticates both /classes2 HTML shell and /api/classes-data/status
-  const pageRes=await worker.fetch(new Request(origin+'/classes2',{headers:{Cookie:sessionHeader}}),stagingEnv);
+  // Cookie authenticates both /classes HTML shell and /api/classes-data/status
+  const pageRes=await worker.fetch(new Request(origin+'/classes',{headers:{Cookie:sessionHeader}}),stagingEnv);
   assert.equal(pageRes.status,200);
-  assert.match(await pageRes.text(),new RegExp(`name="classes2-account" content="${createdId}"`));
+  assert.match(await pageRes.text(),new RegExp(`name="classes-account" content="${createdId}"`));
 
   const statusRes=await worker.fetch(new Request(origin+'/api/classes-data/status',{headers:{Cookie:sessionHeader}}),stagingEnv);
   assert.equal(statusRes.status,200);

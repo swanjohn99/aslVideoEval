@@ -1,4 +1,4 @@
-// Student Classes2 view: read-only published/inactive class tree with personal tags & favorites.
+// Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
 import {createStudentStudioStore} from './student-studio-store.js';
@@ -8,7 +8,7 @@ import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,renderBrowserRows,jumpToClassYear} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
-import {classes2ScheduleRange} from '../schedule-summary.js';
+import {classesScheduleRange} from '../schedule-summary.js';
 import {openStudioTab} from '../studio-tab.js';
 
 const $=id=>document.getElementById(id);
@@ -24,7 +24,7 @@ export function studentStudioUrl({course,unit=null,item=null}={}){
     if(item.kind==='assignment'||item.is_assignment)params.set('assignment',item.id);
     else params.set('lesson',item.id);
   }
-  params.set('from','classes2');
+  params.set('from','classes');
   return '/studio?'+params.toString();
 }
 
@@ -41,7 +41,7 @@ export function studentItemStatusBadge(item,course,now=Date.now()){
   return {label:'Open',tone:'open'};
 }
 
-export async function startStudentClasses2({
+export async function startStudentClasses({
   accountId,
   user=null,
   accountMenu=null,
@@ -55,7 +55,7 @@ export async function startStudentClasses2({
   studioStore=null,
   preferencesStore=null
 }){
-  document.body.classList.add('classes2-student-mode');
+  document.body.classList.add('classes-student-mode');
   document.title='My Classes · ClipResponse';
   const heading=document.querySelector('.classes-title h1');
   if(heading)heading.textContent='My Classes';
@@ -80,13 +80,13 @@ export async function startStudentClasses2({
   if(teachingMenu)teachingMenu.hidden=true;
 
   const toolbar=$('classes-header-controls');
-  const manageTagsBtn=button('Manage tags',()=>openTagManager(),'secondary classes2-student-btn',false);
+  const manageTagsBtn=button('Manage tags',()=>openTagManager(),'secondary classes-student-btn',false);
   manageTagsBtn.id='student-manage-tags';
-  const refreshBtn=button('Refresh',()=>void refreshAll(),'secondary classes2-student-btn',false);
+  const refreshBtn=button('Refresh',()=>void refreshAll(),'secondary classes-student-btn',false);
   refreshBtn.id='student-refresh';
   if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
 
-  const conflictHost=el('div','classes2-student-conflict-host');
+  const conflictHost=el('div','classes-student-conflict-host');
   conflictHost.hidden=true;
   const dashboard=$('dashboard');
   if(dashboard)dashboard.prepend(conflictHost);
@@ -158,10 +158,10 @@ export async function startStudentClasses2({
       return;
     }
     conflictHost.hidden=false;
-    const box=el('div','classes2-class-alert');
+    const box=el('div','classes-class-alert');
     box.setAttribute('role','alert');
     const msg=el('span','',prefState.conflict.message||'Your tags and favorites were updated on another device. Local edits are preserved.');
-    const actions=el('div','classes2-class-alert-actions');
+    const actions=el('div','classes-class-alert-actions');
     const reloadBtn=button('Discard local changes and load latest',async()=>{
       if(!confirm('Discard your unsaved tag and favorite changes and load the latest version from the server?'))return;
       busy=true;renderPreferenceStatus();
@@ -237,16 +237,16 @@ export async function startStudentClasses2({
 
     const name=el('div','accordion-name');
     name.append(contentKindIcon('class'));
-    const titleBtn=button(course.title||course.name,toggle,'secondary accordion-name-button classes2-student-title',false);
+    const titleBtn=button(course.title||course.name,toggle,'secondary accordion-name-button classes-student-title',false);
     titleBtn.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+(course.title||course.name));
     name.append(titleBtn);
 
     if(course.status==='future'){
-      const badge=el('span','classes2-class-badge','Upcoming');
+      const badge=el('span','classes-class-badge','Upcoming');
       badge.dataset.tone='neutral';
       name.append(badge);
     }else if(course.status==='past'){
-      const badge=el('span','classes2-class-badge','Inactive');
+      const badge=el('span','classes-class-badge','Inactive');
       badge.dataset.tone='neutral';
       name.append(badge);
     }
@@ -257,9 +257,9 @@ export async function startStudentClasses2({
 
     const meta=el('div','class-row-metadata');
     meta.append(organizer.associations(course,null,{clickable:canEditPrefs(),showEditButton:true}));
-    const dateLabel=classes2ScheduleRange('class',course,course.schedule_timezone);
+    const dateLabel=classesScheduleRange('class',course,course.schedule_timezone);
     if(dateLabel){
-      meta.append(el('span','classes2-student-date',dateLabel));
+      meta.append(el('span','classes-student-date',dateLabel));
     }
 
     const actions=el('div','hierarchy-row-actions');
@@ -286,12 +286,12 @@ export async function startStudentClasses2({
 
     const name=el('div','accordion-name');
     name.append(contentKindIcon('unit'));
-    const titleBtn=button(unit.title,toggle,'secondary accordion-name-button classes2-student-title',false);
+    const titleBtn=button(unit.title,toggle,'secondary accordion-name-button classes-student-title',false);
     name.append(titleBtn);
 
     const meta=el('div','schedule-controls');
-    const dateLabel=classes2ScheduleRange('unit',unit,course.schedule_timezone);
-    if(dateLabel)meta.append(el('span','classes2-student-date',dateLabel));
+    const dateLabel=classesScheduleRange('unit',unit,course.schedule_timezone);
+    if(dateLabel)meta.append(el('span','classes-student-date',dateLabel));
 
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit})),'secondary',false);
@@ -304,22 +304,22 @@ export async function startStudentClasses2({
 
   function studentContentRow(item,unit,course,match){
     const group=el('div','ordered-content-group');
-    const row=el('div','ordered-content-row classes2-student-content-row');
+    const row=el('div','ordered-content-row classes-student-content-row');
     const name=el('div','content-outline-name');
     name.append(contentKindIcon(item.kind));
-    const titleSpan=el('span','classes2-student-item-title',item.title);
+    const titleSpan=el('span','classes-student-item-title',item.title);
     name.append(titleSpan);
 
     const statusInfo=studentItemStatusBadge(item,course);
     if(statusInfo){
-      const pill=el('span','classes2-student-status',statusInfo.label);
+      const pill=el('span','classes-student-status',statusInfo.label);
       pill.dataset.tone=statusInfo.tone;
       name.append(pill);
     }
 
     const meta=el('div','schedule-controls');
-    const dateLabel=classes2ScheduleRange(item.kind,item,course.schedule_timezone);
-    if(dateLabel)meta.append(el('span','classes2-student-date',dateLabel));
+    const dateLabel=classesScheduleRange(item.kind,item,course.schedule_timezone);
+    if(dateLabel)meta.append(el('span','classes-student-date',dateLabel));
 
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit,item})),'secondary',false);
@@ -336,7 +336,7 @@ export async function startStudentClasses2({
     const c=match.course;
     const searching=!!query();
     const expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
-    const card=el('article','cloud-class teaching-class classes2-student-class'+(c.status==='past'?' is-archived':''));
+    const card=el('article','cloud-class teaching-class classes-student-class'+(c.status==='past'?' is-archived':''));
     const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
     const row=studentClassRow(c,expanded,toggle);
     marked(row,match.title);
@@ -401,10 +401,10 @@ export async function startStudentClasses2({
       onError('Resolve the tag conflict before managing personal tags.');
       return;
     }
-    const dialog=el('dialog','classes2-tag-manager-dialog');
+    const dialog=el('dialog','classes-tag-manager-dialog');
     dialog.setAttribute('aria-label','Manage personal tags');
 
-    const header=el('div','classes2-tag-manager-header');
+    const header=el('div','classes-tag-manager-header');
     header.append(el('h2','','Manage personal tags'));
     const closeBtn=button('Close',()=>dialog.close(),'secondary',false);
     header.append(closeBtn);
@@ -413,7 +413,7 @@ export async function startStudentClasses2({
     statusMsg.setAttribute('role','status');
     statusMsg.setAttribute('aria-live','polite');
 
-    const createForm=el('form','classes2-tag-create-form');
+    const createForm=el('form','classes-tag-create-form');
     const createLabel=el('label','','New tag name');
     const createInput=el('input');
     createInput.type='text';
@@ -425,7 +425,7 @@ export async function startStudentClasses2({
     createBtn.type='submit';
     createForm.append(createLabel,createBtn);
 
-    const listHost=el('div','classes2-tag-manager-list');
+    const listHost=el('div','classes-tag-manager-list');
 
     function renderTagList(){
       listHost.replaceChildren();
@@ -437,14 +437,14 @@ export async function startStudentClasses2({
       }
       for(const [tagId,tagName] of entries){
         const usageCount=Object.values(prefs.classTags).filter(ids=>ids.includes(tagId)).length;
-        const row=el('div','classes2-tag-manager-row');
-        const info=el('div','classes2-tag-manager-info');
+        const row=el('div','classes-tag-manager-row');
+        const info=el('div','classes-tag-manager-info');
         info.append(el('strong','',tagName),el('span','form-note',`${usageCount} class${usageCount===1?'':'es'}`));
-        const rowActions=el('div','classes2-tag-manager-actions');
+        const rowActions=el('div','classes-tag-manager-actions');
 
         const renameBtn=button('Rename',()=>{
           row.replaceChildren();
-          const form=el('form','classes2-tag-rename-form');
+          const form=el('form','classes-tag-rename-form');
           const input=el('input');
           input.type='text';
           input.value=tagName;

@@ -19,7 +19,7 @@ export function studioEditUrl({kind,item,unit,course}){
     class:course.id,
     unit:unit.id,
     edit:'1',
-    from:'classes2'
+    from:'classes'
   });
   query.set(kind==='lesson'?'unit_lesson':'assignment',item.id);
   return '/studio?'+query.toString();
@@ -40,7 +40,7 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   return sections;
 }
 export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
-  const dialog=el('dialog','class-settings-dialog classes2-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
+  const dialog=el('dialog','class-settings-dialog classes-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);msg.setAttribute('role','alert');
   const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';
@@ -50,7 +50,7 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   if(kind==='assignment'&&item&&!renameOnly&&Number(lockedActivity?.students_started||0)>0){
     const started=Number(lockedActivity.students_started);
     const submitted=Number(lockedActivity.students_submitted||0);
-    const banner=el('div','classes2-lock-banner');
+    const banner=el('div','classes-lock-banner');
     banner.setAttribute('role','note');
     banner.append(
       el('strong','',`Students have started this assignment (${started} started · ${submitted} submitted).`),
@@ -61,7 +61,7 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   body.append(details,...sections.map(s=>s.element));
   if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
     const callout=section('studio-authoring','Studio content');
-    callout.classList.add('classes2-studio-callout');
+    callout.classList.add('classes-studio-callout');
     callout.append(
       el('p','','Prompt text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'),
       button('Edit in Studio',()=>{dialog.close();onEditInStudio();},'secondary')

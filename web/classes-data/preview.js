@@ -1,22 +1,22 @@
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
-import {registerClasses2Offline} from './offline-shell.js';
+import {registerClassesOffline} from './offline-shell.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
-import {classes2ScheduleRange} from '../schedule-summary.js';
+import {classesScheduleRange} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {openStudioTab} from '../studio-tab.js';
-import {startStudentClasses2} from './student-classes-view.js';
+import {startStudentClasses} from './student-classes-view.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
 const notice=message=>{$('notice').textContent=message;};
-const saveStatus=el('div','classes2-save-status');
+const saveStatus=el('div','classes-save-status');
 saveStatus.setAttribute('role','status');saveStatus.setAttribute('aria-live','polite');
 $('save').before(saveStatus);
 const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,saveTime);
@@ -120,7 +120,7 @@ function renderControls(){
   if(latest){
     const emptyOffline=!latest.dashboard&&latest.status==='offline';
     notice(emptyOffline
-      ? 'Offline with no cached local workspace yet. Open Classes 2 online once to sync.'
+      ? 'Offline with no cached local workspace yet. Open Classes online once to sync.'
       : 'Workspace: '+latest.status+(latest.dirtyCount?` · ${latest.dirtyCount} unsaved`:'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
   }
 }
@@ -172,7 +172,7 @@ function hasProtectedAssignmentChanges(patch){
 }
 function lifecycle(kind,item,course,enabled){
   const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
-  const dateLabel=classes2ScheduleRange(kind,item,course.timezone);
+  const dateLabel=classesScheduleRange(kind,item,course.timezone);
   const date=button(dateLabel,()=>editDialog({kind,item,course}),'schedule-date-button browser-text-target',!enabled);
   date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+dateLabel);
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
@@ -229,7 +229,7 @@ function nameControl(kind,item,open,enabled,branch=false){
 function classStatusBadge(cs){
   if(!cs||cs.status==='clean')return null;
   const labels={sending:'Saving…',conflict:'Conflict',rejected:'Save rejected',pending:'Retry save','pending-offline':'Saved locally',dirty:'Unsaved'};
-  const badge=el('span','classes2-class-badge',labels[cs.status]||'Unsaved');
+  const badge=el('span','classes-class-badge',labels[cs.status]||'Unsaved');
   if(cs.status==='conflict'||cs.status==='rejected')badge.dataset.tone='error';
   else if(cs.status==='sending')badge.dataset.tone='neutral';
   return badge;
@@ -291,7 +291,7 @@ function contentRow(item,unit,course,enabled,match){
   if(act){
     const pill=el(
       'span',
-      'classes2-activity-meta'+(isLockedAssignment?' is-locked':''),
+      'classes-activity-meta'+(isLockedAssignment?' is-locked':''),
       `${isLockedAssignment?'🔒 ':''}${act.students_started} started · ${act.students_submitted} submitted`
     );
     pill.title=isLockedAssignment
@@ -304,7 +304,7 @@ function contentRow(item,unit,course,enabled,match){
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
   if(actions&&!isLinkedLibraryItem(item)){
-    const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course})),'secondary classes2-edit-in-studio',!enabled);
+    const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course})),'secondary classes-edit-in-studio',!enabled);
     studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
     actions.prepend(studioBtn);
   }
@@ -324,7 +324,7 @@ function contentRow(item,unit,course,enabled,match){
 }
 function renderClassAlert(c,cs){
   if(!cs||cs.status==='clean'||cs.status==='sending')return null;
-  const box=el('div','classes2-class-alert');
+  const box=el('div','classes-class-alert');
   box.setAttribute('role','alert');
   const msgText=cs.conflict
     ? (cs.conflict.message||'A newer version of this class was saved elsewhere. Local changes are preserved.')
@@ -334,7 +334,7 @@ function renderClassAlert(c,cs){
         ? 'Changes saved locally while offline.'
         : 'Unsaved changes for this class.';
   const msg=el('span','',msgText);
-  const actions=el('div','classes2-class-alert-actions');
+  const actions=el('div','classes-class-alert-actions');
   if(!cs.conflict&&!cs.rejected&&(cs.dirty||cs.pending)){
     actions.append(button('Save class',()=>run(()=>serverAction(()=>adapter.save(c.id),{saving:true})),'primary',busy||navigator.onLine===false));
   }
@@ -428,14 +428,14 @@ async function readStatusOrRedirect(){
     return await request('/status');
   }catch(e){
     if(e?.status===401){
-      location.assign('/login?next='+encodeURIComponent('/classes2'+location.search));
+      location.assign('/login?next='+encodeURIComponent('/classes'+location.search));
       return null;
     }
     throw e;
   }
 }
 let studentMode=false;
-function resolveClasses2Mode(user){
+function resolveClassesMode(user){
   const explicit=new URLSearchParams(location.search).get('view');
   if(explicit==='participating')return 'participating';
   if(explicit==='teaching')return 'teaching';
@@ -444,24 +444,24 @@ function resolveClasses2Mode(user){
 async function start(){
   // Authenticated account identity is embedded in the shell so IndexedDB and
   // the account menu hydrate before any workspace API request.
-  account=document.querySelector('meta[name="classes2-account"]')?.content||'';
-  const rawUser=document.querySelector('meta[name="classes2-user"]')?.content||'';
+  account=document.querySelector('meta[name="classes-account"]')?.content||'';
+  const rawUser=document.querySelector('meta[name="classes-user"]')?.content||'';
   let parsedUser=null;
   if(rawUser){
     try{parsedUser=JSON.parse(rawUser);}catch{}
   }
   let initialStatus=null;
   if(!account){
-    if(navigator.onLine===false){notice('Open Classes 2 online once before using this workspace offline.');return;}
+    if(navigator.onLine===false){notice('Open Classes online once before using this workspace offline.');return;}
     initialStatus=await readStatusOrRedirect();
     if(!initialStatus)return;
     account=initialStatus.account_id;
     parsedUser=initialStatus.user||parsedUser;
   }
-  if(resolveClasses2Mode(parsedUser)==='participating'){
+  if(resolveClassesMode(parsedUser)==='participating'){
     studentMode=true;
     organizer.dispose();
-    await startStudentClasses2({
+    await startStudentClasses({
       accountId:account,
       user:parsedUser,
       accountMenu,
@@ -528,4 +528,4 @@ window.addEventListener('beforeunload',e=>{
 window.addEventListener('pagehide',()=>{if(!studentMode){organizer.dispose();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 run(start);
-registerClasses2Offline(ready=>{offlineShellReady=ready;if(!studentMode)renderOfflineReadiness();});
+registerClassesOffline(ready=>{offlineShellReady=ready;if(!studentMode)renderOfflineReadiness();});

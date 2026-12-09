@@ -14,6 +14,7 @@ export function createClassesAdapter({
   prepareSave,
   autosave=true,
   releaseId=RELEASE_ID,
+  // Preserve the existing cross-tab lock while pre-rename tabs may still be open.
   gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
   dashboard={},
   onChange=()=>{},
@@ -369,7 +370,7 @@ export function createClassesAdapter({
             last_synced_at:syncedAt
           })||meta;
         }catch{}
-        controller.notifySync?.({syncedAt,origin:'classes2'});
+        controller.notifySync?.({syncedAt,origin:'classes'});
       }
 
       // If any clean class became inactive by clock progression while stored as active=1,

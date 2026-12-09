@@ -2,7 +2,7 @@
 
 ## Current data-structure rebuild scope
 
-The current Classes2 local-first implementation is documented in [classes2-per-class-storage.md](classes2-per-class-storage.md) and [classes2-local-first-startup.md](classes2-local-first-startup.md). The earlier stages below describe prior UI work.
+The current Classes local-first implementation is documented in [classes-per-class-storage.md](classes-per-class-storage.md) and [classes-local-first-startup.md](classes-local-first-startup.md). The earlier stages below describe prior UI work.
 
 The current Classes data-structure rebuild preserves the existing UI and workflow. Use the current application as the reference for screens, controls, search results, navigation, and user actions. Change the underlying representation, storage, retrieval, and reconciliation behind those interactions. Previously discussed UI or workflow additions remain deferred for this rebuild. Earlier UI redesign stages below describe their own work.
 

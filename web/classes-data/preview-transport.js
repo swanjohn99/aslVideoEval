@@ -6,7 +6,7 @@ async function response(path,options={}){
   const r=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});
   if(!r.ok){
     const e=(await r.json().catch(()=>({}))).error||{};
-    throw Object.assign(Error(e.message||'Classes2 request failed'),e,{status:r.status});
+    throw Object.assign(Error(e.message||'Classes request failed'),e,{status:r.status});
   }
   return r;
 }
@@ -67,7 +67,7 @@ export function createPreviewTransport(){
       if(res.status===404)return null;
       if(!res.ok){
         const e=(await res.json().catch(()=>({}))).error||{};
-        throw Object.assign(Error(e.message||'Classes2 class load failed'),e,{status:res.status});
+        throw Object.assign(Error(e.message||'Classes class load failed'),e,{status:res.status});
       }
       const revision=Number(res.headers.get('X-Class-Revision'));
       const active=Number(res.headers.get('X-Class-Active')??'1');

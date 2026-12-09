@@ -17,7 +17,7 @@ These instructions apply only to this repository and its subdirectories.
 - Review [docs/business-rules.md](docs/business-rules.md) when discussing, planning, or changing product behavior.
 - Identify app-wide rules from confirmed decisions about user-visible behavior, permissions, or policy that hold regardless of implementation. When a discussion settles or changes such a rule, update that file as part of the same task. Replace any superseded rule and honor any narrower scope the user specifies.
 - Keep open proposals and technical choices in the relevant plan or design document. Recording the decision is a documentation change. Implement the behavior when the user requests implementation.
-- For Classes2 local-first workspace storage and startup architecture, review [docs/classes2-per-class-storage.md](docs/classes2-per-class-storage.md) and [docs/classes2-local-first-startup.md](docs/classes2-local-first-startup.md).
+- For Classes local-first workspace storage and startup architecture, review [docs/classes-per-class-storage.md](docs/classes-per-class-storage.md) and [docs/classes-local-first-startup.md](docs/classes-local-first-startup.md).
 - Review [docs/ui-design-guide.md](docs/ui-design-guide.md) when designing, proposing, or implementing UI changes.
 
 ## Pull before implementing

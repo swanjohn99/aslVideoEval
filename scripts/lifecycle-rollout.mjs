@@ -1,6 +1,6 @@
 import {readFile,readdir,appendFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
-import {assertStaging,resourceNames,validClasses2Binding} from './select-staging-schema.mjs';
+import {assertStaging,resourceNames,validClassesBinding} from './select-staging-schema.mjs';
 import {releaseManifest,sha256} from './lifecycle-release.mjs';
 import {verifyDeployedRelease} from './release-verification.mjs';
 
@@ -13,7 +13,7 @@ const config=JSON.parse(await readFile(configPath,'utf8'));
 const database=config.d1_databases?.[0],bucket=config.r2_buckets?.[0];
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
 if(!token||!/^[a-f0-9]{32}$/i.test(account||''))throw new Error('Configured Cloudflare account and credentials are required.');
-if((environment==='staging'?!validClasses2Binding(config):config.d1_databases?.length!==1)||database?.binding!=='DB'||database.migrations_dir!=='migrations-personal'||
+if((environment==='staging'?!validClassesBinding(config):config.d1_databases?.length!==1)||database?.binding!=='DB'||database.migrations_dir!=='migrations-personal'||
   config.r2_buckets?.length!==1||bucket?.binding!=='VIDEOS'||!/^[a-f0-9-]{36}$/i.test(database.database_id))throw new Error('Unexpected deployment bindings.');
 const origin=new URL(config.vars.APP_ORIGIN);
 if(origin.protocol!=='https:'||origin.origin!==config.vars.APP_ORIGIN)throw new Error('Expected an exact HTTPS application origin.');

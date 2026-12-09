@@ -87,7 +87,7 @@ test('release endpoint hashes the actual protected grant HTML without exposing i
   const response=await worker.fetch(new Request('https://example.com/api/lifecycle/release'),env);
   assert.equal(response.status,200);
   const result=await response.json();
-  for(const path of ['/library.html','/welcome.html','/grant.html','/classes2.html']){
+  for(const path of ['/library.html','/welcome.html','/grant.html','/classes.html']){
     assert.ok(paths.includes(path));
     assert.equal(result.protected_assets[path],createHash('sha256').update(path).digest('hex'));
   }

@@ -67,12 +67,12 @@ test('maintenance does not boot or acquire a lock',async()=>{
   assert.equal(boots,0);assert.equal(maintenance,1);
 });
 
-test('Classes2 startup is independent of the Studio lifecycle gate',async()=>{
-  for(const pathname of ['/classes','/classes/','/classes2','/classes2/']){
+test('Classes startup is independent of the Studio lifecycle gate',async()=>{
+  for(const pathname of ['/classes','/classes/']){
     assert.equal(isClipResponseAppPath(pathname),false);
     let boots=0;
     assert.equal(await runGuardedLifecycleApp({pathname,initialize:async()=>boots++,
-      fetchImpl:async()=>assert.fail('Do not fetch Studio policy for Classes2'),
+      fetchImpl:async()=>assert.fail('Do not fetch Studio policy for Classes'),
       createSession:()=>assert.fail('Do not acquire a Studio or legacy Classes lock')}),'started');
     assert.equal(boots,1);
   }
