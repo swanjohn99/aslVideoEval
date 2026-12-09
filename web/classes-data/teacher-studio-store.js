@@ -448,6 +448,9 @@ export function createTeacherStudioStore({
       }
       const outcome=await controller.editAndCommitClass(classId,async record=>{
         const baseCourse=recordCourse(record);
+        if(patch.appendComment!==undefined&&record?.dirty){
+          throw workspaceError('SAVE_PENDING','Save or discard pending Classes2 edits before publishing the video comment.');
+        }
         if(!baseCourse){
           throw workspaceError('NOT_FOUND','Class is not loaded locally. Refresh and try again.');
         }
@@ -478,7 +481,8 @@ export function createTeacherStudioStore({
               const comment=patch.appendComment;
               if(!comment?.id)throw workspaceError('INVALID_REQUEST','Comment ID is required.');
               const current=Array.isArray(item.comments)?item.comments:[];
-              if(!current.some(c=>c.id===comment.id))item.comments=[...current,structuredClone(comment)];
+              if(current.some(c=>c.id===comment.id))return {course:baseCourse,result:{item},unchanged:true};
+              item.comments=[...current,structuredClone(comment)];
             }
             if(item.type==='assignment'){
               item.definition_revision=await definitionRevision(item);

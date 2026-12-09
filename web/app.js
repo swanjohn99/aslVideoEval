@@ -2625,7 +2625,10 @@ storage.onTeacherClassUpdated = () => {
     void storage.findTeacherDraftTarget(target).then(found => {
       if (!found || !studioDraftTarget || studioDraftTarget.item?.id !== found.item?.id) return;
       studioDraftTarget = found;
-      if(!unitDiscussion?.updateEntryComments?.({...found.item,class_id:found.course?.id}))renderDraftDiscussion();
+      const item=found.item;
+      if(!unitDiscussion?.updateEntryComments?.({...item,class_id:found.course?.id,
+        asset_id:item.video_asset_id||item.asset_id||null,description:item.description_rich||item.description||[],
+        comments_private:found.kind==='assignment'||Boolean(item.comments_private)}))renderDraftDiscussion();
       renderProgress();
       renderTeacherClassPath();
     }).catch(() => {});

@@ -480,7 +480,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           const media = mediaRequest.result;
           jobs.delete(key);
           if (media) {
-            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
+            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key && pin !== 'comment:' + job.id);
             if (media.pins.length) mediaStore.put(media);
             else mediaStore.delete(mediaKey); // explicit discard, never quota eviction
           }
@@ -544,7 +544,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
-    const busy = new Set(jobs.filter(job => !['synced', 'discarded'].includes(job.status)).map(job => job.mediaId));
+    const pendingJob=job=>!['synced','discarded'].includes(job.status)||
+      (job.status!=='discarded'&&job.commentPublication&&job.commentPublication.state!=='synced');
+    const busy = new Set(jobs.filter(pendingJob).map(job => job.mediaId));
     const candidates = media.filter(item => (selected == null || selected.has(item.id)) &&
       eligible(item) && !busy.has(item.id) && now() - item.updatedAt >= olderThan)
       .sort((a, b) => a.updatedAt - b.updatedAt);
@@ -562,7 +564,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           const lookup = tx.objectStore('jobs').getAll();
           lookup.onsuccess = () => {
             if (lookup.result.some(job => job.owner === account && job.mediaId === current.id &&
-              !['synced', 'discarded'].includes(job.status))) { set(0); return; }
+              pendingJob(job))) { set(0); return; }
             store.delete(current.key); set(current.size);
           };
         };

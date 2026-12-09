@@ -223,6 +223,7 @@ export function createClassBlobController({
         if(!mutation||!mutation.course){
           throw workspaceError('INVALID_EDIT','Invalid class update.');
         }
+        if(mutation.unchanged)return {status:'clean',record:rec,result:mutation.result};
         const edited=await classStore.editClass(classId,mutation.course,rec?.serial);
         notify(classId,'edited');
         if(!autosave){

@@ -1766,7 +1766,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       return t?.id===selected.id&&t.class_id===selected.class_id&&j.status!=='discarded';
     });
     const pending=relevant.filter(j=>j.commentPublication.state!=='synced');
-    const signature=JSON.stringify(pending.map(j=>[j.id,j.status,j.error,j.commentPublication.state,j.commentPublication.error]));
+    const workerError=snapshot.error||(!storage.mediaSession.commentQueueAvailable&&pending.length?'Reload to restart background synchronization':null);
+    const signature=JSON.stringify([workerError,pending.map(j=>[j.id,j.status,j.error,j.commentPublication.state,j.commentPublication.error])]);
     if(signature!==pendingSignature){
       pendingSignature=signature;pendingPanel.replaceChildren();
       for(const job of pending){
@@ -1775,8 +1776,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         const label=document.createElement('strong');label.textContent=record.replyTarget?'Pending video reply':'Pending video comment';
         const body=document.createElement('p');body.textContent=record.body||'Video comment';
         const statusLabel=document.createElement('small');
-        const failed=publication.state==='failed'||job.status==='failed';
-        statusLabel.textContent=failed?'Synchronization needs attention: '+(publication.error||job.error||'Retry'):
+        const failed=!!workerError||publication.state==='failed'||job.status==='failed';
+        statusLabel.textContent=failed?'Synchronization needs attention: '+(workerError||publication.error||job.error||'Retry'):
           job.status==='synced'?'Publishing comment…':'Synchronizing video…';
         const play=document.createElement('button');play.type='button';play.className='quiet small';play.textContent='Play local video';
         play.onclick=()=>openVideoPopup({assetId:'local:'+job.mediaId,storage,title:'Pending video comment'});
@@ -1798,6 +1799,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   return {
     updateEntryComments(next){
       if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
+      // Preserve the editor only for comment-only changes. Other class
+      // changes must retain the existing full-refresh behavior.
+      const shape=item=>JSON.stringify([item.title,item.publication_state,item.asset_id||item.video_asset_id||null,
+        item.description_rich||item.description||[],item.starts_at,item.ends_at,item.locked,item.student_started,
+        item.comments_private,item.response_policy,item.quiz_question_count]);
+      if(shape(next)!==shape(selected))return false;
       selected={...selected,comments:next.comments||[]};
       if(blobState){comments=mergeBlobComments(blobState);renderComments();}
       return true;

@@ -153,8 +153,19 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     async enqueueComment(blob,publication) {
       assertOpen();await ready;assertOpen();
       if(!queue?.supportsCommentPublication)throw Error('Background comment synchronization unavailable.');
-      const job=await queue.enqueue({blob,filename:blob.name||'video-feedback.webm',destination:{kind:'reference',filename:blob.name||'video-feedback.webm'},
-        commentPublication:{...publication,state:'queued'},clientRequestId:publication.record.commentId,mediaId:publication.record.commentId});
+      let job;
+      try {
+        job=await queue.enqueue({blob,filename:blob.name||'video-feedback.webm',destination:{kind:'reference',filename:blob.name||'video-feedback.webm'},
+          commentPublication:{...publication,state:'queued'},clientRequestId:publication.record.commentId,mediaId:publication.record.commentId});
+      } catch(error) {
+        // A worker may terminate between the committed IndexedDB transaction
+        // and its reply. Reconcile the exact intent before reporting failure.
+        const existing=await localStore.getJob(publication.record.commentId,accountId);
+        const persisted=existing?.commentPublication;
+        if(!persisted||persisted.record.requestId!==publication.record.requestId||
+          persisted.target.id!==publication.target.id||persisted.target.class_id!==publication.target.class_id)throw error;
+        job=existing;reflectJob(job);
+      }
       return {id:'local:'+job.mediaId,job_id:job.id};
     },
     retryComment(id){assertOpen();return queue?.retryComment?.(id)||Promise.reject(Error('Reload to restart background synchronization'));},
@@ -190,7 +201,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         metadata:details.metadata || {}, accountId, userId:accountId});
       const id = asId(job);
       if (!id) throw new Error('The upload queue did not return a job ID.');
-      jobs.set(id, {id, direction:'upload', name, status:'queued', details}); emit();
+      if(!jobs.has(id))jobs.set(id, {id, direction:'upload', name, status:'queued', details}); emit();
       void Promise.resolve(queue.pumpQueue?.()).catch(error => mutate(id, {status:'failed', error:error.message}));
       return {pending:true, job_id:id, job};
     },
