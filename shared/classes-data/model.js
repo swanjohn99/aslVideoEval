@@ -117,11 +117,11 @@ export async function validateSingleClass(course){
   return JSON.parse(canonicalJson(course));
 }
 export async function validateWorkspace(v){
-  keys(v,['schema_version','teacher_id','revision','classes'],['archive_catalog','archive_catalog_revision']);
+  keys(v,['schema_version','teacher_id','revision','classes']);
   if(v.schema_version!==PROTOCOL_VERSION)fail('Unsupported workspace schema');
-  id(v.teacher_id);integer(v.revision);array(v.classes,()=>{});if(own(v,'archive_catalog'))array(v.archive_catalog,()=>{});
+  id(v.teacher_id);integer(v.revision);array(v.classes,()=>{});
   const seen=new Set();
-  for(const course of [...v.classes,...(v.archive_catalog||[])])for await(const record of validateClass(classRecords(course),{seen})){void record;}
+  for(const course of v.classes)for await(const record of validateClass(classRecords(course),{seen})){void record;}
   return JSON.parse(canonicalJson(v));
 }
 export const isPublished=(...ancestors)=>ancestors.length>0&&ancestors.every(x=>x?.publication_state==='published');
