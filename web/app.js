@@ -385,8 +385,8 @@ function initStudioTabs() {
   if(!studioTabbed())return;
   $('video-list-panel').classList.add('studio-tabbed');
   $('studio-content-tabs').hidden=false;
-  $('studio-assignments-panel').setAttribute('role','tabpanel');
-  $('studio-assignments-panel').setAttribute('aria-labelledby','studio-assignments-tab');
+  $('video-list').setAttribute('role','tabpanel');
+  $('video-list').setAttribute('aria-labelledby','studio-assignments-tab');
   $('video-list-panel').querySelector('h2').textContent='Content';
   const kinds=['lessons','assignments'];
   for(const kind of kinds){
@@ -407,7 +407,7 @@ function updateStudioTabs(lessonCount,assignmentCount) {
     const tab=$('studio-'+kind+'-tab'), active=studioKind===kind;
     tab.textContent=(kind==='lessons'?'Lessons':'Assignments')+' ('+count+')';
     tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
-    $('studio-'+kind+'-panel').hidden=!active;
+    $(kind==='assignments'?'video-list':'studio-lessons-panel').hidden=!active;
   }
 }
 function workspaceUnitEntries(data){
@@ -1201,7 +1201,7 @@ function renderProgress(view = buildSubmissionView()) {
     if (sidebarHeading) sidebarHeading.textContent = studioDraftTarget.kind === 'lesson' ? 'Draft lesson' : 'Draft assignment';
     $('studio-content-tabs').hidden = true;
     $('assignment-inbox').hidden = true;
-    $('studio-assignments-panel').hidden = false;
+    $('video-list').hidden = false;
     $('studio-lessons-panel').hidden = true;
     const list = $('video-list');
     list.replaceChildren();
