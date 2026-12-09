@@ -30,7 +30,7 @@ import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
-import {mountUnitDiscussion} from './unit-discussion.js';
+import {mountUnitDiscussion} from './unit-discussion.js?v=20261208-static-instructions';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
