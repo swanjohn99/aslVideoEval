@@ -536,7 +536,7 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
   assert.equal(studentItem.comments.find(c=>c.id==='tc-2').question.correct_choice,undefined);
 });
 
-test('Studio app wires isolated draft mode immediately for breadcrumb and left panel with Return to published classes',()=>{
+test('Studio app wires isolated draft mode without a redundant navigation panel',()=>{
   const appJs=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
   const discussionJs=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   const indexHtml=readFileSync(new URL('../../../web/index.html',import.meta.url),'utf8');
@@ -545,6 +545,11 @@ test('Studio app wires isolated draft mode immediately for breadcrumb and left p
   assert.match(appJs,/function renderDraftDiscussion\(\)/);
   assert.match(appJs,/async function exitStudioDraftMode\(\)/);
   assert.match(appJs,/Return to published classes/);
+  assert.match(appJs,/if \(cloudStorage && isLmsTeacher && studioDraftTarget\) return;/);
+  assert.doesNotMatch(appJs,/draft-isolated-card|draft-isolated-note|exitDraftSidebar/);
+  const navigationCss=readFileSync(new URL('../../../web/teacher-studio-navigation.css',import.meta.url),'utf8');
+  assert.match(navigationCss,/\.workspace\.teacher-isolated-draft #video-list-panel,\s*\.workspace\.teacher-library-discussion #video-list-panel\{display:none!important\}/);
+  assert.match(navigationCss,/\.workspace\.teacher-isolated-draft #unit-discussion>\.unit-comments,[\s\S]*?\{grid-row:1\/-1\}/);
   assert.match(appJs,/findTeacherDraftTarget/);
   assert.match(discussionJs,/isDraftIsolated = false/);
   assert.match(discussionJs,/onExitDraftMode = null/);
