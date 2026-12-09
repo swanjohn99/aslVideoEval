@@ -25,7 +25,6 @@ test('Experimental entry only uses the binary transport and adapter for writes',
   assert.match(entry,/await adapter\.edit\(value\)/);
   assert.match(entry,/adapter\.save\(\)/);
   assert.match(entry,/writes=status\.writes_available===true/);
-  assert.match(entry,/Unsupported Classes 2 operation/);
 });
 
 test('Classes2 activates the shared Classes CSS scope and control hooks',()=>{
@@ -331,3 +330,14 @@ test('Classes2 lock-safe delete preserves locked assignments and ancestors, repl
 
 
 
+
+test('Classes2 organizers use direct operations, without emulated legacy API endpoints',()=>{
+  const organizer=readFileSync(new URL('../../../web/class-organizer-ui.js',import.meta.url),'utf8');
+  const student=readFileSync(new URL('../../../web/classes-data/student-classes-view.js',import.meta.url),'utf8');
+  const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
+  for(const source of [organizer,entry,student]){
+    assert.doesNotMatch(source,/\/api\/class-labels|\/api\/class-organizer-preferences|organizerRequest|studentOrganizerRequest/);
+    for(const operation of ['getOrganization','saveSelection','setTags','setFavorite'])assert.ok(source.includes(operation),operation);
+  }
+  assert.doesNotMatch(browser,/createStudentClassBrowser|openInactiveClassDialog/);
+});

@@ -92,7 +92,7 @@ export async function startStudentClasses2({
   if(dashboard)dashboard.prepend(conflictHost);
 
   const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
-  let projectedCourses=[],prefState=null,uiSelection=null,uiSelectionRev=0,organizerReady=false,busy=false,loadChain=Promise.resolve();
+  let projectedCourses=[],prefState=null,uiSelection=null,organizerReady=false,busy=false,loadChain=Promise.resolve();
 
   const classStore=studioStore||createStudentStudioStore({accountId,origin:location.origin});
   const prefsStore=preferencesStore||createStudentPreferencesStore({
@@ -180,36 +180,27 @@ export async function startStudentClasses2({
     conflictHost.append(box);
   }
 
-  async function studentOrganizerRequest(path,options={}){
-    const method=options.method||'GET',body=options.body?JSON.parse(options.body):{};
-    if(path==='/api/class-labels'&&method==='GET'){
-      return studentOrganizerData(prefState?.preferences,uiSelection);
-    }
-    if(path==='/api/class-organizer-preferences/participating'){
-      if(method==='GET')return {revision:uiSelectionRev,value:uiSelection||studentOrganizerData(prefState?.preferences,null).selection};
-      if(method==='PUT'){
-        uiSelection=body.value;
-        return {revision:++uiSelectionRev,value:uiSelection};
-      }
-    }
-    const match=/^\/api\/class-labels\/classes\/([^/]+)\/(tags|favorite)$/.exec(path);
-    if(match&&method==='PUT'){
-      const id=decodeURIComponent(match[1]);
-      if(!projectedCourses.some(c=>c.id===id))throw new Error('Class is unavailable.');
-      if(!canEditPrefs())throw new Error('Resolve the tag conflict before making further changes.');
-      if(match[2]==='tags'){
-        await prefsStore.setClassTags(id,body.tags||[],{immediate:false});
-        return {tags:body.tags||[]};
-      }
-      await prefsStore.setFavorite(id,Boolean(body.favorite),{immediate:false});
-      return {favorite:Boolean(body.favorite)};
-    }
-    throw new Error('Unsupported Student Classes 2 operation.');
+  function requireEditablePreferences(id){
+    if(!projectedCourses.some(c=>c.id===id))throw new Error('Class is unavailable.');
+    if(!canEditPrefs())throw new Error('Resolve the tag conflict before making further changes.');
   }
+  const organizerOperations={
+    getOrganization(){return studentOrganizerData(prefState?.preferences,uiSelection);},
+    saveSelection(value){uiSelection=value;},
+    async setTags(id,tags){
+      requireEditablePreferences(id);
+      await prefsStore.setClassTags(id,tags,{immediate:false});
+    },
+    async setFavorite(id,favorite){
+      requireEditablePreferences(id);
+      await prefsStore.setFavorite(id,favorite,{immediate:false});
+      return {favorite};
+    }
+  };
 
   const organizer=createClassOrganizer({
     host:$('class-organizer'),
-    request:studentOrganizerRequest,
+    operations:organizerOperations,
     publishedLabel:'Published',
     onChange:()=>renderRows(),
     onClearSearch:()=>{

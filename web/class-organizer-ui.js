@@ -3,10 +3,9 @@ import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
-export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onStudentPreference=null,onJump=()=>{},publishedLabel=null}) {
-  let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),revision=0,courses=[],order='desc',jumpYear='all';
+export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
+  let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
-  const write=(path,method,body)=>request(path,{method,body:JSON.stringify({...body,client_request_id:crypto.randomUUID()})});
   const resolveFavorites=remote=>view==='participating'&&courses.some(c=>c.student_organization)
     ?courses.filter(c=>c.student_organization?.favorite).map(c=>c.id)
     :remote.favorites||[];
@@ -14,9 +13,9 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     await saving;
     if(account!==nextAccount||view!==nextView){activePicker?.();account=nextAccount;view=nextView;unsynced=false;syncError=false;order='desc';jumpYear='all';version++;}
     courses=inactiveOnly?nextCourses.filter(c=>c.student_organization?.active===false):nextCourses;
-    const [remote,prefs]=await Promise.all([request('/api/class-labels'),request('/api/class-organizer-preferences/'+view)]);
-    labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);revision=prefs.revision;
-    selection=organizerSelection(inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:prefs.value,labels,view);
+    const remote=await operations.getOrganization();
+    labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
+    selection=organizerSelection(inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection,labels,view);
     render();
   }
   function save(){
@@ -25,11 +24,10 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     const generation=++version,snapshot={...selection};
     saving=saving.then(async()=>{
       try{
-        const ack=await write('/api/class-organizer-preferences/'+view,'PUT',{value:snapshot,expected_revision:revision});
-        revision=ack.revision;if(version===generation){unsynced=false;syncError=false;host.querySelector('[data-retry-sync]')?.remove();}
+        await operations.saveSelection(snapshot);
+        if(version===generation){unsynced=false;syncError=false;host.querySelector('[data-retry-sync]')?.remove();}
       }catch(error){
-        // Keep the selected filters; a fresh revision permits an explicit retry.
-        try{revision=(await request('/api/class-organizer-preferences/'+view)).revision;}catch{}
+        // Keep the selected filters for an explicit retry.
         onError(error.message+' Your selection is preserved. Use Retry sync.');
         syncError=true;render();
       }
@@ -128,7 +126,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);(target||host.querySelector('[data-organizer-focus="tags-disclosure"]'))?.focus({preventScroll:true});}
   }
   async function reloadLabels(){
-    const remote=await request('/api/class-labels');labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
+    const remote=await operations.getOrganization();labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
     const next=organizerSelection(selection,labels,view);if(JSON.stringify(next)!==JSON.stringify(selection)){selection=next;save();}
     render();onChange();
   }
@@ -136,7 +134,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   function openTagPicker(course,anchor){
     if(metadataBusy||!beforeChange())return;
     activePicker?.();
-    const original=assigned(course),expected=original.map(({id,revision})=>({id,revision}));
+    const original=assigned(course);
     let draft=original.map(l=>l.name),busy=false;
     const scope=document.createElement('div');scope.className='class-organization-scope';
     scope.innerHTML=tagPickerMarkup('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'});
@@ -154,7 +152,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     async function saveTags(){
       if(busy||metadataBusy||!beforeChange())return;
       busy=metadataBusy=true;draw();
-      try{await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags','PUT',{tags:draft,expected_labels:expected});busy=false;close();await reloadLabels();}
+      try{await operations.setTags(course.id,[...draft]);busy=false;close();await reloadLabels();}
       catch(error){note.textContent=error.message;onError(error.message);}
       finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}
     }
@@ -163,7 +161,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
   function resetToReveal(){return change({statuses:[],tagIds:[],favoritesOnly:false});}
   function mountTags(course,scope){
     const prefix='class-settings-tag',original=assigned(course);
-    let draft=original.map(l=>l.name),baseline=[...draft],expected=original.map(({id,revision})=>({id,revision})),busy=false,disposed=false,command=null;
+    let draft=original.map(l=>l.name),baseline=[...draft],busy=false,disposed=false,command=null;
     scope.dataset.embeddedTags='true';scope.classList.add('class-organization-scope');
     scope.innerHTML=tagPickerMarkup(prefix,{noun:'class',placeholder:'e.g. ASL 101',inline:true});
     const controls=tagPickerElements(scope,prefix),{input,note}=controls;
@@ -175,11 +173,11 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
       if(busy||metadataBusy||disposed)return;
       if(input.value.trim()){note.textContent='Add the entered tag before saving.';return;}
       busy=metadataBusy=true;draw();
-      if(!command)command=JSON.stringify({tags:draft,expected_labels:expected,client_request_id:crypto.randomUUID()});
+      if(!command)command=[...draft];
       try{
-        await request('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/tags',{method:'PUT',body:command});
+        await operations.setTags(course.id,command);
         await reloadLabels();command=null;
-        const saved=assigned(course);baseline=saved.map(l=>l.name);draft=[...baseline];expected=saved.map(({id,revision})=>({id,revision}));note.textContent='Tags saved.';
+        const saved=assigned(course);baseline=saved.map(l=>l.name);draft=[...baseline];note.textContent='Tags saved.';
       }catch(error){if(error.status)command=null;note.textContent=error.message+' Your tag edits are retained.';}
       finally{busy=metadataBusy=false;if(!disposed){draw();onChange();}}
     }
@@ -194,7 +192,7 @@ export function createClassOrganizer({host,request,onChange,onClearSearch=()=>{}
     const node=document.createElement('button');
     return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy,noun:'class',onToggle:async()=>{
       if(metadataBusy||!beforeChange())return;activePicker?.();metadataBusy=true;node.disabled=true;
-      try{const result=view==='participating'&&onStudentPreference?await onStudentPreference(course,{favorite:!course.student_organization?.favorite}):await write('/api/class-labels/classes/'+encodeURIComponent(course.id)+'/favorite','PUT',{favorite:!favorites.includes(course.id)});
+      try{const result=await operations.setFavorite(course.id,!favorites.includes(course.id));
         favorites=result.favorite?[...new Set([...favorites,course.id])]:favorites.filter(id=>id!==course.id);render();
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});

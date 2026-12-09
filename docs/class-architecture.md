@@ -244,9 +244,9 @@ flowchart TD
     M --> V
     M --> I[IndexedDB active & inactive stores]
     C --> S[Save / sync adapter]
-    S --> W[Web Worker gzip & part split]
+    S --> W[Web Worker per-class gzip]
     W --> P[Worker revision check & binary persistence]
-    P --> D[D1 teacher_workspaces active=1 / active=0]
+    P --> D[D1 class_blobs per-class teacher and student payloads]
     V --> R[Media service boundary]
     R --> O[R2 assets / local media cache]
 ```

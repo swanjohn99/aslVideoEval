@@ -47,11 +47,9 @@ export function renderWorkspace(workspace,dashboard={},inactiveWorkspace=null,no
   const inactiveList=arrays(inactiveWorkspace?.classes);
   const inactiveIds=new Set(inactiveList.map(c=>c.id));
   const activeList=arrays(workspace.classes).filter(c=>!inactiveIds.has(c.id));
-  const legacyArchived=arrays(workspace.archive_catalog?.classes??workspace.archive_catalog)
-    .filter(c=>!inactiveIds.has(c.id)&&!activeList.some(a=>a.id===c.id));
   const rendered=[
     ...activeList.map((c,i)=>renderClass(c,i,now,{readOnly:false})),
-    ...[...inactiveList,...legacyArchived].map((c,i)=>renderClass(c,activeList.length+i,now,{readOnly:true}))
+    ...inactiveList.map((c,i)=>renderClass(c,activeList.length+i,now,{readOnly:true}))
   ];
   return {...copy(dashboard),content_lifecycle_active:true,classes_teaching:rendered,
     classes_participating:copy(dashboard.classes_participating||[]),
