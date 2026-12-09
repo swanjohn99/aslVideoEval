@@ -44,7 +44,8 @@ const defaultPublishedClassBytes=await gzipJsonBytes({
         {id:'a1',type:'assignment',title:'Assignment 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
         {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
         {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
-        {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null}
+        {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null},
+        {id:'assign-1',type:'assignment',title:'Private assignment',publication_state:'published',starts_at:1000,ends_at:null}
       ]
     }
   ]
@@ -410,6 +411,12 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
   // Private lesson: Teacher still sees all threads
   const privTeacher=await (await call('/lessons/l1/comments?class_id=c1',{user:teacher})).json();
   assert.equal(privTeacher.student_threads.length,2);
+  const limited=await (await call('/lessons/l1/comments?class_id=c1&teacher=0&student_ids=student-a,student-b',{user:studentB})).json();
+  assert.deepEqual(limited.student_threads.map(x=>x.student_id),['student-b']);
+  assert.deepEqual(limited.teacher_comments,[]);
+  const selected=await (await call('/lessons/l1/comments?class_id=c1&teacher=0&student_ids=student-a',{user:teacher})).json();
+  assert.deepEqual(selected.student_threads.map(x=>x.student_id),['student-a']);
+  assert.equal(selected.student_threads[0].teacher_replies[0].id,'tr1');
 
   // Toggle back to public: all comments and replies remain intact
   await call('/lessons/l1/privacy',{method:'POST',user:teacher,body:{class_id:'c1',comments_private:false}});
@@ -561,6 +568,12 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
   // - does NOT see Student B's thread
   const saView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:studentA})).json();
   assert.equal(saView.comments_private,true);
+  const withoutFlag=await (await call('/lessons/assign-1/comments?class_id=c1',{user:studentA})).json();
+  assert.equal(withoutFlag.comments_private,true);
+  assert.deepEqual(withoutFlag.student_threads.map(x=>x.student_id),['student-a']);
+  const assignmentMeta=await (await call('/lessons/assign-1/comments/revisions?class_id=c1',{user:studentA})).json();
+  assert.equal(assignmentMeta.comments_private,true);
+  assert.deepEqual(assignmentMeta.student_revisions.map(x=>x.student_id),['student-a']);
   assert.deepEqual(saView.teacher_comments.map(c=>c.id),['tq-1']);
   assert.equal('correct_choice' in saView.teacher_comments[0].question,false);
   assert.equal(saView.student_threads.length,1);

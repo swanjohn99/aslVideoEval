@@ -2,8 +2,6 @@
 // Classes instructional content stays in the class store, never in this cache.
 import {createIndexedClassStorage,createMemoryClassStorage,classSyncChannelName} from './workspace-store.js';
 
-const prefix='/api/classes-data/lessons/';
-const basePath=(lesson,classId)=>prefix+encodeURIComponent(lesson)+'/comments?class_id='+encodeURIComponent(classId);
 const targetOf=path=>{
   const url=new URL(path,'http://local');
   const match=/^\/api\/classes-data\/lessons\/([^/]+)\/(.+)$/.exec(url.pathname);
@@ -23,10 +21,10 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
   const namespace={environment:'studio-comments',origin,accountId:String(accountId),fixture:isTeacher?'teacher':'student',schema:1};
   const db=storage||(globalThis.indexedDB?createIndexedClassStorage(namespace):createMemoryClassStorage());
   const channel=channelFactory?.(classSyncChannelName(namespace));
-  const subscribers=new Set(),tails=new Map();
+  const subscribers=new Set(),tails=new Map(),verified=new Map(),inFlight=new Map();
   let closed=false;
-  const notify=key=>{channel?.postMessage({key});};
-  if(channel)channel.onmessage=({data})=>{if(!closed&&typeof data?.key==='string')for(const fn of subscribers)fn(data.key);};
+  const notify=key=>{if(!closed)channel?.postMessage({key});};
+  if(channel)channel.onmessage=({data})=>{if(!closed&&typeof data?.key==='string'){verified.delete(data.key);for(const fn of subscribers)fn(data.key);}};
   function serialized(key,fn){
     const previous=tails.get(key)||Promise.resolve();
     const task=previous.catch(()=>{}).then(()=>{
@@ -39,9 +37,12 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
   }
   const read=key=>db.readClass(key);
   const put=(key,state)=>db.updateClass(key,()=>state);
-  async function synchronize(path,key,{local=false}={}){
-    const cached=await read(key);
+  async function synchronize(path,key,{local=false,force=false}={}){
+    let cached=await read(key);
+    // A private assignment must never hydrate an older public scope.
+    if(targetOf(path).private&&cached&&!cached.comments_private){await put(key,null);cached=null;}
     if(local&&cached)return cached;
+    if(!force&&isTeacher&&cached&&Date.now()-(verified.get(key)||0)<5000)return cached;
     if(!online()&&cached)return cached;
     const query=path.indexOf('?');
     const revisionPath=path.slice(0,query)+'/revisions'+path.slice(query);
@@ -50,6 +51,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       if(!cached){
         const state=await request(path);
         await put(key,state);
+        verified.set(key,Date.now());
         return state;
       }
       const meta=await request(revisionPath);
@@ -57,6 +59,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       if(!stateMatches(cached,meta)){
         // Never render the formerly public dataset after a private scope change.
         await put(key,null);
+        cached=null;
         const state=await request(path);
         await put(key,state);
         return state;
@@ -74,6 +77,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         const partial=await request(path+'&teacher='+(teacherChanged?'1':'0')+'&student_ids='+encodeURIComponent(changed.join(',')));
         if(!stateMatches(partial,meta)||partial.teacher_revision!==meta.teacher_revision){
           await put(key,null);
+          cached=null;
           state=await request(path);
           await put(key,state);
           return state;
@@ -96,9 +100,12 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         return {...record,...(isTeacher?{reviewed_at:t.reviewed_at??null}:{})};
       })};
       await put(key,state);
+      verified.set(key,Date.now());
       return state;
     }catch(e){
-      if(accessError(e)){await put(key,null);notify(key);}
+      verified.delete(key);
+      if(accessError(e)){await put(key,null);if(cached)notify(key);}
+      if(!cached)e.cacheInvalidated=true;
       // Only a network failure permits the existing offline-access behavior.
       else if(offlineError(e)&&cached&&(await read(key)))return cached;
       throw e;
@@ -107,10 +114,16 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
   function load(path,options={}){
     const target=targetOf(path);
     if(!target?.classId||target.suffix!=='comments')throw Error('Invalid comment destination');
-    return serialized(keyOf(target.lesson,target.classId),()=>synchronize(path,keyOf(target.lesson,target.classId),options));
+    const key=keyOf(target.lesson,target.classId);
+    const flightKey=JSON.stringify([path,Boolean(options.local),Boolean(options.force)]);
+    if(inFlight.has(flightKey))return inFlight.get(flightKey);
+    const task=serialized(key,()=>synchronize(path,key,options));
+    inFlight.set(flightKey,task);
+    void task.finally(()=>{if(inFlight.get(flightKey)===task)inFlight.delete(flightKey);}).catch(()=>{});
+    return task;
   }
   async function applyAck(key,target,body,ack){
-    if(ack.replayed){await put(key,null);return;}
+    if(ack.replayed){verified.delete(key);await put(key,null);return;}
     await db.updateClass(key,current=>{
       if(!current)return null;
       const next=structuredClone(current);
@@ -144,7 +157,8 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
     return serialized(key,async()=>{
       let ack;
       try{ack=await request(path,options);}
-      catch(e){if(accessError(e)||e.status===409){await put(key,null);notify(key);}throw e;}
+      catch(e){if(accessError(e)||e.status===409){verified.delete(key);await put(key,null);notify(key);}throw e;}
+      verified.delete(key);
       await applyAck(key,target,body,ack);
       notify(key);
       return ack;
@@ -153,7 +167,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
   return {load,request:send,
     subscribe(fn){subscribers.add(fn);return ()=>subscribers.delete(fn);},
     matches(path,key){const t=targetOf(path);return Boolean(t&&keyOf(t.lesson,t.classId)===key);},
-    invalidate(path){const t=targetOf(path);if(!t?.classId)return Promise.resolve();const key=keyOf(t.lesson,t.classId);return serialized(key,()=>put(key,null));},
+    invalidate(path){const t=targetOf(path);if(!t?.classId)return Promise.resolve();const key=keyOf(t.lesson,t.classId);verified.delete(key);return serialized(key,()=>put(key,null));},
     close(){closed=true;subscribers.clear();channel?.close();db.close();}
   };
 }

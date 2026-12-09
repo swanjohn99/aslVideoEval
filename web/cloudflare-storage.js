@@ -11,6 +11,7 @@ import {studioConnectivity} from './studio-connectivity.js';
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {createR2ThumbnailManager} from './r2-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
+import {createCommentController} from './classes-data/comment-controller.js';
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
 import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
@@ -33,6 +34,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records = new Map();
     this.revokedMedia = new Set();
     this.mediaSession = null;
+    this.commentControllers = new Map();
     this.studentClassStore = null;
     this.studentResponseStore = null;
     this.lastStudentProjection = null;
@@ -70,8 +72,16 @@ export class CloudflareStorage extends CloudCacheStorage {
       if (event.data.userId === this.user?.id && event.data.reviewPublished) window.dispatchEvent(new CustomEvent('still-cloud-published'));
     });
   }
+  getCommentController(isTeacher,request){
+    if(!this.user?.id)throw Error('Sign in to access comments.');
+    const role=Boolean(isTeacher);
+    if(!this.commentControllers.has(role))this.commentControllers.set(role,createCommentController({accountId:this.user.id,isTeacher:role,request,online:()=>!studioConnectivity.isOffline()}));
+    return this.commentControllers.get(role);
+  }
   setUser(user) {
     if (this.user?.id === user?.id) return;
+    for(const controller of this.commentControllers.values())controller.close();
+    this.commentControllers.clear();
     this.mediaSession?.release();
     this.lifecycle?.dispose(); this.lifecycle=null;
     this.studentClassStore?.close(); this.studentClassStore = null;

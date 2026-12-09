@@ -19,15 +19,15 @@ function setup(){
 }
 test('cold load, unchanged manifest, changed student only, review metadata',async()=>{
  const f=setup(),c=f.controller;
- await c.load(path);await c.load(path);
+ await c.load(path);await c.load(path,{force:true});
  assert.equal(f.calls.length,2);assert.match(f.calls[1],/revisions/);
  f.state.student_threads[1].student_revision=2;f.state.student_threads[1].comments.push({id:'b2'});
- const updated=await c.load(path);
+ const updated=await c.load(path,{force:true});
  assert.match(f.calls.at(-1),/teacher=0&student_ids=b/);
  assert.equal(updated.student_threads[0].comments[0].id,'a1');
  assert.equal(updated.student_threads[1].comments.length,2);
  f.state.student_threads[0].reviewed_at=123;
- assert.equal((await c.load(path)).student_threads[0].reviewed_at,123);
+ assert.equal((await c.load(path,{force:true})).student_threads[0].reviewed_at,123);
  assert.match(f.calls.at(-1),/revisions/);c.close();
 });
 test('save acknowledgement replaces own document without a second GET',async()=>{
@@ -40,7 +40,7 @@ test('save acknowledgement replaces own document without a second GET',async()=>
 test('privacy transition discards formerly public threads',async()=>{
  const f=setup(),c=f.controller;await c.load(path);
  f.state.comments_private=true;f.state.student_threads=f.state.student_threads.slice(0,1);
- const s=await c.load(path);assert.equal(s.student_threads.length,1);assert.equal(s.comments_private,true);c.close();
+ const s=await c.load(path,{force:true});assert.equal(s.student_threads.length,1);assert.equal(s.comments_private,true);c.close();
 });
 test('403 clears cached content and offline does not restore it',async()=>{
  let denied=false,offline=false;const storage=createMemoryClassStorage();

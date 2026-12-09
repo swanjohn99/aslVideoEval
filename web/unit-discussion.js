@@ -171,7 +171,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
     return result;
   };
-  const commentController=userId?createCommentController({accountId:userId,isTeacher,request:accountRequest}):null;
+  const commentController=userId?(storage.getCommentController?.(isTeacher,accountRequest)||createCommentController({accountId:userId,isTeacher,request:accountRequest})):null;
   const request=commentController?.request||rawRequest;
   const readDiscussion=(item,options)=>commentController?commentController.load(blobCommentsPath(item),options):rawRequest(blobCommentsPath(item));
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
@@ -1261,7 +1261,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     updateTimeline();
   }
 
-  async function loadComments({local=false}={}) {
+  async function loadComments({local=false,force=false}={}) {
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
@@ -1271,7 +1271,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           ? {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)}
           : isDraftIsolated
             ? {teacher_comments: [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment || selected.comments_private)}
-            : await readDiscussion(selected,{local});
+            : await readDiscussion(selected,{local,force});
         if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
         blobState = result;
         comments = mergeBlobComments(result);
@@ -1290,7 +1290,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       say('');
     } catch (error) {
       if (sequence === requestId) {
-        if([401,403,404].includes(error.status)){blobState=null;comments=[];renderComments();}
+        if(error.cacheInvalidated||[401,403,404].includes(error.status)){blobState=null;comments=[];focusedComment=null;closeReplyOverlay();clearMediaPlayer(player);player.pause();player.removeAttribute('src');player.load();renderComments();}
         say(error.message, true);
       }
     }
@@ -1489,7 +1489,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   $('[data-fixed-add-instruction]').onclick = () => openComposer({standalone:true,instruction:true});
   $('[data-refresh]').onclick = () => {
-    void loadComments();
+    void loadComments({force:true});
     const pending = selected && readPending(selected);
     if (pending) void postPending(selected, pending);
   };
@@ -1852,7 +1852,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     void postPending(target, record);
   }
 
-  const retryPending = () => { if(selected)void loadComments(); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
+  const retryPending = () => { if(selected)void loadComments({force:true}); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
   const onBeforeUnload = event => {
     persistComposerDraft();
     if (hasUnsavedComposerDraft(draft())) {
@@ -1930,7 +1930,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       destroyed = true;
       unsubscribeMedia?.();
       unsubscribeComments?.();
-      commentController?.close();
+      if(!storage.getCommentController&&!posting)commentController?.close();
       unbindStudioAspect?.();
       closeReplyOverlay();
       clearMediaPlayer(player);
