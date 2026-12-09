@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runGuardedLifecycleApp} from '../web/lifecycle-app-gate.js';
 import {libraryType,libraryUrl,legacyLibraryType} from '../web/library-route.js';
-import {createActiveAppSession} from '../web/active-app-session.js';
+import {isClipResponseAppPath} from '../web/active-app-session.js';
 
 const answer=(body,status=200)=>({status,ok:status>=200&&status<300,json:async()=>body});
 const v1={protocol_version:1,writes_available:false};
@@ -67,23 +67,22 @@ test('maintenance does not boot or acquire a lock',async()=>{
   assert.equal(boots,0);assert.equal(maintenance,1);
 });
 
-test('Classes ownership is exclusive while Studio and Library remain independent',async()=>{
- const lock=locks(),events=[],blocked=[];let boots=0;
- const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
- const window={addEventListener:(name,fn)=>events.push([name,fn]),location:{reload:()=>{}}};
- const start=pathname=>runGuardedLifecycleApp({pathname,initialize:async()=>boots++,fetchImpl,locks:lock,window,onBlocked:entry=>blocked.push(entry)});
- assert.equal(await start('/classes'),'started');assert.equal(await start('/studio'),'started');
- assert.equal(await start('/classes/'),'blocked');assert.equal(await start('/library'),'started');
- assert.equal(boots,3);assert.equal(blocked[0].surface,'Classes');
- for(const [name,fn] of events)if(name==='pagehide')fn();await tick();
- assert.equal(await blocked[0].session.acquire('account-1'),true);blocked[0].session.release();
+test('Classes2 startup is independent of the Studio lifecycle gate',async()=>{
+  for(const pathname of ['/classes','/classes/','/classes2','/classes2/']){
+    assert.equal(isClipResponseAppPath(pathname),false);
+    let boots=0;
+    assert.equal(await runGuardedLifecycleApp({pathname,initialize:async()=>boots++,
+      fetchImpl:async()=>assert.fail('Do not fetch Studio policy for Classes2'),
+      createSession:()=>assert.fail('Do not acquire a Studio or legacy Classes lock')}),'started');
+    assert.equal(boots,1);
+  }
 });
-test('Classes fails closed without Web Locks; maintenance still precedes ownership',async()=>{
- let boots=0,blocked=0,maintenance=0;
- const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
- assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',fetchImpl,locks:null,window:{addEventListener(){}},onBlocked:()=>blocked++}),'blocked');
- assert.equal(await runGuardedLifecycleApp({initialize:async()=>boots++,pathname:'/classes',fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({...v2,writes_available:false}),onMaintenance:()=>maintenance++}),'maintenance');
- assert.equal(boots,0);assert.equal(blocked,1);assert.equal(maintenance,1);
+test('Library checks policy without acquiring a Studio lock',async()=>{
+  let boots=0;
+  const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
+  assert.equal(await runGuardedLifecycleApp({pathname:'/library',initialize:async()=>boots++,
+    fetchImpl,createSession:()=>assert.fail('Library must not acquire Studio lock')}),'started');
+  assert.equal(boots,1);
 });
 
 test('library URLs are independently bookmarkable and map to the existing library types',()=>{
@@ -99,7 +98,7 @@ test('library URLs are independently bookmarkable and map to the existing librar
 });
 
 test('missing or expired session redirects to login before checking protected policy',async()=>{
-  for(const pathname of ['/studio','/student','/classes','/library','/quiz','/lms']){
+  for(const pathname of ['/studio','/student','/library','/quiz','/lms']){
     const calls=[],redirects=[];
     const result=await runGuardedLifecycleApp({pathname,
       initialize:async()=>assert.fail('Unauthenticated app must not boot'),
@@ -122,7 +121,7 @@ test('session revoked during startup redirects instead of showing a lifecycle er
   assert.deepEqual(redirects,['/login?next='+encodeURIComponent('/library?type=assignment')]);
 });
 test('real policy failures remain blocking for authenticated users',async()=>{
-  await assert.rejects(runGuardedLifecycleApp({pathname:'/classes',
+  await assert.rejects(runGuardedLifecycleApp({pathname:'/studio',
     initialize:async()=>assert.fail('Unavailable policy must not boot'),
     fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({},503)}),
     /Cannot verify server lifecycle policy/);

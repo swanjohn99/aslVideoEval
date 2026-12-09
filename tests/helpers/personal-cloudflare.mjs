@@ -14,7 +14,7 @@ async function passwordHash(password, salt) {
   return [...new Uint8Array(bits)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export async function personalCloudflareFixture({bindings = {}, outboundService, sharedContent = true} = {}) {
+export async function personalCloudflareFixture({bindings = {}, outboundService, sharedContent = true, requestOrigin = 'https://personal.test'} = {}) {
   const bundle = await build({entryPoints: [resolve(root, 'cloudflare/personal-worker.js')], bundle: true, format: 'esm', write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-05',
     cf: false, d1Databases: ['DB'], r2Buckets: ['VIDEOS'], host: '127.0.0.1', bindings,
@@ -40,7 +40,7 @@ export async function personalCloudflareFixture({bindings = {}, outboundService,
   await db.prepare('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1').run();
   const origin = String(await mf.ready).replace(/\/$/, '');
   async function api(path, {cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {}, redirect} = {}) {
-    return mf.dispatchFetch('https://personal.test' + path, {method, redirect,
+    return mf.dispatchFetch(requestOrigin + path, {method, redirect,
       headers: {...(cookie ? {Cookie: cookie} : {}), ...(body === undefined || body instanceof Uint8Array ? {} : {'Content-Type': 'application/json'}), ...headers},
       body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body)});
   }

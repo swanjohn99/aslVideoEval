@@ -20,16 +20,15 @@ The additive Google migration preserves existing users, classes, and sessions. A
 
 ## Routes and behavior
 
-- `/`, `/login`, `/signup`, and `/classes` serve the cloud-specific account portal.
+- `/`, `/login`, and `/signup` serve the account portal. The authenticated staging Classes interface is `/classes2`; `/classes` redirects there for existing bookmarks.
 - Unit lessons appear in the Studio teaching view. Each unit has separate lesson and assignment lists. Lessons contain a title, rich description, and optional video.
 - Migration `0008_unit_feedback.sql` remains part of the historical schema; migration `0112_unit_content_reset.sql` archives its existing unit videos and discussions.
-- Apply `migrations-personal/0009_timed_evaluations.sql` to enable timed assignments. A teacher can attach extra seconds to an assignment video; each participant receives one server-enforced start unless the teacher resets it. The browser downloads the prompt before starting, records equal-width teacher/student panes at native source resolution, expands the student view after the prompt ends, saves the combined capture locally for retry, and uploads it automatically.
 - Legacy unit-video and discussion endpoints return unavailable after the reset; their rows remain available through the read-only recovery query while video bytes follow existing retention settings.
 - `/studio?view=teaching&assignment=<id>` opens an owned assignment. Bare `/studio?view=participating` opens all videos submitted by the signed-in participant, newest student upload or published feedback first. Its class, unit, and assignment breadcrumb follows the player; choosing an empty assignment adds an upload tile at the top. Adding `class` or `assignment` keeps the class-scoped workspace.
 - `/api/auth/google/start` redirects to Google; `/api/auth/google/callback` completes sign-in and opens Review. `/api/auth/status` reports the current user; `POST /api/auth/logout` revokes the current session.
-- `/api/lms/dashboard` returns separate `classes_teaching` and `classes_participating` trees. `/api/state` requires an explicit `view=teaching|participating`; only teaching workspaces may save review state.
-- `/api/classes`, `/api/units`, `/api/assignments`, and `/api/classes/import` support owned class content. `/api/classes/:id/members` adds normalized email addresses without sending mail; deleting a membership revokes access immediately.
-- `POST /api/assignments/:id/evaluation-attempts` atomically claims a timed attempt. Owners can list attempts with `GET` and reset one with `DELETE /api/assignments/:id/evaluation-attempts/:attemptId`. Timed submission uploads require the matching `evaluation_attempt_id`.
+- Classes2 and Studio read revision metadata from `/api/classes-data/teacher/classes/revisions` or `/api/classes-data/student/classes/revisions` and fetch changed compressed classes by ID. Teacher saves and deletes use `/api/classes-data/teacher/classes/:id` with revision and save-ID headers; student class reads use `/api/classes-data/student/classes/:id`.
+- Owner invitation and roster routes are `/api/classes-data/teacher/classes/:id/invitation` and `/api/classes-data/teacher/classes/:id/members` (GET and DELETE for roster). Students redeem invitation codes through `/api/class-invitations/:code`.
+- Student assignment starts use `POST /api/classes-data/student/responses/:id/start`; responses and feedback use the Classes2 response routes.
 - `/api/uploads` starts an authenticated multipart upload. `/:id/parts/:number`, `/:id/complete`, and `DELETE /:id` transfer, complete, or cancel it. Uploads use retryable 10 MiB parts with a 2 GiB file limit. Student videos are saved locally before uploading; interrupted uploads have a Retry upload control after reload.
 - Teaching reviews use a persistent **Save / Undo** toggle for the instant student preview. Save and Undo only change the saved preview mode; they never render or replace the uploaded video.
 - **Publish** renders the current complete review in the browser, uploads the MP4, and atomically replaces the active submission. The original is deleted after the pointer changes; new publications do not create archive copies. A verified `{submission_id, upload_id}` is required, and stale renders are rejected.
@@ -52,11 +51,9 @@ Use **Import library folder** to select that subfolder in the matching library. 
 
 Use Node.js 22 or newer and current Chrome or Edge.
 
-### Class configuration and reusable Units
+### Class configuration
 
-Apply `migrations-personal/0123_reusable_teaching_definitions.sql` before deploying the reusable assignment and Unit Library workflows. Assignment Library entries keep response requirements, timed settings, target text, and quiz questions in a versioned definition; participant answers and attempt history remain attached only to class assignments. Portable teaching-library catalogs now use format version 2 for assignment definitions; version 1 catalogs remain accepted with regular-assignment defaults.
-
-`PUT /api/classes/:id/configuration` atomically saves class metadata, schedule/timezone rebasing, archival state, and roster additions/removals. It requires the current `timing_revision`; schedule changes continue to validate descendants and use the existing D1 batch transaction. `GET|POST /api/unit-library`, `PATCH|DELETE /api/unit-library/:id`, and `POST /api/unit-library/:id/insert` manage ordered compositions of ready child entries. `POST /api/unit-library/from-class/:unitId` reuses exact matching child definitions or stages new child records and the composition in one batch. Insertion creates independent class rows and leaves assignment releases and child dates in draft/inherited state. Deleting a child definition removes its composition occurrences while preserving already inserted class content.
+Classes2 stores per-class compressed teacher and student projections in `class_blobs` (migration 0127 and later). Edits are local-first and use revision-checked per-class saves. Class membership and invitations use the blob membership tables (migration 0128). Assignment options are edited in Classes2; rich content and timestamped quiz checkpoints are authored in Studio.
 
 ```sh
 npm ci
@@ -67,14 +64,6 @@ npm run build:cloudflare
 
 The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, the `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` repository variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It resolves the app origin from the repository variable, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. See [R2.md](../R2.md) for credentials and archive retention.
 
-## Shared authored content (reset rollout)
+## Classes2 verification
 
-The reset-only shared-content migration installs immutable documents, quiz sets and authored revisions. `sharedContentEnvironment` selects the effective SQL read projections when that schema is present; the previous schema continues to use its existing routes until the coordinated reset. The projections cover dashboard/Studio, authorization, exports, submission policy and retention reads. `resolveAuthoredRevision` exposes the same resolved content contract. Linked placements read the current Library head; independent placements pin a revision. Lesson destinations expose common fields only, and an assignment reused from a Lesson Library entry gets regular assignment defaults without a quiz, including after copying or deleting its source.
-
-Authored writes send `content: {title, description, asset_id, assignment}`. Reuse sends `source: {mode: "link" | "copy", library_id, revision_id}`. The selected source must still be the current head. Responses include `content_revision_id`, `reuse_mode`, `library_id`, `source` and resolved `content`. Assignment creation requires a persistent `client_creation_id` (also accepts `client_request_id`); retrying the same save returns the original assignment. Content, imported settings and quiz questions commit together. Lesson creation and edits remain in `PUT /api/units/:id/lessons` with the unit's `revision`; edited lessons also supply `content_revision_id`.
-
-Assignment and Library authored edits require `content_revision_id`. Tags and favorites use separate metadata PATCH requests and never advance authored revisions or pin placements. Students send the received `content_revision_id` with quiz answers, timed starts, video acceptance requests and final submission. Teacher-imported responses retain that revision in their workflow request. A stale revision returns 409 and requires reloading.
-
-Each acceptance or Library transition uses one D1 batch. A CHECK-backed assertion makes failed revision comparisons roll back the entire batch. Successful response writes acquire permanent assignment locks in the same transaction. Taking a lock preserves the link; a subsequent Library content Save pins locked assignments before advancing the head. Library deletion pins locked assignments and deletes unlocked linked assignments and linked lessons, including lesson discussions and ordering rows. `GET /api/teaching-library/:id/impact` is read-only; deletion reports actual placement counts using RETURNING rather than D1's trigger-inclusive change count. Unit Library insertion and class copies share the selected revision, document, quiz set and media IDs while creating independent placements.
-
-Run `npm run test:shared-content` for real D1 migration, API, ownership, retry, projection and response-versus-edit race coverage. This PR does not apply the reset migration to a deployed database.
+Run `npm run test:classes-data` for browser model and integration coverage, `npm run test:invitations` for authenticated enrollment, and `npm run test:all` for the wider suite. Historical migrations remain in the repository for existing database initialization and recovery; they are not the current class authoring API.
