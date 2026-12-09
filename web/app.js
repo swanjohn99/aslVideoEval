@@ -383,11 +383,11 @@ function navigateStudioAssignment(id,submissionId=null) {
 }
 function initStudioTabs() {
   if(!studioTabbed())return;
-  $('video-list-panel').classList.add('studio-tabbed');
+  $('studio-content-navigation').classList.add('studio-tabbed');
   $('studio-content-tabs').hidden=false;
   $('studio-assignments-panel').setAttribute('role','tabpanel');
   $('studio-assignments-panel').setAttribute('aria-labelledby','studio-assignments-tab');
-  $('video-list-panel').querySelector('h2').textContent='Content';
+  $('studio-content-navigation').querySelector('h2').textContent='Content';
   const kinds=['lessons','assignments'];
   for(const kind of kinds){
     const tab=$('studio-'+kind+'-tab');
@@ -1196,7 +1196,7 @@ async function toggleTeacherContent(item) {
 function renderProgress(view = buildSubmissionView()) {
   syncTeacherContentPanel();
   updateTeacherUploadVisibility();
-  const sidebarHeading = document.querySelector('#video-list-panel .video-list-heading h2');
+  const sidebarHeading = document.querySelector('#studio-content-navigation .video-list-heading h2');
   if (cloudStorage && isLmsTeacher && studioDraftTarget) {
     if (sidebarHeading) sidebarHeading.textContent = studioDraftTarget.kind === 'lesson' ? 'Draft lesson' : 'Draft assignment';
     $('studio-content-tabs').hidden = true;
@@ -2473,7 +2473,7 @@ function render() {
     if(emptyMode==='student-workspace'){const text=welcome.querySelector('p');text.textContent='No classes in your workspace. ';text.append(button('Add to workspace',openStudentClasses,'primary'));}
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
-    $('video-list-panel').hidden = true;
+    $('studio-content-navigation').hidden = true;
     $('review-stage').hidden = true;
     $('unit-discussion').hidden = true;
     $('feedback-panel').hidden = true;
@@ -2493,7 +2493,7 @@ function render() {
     clearPublishedFeedbackUi();clearTeacherQuizSheet();video.pause();correctionVideo.pause();clearMediaPlayer(video);
     const workspace=document.querySelector('.workspace');workspace.classList.remove('with-feedback','unit-discussion-active');
     for(const id of ['submission-view','review-stage','feedback-panel','unit-discussion'])$(id).hidden=true;
-    $('video-list-panel').hidden=false;
+    $('studio-content-navigation').hidden=false;
     const empty=$('studio-empty-content');empty.hidden=false;empty.textContent=studioKind==='lessons'?'No lessons available in this unit':'No assignments available in this unit';
     renderProgress();renderTeacherClassPath();updateHint();return;
   }
@@ -2514,7 +2514,7 @@ function render() {
   if(cloudStorage && isLmsTeacher && view.submission?.replacement_pending) {
     const stage=$('review-stage');
     $('submission-view').hidden=true;
-    $('video-list-panel').hidden=false;
+    $('studio-content-navigation').hidden=false;
     $('unit-discussion').hidden=true;
     $('feedback-panel').hidden=true;
     document.querySelector('.workspace').classList.remove('with-feedback');
@@ -2532,7 +2532,7 @@ function render() {
   syncVideoDownloadControl(view.submission);
   if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
   $('submission-view').hidden = true;
-  $('video-list-panel').hidden = false;
+  $('studio-content-navigation').hidden = false;
   const workspace = document.querySelector('.workspace');
   const blobAssignmentCtx = cloudStorage && !unitDiscussionContext && state?.session.assignment_id
     ? lmsAssignmentContext(state.session.assignment_id)
@@ -2993,7 +2993,7 @@ async function submitEvaluated(item, button) {
 const submittingEvaluated = new Set();
 async function renderSubmissionView() {
   $('submission-view').hidden = false;
-  $('video-list-panel').hidden = true; $('review-stage').hidden = true;
+  $('studio-content-navigation').hidden = true; $('review-stage').hidden = true;
   $('submit-all').disabled = true;
   const token = ++submissionRenderToken;
   const assignment = currentAssignment();
@@ -3306,7 +3306,7 @@ async function syncSelectedTeacherTile() {
 let teacherTileSelection = null;
 async function selectTeacherReviewTile(id) {
   if(teacherTileSelection)return teacherTileSelection;
-  const sidebar=$('video-list-panel'),stage=$('review-stage');
+  const sidebar=$('studio-content-navigation'),stage=$('review-stage');
   sidebar.inert=true;stage.inert=true;
   sidebar.setAttribute('aria-busy','true');
   teacherTileSelection=(async()=>{
@@ -6036,7 +6036,9 @@ window.addEventListener('pagehide', () => {clearTimeout(offlineReadinessTimer);c
   if (!handle || !workspace) return;
   const min = 240, max = 720;
   const resize = width => {
-    const available = Math.max(min, workspace.clientWidth - ($('video-list-panel')?.getBoundingClientRect().width || 0) - 320);
+    // Teacher navigation and feedback share a column, so do not subtract it twice.
+    const navigationWidth = workspace.classList.contains('teacher-right-navigation') ? 0 : ($('studio-content-navigation')?.getBoundingClientRect().width || 0);
+    const available = Math.max(min, workspace.clientWidth - navigationWidth - 320);
     const next = Math.round(Math.max(min, Math.min(max, available, width)));
     workspace.style.setProperty('--feedback-panel-width', next + 'px');
     handle.setAttribute('aria-valuenow', String(next));
