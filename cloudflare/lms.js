@@ -236,19 +236,19 @@ export async function getMediaWorkflow(env, user, id) {
   return row;
 }
 
-async function assertWorkflowCurrent(env, row) {
+async function assertWorkflowCurrent(env, row, head = undefined) {
   if (row.status === 'discarded') workflowFail('WORKFLOW_DISCARDED', 'This media workflow was discarded.');
   if (row.status === 'expired' || row.expires_at <= Date.now())
     workflowFail('WORKFLOW_EXPIRED', 'This media workflow expired. Start a new workflow.', 410);
   if (row.status === 'superseded') workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
-  const head = await first(env, 'SELECT * FROM media_destination_heads WHERE destination_key=?', row.destination_key);
+  if (head === undefined) head = await first(env, 'SELECT * FROM media_destination_heads WHERE destination_key=?', row.destination_key);
   if (head?.latest_workflow_id !== row.id || head.generation !== row.generation)
     workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
 }
 
-async function assertUploadSessionCurrent(env, workflow, uploadId) {
+async function assertUploadSessionCurrent(env, workflow, uploadId, head = undefined) {
   if (workflow.current_upload_id === uploadId) return;
-  await assertWorkflowCurrent(env, workflow);
+  await assertWorkflowCurrent(env, workflow, head);
   workflowFail('UPLOAD_EXPIRED', 'A newer media upload session replaced this one.');
 }
 
@@ -300,7 +300,11 @@ async function startUpload(env, user, body) {
 }
 
 export async function reserveDeferredUpload(env, user, workflowId) {
-  const row = await getMediaWorkflow(env, user, workflowId);
+  return reserveDeferredUploadForWorkflow(env, user, await getMediaWorkflow(env, user, workflowId));
+}
+
+// Only callers with a server-loaded, owner-checked workflow may reuse it here.
+async function reserveDeferredUploadForWorkflow(env, user, row) {
   if (row.status === 'committed') {
     const session = await first(env, 'SELECT * FROM media_workflow_sessions WHERE upload_id=? AND workflow_id=?', row.current_upload_id, row.id);
     return {body: {workflow_id: row.id, upload_id: row.current_upload_id, part_size: PART_SIZE, expires_at: session?.expires_at || row.expires_at}, created: false};
@@ -314,10 +318,10 @@ export async function reserveDeferredUpload(env, user, workflowId) {
   }
   const now = Date.now(), token = uid();
   const claimed = await run(env, `UPDATE media_workflows SET lease_token=?,lease_until=? WHERE id=? AND owner_id=?
-    AND status IN ('reserved','uploading') AND (lease_until IS NULL OR lease_until<?)
+    AND status IN ('reserved','uploading') AND current_upload_id IS ? AND (lease_until IS NULL OR lease_until<?)
     AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
       AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`,
-    token, now + UPLOAD_CLAIM_TTL, row.id, user.id, now);
+    token, now + UPLOAD_CLAIM_TTL, row.id, user.id, row.current_upload_id, now);
   if (!changes(claimed)) workflowFail('WORKFLOW_BUSY', 'A media upload session is initializing. Retry this request.');
   const oldUpload = row.current_upload_id;
   let id;
@@ -355,19 +359,45 @@ export async function reserveDeferredUpload(env, user, workflowId) {
   }
 }
 
-async function ownedUpload(env, user, id, {recoverReplacedSession = false} = {}) {
+async function ownedUpload(env, user, id) {
   const upload = await first(env, 'SELECT * FROM uploads WHERE id=? AND owner_id=?', id, user.id);
-  if (upload) return upload;
-  if (recoverReplacedSession) {
-    const session = await first(env, 'SELECT workflow_id FROM media_workflow_sessions WHERE upload_id=?', id);
-    if (session) {
-      const workflow = await first(env, 'SELECT * FROM media_workflows WHERE id=? AND owner_id=?', session.workflow_id, user.id);
-      if (workflow) {
-        await assertUploadSessionCurrent(env, workflow, id);
-      }
-    }
+  if (!upload) throw new HttpError('The upload session could not be found.', 404);
+  return upload;
+}
+
+async function missingUpload(env, user, id) {
+  const session = await first(env, 'SELECT workflow_id FROM media_workflow_sessions WHERE upload_id=?', id);
+  if (session) {
+    const workflow = await first(env, 'SELECT * FROM media_workflows WHERE id=? AND owner_id=?', session.workflow_id, user.id);
+    if (workflow) await assertUploadSessionCurrent(env, workflow, id);
   }
   throw new HttpError('The upload session could not be found.', 404);
+}
+
+// One owner-scoped snapshot per part/completion request. LEFT JOINs preserve
+// the distinct missing-session, missing-workflow and stale-destination errors.
+async function getUploadContext(env, user, id) {
+  const row = await first(env, `SELECT u.*,
+    s.workflow_id AS session_workflow_id, s.expires_at AS session_expires_at,
+    w.id AS workflow_id, w.status AS workflow_status, w.expires_at AS workflow_expires_at,
+    w.current_upload_id, w.destination_key, w.generation, w.protocol_version, w.content_manifest_json,
+    h.latest_workflow_id AS head_workflow_id, h.generation AS head_generation
+    FROM uploads u
+    LEFT JOIN media_workflow_sessions s ON s.upload_id=u.id
+    LEFT JOIN media_workflows w ON w.id=s.workflow_id AND w.owner_id=u.owner_id
+    LEFT JOIN media_destination_heads h ON h.destination_key=w.destination_key
+    WHERE u.id=? AND u.owner_id=?`, id, user.id);
+  if (!row) return missingUpload(env, user, id);
+  const {session_workflow_id, session_expires_at, workflow_id, workflow_status,
+    workflow_expires_at, current_upload_id, destination_key, generation, protocol_version,
+    content_manifest_json, head_workflow_id, head_generation, ...upload} = row;
+  return {
+    upload,
+    deferred: session_workflow_id == null ? null : {workflow_id: session_workflow_id, expires_at: session_expires_at},
+    workflow: workflow_id == null ? null : {id: workflow_id, status: workflow_status,
+      expires_at: workflow_expires_at, current_upload_id, destination_key, generation, protocol_version, content_manifest_json},
+    head: head_workflow_id == null ? null : {latest_workflow_id: head_workflow_id, generation: head_generation}
+  };
 }
 
 async function persistUploadPart(env, {uploadId, workflowId, number, etag, size, digest}) {
@@ -391,8 +421,7 @@ async function persistUploadPart(env, {uploadId, workflowId, number, etag, size,
   return {accepted: Boolean(equivalent), meta: stored.meta};
 }
 
-async function completeUploadBytes(env, upload) {
-  const parts = await rows(statement(env, 'SELECT part_number,etag,size FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
+async function completeUploadBytes(env, upload, parts) {
   const count = Math.ceil(upload.size / PART_SIZE);
   if (parts.length !== count || parts.reduce((sum, p) => sum + p.size, 0) !== upload.size)
     throw new HttpError('Some video parts are missing. Retry the upload.', 409);
@@ -506,7 +535,7 @@ async function uploadRoute(req, env, user, path) {
         const workflow = body.workflow_id
           ? await getMediaWorkflow(env, user, body.workflow_id)
           : (await beginMediaWorkflow(env, user, body)).row;
-        const session = await reserveDeferredUpload(env, user, workflow.id);
+        const session = await reserveDeferredUploadForWorkflow(env, user, workflow);
         return json({...session.body, workflow: workflowView(await getMediaWorkflow(env, user, workflow.id))}, session.created ? 201 : 200);
       } catch (error) { return workflowException(error); }
     }
@@ -517,14 +546,16 @@ async function uploadRoute(req, env, user, path) {
   if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
   const completing = match[2] === 'complete' && req.method === 'POST';
   const puttingPart = !!match[3] && req.method === 'PUT';
-  let upload;
+  let context;
   try {
-    upload = await ownedUpload(env, user, match[1], {recoverReplacedSession: completing || puttingPart});
+    context = completing || puttingPart
+      ? await getUploadContext(env, user, match[1])
+      : {upload: await ownedUpload(env, user, match[1])};
   } catch (error) {
     if (error instanceof WorkflowError) return workflowException(error);
     throw error;
   }
-  const deferred = await first(env, 'SELECT * FROM media_workflow_sessions WHERE upload_id=?', upload.id);
+  const {upload, deferred, workflow, head} = context;
   if (!match[2] && req.method === 'GET') {
     return json({id: upload.id, state: upload.state, kind: upload.kind, submission_id: upload.submission_id, render_key: upload.render_key, asset_id: upload.asset_id});
   }
@@ -532,11 +563,11 @@ async function uploadRoute(req, env, user, path) {
   if (puttingPart) {
     if (deferred) {
       try {
-        const wf = await getMediaWorkflow(env, user, deferred.workflow_id);
-        if (wf.current_upload_id !== upload.id || deferred.expires_at <= Date.now())
+        if (!workflow) workflowFail('WORKFLOW_NOT_FOUND', 'This media workflow is unavailable.', 404);
+        if (workflow.current_upload_id !== upload.id || deferred.expires_at <= Date.now())
           workflowFail('UPLOAD_EXPIRED', 'This upload session expired. Reserve another session.', 409);
-        await assertWorkflowCurrent(env, wf);
-        if (wf.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'This upload is not accepting bytes.');
+        await assertWorkflowCurrent(env, workflow, head);
+        if (workflow.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'This upload is not accepting bytes.');
       } catch (error) { return workflowException(error); }
     }
     if (upload.state !== 'pending') throw new HttpError('The upload is already complete.', 409);
@@ -546,7 +577,6 @@ async function uploadRoute(req, env, user, path) {
     if (Number(req.headers.get('Content-Length')) !== expected) throw new HttpError('The upload part has an incorrect size.');
     const bytes = await req.arrayBuffer();
     if (bytes.byteLength !== expected) throw new HttpError('The upload was interrupted. Retry this part.');
-    const workflow = deferred && await getMediaWorkflow(env, user, deferred.workflow_id);
     const digest = workflow?.protocol_version === 2 ? await lifecycleSha256(new Uint8Array(bytes)) : null;
     if (digest) {
       const manifest = validateContentManifest(parse(workflow.content_manifest_json));
@@ -563,22 +593,23 @@ async function uploadRoute(req, env, user, path) {
   if (completing) {
     if (!deferred) throw new HttpError('A manifested workflow is required.', 426);
     try {
-      const workflow = await getMediaWorkflow(env, user, deferred.workflow_id);
-      await assertUploadSessionCurrent(env, workflow, upload.id);
+      if (!workflow) workflowFail('WORKFLOW_NOT_FOUND', 'This media workflow is unavailable.', 404);
+      await assertUploadSessionCurrent(env, workflow, upload.id, head);
       if (workflow.status === 'committed' || workflow.status === 'ready')
         return json({workflow_id: workflow.id, upload_id: upload.id, bytes_complete: true, asset_id: upload.asset_id});
-      await assertWorkflowCurrent(env, workflow);
+      await assertWorkflowCurrent(env, workflow, head);
       if (deferred.expires_at <= Date.now())
         workflowFail('UPLOAD_EXPIRED', 'This upload session expired. Reserve another session.');
       if (workflow.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
+      const verified = await rows(statement(env, 'SELECT part_number,etag,size,verified_sha256 FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
       if (workflow.protocol_version === 2) {
         const manifest = validateContentManifest(parse(workflow.content_manifest_json));
-        const verified = await rows(statement(env, 'SELECT * FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
         if (verified.length !== manifest.sha256_parts.length || verified.some((p, i) => p.part_number !== i + 1 ||
           p.verified_sha256 !== manifest.sha256_parts[i] || p.size !== Math.min(PART_SIZE, upload.size - i * PART_SIZE)))
           workflowFail('CONTENT_MISMATCH', 'Verified parts do not match the frozen manifest.', 422);
       }
-      const completed = await completeUploadBytes(env, upload);
+      // Complete exactly the snapshot whose hashes and sizes were checked above.
+      const completed = await completeUploadBytes(env, upload, verified);
       const updated = await run(env, `UPDATE media_workflows SET status='ready',asset_id=?,updated_at=?
         WHERE id=? AND status='uploading' AND current_upload_id=?
         AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
