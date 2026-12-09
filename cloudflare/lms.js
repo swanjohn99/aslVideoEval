@@ -94,6 +94,7 @@ function canonicalJson(value) {
 function workflowView(row) {
   return {
     id: row.id,
+    workflow_id: row.id,
     client_request_id: row.client_request_id,
     kind: row.kind,
     destination_key: row.destination_key,

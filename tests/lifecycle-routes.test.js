@@ -4,6 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
+import {handleLms} from '../cloudflare/lms.js';
 import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
 import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
 
@@ -127,4 +128,33 @@ test('full migrations-personal schema has no orphaned triggers and supports medi
   assert.equal(meta.assets[0].duration,12.5);
   assert.equal(meta.assets[0].width,1280);
   assert.equal(meta.assets[0].height,720);
+
+  // Verify POST /api/media/workflows returns workflow_id matching id so upload-manager
+  // reserves uploads under /api/media/workflows/:id/uploads on the first attempt.
+  db.exec('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1');
+  const d1WithBatch={
+    ...d1,
+    batch:async stmts=>{const out=[];for(const s of stmts)out.push(await s.run());return out;}
+  };
+  const sha='0'.repeat(64);
+  const wfRes=await handleLms(
+    req('/api/media/workflows','POST',{
+      kind:'reference',
+      filename:'clip.webm',
+      mime:'video/webm',
+      size:1024,
+      metadata:{duration:2.5,width:640,height:480},
+      manifest:{version:1,part_size:10485760,total_size:1024,sha256_parts:[sha]},
+      protocol_version:2,
+      client_request_id:'wf-shape-check'
+    }),
+    {DB:d1WithBatch,VIDEOS:{createMultipartUpload:async()=>({uploadId:'mp2'})}},
+    {id:'t1',email:'t1@example.edu'},
+    '/api/media/workflows'
+  );
+  assert.equal(wfRes.status,201);
+  const wfBody=await wfRes.json();
+  assert.ok(wfBody.id);
+  assert.equal(wfBody.workflow_id,wfBody.id);
+  assert.equal(wfBody.workflow_generation,1);
 });

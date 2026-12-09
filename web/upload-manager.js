@@ -309,7 +309,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
       const error = new Error('A canonical workflow generation is required for protocol v2.');
       error.code = 'WORKFLOW_BUSY'; throw error;
     }
-    const workflowId = field(registered, 'workflow_id', 'workflowId') || registered?.workflow?.id || null;
+    const workflowId = field(registered, 'workflow_id', 'workflowId') || registered?.workflow?.id || registered?.id || null;
     const uploadId = field(registered, 'upload_id', 'uploadId') || null;
     job = await save(job, { workflowId, workflowGeneration, uploadId,
       partSize: field(registered, 'part_size', 'partSize') || null,
