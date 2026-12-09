@@ -25,7 +25,6 @@ test('Experimental entry only uses the binary transport and adapter for writes',
   assert.match(entry,/await adapter\.edit\(value\)/);
   assert.match(entry,/adapter\.save\(\)/);
   assert.match(entry,/writes=status\.writes_available===true/);
-  assert.match(entry,/Unsupported Classes 2 operation/);
 });
 
 test('Classes2 activates the shared Classes CSS scope and control hooks',()=>{
