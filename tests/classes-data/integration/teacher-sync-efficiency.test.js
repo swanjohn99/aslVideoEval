@@ -25,6 +25,7 @@ const m0137=await readFile(new URL('../../../migrations-personal/0137_student_th
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
+const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_class_asset_sets.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
@@ -75,6 +76,7 @@ function setupSqliteEnv(t){
   db.exec(m0134);
   db.exec(m0135);
   db.exec(m0136);
+  db.exec(m0138);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -377,7 +379,7 @@ test('P1 cooldown: Studio app applies 30-60s focus/visibility cooldown and activ
   assert.match(appJs,/const FOCUS_SYNC_COOLDOWN_MS = 45_000;/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'focus'\}\)/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'visibility'\}\)/);
-  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive\}\)/);
+  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive,localOnly,maxAgeMs:/);
 });
 
 test('0136: student response index, revision triggers and unchanged request skip historical enumeration',async t=>{
@@ -535,10 +537,10 @@ test('D1 first instrumentation bounds a plain SELECT and preserves native first 
   assert.equal(collector.snapshot().rows_read,1);
 });
 
-test('student passive permission and organization refreshes propagate the reason',async()=>{
+test('student passive permission refreshes propagate the reason to shared class sync',async()=>{
   const app=await readFile(new URL('../../../web/app.js',import.meta.url),'utf8');
   assert.match(app,/refreshResponsePermissions\(\{reason:'focus'\}\)/);
   assert.match(app,/refreshResponsePermissions\(\{reason:'visibility'\}\)/);
-  assert.match(app,/refreshStudentOrganization\(\{reason:'focus'\}\)/);
+  assert.match(app,/await refreshCloudWorkspace\(\{reason\}\)/);
   assert.match(app,/lastPolicyAssignment===id&&Date\.now\(\)-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS/);
 });

@@ -525,6 +525,7 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
   assert.equal(saved.item.comments.length,3);
   assert.notEqual(saved.item.definition_revision,a1.definition_revision);
   assert.equal(commits.length,1);
+  assert.match(commits[0].student_asset_signature,/^[a-f0-9]{64}$/);
   assert.ok(commits[0].student_asset_ids.includes('vid-main'));
   assert.ok(commits[0].student_asset_ids.includes('vid-study-pub'));
   assert.ok(!commits[0].student_asset_ids.includes('vid-study-draft'));

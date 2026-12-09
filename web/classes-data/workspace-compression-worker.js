@@ -1,4 +1,5 @@
 import {validateSingleClass,validateWorkspace} from '../../shared/classes-data/model.js';
+import {canonicalClassAssetIds,classAssetSetDigest} from '../../shared/classes-data/asset-set.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds,validateStudentClass} from '../../shared/classes-data/class-projection.js';
 import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
@@ -15,8 +16,9 @@ export async function encodeClass(course,now=Date.now()){
   const active=isInactiveClass(validated,now)?0:1;
   const studentObj=projectStudentClass(validated);
   const student_bytes=studentObj?await gzipJsonBytes(canonicalJson(studentObj)):null;
-  const student_asset_ids=studentObj?collectStudentAssetIds(studentObj):[];
-  return {teacher_bytes,student_bytes,active,student_asset_ids};
+  const student_asset_ids=canonicalClassAssetIds(studentObj?collectStudentAssetIds(studentObj):[]);
+  const student_asset_signature=await classAssetSetDigest(student_asset_ids);
+  return {teacher_bytes,student_bytes,active,student_asset_ids,student_asset_signature};
 }
 
 export async function decodeClass(bytes){

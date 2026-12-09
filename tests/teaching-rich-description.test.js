@@ -54,7 +54,7 @@ test('lesson editing requires explicit Save or Copy and offers duplicate-title r
   assert.match(editor,/function clearEditor\(/);
   assert.match(editor,/function openExisting\(/);
   assert.match(editor,/const conflict=duplicate\(editor\.title,editor\.id\)/);
-  assert.match(editor,/if\(!mediaExists\(editor\)&&!hasTeachingDescription\(editor\.description\)\)/);
+  assert.match(editor,/if\(!studioAuthored\(\)&&!mediaExists\(editor\)&&!hasTeachingDescription\(editor\.description\)\)/);
   assert.doesNotMatch(editor,/function newEntry\(/);
   assert.doesNotMatch(editor,/function saveMetadata\(/);
   assert.doesNotMatch(editor,/function addToLibrary\(/);

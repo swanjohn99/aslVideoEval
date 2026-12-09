@@ -113,9 +113,21 @@ One row per `class_id`:
     locally without repeat downloads.
 - **Browser-offloaded media authorization & metadata (`migrations-personal/0129_class_blob_assets.sql`):**
   - On teacher save, the browser Web Worker extracts published `asset_id`s and
-    rich-text attachment IDs (`collectStudentAssetIds`) and appends them via
-    `X-Student-Assets-Byte-Length`. The Worker verifies teacher ownership in D1
-    and syncs `class_blob_assets(class_id, asset_id)` without decompressing blobs.
+    rich-text attachment IDs (`collectStudentAssetIds`), deduplicates and sorts them,
+    and hashes their canonical UTF-8 JSON with SHA-256. Classes and Teacher Studio
+    send the IDs via `X-Student-Assets-Byte-Length` and the digest via
+    `X-Student-Assets-Signature`. The server checks canonical order in one pass and
+    independently verifies the digest, then verifies ownership in D1 when needed.
+    No student blob decompression is needed for this asset-set operation.
+  - Migration `0138_atomic_class_asset_sets.sql` persists only a verified 32-byte
+    digest on the class row; transient reconciliation JSON is cleared within the
+    same SQL transaction. Matching digests skip all association reconciliation;
+    changed sets reconcile only differences through SQL triggers in the same
+    revision-guarded write. Missing or foreign IDs are excluded and leave the
+    signature unverified for retry. Asset ownership changes or deletion revoke
+    affected links and invalidate the signature. Existing rows are verified lazily
+    on their next save. Unsigned requests use the same canonical contract on the
+    server; malformed or mismatched supplied signatures are rejected before D1.
   - `GET /api/classes-data/student/assets`, `/media/:id`, thumbnails, and
     rich-text attachments authorize via indexed joins across
     `class_blob_memberships`, `class_blob_assets`, and published `class_blobs`.

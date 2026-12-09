@@ -44,7 +44,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     functionSource('function studioContext()','function rememberStudioSelection()'),
     functionSource('function studioUrl()','function studioValidate('),
     functionSource('function renderTeacherClassPath()','function openFolderButton()'),
-    functionSource('async function refreshLmsNavigation()','async function refreshCloudWorkspace()'),
+    functionSource('async function refreshLmsNavigation(','async function refreshCloudWorkspace('),
     `this.context=studioContext;this.refresh=refreshLmsNavigation;
      this.navigateStudioContext=(kind,context)=>studioApplySelection(studioResolve(kind,context,false));
      this.switchKind=kind=>studioApplySelection(studioResolve(kind,studioContext()));

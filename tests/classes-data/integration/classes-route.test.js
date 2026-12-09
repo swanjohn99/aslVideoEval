@@ -7,6 +7,7 @@ import worker from '../../../cloudflare/personal-worker.js';
 import {classInvitationRoute} from '../../../cloudflare/class-invitations.js';
 import {loadStudentClassRevisions} from '../../../cloudflare/class-blobs.js';
 import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {canonicalClassAssetIds,classAssetSetDigest} from '../../../shared/classes-data/asset-set.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
 
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
@@ -26,6 +27,7 @@ const m0137=await readFile(new URL('../../../migrations-personal/0137_student_th
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
+const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_class_asset_sets.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
@@ -66,6 +68,7 @@ function sqliteEnv(t){
   `);
   db.exec(m0134);
   db.exec(m0135);
+  db.exec(m0138);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -142,9 +145,11 @@ test('Classes requires authentication, embeds signed-in identity in shell, and r
   assert.match(html,/name="classes-user" content="[^"]*prof@example\.edu/);
 });
 
-async function buildSaveRequest(course,{baseRevision,saveId,now,extraAssetIds=[]}={}){
+async function buildSaveRequest(course,{baseRevision,saveId,now,extraAssetIds=[],signed=true}={}){
   const {teacher_bytes,student_bytes,active,student_asset_ids}=await encodeClass(course,now);
-  const allAssets=[...student_asset_ids,...extraAssetIds];
+  const rawAssets=[...student_asset_ids,...extraAssetIds];
+  const allAssets=signed?canonicalClassAssetIds(student_bytes?rawAssets:[]):rawAssets;
+  const signature=signed?await classAssetSetDigest(allAssets):null;
   const assetBytes=allAssets.length?new TextEncoder().encode(JSON.stringify(allAssets)):null;
   const studentLen=student_bytes?student_bytes.byteLength:0;
   const assetLen=assetBytes?assetBytes.byteLength:0;
@@ -162,7 +167,8 @@ async function buildSaveRequest(course,{baseRevision,saveId,now,extraAssetIds=[]
       'X-Class-Active':String(active),
       'X-Teacher-Byte-Length':String(teacher_bytes.byteLength),
       'X-Student-Byte-Length':String(studentLen),
-      ...(assetLen?{'X-Student-Assets-Byte-Length':String(assetLen)}:{})
+      ...(assetLen?{'X-Student-Assets-Byte-Length':String(assetLen)}:{}),
+      ...(signature?{'X-Student-Assets-Signature':signature}:{})
     },
     body
   };
@@ -873,3 +879,109 @@ test('student and teacher asset metadata queries use indexed UNION plans without
   assert.match(teacherPlan,/idx_media_workflows_uncommitted_asset/);
 });
 
+
+test('class asset set: unchanged saves skip reconciliation, diffs are atomic, and ownership invalidates the signature',async t=>{
+  const {context,db,queries}=sqliteEnv(t);
+  const course=baseClass('asset-set',{publication_state:'published',starts_at:1000});
+  const ids=Array.from({length:100},(_,i)=>'video-'+i);
+  const insert=db.prepare('INSERT INTO assets(id,owner_id) VALUES(?,?)');
+  for(const id of [...ids,'replacement','later'])if(id!=='later')insert.run(id,'teacher');
+  insert.run('foreign','other');
+  db.prepare("INSERT INTO rich_text_attachments(id,owner_id) VALUES('attachment:one','teacher')").run();
+  const refs=[...ids,'attachment:one'];
+  const save=async (baseRevision,saveId,assetIds,overrides={})=>call('/teacher/classes/asset-set',
+    await buildSaveRequest({...course,...overrides},{baseRevision,saveId,extraAssetIds:assetIds}),context);
+  const links=()=>db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='asset-set' ORDER BY asset_id").all().map(x=>x.asset_id);
+  const head=()=>db.prepare("SELECT teacher_revision,student_revision,last_save_id,CASE WHEN asset_set_signature IS NOT NULL THEN lower(hex(asset_set_signature)) END AS asset_set_signature,asset_set_pending_ids,teacher_data,student_data FROM class_blobs WHERE class_id='asset-set'").get();
+  const before=await save(0,'s1',refs);
+  assert.equal(before.status,200);
+  assert.deepEqual(links(),[...refs].sort());
+  assert.equal(head().asset_set_signature,await classAssetSetDigest([...refs].sort()));
+  assert.equal(head().asset_set_pending_ids,null);
+  assert.equal(db.prepare("SELECT length(asset_set_signature) AS n FROM class_blobs WHERE class_id='asset-set'").get().n,32);
+
+  // An attempted insert (including INSERT OR IGNORE) or deletion would abort.
+  db.exec(`CREATE TRIGGER test_no_asset_insert BEFORE INSERT ON class_blob_assets BEGIN SELECT RAISE(ABORT,'unexpected asset insert'); END;
+    CREATE TRIGGER test_no_asset_delete BEFORE DELETE ON class_blob_assets BEGIN SELECT RAISE(ABORT,'unexpected asset delete'); END;`);
+  queries.length=0;
+  assert.equal((await save(1,'s2',[...refs].reverse().concat(ids[0]),{title:'Renamed'})).status,200);
+  assert.equal(head().teacher_revision,2);
+  assert.ok(!queries.some(q=>/class_blob_assets|FROM assets|FROM rich_text_attachments/i.test(q)));
+  db.exec('DROP TRIGGER test_no_asset_insert; DROP TRIGGER test_no_asset_delete;');
+
+  // Fail the insert after the old association has been deleted: both the
+  // document and the association deletion must roll back, including revisions.
+  const snapshot=head(), oldLinks=links();
+  const next=[...refs.slice(1),'replacement'];
+  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON class_blob_assets WHEN NEW.asset_id='replacement' BEGIN SELECT RAISE(ABORT,'simulated association failure'); END;");
+  assert.equal((await save(2,'s3',next,{title:'Changed'})).status,503);
+  assert.deepEqual(head(),snapshot);
+  assert.deepEqual(links(),oldLinks);
+  db.exec('DROP TRIGGER test_asset_failure;');
+  assert.equal((await save(2,'s3',next,{title:'Changed'})).status,200);
+  assert.deepEqual(links(),[...next].sort());
+  assert.equal((await save(2,'stale',refs)).status,409);
+  assert.equal((await save(2,'s3',next,{title:'Changed'})).status,200);
+  assert.deepEqual(links(),[...next].sort());
+
+  // Unverified requests are never cached as valid; later uploads can be linked.
+  assert.equal((await save(3,'s4',[...next,'foreign','later'])).status,200);
+  assert.equal(head().asset_set_signature,null);
+  assert.deepEqual(links(),[...next].sort());
+  insert.run('later','teacher');
+  assert.equal((await save(4,'s5',[...next,'later'])).status,200);
+  assert.ok(links().includes('later'));
+  assert.ok(head().asset_set_signature);
+  db.prepare("UPDATE assets SET owner_id='other' WHERE id='replacement'").run();
+  assert.equal(head().asset_set_signature,null);
+  assert.ok(!links().includes('replacement'));
+  db.prepare("DELETE FROM rich_text_attachments WHERE id='attachment:one'").run();
+  assert.ok(!links().includes('attachment:one'));
+  assert.equal((await save(5,'s6',[...next,'later'])).status,200);
+  assert.ok(!links().includes('replacement'));
+  assert.ok(!links().includes('attachment:one'));
+  assert.equal((await save(6,'s7',refs,{publication_state:'draft',starts_at:null})).status,200);
+  assert.deepEqual(links(),[]);
+  assert.equal(head().asset_set_signature,await classAssetSetDigest([]));
+  assert.equal(head().asset_set_pending_ids,null);
+});
+
+test('class asset set: initial insert rolls back on association failure and pre-migration rows are lazily verified',async t=>{
+  const {context,db}=sqliteEnv(t);
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('owned','teacher')").run();
+  const course=baseClass('new-asset-class',{publication_state:'published',starts_at:1000});
+  const save=async (baseRevision,saveId)=>call('/teacher/classes/new-asset-class',
+    await buildSaveRequest(course,{baseRevision,saveId,extraAssetIds:['owned']}),context);
+  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON class_blob_assets BEGIN SELECT RAISE(ABORT,'simulated failure'); END;");
+  assert.equal((await save(0,'s1')).status,503);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM class_blobs WHERE class_id='new-asset-class'").get().n,0);
+  db.exec('DROP TRIGGER test_asset_failure;');
+  assert.equal((await save(0,'s1')).status,200);
+  // Simulate a pre-migration row with an out-of-date index.
+  db.prepare("UPDATE class_blobs SET asset_set_signature=NULL WHERE class_id='new-asset-class'").run();
+  db.prepare("DELETE FROM class_blob_assets WHERE class_id='new-asset-class'").run();
+  assert.equal((await save(1,'s2')).status,200);
+  assert.equal(db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='new-asset-class'").get().asset_id,'owned');
+});
+
+test('browser asset digest is checked before D1 and unsigned legacy saves still canonicalize',async t=>{
+  const {context,db,queries}=sqliteEnv(t);
+  const course=baseClass('signature',{publication_state:'published',starts_at:1000});
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('a','teacher'),('b','teacher')").run();
+  const opts={baseRevision:0,saveId:'s1',extraAssetIds:['b','a','a']};
+  const signed=await buildSaveRequest(course,opts);
+  assert.equal(signed.headers['X-Student-Assets-Signature'],await classAssetSetDigest(['a','b']));
+  const tampered={...signed,headers:{...signed.headers,'X-Student-Assets-Signature':await classAssetSetDigest(['a'])}};
+  queries.length=0;
+  assert.equal((await call('/teacher/classes/signature',tampered,context)).status,400);
+  assert.equal(queries.length,0);
+  const unsorted=await buildSaveRequest(course,{...opts,signed:false});
+  const badOrder={...unsorted,headers:{...unsorted.headers,'X-Student-Assets-Signature':signed.headers['X-Student-Assets-Signature']}};
+  assert.equal((await call('/teacher/classes/signature',badOrder,context)).status,400);
+  assert.equal(queries.length,0);
+  assert.equal((await call('/teacher/classes/signature',signed,context)).status,200);
+  const legacy=await buildSaveRequest({...course,title:'Legacy'},{...opts,baseRevision:1,saveId:'s2',signed:false});
+  assert.equal((await call('/teacher/classes/signature',legacy,context)).status,200);
+  assert.deepEqual(db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='signature' ORDER BY asset_id").all().map(row=>row.asset_id),['a','b']);
+  assert.equal(db.prepare("SELECT asset_set_pending_ids FROM class_blobs WHERE class_id='signature'").get().asset_set_pending_ids,null);
+});
