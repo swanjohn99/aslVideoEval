@@ -6,7 +6,7 @@ import {projectStudentStudioData} from './student-studio-projection.js';
 import {createStudentPreferencesStore,studentOrganizerData} from './student-preferences-store.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
-import {browserSortHeader,contentKindIcon,renderBrowserRows,jumpToClassYear} from '../class-browser.js';
+import {browserSortHeader,contentKindIcon,renderBrowserRows,jumpToClassYear,studentOutlineCells} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
 import {classesScheduleRange} from '../schedule-summary.js';
 import {openStudioTab} from '../studio-tab.js';
@@ -222,6 +222,13 @@ export async function startStudentClasses({
 
   function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 
+  function studentSchedule(kind,item,course){
+    const label=classesScheduleRange(kind,item,course.schedule_timezone);
+    return el('span','classes-student-date',label==='Set dates'
+      ? (kind==='assignment'?'No due date':kind==='class'?'No scheduled dates':'No end date')
+      : label);
+  }
+
   function studentClassRow(course,expanded,toggle){
     const row=el('div','accordion-row class-accordion-row');
     row.dataset.accordionId=course.id;
@@ -236,7 +243,7 @@ export async function startStudentClasses({
     expander.setAttribute('aria-label',expander.title+' for '+course.title);
 
     const name=el('div','accordion-name');
-    name.append(contentKindIcon('class'));
+    name.append(expander,contentKindIcon('class'));
     const titleBtn=button(course.title||course.name,toggle,'secondary accordion-name-button classes-student-title',false);
     titleBtn.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+(course.title||course.name));
     name.append(titleBtn);
@@ -257,18 +264,14 @@ export async function startStudentClasses({
 
     const meta=el('div','class-row-metadata');
     meta.append(organizer.associations(course,null,{clickable:canEditPrefs(),showEditButton:true}));
-    const dateLabel=classesScheduleRange('class',course,course.schedule_timezone);
-    if(dateLabel){
-      meta.append(el('span','classes-student-date',dateLabel));
-    }
 
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course})),'primary',false);
     viewBtn.setAttribute('aria-label','View '+(course.title||course.name)+' in Studio');
     actions.append(viewBtn);
 
-    row.append(expander,name,meta,actions);
-    return row;
+    return studentOutlineCells(row,{name,schedule:studentSchedule('class',course,course),
+      status:el('span','content-badge','Published'),actions,metadata:meta});
   }
 
   function studentUnitRow(unit,course,expanded,toggle){
@@ -285,21 +288,17 @@ export async function startStudentClasses({
     expander.setAttribute('aria-label',expander.title+' for '+unit.title);
 
     const name=el('div','accordion-name');
-    name.append(contentKindIcon('unit'));
+    name.append(expander,contentKindIcon('unit'));
     const titleBtn=button(unit.title,toggle,'secondary accordion-name-button classes-student-title',false);
     name.append(titleBtn);
-
-    const meta=el('div','schedule-controls');
-    const dateLabel=classesScheduleRange('unit',unit,course.schedule_timezone);
-    if(dateLabel)meta.append(el('span','classes-student-date',dateLabel));
 
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+unit.title+' in Studio');
     actions.append(viewBtn);
 
-    row.append(expander,name,meta,actions);
-    return row;
+    return studentOutlineCells(row,{name,schedule:studentSchedule('unit',unit,course),
+      status:el('span','content-badge','Published'),actions});
   }
 
   function studentContentRow(item,unit,course,match){
@@ -311,22 +310,15 @@ export async function startStudentClasses({
     name.append(titleSpan);
 
     const statusInfo=studentItemStatusBadge(item,course);
-    if(statusInfo){
-      const pill=el('span','classes-student-status',statusInfo.label);
-      pill.dataset.tone=statusInfo.tone;
-      name.append(pill);
-    }
-
-    const meta=el('div','schedule-controls');
-    const dateLabel=classesScheduleRange(item.kind,item,course.schedule_timezone);
-    if(dateLabel)meta.append(el('span','classes-student-date',dateLabel));
+    const pill=el('span','classes-student-status',statusInfo.label);
+    pill.dataset.tone=statusInfo.tone;
 
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit,item})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+item.title+' in Studio');
     actions.append(viewBtn);
 
-    row.append(name,meta,actions);
+    studentOutlineCells(row,{name,schedule:studentSchedule(item.kind,item,course),status:pill,actions});
     marked(row,match?.items.has(item.id));
     group.append(row);
     return group;
@@ -336,7 +328,7 @@ export async function startStudentClasses({
     const c=match.course;
     const searching=!!query();
     const expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
-    const card=el('article','cloud-class teaching-class classes-student-class'+(c.status==='past'?' is-archived':''));
+    const card=el('article','cloud-class teaching-class student-class classes-student-class'+(c.status==='past'?' is-archived':''));
     const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
     const row=studentClassRow(c,expanded,toggle);
     marked(row,match.title);
@@ -383,7 +375,7 @@ export async function startStudentClasses({
     const host=$('teaching-classes');
     if(!organizerReady||!host)return;
     const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
-    renderBrowserRows(host,results,renderClassCard,{preserveScheduleLabels:true});
+    renderBrowserRows(host,results,renderClassCard,{studentOutline:true});
     if(results.length)host.prepend(browserSortHeader(organizer,'classes'));
     if(!results.length){
       host.append(el('p','empty-card',query()
