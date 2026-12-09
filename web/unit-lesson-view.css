@@ -381,3 +381,9 @@
 .draft-breadcrumb-node{
   font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:16rem;
 }
+
+/* Pending media is locally playable without replacing the canonical thread. */
+.unit-pending-video-comments:empty{display:none}
+.unit-pending-video-comments{display:grid;gap:6px;max-height:35%;overflow:auto;flex-shrink:0}
+.unit-pending-video-comments .unit-comment{padding:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.unit-pending-video-comments .unit-comment p,.unit-pending-video-comments .unit-comment small{flex-basis:100%;margin:0;overflow-wrap:anywhere}
