@@ -270,13 +270,23 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      const activityPromise=typeof transport.readActivity==='function'
-        ? Promise.resolve().then(()=>transport.readActivity()).catch(()=>null)
-        : Promise.resolve(null);
-      const [remoteList,remoteActivity]=await Promise.all([transport.readRevisions(),activityPromise]);
+      const remoteList=await transport.readRevisions();
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
-      if(remoteActivity&&typeof remoteActivity==='object'){
-        assignmentActivity=remoteActivity;
+      const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+      if(hasInlineActivity){
+        const nextActivity={};
+        for(const item of remoteList){
+          if(item.activity&&Object.keys(item.activity).length){
+            nextActivity[item.class_id]=item.activity;
+          }
+        }
+        assignmentActivity=nextActivity;
+      }else if(typeof transport.readActivity==='function'){
+        const remoteActivity=await Promise.resolve().then(()=>transport.readActivity()).catch(()=>null);
+        if(closed)throw workspaceError('CLOSED','Workspace closed.');
+        if(remoteActivity&&typeof remoteActivity==='object'){
+          assignmentActivity=remoteActivity;
+        }
       }
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
 
@@ -347,7 +357,7 @@ export function createClassesAdapter({
         try{
           meta=await classStore.setSyncMeta?.({
             ...(Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
-            ...(remoteActivity&&typeof remoteActivity==='object'?{activity_by_class:assignmentActivity}:{}),
+            activity_by_class:assignmentActivity,
             last_synced_at:syncedAt
           })||meta;
         }catch{}

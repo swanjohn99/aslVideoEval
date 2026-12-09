@@ -64,7 +64,8 @@ export function createTeacherBlobTransport({
           revision:item.revision,
           student_revision:validRevision(item.student_revision)?item.student_revision:0,
           updated_at:item.updated_at??null,
-          member_count:validRevision(item.member_count)?item.member_count:0
+          member_count:validRevision(item.member_count)?item.member_count:0,
+          ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{})
         };
       });
       if(validRevision(data.assets_revision))list.assets_revision=data.assets_revision;
@@ -280,15 +281,6 @@ export function createTeacherStudioStore({
               return {ok:false,unchanged:false,assets:null,assets_revision:null};
             })
         : null;
-      const activityPromise=typeof transport.readActivity==='function'
-        ? Promise.resolve()
-            .then(()=>transport.readActivity(canScopeActive?{activeOnly:true}:undefined))
-            .then(classes=>({ok:true,classes:classes&&typeof classes==='object'?classes:{}}))
-            .catch(error=>{
-              console.warn('Teacher assignment activity refresh deferred:',error.message);
-              return {ok:false,classes:null};
-            })
-        : Promise.resolve({ok:false,classes:null});
 
       let remoteRevisions=await transport.readRevisions(canScopeActive?{active:1}:undefined);
       const remoteAssetsRev=validRevision(remoteRevisions?.assets_revision)?remoteRevisions.assets_revision:null;
@@ -306,20 +298,42 @@ export function createTeacherStudioStore({
       }
 
       const preservedInactiveOnly=canScopeActive&&!fetchedInactive;
-      const activityResult=await activityPromise;
-      if(activityResult.ok){
+      const hasInlineActivity=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
+      let activityUpdated=false;
+      if(hasInlineActivity){
+        const nextActivity={};
         if(preservedInactiveOnly){
-          // Preserve cached activity for inactive classes while replacing active classes' activity.
-          const nextActivity={};
           for(const [cid,rec] of Object.entries(localClasses)){
             if(rec?.active===0&&activityByClass[cid])nextActivity[cid]=activityByClass[cid];
           }
-          for(const [cid,map] of Object.entries(activityResult.classes)){
-            nextActivity[cid]=map;
+        }
+        for(const item of remoteRevisions){
+          if(item.activity&&Object.keys(item.activity).length){
+            nextActivity[item.class_id]=item.activity;
           }
-          activityByClass=nextActivity;
-        }else{
-          activityByClass=activityResult.classes;
+        }
+        activityByClass=nextActivity;
+        activityUpdated=true;
+      }else if(typeof transport.readActivity==='function'){
+        try{
+          const classes=await transport.readActivity(preservedInactiveOnly?{activeOnly:true}:undefined);
+          if(classes&&typeof classes==='object'){
+            if(preservedInactiveOnly){
+              const nextActivity={};
+              for(const [cid,rec] of Object.entries(localClasses)){
+                if(rec?.active===0&&activityByClass[cid])nextActivity[cid]=activityByClass[cid];
+              }
+              for(const [cid,map] of Object.entries(classes)){
+                nextActivity[cid]=map;
+              }
+              activityByClass=nextActivity;
+            }else{
+              activityByClass=classes;
+            }
+            activityUpdated=true;
+          }
+        }catch(error){
+          console.warn('Teacher assignment activity refresh deferred:',error.message);
         }
       }
 
@@ -420,7 +434,7 @@ export function createTeacherStudioStore({
         await classStore.setSyncMeta?.({
           ...(nextAssetsRev!==null?{assets_revision:nextAssetsRev}:{}),
           ...(remoteInactiveRev!==null?{inactive_classes_revision:remoteInactiveRev}:{}),
-          ...(activityResult.ok?{activity_by_class:activityByClass}:{}),
+          ...(activityUpdated?{activity_by_class:activityByClass}:{}),
           last_synced_at:syncedAt
         });
       }catch(error){console.warn('Teacher sync metadata save deferred:',error.message);}

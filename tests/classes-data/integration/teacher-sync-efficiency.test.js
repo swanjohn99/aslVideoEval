@@ -19,7 +19,8 @@ const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
-const m0133=await readFile(new URL('../../../migrations-personal/0133_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
+const m0134=await readFile(new URL('../../../migrations-personal/0134_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -30,6 +31,7 @@ function setupSqliteEnv(t){
   db.exec(m0129);
   db.exec(m0130);
   db.exec(m0131);
+  db.exec(m0133);
   db.exec(`
     CREATE TABLE assets (
       id TEXT PRIMARY KEY,
@@ -63,7 +65,7 @@ function setupSqliteEnv(t){
       write_token TEXT NOT NULL DEFAULT ''
     );
   `);
-  db.exec(m0133);
+  db.exec(m0134);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -203,7 +205,7 @@ test('P0/P1/P2 server: incremental activity counts, incremental member_count, as
     'cls-active':{'a-cls-active':{students_started:2,students_submitted:1}},
     'cls-inactive':{'a-cls-inactive':{students_started:1,students_submitted:1}}
   });
-  assert.ok(queries.some(q=>q.includes('assignment_activity_counts')));
+  assert.ok(queries.some(q=>q.includes('class_assignment_activity')));
   assert.ok(!queries.some(q=>q.includes('assignment_response_blobs')),'activity should not scan assignment_response_blobs');
 
   // Update submitted_at on s1 -> incremental trigger increments students_submitted.

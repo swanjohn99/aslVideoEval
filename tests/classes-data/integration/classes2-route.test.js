@@ -23,7 +23,8 @@ const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
-const m0133=await readFile(new URL('../../../migrations-personal/0133_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
+const m0134=await readFile(new URL('../../../migrations-personal/0134_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -34,6 +35,7 @@ function sqliteEnv(t){
   db.exec(m0129);
   db.exec(m0130);
   db.exec(m0131);
+  db.exec(m0133);
   db.exec(`
     CREATE TABLE assets (
       id TEXT PRIMARY KEY,
@@ -60,7 +62,7 @@ function sqliteEnv(t){
       status TEXT NOT NULL
     );
   `);
-  db.exec(m0133);
+  db.exec(m0134);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -722,5 +724,109 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.deepEqual(raceBody.error.locked_assignment_ids,['a2']);
   // Revision remains 2 (update was atomically blocked!)
   assert.equal(db.prepare('SELECT teacher_revision FROM class_blobs WHERE class_id=?').get('c1').teacher_revision,2);
+});
+
+test('class_assignment_activity pre-aggregates counts via triggers/backfill, serves revisions inline, and avoids scanning assignment_response_blobs',async t=>{
+  const {db,d1,queries}=sqliteEnv(t);
+  const context={...env,DB:d1};
+
+  // Seed active published class (c-active), inactive published class (c-inactive), and draft class (c-draft)
+  const activeCourse=baseClass('c-active',{title:'Active Class',publication_state:'published'});
+  const inactiveCourse=baseClass('c-inactive',{title:'Archived Class',publication_state:'published',starts_at:1000,ends_at:2000});
+  const draftCourse=baseClass('c-draft',{title:'Draft Class',publication_state:'draft'});
+
+  assert.equal((await call('/teacher/classes/c-active',await buildSaveRequest(activeCourse,{baseRevision:0,saveId:'s-act',now:3000}),context)).status,200);
+  assert.equal((await call('/teacher/classes/c-inactive',await buildSaveRequest(inactiveCourse,{baseRevision:0,saveId:'s-inact',now:3000}),context)).status,200);
+  assert.equal((await call('/teacher/classes/c-draft',await buildSaveRequest(draftCourse,{baseRevision:0,saveId:'s-draft',now:3000}),context)).status,200);
+
+  // 1. Trigger lifecycle: start, duplicate start (INSERT OR IGNORE), submit, resubmit, direct submit, unsubmit, delete
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a.1','s1','c-active','v1',1000,NULL,1000)
+  `).run();
+  // Duplicate start must not increment started count
+  db.prepare(`
+    INSERT OR IGNORE INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a.1','s1','c-active','v1',1001,NULL,1001)
+  `).run();
+  // First submit increments submitted count
+  db.prepare(`
+    UPDATE assignment_response_blobs SET submitted_at=1100, updated_at=1100 WHERE assignment_id='a.1' AND student_id='s1'
+  `).run();
+  // Resubmission must not double-count submitted
+  db.prepare(`
+    UPDATE assignment_response_blobs SET submitted_at=1200, updated_at=1200 WHERE assignment_id='a.1' AND student_id='s1'
+  `).run();
+  // Direct submit (INSERT with submitted_at IS NOT NULL) increments both
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a.1','s2','c-active','v1',1300,1300,1300)
+  `).run();
+  // Unsubmit decrements submitted only
+  db.prepare(`
+    UPDATE assignment_response_blobs SET submitted_at=NULL, updated_at=1400 WHERE assignment_id='a.1' AND student_id='s2'
+  `).run();
+  // Activity on inactive class and draft class
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a-old','s1','c-inactive','v1',500,600,600)
+  `).run();
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a-draft','s1','c-draft','v1',700,NULL,700)
+  `).run();
+
+  // 2. /teacher/classes/revisions returns inline activity without touching assignment_response_blobs
+  queries.length=0;
+  const revRes=await call('/teacher/classes/revisions',{},context);
+  assert.equal(revRes.status,200);
+  const revBody=await revRes.json();
+  const byId=Object.fromEntries(revBody.classes.map(c=>[c.class_id,c]));
+  assert.deepEqual(byId['c-active'].activity,{'a.1':{students_started:2,students_submitted:1}});
+  assert.deepEqual(byId['c-inactive'].activity,{'a-old':{students_started:1,students_submitted:1}});
+  assert.deepEqual(byId['c-draft'].activity,{'a-draft':{students_started:1,students_submitted:0}});
+  assert.ok(!queries.some(sql=>/assignment_response_blobs/.test(sql)),'revisions should not query assignment_response_blobs');
+
+  // 3. /teacher/activity supports all, ?active=1, ?published=1, and ?class_id=... without touching assignment_response_blobs
+  queries.length=0;
+  const allAct=await (await call('/teacher/activity',{},context)).json();
+  assert.deepEqual(allAct.classes,{
+    'c-active':{'a.1':{students_started:2,students_submitted:1}},
+    'c-draft':{'a-draft':{students_started:1,students_submitted:0}},
+    'c-inactive':{'a-old':{students_started:1,students_submitted:1}}
+  });
+  const activeAct=await (await call('/teacher/activity?active=1',{},context)).json();
+  assert.deepEqual(activeAct.classes,{
+    'c-active':{'a.1':{students_started:2,students_submitted:1}},
+    'c-draft':{'a-draft':{students_started:1,students_submitted:0}}
+  });
+  const publishedAct=await (await call('/teacher/activity?published=1',{},context)).json();
+  assert.deepEqual(publishedAct.classes,{
+    'c-active':{'a.1':{students_started:2,students_submitted:1}},
+    'c-inactive':{'a-old':{students_started:1,students_submitted:1}}
+  });
+  const activePublishedAct=await (await call('/teacher/activity?active=1&published=1',{},context)).json();
+  assert.deepEqual(activePublishedAct.classes,{
+    'c-active':{'a.1':{students_started:2,students_submitted:1}}
+  });
+  const singleAct=await (await call('/teacher/activity?class_id=c-active',{},context)).json();
+  assert.deepEqual(singleAct,{
+    class_id:'c-active',
+    assignments:[{assignment_id:'a.1',students_started:2,students_submitted:1}]
+  });
+  assert.ok(!queries.some(sql=>/assignment_response_blobs/.test(sql)),'activity routes should not query assignment_response_blobs');
+
+  // 4. Delete trigger decrements and removes empty class_assignment_activity row
+  db.prepare(`DELETE FROM assignment_response_blobs WHERE class_id='c-draft' AND assignment_id='a-draft' AND student_id='s1'`).run();
+  assert.equal(db.prepare('SELECT class_id FROM class_assignment_activity WHERE class_id=?').get('c-draft'),undefined);
+
+  // 5. Re-running migration backfill SQL produces identical counts from scratch
+  db.exec('DELETE FROM class_assignment_activity;');
+  db.exec(m0133);
+  const afterBackfill=await (await call('/teacher/activity',{},context)).json();
+  assert.deepEqual(afterBackfill.classes,{
+    'c-active':{'a.1':{students_started:2,students_submitted:1}},
+    'c-inactive':{'a-old':{students_started:1,students_submitted:1}}
+  });
 });
 
