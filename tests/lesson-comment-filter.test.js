@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
@@ -24,4 +25,15 @@ test('replies stay below their root in creation order, with one level and no dis
 test('malformed cyclic links do not hide comments',()=>{
   const items=[{id:'a',parent_comment_id:'b'},{id:'b',parent_comment_id:'a'}];
   assert.deepEqual(orderDiscussionThreads(items).map(x=>x.id),['a','b']);
+});
+
+test('assignment discussion uses a fixed accessible instructions header and a separate submissions heading',()=>{
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
+  assert.match(src,/<header class="unit-comments-header">.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?data-refresh.*?<\/header>/);
+  assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = assignmentDiscussion/);
+  assert.match(src,/submissionsHeading\.textContent = 'Student Submissions'/);
+  assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
+  assert.match(src,/instructionGroup\.hidden = !open/);
+  assert.match(css,/header\.assignment-instructions-header\{flex:0 0 auto/);
 });
