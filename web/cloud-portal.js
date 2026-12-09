@@ -1,5 +1,4 @@
 import {getAccountStatus} from './submission-settings.js';
-import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 
 const $ = id => document.getElementById(id);
 let status;
@@ -38,5 +37,7 @@ async function boot() {
   location.replace('/studio');
 }
 
-void runGuardedLifecycleApp({initialize: boot, pathname: location.pathname})
+// The public portal may be served at an application URL by older Workers.
+// Only authenticated application controllers need lifecycle verification.
+void boot()
   .catch(error => { showAuth(); authMessage(error.message, true); });

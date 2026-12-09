@@ -126,3 +126,44 @@ test('real policy failures remain blocking for authenticated users',async()=>{
     fetchImpl:async path=>path==='/api/auth/status'?answer({user:{id:'account-1'}}):answer({},503)}),
     /Cannot verify server lifecycle policy/);
 });
+
+test('public login shell checks auth only, even when served at an application URL', async t => {
+  const previousDocument = globalThis.document;
+  const previousLocation = globalThis.location;
+  const nodes = Object.fromEntries(['auth','landing-nav','google-sign-in','microsoft-sign-in','auth-message']
+    .map(id => [id, {hidden:true, textContent:'', classList:{toggle(){}}}]));
+  const calls = [], redirects = [];
+  globalThis.document = {
+    getElementById:id=>nodes[id],
+    body:{classList:{add(){}}}
+  };
+  // Legacy deployments can serve the public shell at a protected-looking URL.
+  globalThis.location = {
+    pathname:'/lms/',search:'?next=%2Fclasses',hash:'#login-card',
+    replace:url=>redirects.push(url)
+  };
+  t.mock.method(globalThis,'fetch',async path=>{
+    calls.push(path);
+    if(path==='/api/auth/status')return answer({
+      user:null,google_configured:true,microsoft_configured:false
+    });
+    return answer({},503);
+  });
+  try {
+    await import('../web/cloud-portal.js?public-login-regression');
+    await tick();
+    assert.deepEqual(calls,['/api/auth/status']);
+    assert.equal(nodes.auth.hidden,false);
+    assert.equal(nodes['landing-nav'].hidden,false);
+    assert.equal(nodes['google-sign-in'].hidden,false);
+    assert.equal(nodes['google-sign-in'].href,'/api/auth/google/start?next=%2Fclasses');
+    assert.equal(nodes['microsoft-sign-in'].hidden,true);
+    assert.equal(nodes['auth-message'].textContent,'');
+    assert.deepEqual(redirects,[]);
+  } finally {
+    if(previousDocument===undefined)delete globalThis.document;
+    else globalThis.document=previousDocument;
+    if(previousLocation===undefined)delete globalThis.location;
+    else globalThis.location=previousLocation;
+  }
+});
