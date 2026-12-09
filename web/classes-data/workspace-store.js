@@ -351,10 +351,11 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return result;
     },
 
-    setAssets:async assets=>{
+    setAssets:async(assets,revisionKey)=>{
       check();
       const result=await storage.updateMeta(m=>{
         m.assets=Array.isArray(assets)?copy(assets):[];
+        if(typeof revisionKey==='string')m.assets_revision_key=revisionKey;
         return m;
       });
       check();

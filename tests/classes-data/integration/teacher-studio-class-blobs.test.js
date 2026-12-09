@@ -735,3 +735,47 @@ test('createTeacherStudioStore.sync consumes inline activity from readRevisions 
   assert.equal(readActivityCalls,0,'readActivity should not be called when readRevisions includes inline activity');
   assert.deepEqual(synced.activityByClass,{'c-inline':{a1:{students_started:3,students_submitted:2}}});
 });
+
+test('createTeacherStudioStore.sync skips readAssets on warm sync when class revisions are unchanged',async()=>{
+  const c1v1=await makeCourse('c-assets','ASL Assets');
+  const c1v2=await makeCourse('c-assets','ASL Assets v2');
+  let revisions=[{class_id:'c-assets',active:1,revision:1,student_revision:1,updated_at:100,member_count:2,activity:{}}];
+  let currentCourse=c1v1;
+  let assets=[{id:'vid-1',filename:'v1.mp4',mime:'video/mp4',url:'/media/vid-1'}];
+  let readAssetsCalls=0;
+
+  const store=createTeacherStudioStore({
+    accountId:'teacher-assets-cache',
+    origin:'https://example.test',
+    storage:createMemoryClassStorage(),
+    transport:{
+      async readRevisions(){return revisions;},
+      async readAssets(){readAssetsCalls++;return assets;},
+      async readClass(classId){return {class_id:classId,active:1,revision:revisions[0].revision,student_revision:revisions[0].student_revision,course:currentCourse};}
+    }
+  });
+
+  // 1. Cold start fetches assets once
+  const first=await store.sync();
+  assert.equal(readAssetsCalls,1);
+  assert.deepEqual(first.assets.map(a=>a.id),['vid-1']);
+
+  // 2. Warm sync with unchanged class revision (even if member_count changes) skips readAssets
+  revisions=[{class_id:'c-assets',active:1,revision:1,student_revision:1,updated_at:101,member_count:3,activity:{}}];
+  const second=await store.sync();
+  assert.equal(readAssetsCalls,1,'readAssets should not be called when no class revisions changed');
+  assert.deepEqual(second.assets.map(a=>a.id),['vid-1']);
+
+  // 3. Revision change refreshes assets
+  revisions=[{class_id:'c-assets',active:1,revision:2,student_revision:2,updated_at:200,member_count:3,activity:{}}];
+  currentCourse=c1v2;
+  assets=[{id:'vid-1',filename:'v1.mp4',mime:'video/mp4',url:'/media/vid-1'},{id:'vid-2',filename:'v2.mp4',mime:'video/mp4',url:'/media/vid-2'}];
+  const third=await store.sync();
+  assert.equal(readAssetsCalls,2,'readAssets should refresh when a class revision changes');
+  assert.deepEqual(third.assets.map(a=>a.id),['vid-1','vid-2']);
+
+  // 4. Explicit forceAssets refreshes even with unchanged revisions
+  const fourth=await store.sync({forceAssets:true});
+  assert.equal(readAssetsCalls,3,'forceAssets should bypass cached assets');
+  assert.deepEqual(fourth.assets.map(a=>a.id),['vid-1','vid-2']);
+});

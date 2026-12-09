@@ -90,7 +90,7 @@ export function createStudentStudioStore({
       return extractSnapshot(await db.readAll());
     },
 
-    async sync(){
+    async sync({forceAssets=false}={}){
       const local=await db.readAll();
       const localClasses=local.classes||{};
       const remoteRevisions=await transport.readRevisions();
@@ -129,14 +129,21 @@ export function createStudentStudioStore({
         changed=true;
       }
 
-      // Refresh indexed asset metadata for enrolled published classes.
+      // Refresh indexed asset metadata only on cold start or when enrolled class revisions changed.
+      const assetsRevisionKey=remoteRevisions
+        .map(item=>`${item.class_id}:${item.revision}:${item.active}`)
+        .sort()
+        .join('|');
+      const hasCachedAssets=Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===assetsRevisionKey;
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
-      try{
-        assets=await transport.readAssets();
-        await db.updateMeta(meta=>({...meta,assets}));
-      }catch(error){
-        // Keep previously cached asset metadata if asset metadata lookup fails transiently.
-        console.warn('Student asset metadata refresh deferred:',error.message);
+      if(forceAssets||changed||!hasCachedAssets){
+        try{
+          assets=await transport.readAssets();
+          await db.updateMeta(meta=>({...meta,assets,assets_revision_key:assetsRevisionKey}));
+        }catch(error){
+          // Keep previously cached asset metadata if asset metadata lookup fails transiently.
+          console.warn('Student asset metadata refresh deferred:',error.message);
+        }
       }
 
       const next=extractSnapshot(await db.readAll());

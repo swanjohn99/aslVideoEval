@@ -145,6 +145,7 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   ]);
   let assets=[{id:'a-1',filename:'clip.mp4',mime:'video/mp4',url:'/media/a-1'}];
   const downloads=[];
+  let readAssetsCalls=0;
 
   const transport={
     async readRevisions(){return revisions;},
@@ -155,31 +156,34 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
       const course=await decodeStudentClass(entry.bytes);
       return {class_id:classId,active:entry.active,revision:entry.revision,course};
     },
-    async readAssets(){return assets;}
+    async readAssets(){readAssetsCalls++;return assets;}
   };
 
   const storage=createMemoryClassStorage();
   const store=createStudentStudioStore({accountId:'student-1',storage,transport});
 
-  // 1. Initial sync downloads both classes
+  // 1. Initial sync downloads both classes and fetches assets once
   const first=await store.sync();
   assert.equal(first.changed,true);
   assert.deepEqual(downloads,['c1','c2']);
   assert.deepEqual(first.courses.map(c=>c.id).sort(),['c1','c2']);
   assert.equal(first.assets.length,1);
+  assert.equal(readAssetsCalls,1);
 
-  // 2. Second sync with identical revisions downloads ZERO classes
+  // 2. Second sync with identical revisions downloads ZERO classes and skips readAssets
   downloads.length=0;
   const second=await store.sync();
   assert.equal(second.changed,false);
   assert.deepEqual(downloads,[]);
+  assert.equal(second.assets.length,1);
+  assert.equal(readAssetsCalls,1,'readAssets should not be called when no class revisions changed');
 
   // 3. Offline hydrate reads cached classes and assets with zero network calls
   const offline=await store.hydrate();
   assert.deepEqual(offline.courses.map(c=>c.id).sort(),['c1','c2']);
   assert.equal(offline.assets[0].id,'a-1');
 
-  // 4. c1 updates to rev 2 and c2 is unenrolled -> downloads only c1, evicts c2
+  // 4. c1 updates to rev 2 and c2 is unenrolled -> downloads only c1, evicts c2, refreshes assets
   downloads.length=0;
   revisions=[{class_id:'c1',active:1,revision:2,updated_at:200}];
   blobs.set('c1',{revision:2,active:1,bytes:e1v2.student_bytes});
@@ -191,4 +195,5 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   assert.deepEqual(third.courses.map(c=>c.id),['c1']);
   assert.equal(third.courses[0].title,'ASL 101 Revised');
   assert.equal(third.assets.length,0);
+  assert.equal(readAssetsCalls,2,'readAssets should refresh when class revisions change');
 });

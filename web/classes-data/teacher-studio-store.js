@@ -224,7 +224,7 @@ export function createTeacherStudioStore({
       return controller.flushPending(options);
     },
 
-    async sync(){
+    async sync({forceAssets=false}={}){
       // Flush any previously queued outbox saves before pulling remote updates.
       if(online()&&transport.commitClass){
         const beforeSync=await classStore.hydrate();
@@ -237,15 +237,21 @@ export function createTeacherStudioStore({
         }
       }
 
-      const localPromise=classStore.hydrate();
-      const assetsPromise=Promise.resolve()
+      const fetchAssets=()=>Promise.resolve()
         .then(()=>transport.readAssets())
         .then(list=>({ok:true,assets:Array.isArray(list)?list:[]}))
         .catch(error=>{
           console.warn('Teacher asset metadata refresh deferred:',error.message);
           return {ok:false,assets:null};
         });
-      const [local,remoteRevisions]=await Promise.all([localPromise,transport.readRevisions()]);
+
+      const local=await classStore.hydrate();
+      const hasCachedAssets=Array.isArray(local.meta?.assets)&&typeof local.meta?.assets_revision_key==='string';
+      const revisionsPromise=transport.readRevisions();
+      // On cold start (or forced refresh), fetch assets in parallel with revisions.
+      // On warm sync, wait to see if any class revision changed before querying /teacher/assets.
+      let assetsPromise=(forceAssets||!hasCachedAssets)?fetchAssets():null;
+      const remoteRevisions=await revisionsPromise;
       const hasInlineActivity=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
       if(hasInlineActivity){
         const nextActivity={};
@@ -263,6 +269,15 @@ export function createTeacherStudioStore({
           console.warn('Teacher assignment activity refresh deferred:',error.message);
         }
       }
+      const assetsRevisionKey=remoteRevisions
+        .map(item=>`${item.class_id}:${item.revision}:${item.active}`)
+        .sort()
+        .join('|');
+      const assetsRevisionChanged=!hasCachedAssets||local.meta?.assets_revision_key!==assetsRevisionKey;
+      if(!assetsPromise&&assetsRevisionChanged){
+        assetsPromise=fetchAssets();
+      }
+
       const localClasses=local.classes||{};
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
       let changed=false;
@@ -330,13 +345,15 @@ export function createTeacherStudioStore({
         await Promise.all(Array.from({length:concurrency},worker));
       }
 
-      // Refresh indexed asset metadata for published teacher classes without disturbing organizer_preferences.
-      const assetResult=await assetsPromise;
+      // Refresh indexed asset metadata only when needed, without disturbing organizer_preferences.
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
-      if(assetResult.ok){
-        assets=assetResult.assets;
-        try{await classStore.setAssets(assets);}
-        catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
+      if(assetsPromise){
+        const assetResult=await assetsPromise;
+        if(assetResult.ok){
+          assets=assetResult.assets;
+          try{await classStore.setAssets(assets,assetsRevisionKey);}
+          catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
+        }
       }
 
       const next=extractSnapshot(changed?await classStore.hydrate():local);

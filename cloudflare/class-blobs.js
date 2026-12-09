@@ -464,19 +464,23 @@ export async function loadEnrolledStudentAssets(database,userId){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
-    FROM assets v
+    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    FROM (
+      SELECT v.id
+      FROM assets v
+      WHERE v.owner_id=? AND v.archive_deleted_at IS NULL
+      UNION
+      SELECT ba.asset_id AS id
+      FROM class_blob_memberships m
+      JOIN class_blobs b ON b.class_id=m.class_id
+      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    ) ids
+    JOIN assets v ON v.id=ids.id
     WHERE v.archive_deleted_at IS NULL
-      AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
-      AND (
-        v.owner_id=?
-        OR EXISTS(
-          SELECT 1 FROM class_blob_memberships m
-          JOIN class_blobs b ON b.class_id=m.class_id
-          JOIN class_blob_assets ba ON ba.class_id=b.class_id
-          WHERE ba.asset_id=v.id AND m.user_id=?
-            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-        )
+      AND NOT EXISTS(
+        SELECT 1 FROM media_workflows w
+        WHERE w.asset_id=v.id AND w.asset_id IS NOT NULL AND w.status<>'committed'
       )
     ORDER BY v.id
   `).bind(userId,userId).all();
@@ -498,18 +502,22 @@ export async function loadTeacherPublishedAssets(database,teacherId){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
-    FROM assets v
+    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    FROM (
+      SELECT v.id
+      FROM assets v
+      WHERE v.owner_id=? AND v.archive_deleted_at IS NULL
+      UNION
+      SELECT ba.asset_id AS id
+      FROM class_blobs b
+      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    ) ids
+    JOIN assets v ON v.id=ids.id
     WHERE v.archive_deleted_at IS NULL
-      AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
-      AND (
-        v.owner_id=?
-        OR EXISTS(
-          SELECT 1 FROM class_blobs b
-          JOIN class_blob_assets ba ON ba.class_id=b.class_id
-          WHERE ba.asset_id=v.id AND b.teacher_id=?
-            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-        )
+      AND NOT EXISTS(
+        SELECT 1 FROM media_workflows w
+        WHERE w.asset_id=v.id AND w.asset_id IS NOT NULL AND w.status<>'committed'
       )
     ORDER BY v.id
   `).bind(teacherId,teacherId).all();

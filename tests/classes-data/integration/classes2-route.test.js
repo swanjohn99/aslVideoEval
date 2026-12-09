@@ -24,6 +24,7 @@ const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
+const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -49,6 +50,7 @@ function sqliteEnv(t){
       archive_expires_at INTEGER,
       archive_deleted_at INTEGER
     );
+    CREATE INDEX assets_owner ON assets(owner_id);
     CREATE TABLE rich_text_attachments (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
@@ -60,6 +62,7 @@ function sqliteEnv(t){
       status TEXT NOT NULL
     );
   `);
+  db.exec(m0134);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -825,5 +828,45 @@ test('class_assignment_activity pre-aggregates counts via triggers/backfill, ser
     'c-active':{'a.1':{students_started:2,students_submitted:1}},
     'c-inactive':{'a-old':{students_started:1,students_submitted:1}}
   });
+});
+
+test('student and teacher asset metadata queries use indexed UNION plans without full scans on assets or media_workflows',async t=>{
+  const {db,d1,queries}=sqliteEnv(t);
+  const context={...env,DB:d1};
+  const studentUser={id:'student-1',email:'s1@example.edu',display_name:'Student One',onboarding_pending:0};
+
+  // Seed teacher assets (committed, uncommitted workflow, archived) + student-owned asset + unrelated user asset
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,archive_deleted_at) VALUES('v-class','teacher','class.mp4',NULL)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,archive_deleted_at) VALUES('v-uncommitted','teacher','pending.mp4',NULL)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,archive_deleted_at) VALUES('v-deleted','teacher','old.mp4',999)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,archive_deleted_at) VALUES('v-student','student-1','mine.mp4',NULL)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,filename,archive_deleted_at) VALUES('v-other','other-teacher','other.mp4',NULL)`).run();
+  db.prepare(`INSERT INTO media_workflows(id,asset_id,status) VALUES('wf-1','v-uncommitted','uploading')`).run();
+  db.prepare(`INSERT INTO media_workflows(id,asset_id,status) VALUES('wf-2','v-class','committed')`).run();
+
+  const course=baseClass('c-media',{title:'Media Class',publication_state:'published'});
+  assert.equal((await call('/teacher/classes/c-media',await buildSaveRequest(course,{baseRevision:0,saveId:'s-media',extraAssetIds:['v-class','v-uncommitted','v-deleted']}),context)).status,200);
+  db.prepare(`INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m-1','c-media','s1@example.edu','student-1',1000)`).run();
+
+  // Verify student & teacher endpoints return exact authorized, committed, non-deleted assets
+  queries.length=0;
+  const studentRes=await call('/student/assets',{},context,studentUser);
+  assert.equal(studentRes.status,200);
+  assert.deepEqual((await studentRes.json()).assets.map(a=>a.id),['v-class','v-student']);
+  const studentSql=queries.at(-1);
+
+  queries.length=0;
+  const teacherRes=await call('/teacher/assets',{},context);
+  assert.equal(teacherRes.status,200);
+  assert.deepEqual((await teacherRes.json()).assets.map(a=>a.id),['v-class']);
+  const teacherSql=queries.at(-1);
+
+  // Verify SQLite EXPLAIN QUERY PLAN performs zero full table scans on assets or media_workflows
+  const studentPlan=db.prepare('EXPLAIN QUERY PLAN '+studentSql).all('student-1','student-1').map(r=>r.detail).join('\n');
+  const teacherPlan=db.prepare('EXPLAIN QUERY PLAN '+teacherSql).all('teacher','teacher').map(r=>r.detail).join('\n');
+  assert.doesNotMatch(studentPlan,/\bSCAN\s+(assets|media_workflows)\b/i,`Unexpected full scan in student assets plan:\n${studentPlan}`);
+  assert.doesNotMatch(teacherPlan,/\bSCAN\s+(assets|media_workflows)\b/i,`Unexpected full scan in teacher assets plan:\n${teacherPlan}`);
+  assert.match(studentPlan,/idx_media_workflows_uncommitted_asset/);
+  assert.match(teacherPlan,/idx_media_workflows_uncommitted_asset/);
 });
 
