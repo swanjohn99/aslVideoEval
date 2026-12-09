@@ -351,11 +351,20 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return result;
     },
 
-    setAssets:async(assets,{revision}={})=>{
+    setAssets:async(assets,revisionOrOptions)=>{
       check();
       const result=await storage.updateMeta(m=>{
         m.assets=Array.isArray(assets)?copy(assets):[];
-        if(Number.isSafeInteger(revision)&&revision>=0)m.assets_revision=revision;
+        if(typeof revisionOrOptions==='string'){
+          m.assets_revision_key=revisionOrOptions;
+        }else if(revisionOrOptions&&typeof revisionOrOptions==='object'){
+          if(Number.isSafeInteger(revisionOrOptions.revision)&&revisionOrOptions.revision>=0){
+            m.assets_revision=revisionOrOptions.revision;
+          }
+          if(typeof revisionOrOptions.revisionKey==='string'){
+            m.assets_revision_key=revisionOrOptions.revisionKey;
+          }
+        }
         return m;
       });
       check();
@@ -367,6 +376,9 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       const result=await storage.updateMeta(m=>{
         if(patch.assets_revision!==undefined&&Number.isSafeInteger(patch.assets_revision)&&patch.assets_revision>=0){
           m.assets_revision=patch.assets_revision;
+        }
+        if(typeof patch.assets_revision_key==='string'){
+          m.assets_revision_key=patch.assets_revision_key;
         }
         if(patch.inactive_classes_revision!==undefined&&Number.isSafeInteger(patch.inactive_classes_revision)&&patch.inactive_classes_revision>=0){
           m.inactive_classes_revision=patch.inactive_classes_revision;

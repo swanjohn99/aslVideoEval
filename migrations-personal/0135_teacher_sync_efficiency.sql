@@ -120,10 +120,6 @@ BEGIN
     ON CONFLICT(teacher_id) DO UPDATE SET inactive_classes_revision = inactive_classes_revision + 1;
 END;
 
--- 3. Indexes for active/inactive class metadata separation and uncommitted workflow checks
+-- 3. Index for active/inactive class metadata separation
 CREATE INDEX IF NOT EXISTS idx_class_blobs_teacher_active
     ON class_blobs (teacher_id, marked_for_deletion, active, class_id);
-
-CREATE INDEX IF NOT EXISTS idx_media_workflows_uncommitted_asset
-    ON media_workflows (asset_id)
-    WHERE status <> 'committed' AND asset_id IS NOT NULL;

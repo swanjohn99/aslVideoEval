@@ -20,7 +20,8 @@ const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
-const m0134=await readFile(new URL('../../../migrations-personal/0134_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
+const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -46,6 +47,7 @@ function setupSqliteEnv(t){
       archive_expires_at INTEGER,
       archive_deleted_at INTEGER
     );
+    CREATE INDEX assets_owner ON assets(owner_id);
     CREATE TABLE rich_text_attachments (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
@@ -66,6 +68,7 @@ function setupSqliteEnv(t){
     );
   `);
   db.exec(m0134);
+  db.exec(m0135);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
