@@ -35,5 +35,9 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   assert.match(src,/submissionsHeading\.textContent = 'Student Submissions'/);
   assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
   assert.match(src,/instructionGroup\.hidden = !open/);
+  assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/header>/);
+  assert.match(src,/\$\('\[data-fixed-add-instruction\]'\)\.hidden = !\(assignment && canAddInstruction\)/);
+  assert.match(src,/\$\('\[data-fixed-add-instruction\]'\)\.onclick = \(\) => openComposer\(\{standalone:true,instruction:true\}\)/);
+  assert.doesNotMatch(src,/instructionGroup\.append\(addInstruction\(\)\)/);
   assert.match(css,/header\.assignment-instructions-header\{flex:0 0 auto/);
 });
