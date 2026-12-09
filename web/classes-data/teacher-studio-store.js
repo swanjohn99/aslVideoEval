@@ -410,7 +410,6 @@ export function createTeacherStudioStore({
         await Promise.all(Array.from({length:concurrency},worker));
       }
 
-      let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       if(assetsPromise){
         const assetResult=await assetsPromise;
         if(assetResult?.ok&&!assetResult.unchanged&&Array.isArray(assetResult.assets)){
@@ -421,7 +420,6 @@ export function createTeacherStudioStore({
               revision:assetResult.assets_revision??undefined,
               ...(!preservedInactiveOnly?{revisionKey:assetsRevisionKey}:{})
             });
-            assets=assetResult.assets;
           }catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
         }
       }
@@ -438,7 +436,7 @@ export function createTeacherStudioStore({
       controller.notifySync?.({syncedAt,origin:'teacher-studio'});
 
       const next=extractSnapshot(await classStore.hydrate());
-      return {...next,assets,lastSyncedAt:syncedAt,changed,synced:true};
+      return {...next,assets:next.assets,lastSyncedAt:syncedAt,changed,synced:true};
     },
 
     async saveItemContent(classId,itemId,patch={},now=Date.now()){

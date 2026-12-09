@@ -168,6 +168,7 @@ export function createStudentResponseStore({
       const localMap=local.classes||{};
       const knownRevision=classId?null:local.meta?.response_sync_revision;
       const remoteList=await transport.readRevisions(classId,{knownRevision});
+      if(!Array.isArray(remoteList))throw Error('Invalid student response revision list');
       let changed=false,complete=true;
 
       for(const meta of remoteList){
@@ -175,6 +176,8 @@ export function createStudentResponseStore({
         const upToDate=existing&&
           existing.student_revision===meta.student_revision&&
           existing.teacher_revision===meta.teacher_revision&&
+          (existing.started_at??null)===(meta.started_at??null)&&
+          (existing.submitted_at??null)===(meta.submitted_at??null)&&
           (existing.published_at??null)===(meta.published_at??null)&&
           Boolean(existing.locked)===Boolean(meta.locked)&&
           existing.assignment_version===meta.assignment_version;
