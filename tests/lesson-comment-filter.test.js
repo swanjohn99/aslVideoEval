@@ -30,7 +30,7 @@ test('malformed cyclic links do not hide comments',()=>{
 test('assignment discussion uses a fixed accessible instructions header and a separate submissions heading',()=>{
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
-  assert.match(src,/<header class="unit-comments-header">.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?data-refresh.*?<\/header>/);
+  assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
   assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = assignmentDiscussion/);
   assert.match(src,/submissionsHeading\.textContent = 'Student Submissions'/);
   assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
