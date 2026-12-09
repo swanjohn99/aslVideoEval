@@ -35,7 +35,10 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   assert.match(src,/submissionsHeading\.textContent = isTeacher \? 'Student Submissions' : 'Your responses'/);
   assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
   assert.match(src,/instructionGroup\.hidden = !open/);
-  assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/header>/);
+  assert.match(src,/<div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2>.*?<\/h2><button[^>]*data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/div><\/div><\/header>/);
+  assert.match(css,/\.assignment-instructions-header \.unit-instructions-actions\{[^}]*display:flex;[^}]*flex-wrap:wrap;[^}]*align-items:center;[^}]*max-width:100%/);
+  assert.match(css,/\.unit-instructions-actions\[hidden\]\{display:none!important\}/);
+  assert.match(css,/\.unit-fixed-add-instruction\[hidden\]\{display:none!important\}/);
   assert.match(src,/const fixedAddInstruction = \$\('\[data-fixed-add-instruction\]'\);\s*fixedAddInstruction\.hidden = true;/);
   assert.match(src,/const setOpen = open => \{\s*instructionsOpen = open;\s*instructionGroup\.hidden = !open;\s*fixedAddInstruction\.hidden = !\(open && canAddInstruction\);/);
   assert.match(src,/setOpen\(instructionsOpen\);\s*toggle\.onclick = \(\) => \{\s*setOpen\(!instructionsOpen\);/);
