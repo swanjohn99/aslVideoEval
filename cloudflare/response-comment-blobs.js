@@ -614,6 +614,31 @@ function filterVisibleComments(items,{isAuthor,stripQuizKeys=false}={}){
     });
 }
 
+// Stable across draft-only saves, teacher replies, and array reordering.
+async function publishedCommentMetadata(items){
+  const visible=filterVisibleComments(items,{isAuthor:false}).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
+    ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(canonical(visible))));
+  return {count:visible.length,signature:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')};
+}
+
+export async function setStudentThreadReview(database,teacherId,lessonId,studentId,{class_id,expected_student_revision,done},now=Date.now()){
+  if(!validId(teacherId)||!validId(lessonId)||!validId(studentId)||!validId(class_id)||
+     !validRev(expected_student_revision)||typeof done!=='boolean'){
+    throw err('INVALID_REQUEST','Invalid student thread review.',400);
+  }
+  const db=primary(database);
+  if(!await isClassTeacher(db,teacherId,class_id))throw err('FORBIDDEN','Only the class teacher can review this thread.',403);
+  const result=await db.prepare(`
+    UPDATE lesson_student_comment_blobs
+    SET reviewed_at=?
+    WHERE class_id=? AND lesson_id=? AND student_id=? AND student_revision=? AND published_comment_count>0
+  `).bind(done?now:null,class_id,lessonId,studentId,expected_student_revision).run();
+  if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Student activity changed. Refresh comments and review again.',409);
+  return {student_id:studentId,student_revision:expected_student_revision,reviewed_at:done?now:null};
+}
+
 async function authorizeLessonReader(db,userId,classId){
   if(await isClassTeacher(db,userId,classId))return {isTeacher:true};
   if(await isEnrolledStudent(db,userId,classId))return {isTeacher:false};
@@ -674,7 +699,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
 
   const studentRows=isTeacher||!commentsPrivate
     ?(await db.prepare(`
-        SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at
+        SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at,published_comment_count,reviewed_at
         FROM lesson_student_comment_blobs
         WHERE lesson_id=? AND class_id=?
         ORDER BY student_id
@@ -691,18 +716,29 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
 
   const rawTeacherComments=teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
   const teacherComments=filterVisibleComments(rawTeacherComments,{isAuthor:isTeacher,stripQuizKeys:!isTeacher});
+  const backfill=[];
   const studentThreads=await Promise.all(studentRows.map(async row=>{
     const rawStudentComments=await gunzipJson(row.student_comments_data,[]);
     const rawTeacherReplies=await gunzipJson(row.teacher_replies_data,[]);
+    if(isTeacher&&row.published_comment_count==null){
+      const meta=await publishedCommentMetadata(rawStudentComments);
+      backfill.push(db.prepare(`UPDATE lesson_student_comment_blobs SET published_comment_count=?,published_comment_signature=?
+        WHERE class_id=? AND lesson_id=? AND student_id=? AND student_revision=? AND published_comment_count IS NULL`)
+        .bind(meta.count,meta.signature,classId,lessonId,row.student_id,row.student_revision));
+    }
     return {
       student_id:row.student_id,
       student_name:userNames.get(row.student_id)||'Student',
       student_revision:row.student_revision,
       teacher_revision:row.teacher_revision,
+      ...(isTeacher?{reviewed_at:row.reviewed_at??null}:{}),
       comments:filterVisibleComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId}),
       teacher_replies:filterVisibleComments(rawTeacherReplies,{isAuthor:isTeacher})
     };
   }));
+  // Lazy one-time migration using the BLOBs already loaded for the teacher.
+  // The revision guard prevents overwriting a newer student save.
+  if(backfill.length)await db.batch(backfill);
 
   return {
     lesson_id:lessonId,
@@ -790,21 +826,24 @@ export async function saveStudentLessonComments(
     });
   }
   const compressed=await gzipJson(validated);
+  const published=await publishedCommentMetadata(validated);
   const nextRevision=currentRev+1;
 
   if(!existing){
     await db.prepare(`
       INSERT INTO lesson_student_comment_blobs(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
-        last_student_request_id,student_comments_data,teacher_replies_data,updated_at
-      ) VALUES(?,?,?,1,0,?,?,NULL,?)
-    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now).run();
+        last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature
+      ) VALUES(?,?,?,1,0,?,?,NULL,?,?,?)
+    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature).run();
   }else{
     const result=await db.prepare(`
       UPDATE lesson_student_comment_blobs
-      SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?
-      WHERE lesson_id=? AND student_id=? AND student_revision=?
-    `).bind(compressed,nextRevision,client_request_id,now,lessonId,studentId,currentRev).run();
+      SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
+        reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
+        published_comment_count=?,published_comment_signature=?
+      WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=?
+    `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,lessonId,studentId,class_id,currentRev).run();
     if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
   }
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,replayed:false};

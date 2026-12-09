@@ -77,3 +77,6 @@
   .workspace.teacher-library-discussion #unit-discussion>.unit-comments{grid-row:2}
   .workspace.teacher-right-navigation #studio-content-tabs button{flex-basis:auto}
 }
+
+.teacher-content-review-count{font-size:.7rem;color:var(--muted);font-weight:500}
+.teacher-content-review-count.is-reviewed{color:var(--mint,#54a982)}

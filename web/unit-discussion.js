@@ -5,6 +5,7 @@ import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
 
 import {sortAndFilterThreadComments} from './lesson-comment-filter.js';
+import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
@@ -161,14 +162,15 @@ export function composerModeLabels({isStudyMaterial = false, hasVideo = false} =
   };
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onReviewCounts = null}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
+  const reviewsSaving=new Set();
   let composerOpen = false;
   let activeCheckpoint = null, checkpointSubmitting = false;
   let videoWarningDismissed = false;
-  let commentSort = entry?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
+  let commentSort = 'chronological';
   const effectiveBackHref = backHref || (fromClasses ? '/classes2' : null);
   const isLibraryEntry = item => Boolean(item?.is_library_entry && item?.id);
   const isBlobLesson = item => Boolean((item?.class_blobs && item?.class_id && item?.id) || isLibraryEntry(item));
@@ -846,16 +848,53 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     updateTimeline();
   }
 
+  function groupedReviewMode(){
+    return Boolean(isTeacher&&blobState&&selected?.class_blobs&&!isDraftIsolated&&!isLibraryEntry(selected)&&
+      (selected.is_assignment||blobState.comments_private));
+  }
+  async function toggleStudentReview(group){
+    if(reviewsSaving.has(group.student_id))return;
+    const target=selected, targetState=blobState;
+    reviewsSaving.add(group.student_id);renderComments();
+    try{
+      const result=await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments/${encodeURIComponent(group.student_id)}/review`,{
+        method:'POST',body:JSON.stringify({class_id:target.class_id,expected_student_revision:group.student_revision,done:group.reviewed_at==null})
+      });
+      if(destroyed||selected!==target||blobState!==targetState)return;
+      const thread=blobState.student_threads.find(t=>t.student_id===group.student_id);
+      if(thread)thread.reviewed_at=result.reviewed_at;
+      say('');
+    }catch(error){
+      if(!destroyed&&selected===target){await loadComments();say(error.message,true);}
+    }finally{
+      reviewsSaving.delete(group.student_id);
+      if(!destroyed&&selected===target)renderComments();
+    }
+  }
   function renderComments() {
     const list = $('[data-comments]');
     list.replaceChildren();
     syncComposerLabels();
-    const {items: visible, hiddenByStudent} = sortAndFilterThreadComments(comments, {
-      filter: commentFilter,
-      sortMode: commentSort,
+    const grouped=groupedReviewMode();
+    const groups=grouped?groupStudentReviews(comments,blobState.student_threads):[];
+    const counts=grouped?reviewCounts(groups):null;
+    const controls=$('.unit-header-controls');
+    controls.hidden=grouped;
+    // Private teacher threads always show all student comments; no hidden responses.
+    const {items: ordered, hiddenByStudent} = sortAndFilterThreadComments(comments, {
+      filter: grouped?'all':commentFilter,
+      sortMode: grouped?'by_student':commentSort,
       isTeacher,
       userId
     });
+    const visible=grouped?[...ordered.filter(c=>c.is_teacher||c.is_prompt),...groups.flatMap(g=>g.items)]:ordered;
+    const groupBodies=new Map(), groupFooters=new Map();
+    if(grouped){
+      const progress=document.createElement('p');progress.className='unit-review-progress';
+      progress.textContent=`${counts.remaining} remaining · ${counts.reviewed} reviewed`;
+      progress.setAttribute('role','status');list.append(progress);
+      onReviewCounts?.(selected,counts);
+    }
     if (!visible.length) {
       const empty = document.createElement('p');
       empty.className = 'unit-comment-empty';
@@ -1120,7 +1159,27 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         article.append(repliesBox);
       }
 
-      list.append(article);
+      if(grouped&&!item.is_teacher&&!item.is_prompt){
+        let section=groupBodies.get(item.author_id);
+        if(!section){
+          const group=groups.find(g=>g.student_id===item.author_id);
+          const reviewed=group.reviewed_at!=null;
+          if(reviewed&&!list.querySelector('.unit-reviewed-divider')){
+            const divider=document.createElement('h3');divider.className='unit-reviewed-divider';divider.textContent=`Reviewed · ${counts.reviewed}`;list.append(divider);
+          }
+          section=document.createElement('section');section.className='unit-student-review'+(reviewed?' is-reviewed':'');
+          const header=document.createElement('header');header.className='unit-student-review-heading';
+          const name=document.createElement('strong');name.textContent=group.student_name;
+          const state=document.createElement('span');state.textContent=reviewed?'Reviewed':'Pending review';header.append(name,state);
+          const footer=document.createElement('button');footer.type='button';footer.className='quiet small unit-review-done';
+          footer.textContent=reviewsSaving.has(group.student_id)?'Saving…':reviewed?'Reopen review':'✓ Review done';
+          footer.disabled=reviewsSaving.has(group.student_id)||!Number.isSafeInteger(group.student_revision);
+          footer.onclick=()=>void toggleStudentReview(group);
+          section.append(header,footer);list.append(section);
+          groupBodies.set(item.author_id,section);groupFooters.set(item.author_id,footer);
+        }
+        section.insertBefore(article,groupFooters.get(item.author_id));
+      }else list.append(article);
 
       if (!item.is_teacher && !item.is_prompt && hiddenByStudent.has(item.author_id) && !renderedStudentHiddenNote.has(item.author_id)) {
         const remainingForStudent = visible.filter(v => v.author_id === item.author_id);
@@ -1209,7 +1268,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     player.load();
     selected = next;
     comments = [];
-    commentSort = next?.is_assignment && isTeacher ? 'assignment_first' : 'chronological';
+    blobState=null;
+    commentSort = 'chronological';
     $('[data-sort]').value = commentSort;
     updateHeaderMeta(next);
     const isPrivate = Boolean(next?.is_assignment || next?.comments_private);
