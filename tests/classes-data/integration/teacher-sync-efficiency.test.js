@@ -379,7 +379,7 @@ test('P1 cooldown: Studio app applies 30-60s focus/visibility cooldown and activ
   assert.match(appJs,/const FOCUS_SYNC_COOLDOWN_MS = 45_000;/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'focus'\}\)/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'visibility'\}\)/);
-  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive\}\)/);
+  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive,localOnly,maxAgeMs:/);
 });
 
 test('0136: student response index, revision triggers and unchanged request skip historical enumeration',async t=>{
@@ -537,10 +537,10 @@ test('D1 first instrumentation bounds a plain SELECT and preserves native first 
   assert.equal(collector.snapshot().rows_read,1);
 });
 
-test('student passive permission and organization refreshes propagate the reason',async()=>{
+test('student passive permission refreshes propagate the reason to shared class sync',async()=>{
   const app=await readFile(new URL('../../../web/app.js',import.meta.url),'utf8');
   assert.match(app,/refreshResponsePermissions\(\{reason:'focus'\}\)/);
   assert.match(app,/refreshResponsePermissions\(\{reason:'visibility'\}\)/);
-  assert.match(app,/refreshStudentOrganization\(\{reason:'focus'\}\)/);
+  assert.match(app,/await refreshCloudWorkspace\(\{reason\}\)/);
   assert.match(app,/lastPolicyAssignment===id&&Date\.now\(\)-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS/);
 });

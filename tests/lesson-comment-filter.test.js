@@ -32,7 +32,7 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
   assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
   assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = assignmentDiscussion/);
-  assert.match(src,/submissionsHeading\.textContent = 'Student Submissions'/);
+  assert.match(src,/submissionsHeading\.textContent = isTeacher \? 'Student Submissions' : 'Your responses'/);
   assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
   assert.match(src,/instructionGroup\.hidden = !open/);
   assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/header>/);
@@ -49,5 +49,5 @@ test('teacher discussion exposes a working position selector beside Refresh',()=
   assert.match(src,/data-refresh[^>]*>↻ Refresh<\/button><div[^>]*data-panel-side-toggle[^>]*role="group"/);
   assert.match(src,/data-studio-panel-side="left" aria-pressed="false"/);
   assert.match(src,/data-studio-panel-side="right" aria-pressed="true"/);
-  assert.match(src,/\$\('\[data-panel-side-toggle\]'\)\.hidden = !isTeacher/);
+  assert.match(src,/syncStudioPositionButtons\(root, root\.closest\('\.workspace'\)\?\.dataset\.studioPanelSide \|\| 'right'\)/);
 });

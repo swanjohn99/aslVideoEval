@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync,readFileSync} from 'node:fs';
-import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
 import {handleLms} from '../cloudflare/lms.js';
@@ -80,10 +79,10 @@ test('handleLifecycleRoute serves capabilities and GET/POST /api/teacher/workspa
 });
 
 test('full migrations-personal schema has no orphaned triggers and supports media uploads and asset reads',async()=>{
-  const dir=new URL('../migrations-personal',import.meta.url);
+  const dir=new URL('../migrations-personal/',import.meta.url);
   const db=new DatabaseSync(':memory:');
   for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort()){
-    db.exec(readFileSync(join(dir.pathname,file),'utf8'));
+    db.exec(readFileSync(new URL(file,dir),'utf8'));
   }
   const tables=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map(r=>r.name));
   const triggers=db.prepare("SELECT name,tbl_name,sql FROM sqlite_master WHERE type='trigger'").all();
