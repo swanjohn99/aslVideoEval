@@ -35,3 +35,16 @@ BEGIN
   SELECT OLD.student_id, 1 WHERE OLD.student_id IS NOT NEW.student_id
   ON CONFLICT(student_id) DO UPDATE SET revision = revision + 1;
 END;
+
+-- During migration-before-Worker deployment, an older Worker may publish
+-- without setting the new revision. Maintain the token atomically for that
+-- narrow compatibility path. New draft writes never include this column.
+CREATE TRIGGER student_feedback_legacy_publication
+AFTER UPDATE OF published_feedback_data ON assignment_response_blobs
+WHEN OLD.published_feedback_revision IS NEW.published_feedback_revision
+  AND OLD.published_feedback_data IS NOT NEW.published_feedback_data
+BEGIN
+  UPDATE assignment_response_blobs
+  SET published_feedback_revision = MAX(published_feedback_revision+1,teacher_revision)
+  WHERE assignment_id=NEW.assignment_id AND student_id=NEW.student_id;
+END;
