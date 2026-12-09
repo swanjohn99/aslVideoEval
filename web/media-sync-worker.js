@@ -4,9 +4,10 @@ import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createTeacherStudioStore,createTeacherBlobTransport} from './classes-data/teacher-studio-store.js';
+import {createCommentController} from './classes-data/comment-controller.js';
 import {publishTeacherVideoComment,commentRetryable} from './comment-sync.js';
 
-let store,manager,accountId,teacherStore,channel,started=false,stopped=false,timer=null,running=null,again=false;
+let store,manager,accountId,teacherStore,commentController,channel,started=false,stopped=false,timer=null,running=null,again=false;
 const publicationAbort=new AbortController(),reported=new Map();
 const errorData=error=>({message:error?.message||String(error),code:error?.code,status:error?.status});
 function report(job,{broadcast=true}={}){
@@ -54,7 +55,8 @@ async function publishReady(){
     try{
       const auth=await request('/api/auth/status');
       if(String(auth.user?.id||'')!==accountId)throw Object.assign(Error('Sign in to the original account to resume'),{status:401});
-      const result=await publishTeacherVideoComment({job:current,request,
+      commentController||=createCommentController({accountId,isTeacher:true,request,online:()=>!studioConnectivity.isOffline()});
+      const result=await publishTeacherVideoComment({job:current,request:commentController.request,
         teacherStore:teacherStore||=createTeacherStudioStore({accountId,online:()=>!studioConnectivity.isOffline(),
           transport:createTeacherBlobTransport({fetchImpl:(path,options)=>fetch(path,{...options,signal:publicationAbort.signal})})})});
       const saved=await store.updateJob(current.id,{commentPublication:{...intent,state:'synced',error:null,nextAttemptAt:0}},accountId);
@@ -113,7 +115,7 @@ const methods={
     const saved=await store.updateJob(id,{commentPublication:{...job.commentPublication,state:'queued',attempts:0,nextAttemptAt:0,error:null}},accountId);
     report(saved);wakeComments();
   },
-  async stop(){stopped=true;publicationAbort.abort();if(timer!==null)clearTimeout(timer);channel?.close();teacherStore?.close();await manager.stop();}
+  async stop(){stopped=true;publicationAbort.abort();if(timer!==null)clearTimeout(timer);channel?.close();commentController?.close();teacherStore?.close();await manager.stop();}
 };
 for(const name of ['enqueue','acceptMedia','retry','discard','awaitSynced','pumpQueue','ensureWorkflow'])
   methods[name]=(...args)=>manager[name](...args);

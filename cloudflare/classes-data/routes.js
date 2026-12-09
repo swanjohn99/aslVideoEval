@@ -571,7 +571,8 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     const forcePrivate=url.searchParams.get('private')==='1';
     if(!lessonId||!classId)return error('INVALID_REQUEST','lesson_id and class_id are required',400);
     try{
-      return reply(await loadLessonComments(env.DB,userId,lessonId,classId,{forcePrivate}));
+      const studentIds=url.searchParams.has('student_ids')?(url.searchParams.get('student_ids')||'').split(',').filter(Boolean):null;
+      return reply(await loadLessonComments(env.DB,userId,lessonId,classId,{forcePrivate,studentIds,includeTeacher:url.searchParams.get('teacher')!=='0'}));
     }catch(e){return handleBlobError(e,'Lesson comments load failed');}
   }
 
