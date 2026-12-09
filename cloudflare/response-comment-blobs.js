@@ -520,17 +520,21 @@ export async function saveTeacherFeedback(
   const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
   const nextLocked=lock||publish?1:existing.locked;
 
+  // Draft writes do not touch the published snapshot at all. On publication,
+  // use the teacher's next monotonic version as a student-visible token only
+  // when the published bytes change (safe for clients from before the rollout).
+  const publishedSet=publish?`published_feedback_data=?,published_at=?,
+        published_feedback_revision=CASE WHEN published_feedback_data IS NOT ?
+          THEN MAX(published_feedback_revision+1,teacher_revision+1)
+          ELSE published_feedback_revision END,`:'';
+  const publishedParams=publish?[nextPublishedBlob,nextPublishedAt,nextPublishedBlob]:[];
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
-    SET teacher_feedback_data=?,published_feedback_data=?,published_at=?,
-        published_feedback_revision=CASE WHEN ? THEN
-          CASE WHEN published_feedback_data IS NOT ? THEN published_feedback_revision+1 ELSE published_feedback_revision END
-          ELSE published_feedback_revision END,
+    SET teacher_feedback_data=?,${publishedSet}
         locked=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?
     WHERE assignment_id=? AND student_id=? AND teacher_revision=?
   `).bind(
-    nextTeacherBlob,nextPublishedBlob,nextPublishedAt,
-    publish?1:0,nextPublishedBlob,
+    nextTeacherBlob,...publishedParams,
     nextLocked,nextRevision,client_request_id,now,
     assignmentId,studentId,existing.teacher_revision
   ).run();
