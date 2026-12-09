@@ -55,7 +55,14 @@ One row per `class_id`:
   blobs in a single `application/octet-stream` request delimited by
   `X-Teacher-Byte-Length`, `X-Student-Byte-Length`, and `X-Class-Active`
   headers. The Worker checks header bounds and gzip framing without
-  decompressing or parsing JSON, and stores both opaque blobs in `class_blobs`.
+  decompressing or parsing JSON at the route boundary. Existing-class saves
+  load the authorized class head and activity in one joined SELECT, compare
+  compressed student bytes in SQLite without returning the old student BLOB,
+  and fetch the old teacher BLOB only when publication/activity requires
+  server-side assignment-lock validation. Unchanged student columns are
+  omitted from the revision-guarded UPDATE; changed bytes (including NULL
+  transitions) advance the student revision. The final atomic assignment-lock
+  and asset-set guards remain in place.
 
 ### Deletion cleanup
 

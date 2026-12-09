@@ -207,6 +207,99 @@ test('per-class save and delete routes reject cross-origin, invalid headers, len
   assert.equal(routesSource.includes('projectStudentClass'),false);
 });
 
+
+test('existing class saves use one joined read and update student columns only when their bytes change',async t=>{
+  const {context,db,d1,queries}=sqliteEnv(t);
+  const path='/teacher/classes/save-efficient';
+  const draft=baseClass('save-efficient');
+  // Observe actual UPDATE OF semantics, not merely unchanged column values.
+  db.exec(
+    'CREATE TABLE student_column_updates(n INTEGER NOT NULL);'+
+    'INSERT INTO student_column_updates VALUES(0);'+
+    'CREATE TRIGGER audit_student_column_updates AFTER UPDATE OF student_data,student_revision ON class_blobs '+
+    'BEGIN UPDATE student_column_updates SET n=n+1; END;'
+  );
+  const studentUpdates=()=>db.prepare('SELECT n FROM student_column_updates').get().n;
+  const head=()=>db.prepare("SELECT teacher_revision,student_revision,student_data FROM class_blobs WHERE class_id='save-efficient'").get();
+  const save=async(course,baseRevision,saveId)=>{
+    const options=await buildSaveRequest(course,{baseRevision,saveId});
+    queries.length=0;
+    const response=await call(path,options,context);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const assertSaveQueries=studentChanged=>{
+    assert.equal(queries.length,2,queries.join('\n'));
+    assert.match(queries[0],/LEFT JOIN class_assignment_activity/);
+    assert.match(queries[0],/student_data IS NOT \?/);
+    assert.match(queries[1],/UPDATE class_blobs/);
+    assert.equal(/student_data\s*=/.test(queries[1]),studentChanged);
+    assert.equal(/student_revision\s*=/.test(queries[1]),studentChanged);
+  };
+
+  await save(draft,0,'create');
+  const editedDraft={...draft,title:'Draft renamed'};
+  assert.equal((await save(editedDraft,1,'draft-edit')).student_revision,0);
+  assertSaveQueries(false);
+  assert.equal(studentUpdates(),0);
+  assert.equal(head().student_data,null);
+
+  const published={...editedDraft,publication_state:'published',starts_at:1000};
+  assert.equal((await save(published,2,'publish')).student_revision,1);
+  assertSaveQueries(true);
+  assert.equal(studentUpdates(),1);
+  const oldStudent=head().student_data;
+  assert.ok(oldStudent?.length);
+
+  const teacherOnly={...published,favorite:!published.favorite,tags:['new-tag']};
+  const receipt=await save(teacherOnly,3,'teacher-only');
+  assert.equal(receipt.student_revision,1);
+  assertSaveQueries(false);
+  assert.equal(studentUpdates(),1);
+  assert.deepEqual(head().student_data,oldStudent);
+
+  assert.deepEqual(await save(teacherOnly,3,'teacher-only'),receipt);
+  assert.equal(queries.length,1);
+  assert.equal(studentUpdates(),1);
+  const stale=await call(path,await buildSaveRequest(teacherOnly,{baseRevision:3,saveId:'stale'}),context);
+  assert.equal(stale.status,409);
+  const otherOwner=await call(path,await buildSaveRequest(teacherOnly,{baseRevision:4,saveId:'other-owner'}),context,{...defaultTeacher,id:'other'});
+  assert.equal(otherOwner.status,409);
+  assert.equal(head().teacher_revision,4);
+
+  const studentEdit={...teacherOnly,title:'Published title changed'};
+  assert.equal((await save(studentEdit,4,'student-edit')).student_revision,2);
+  assertSaveQueries(true);
+  assert.equal(studentUpdates(),2);
+  assert.notDeepEqual(head().student_data,oldStudent);
+
+  const unpublished={...studentEdit,publication_state:'draft',starts_at:null};
+  assert.equal((await save(unpublished,5,'unpublish')).student_revision,3);
+  assertSaveQueries(true);
+  assert.equal(head().student_data,null);
+  assert.equal(studentUpdates(),3);
+  assert.equal((await save({...unpublished,title:'Draft again'},6,'draft-again')).student_revision,3);
+  assertSaveQueries(false);
+  assert.equal(studentUpdates(),3);
+
+  // No old student BLOB is returned; an unpublished class without
+  // assignment activity also does not return the old teacher BLOB.
+  let selected;
+  const inspectDb={...d1,prepare:sql=>{
+    const statement=d1.prepare(sql);
+    if(!sql.includes('AS student_changed'))return statement;
+    return {bind:(...params)=>{
+      const bound=statement.bind(...params);
+      return {...bound,first:async()=>{selected=await bound.first();return selected;}};
+    }};
+  }};
+  const response=await call(path,await buildSaveRequest(unpublished,{baseRevision:7,saveId:'inspect-draft'}),{...context,DB:inspectDb});
+  assert.equal(response.status,200);
+  assert.equal(selected.teacher_data,null);
+  assert.equal(selected.was_published,0);
+  assert.equal(Object.hasOwn(selected,'student_data'),false);
+});
+
 test('per-class routes persist teacher_data and sanitized student_data, isolate student_revision from draft edits, and clean up deletions',async t=>{
   const {context,db,d1,queries}=sqliteEnv(t);
 
@@ -648,12 +741,15 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.equal((await call('/teacher/activity?class_id=unknown',{},context)).status,404);
 
   // 2. Modifying a1 protected fields (description, video, pre-lock comments, settings), moving a1, or deleting a1 is rejected with 409 ASSIGNMENT_LOCKED
+  queries.length=0;
   const mutatedPrompt=structuredClone(published);
   mutatedPrompt.units[0].items[0].description='Changed instructions!';
   mutatedPrompt.units[0].items[0].definition_revision=await definitionRevision(mutatedPrompt.units[0].items[0]);
   res=await call('/teacher/classes/c1',await buildSaveRequest(mutatedPrompt,{baseRevision:1,saveId:'s-prompt'}),context);
   assert.equal(res.status,409);
   assert.equal((await res.json()).error.code,'ASSIGNMENT_LOCKED');
+  assert.equal(queries.length,1);
+  assert.match(queries[0],/LEFT JOIN class_assignment_activity/);
 
   const mutatedPreLock=structuredClone(published);
   mutatedPreLock.units[0].items[0].comments=[];

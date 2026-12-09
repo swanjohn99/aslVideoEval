@@ -14,16 +14,6 @@ const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
 const primary=db=>db.withSession?.('first-primary')??db;
 
-function bytesEqual(a,b){
-  if(a===b)return true;
-  if(!a||!b)return false;
-  const ua=a instanceof Uint8Array?a:new Uint8Array(a);
-  const ub=b instanceof Uint8Array?b:new Uint8Array(b);
-  if(ua.byteLength!==ub.byteLength)return false;
-  for(let i=0;i<ua.byteLength;i++)if(ua[i]!==ub[i])return false;
-  return true;
-}
-
 async function gunzipClassJson(blob){
   const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
   const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_CLASS_JSON_BYTES);
@@ -82,12 +72,16 @@ function parseClassActivityJson(raw){
   }
 }
 
+function startedAssignmentIds(raw){
+  const activity=parseClassActivityJson(raw);
+  return new Set(Object.keys(activity).filter(id=>activity[id].students_started>0));
+}
+
 async function loadStartedAssignmentIds(db,classId){
   const row=await db.prepare(
     'SELECT activity_json FROM class_assignment_activity WHERE class_id=?'
   ).bind(classId).first();
-  const activity=parseClassActivityJson(row?.activity_json);
-  return new Set(Object.keys(activity).filter(id=>activity[id].students_started>0));
+  return startedAssignmentIds(row?.activity_json);
 }
 
 export async function loadTeacherClassAssignmentActivity(database,teacherId,classId){
@@ -256,10 +250,23 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     return receipt;
   }
 
-  const existing=await db.prepare(
-    'SELECT teacher_id,teacher_revision,student_revision,active,last_save_id,student_data,marked_for_deletion FROM class_blobs WHERE class_id=?'
-  ).bind(classId).first();
-  if(!existing||existing.teacher_id!==teacherId||existing.marked_for_deletion===1)throw changed();
+  // One consistent read of the class head and pre-aggregated activity.
+  // SQLite compares compressed bytes (including NULL transitions) without
+  // returning the old student BLOB. Do not return the old teacher document
+  // for a retry/conflict or an unpublished class with no assignment activity.
+  const existing=await db.prepare(`
+    SELECT b.teacher_revision,b.student_revision,b.active,b.last_save_id,
+      b.student_data IS NOT NULL AS was_published,
+      CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
+      CASE WHEN b.teacher_revision=? AND
+        (b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}')
+        THEN b.teacher_data END AS teacher_data,
+      a.activity_json
+    FROM class_blobs b
+    LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
+    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+  `).bind(base_revision,student_data,base_revision,classId,teacherId).first();
+  if(!existing)throw changed();
   if(existing.teacher_revision===revision&&existing.last_save_id===save_id){
     return {class_id:classId,revision:existing.teacher_revision,student_revision:existing.student_revision,active:existing.active,save_id};
   }
@@ -267,17 +274,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   // Authoritative assignment-lock check: only inspect class JSON when the class is
   // published (students could start concurrently) or already has started assignments.
-  const startedIds=await loadStartedAssignmentIds(db,classId);
+  const startedIds=startedAssignmentIds(existing.activity_json);
   let changedOrDeletedIds=[];
-  if(existing.student_data!==null||startedIds.size>0){
-    const existingTeacherRow=await db.prepare(
-      'SELECT teacher_data FROM class_blobs WHERE class_id=? AND teacher_id=?'
-    ).bind(classId,teacherId).first();
-    if(!existingTeacherRow?.teacher_data)throw changed();
+  if(existing.was_published||startedIds.size>0){
+    if(!existing.teacher_data)throw changed();
     let existingCourse,incomingCourse;
     try{
       [existingCourse,incomingCourse]=await Promise.all([
-        gunzipClassJson(existingTeacherRow.teacher_data),
+        gunzipClassJson(existing.teacher_data),
         gunzipClassJson(teacher_data)
       ]);
     }catch{
@@ -290,8 +294,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }
   }
 
-  const oldStudent=existing.student_data?new Uint8Array(existing.student_data):null;
-  const studentChanged=!bytesEqual(oldStudent,student_data);
+  const studentChanged=Boolean(existing.student_changed);
   const nextStudentRevision=studentChanged?existing.student_revision+1:existing.student_revision;
 
   // Build atomic SQL activity guard so a concurrent student start cannot be overwritten.
@@ -310,12 +313,15 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   let receipt=null;
   try{
+    // Omit unchanged student columns; share all revision, lock and asset guards.
+    const studentSetSql=studentChanged?'student_revision=?,student_data=?,':'';
+    const studentSetParams=studentChanged?[nextStudentRevision,student_data]:[];
     const result=await db.prepare(`
       UPDATE class_blobs
-      SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?,asset_set_signature=?,
+      SET active=?,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSetSql}updated_at=?,asset_set_signature=?,
           asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
-    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,assetSignature,assetSignature,assetIdsJson,classId,teacherId,base_revision,...activityGuardParams).run();
+    `).bind(active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,classId,teacherId,base_revision,...activityGuardParams).run();
     const changes=result?.meta?.changes??result?.changes??0;
     if(changes===0){
       const head=await db.prepare(
