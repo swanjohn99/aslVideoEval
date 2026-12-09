@@ -5,7 +5,7 @@ import {defaultAssessment,validateAssessment,validateInstructionalContent,public
 import {definitionRevision,validateWorkspace} from '../../../shared/classes-data/model.js';
 import {applyCommand,findEntity} from '../../../web/classes-data/render-model.js';
 async function createExamples(){
-  let workspace={schema_version:1,teacher_id:'teacher:example',revision:0,classes:[],archive_catalog:[]};
+  let workspace={schema_version:1,teacher_id:'teacher:example',revision:0,classes:[]};
   workspace=applyCommand(workspace,{type:'create',kind:'class',entity:{id:'c',title:'Class'}}).workspace;
   workspace=applyCommand(workspace,{type:'create',kind:'unit',target_id:'c',entity:{id:'u',title:'Unit'}}).workspace;
   workspace=applyCommand(workspace,{type:'create',kind:'assignment',target_id:'u',entity:{id:'a',title:'Assignment'}}).workspace;
@@ -111,4 +111,11 @@ test('Classes2 keeps assignment response guidance and delegates instructional au
   assert.match(discussion,/data-video-warning-play/);
   assert.match(discussion,/notice\.hasRestrictions && !videoWarningDismissed/);
   assert.match(discussion,/classList\.add\('is-slim'\)/);
+});
+
+test('workspace validation rejects obsolete archive catalog fields',async()=>{
+  const workspace={schema_version:1,teacher_id:'teacher:example',revision:0,classes:[]};
+  await validateWorkspace(workspace);
+  await assert.rejects(validateWorkspace({...workspace,archive_catalog:[]}));
+  await assert.rejects(validateWorkspace({...workspace,archive_catalog_revision:0}));
 });
