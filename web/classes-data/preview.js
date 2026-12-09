@@ -32,7 +32,7 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
   }
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefRevision=0,prefValue=null;
+let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 const query=()=>$('class-search').value.trim();
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
@@ -47,31 +47,31 @@ function refreshOrganizer(){
     await organizer.load(account,'teaching',courses());organizerReady=true;renderRows();
   }).catch(e=>error(e.message));
 }
-// This is an in-process compatibility port, not a network request. No legacy
-// endpoint is ever fetched. Unknown methods/paths fail closed.
-async function organizerRequest(path,options={}){
-  const method=options.method||'GET',body=options.body?JSON.parse(options.body):{};
-  if(path==='/api/class-labels'&&method==='GET')return adapter.organizer();
-  if(path==='/api/class-organizer-preferences/teaching'){
-    if(method==='GET')return {revision:prefRevision,value:prefValue||adapter.organizer().selection};
-    if(method==='PUT'){
-      prefValue=body.value;
-      if(canEdit())await adapter.setOrganizerPreferences('teaching',body.value);
-      return {revision:++prefRevision,value:prefValue};
-    }
-  }
-  const match=/^\/api\/class-labels\/classes\/([^/]+)\/(tags|favorite)$/.exec(path);
-  if(match&&method==='PUT'){
-    const id=decodeURIComponent(match[1]);
-    if(!courses().some(c=>c.id===id&&!c.read_only&&!c.archived_at))throw Error('Class is unavailable.');
-    if(match[2]==='tags')await command({type:'tags',target_id:id,tags:body.tags});
-    else await command({type:'favorite',target_id:id,favorite:body.favorite});
-    refreshOrganizer();
-    return {favorite:body.favorite};
-  }
-  throw Error('Unsupported Classes 2 operation.');
+function requireEditableClass(id){
+  if(!courses().some(c=>c.id===id&&!c.read_only&&!c.archived_at))throw Error('Class is unavailable.');
 }
-const organizer=createClassOrganizer({host:$('class-organizer'),request:organizerRequest,onChange:()=>renderRows(),onClearSearch:()=>{$('class-search').value='';searchClasses.clear();searchUnits.clear();},onError:error,onJump:year=>jumpToClassYear($('teaching-classes'),year)});
+const organizerOperations={
+  getOrganization(){
+    const data=adapter.organizer();
+    return {...data,selection:prefValue||data.selection};
+  },
+  async saveSelection(value){
+    prefValue=value;
+    if(canEdit())await adapter.setOrganizerPreferences('teaching',value);
+  },
+  async setTags(id,tags){
+    requireEditableClass(id);
+    await command({type:'tags',target_id:id,tags});
+    refreshOrganizer();
+  },
+  async setFavorite(id,favorite){
+    requireEditableClass(id);
+    await command({type:'favorite',target_id:id,favorite});
+    refreshOrganizer();
+    return {favorite};
+  }
+};
+const organizer=createClassOrganizer({host:$('class-organizer'),operations:organizerOperations,onChange:()=>renderRows(),onClearSearch:()=>{$('class-search').value='';searchClasses.clear();searchUnits.clear();},onError:error,onJump:year=>jumpToClassYear($('teaching-classes'),year)});
 async function run(fn){
   if(busy)return;
   error('');try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
