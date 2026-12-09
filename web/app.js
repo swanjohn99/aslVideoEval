@@ -1196,30 +1196,9 @@ async function toggleTeacherContent(item) {
 function renderProgress(view = buildSubmissionView()) {
   syncTeacherContentPanel();
   updateTeacherUploadVisibility();
-  const sidebarHeading = document.querySelector('#video-list-panel .video-list-heading h2');
-  if (cloudStorage && isLmsTeacher && studioDraftTarget) {
-    if (sidebarHeading) sidebarHeading.textContent = studioDraftTarget.kind === 'lesson' ? 'Draft lesson' : 'Draft assignment';
-    $('studio-content-tabs').hidden = true;
-    $('assignment-inbox').hidden = true;
-    $('video-list').hidden = false;
-    $('studio-lessons-panel').hidden = true;
-    const list = $('video-list');
-    list.replaceChildren();
-    const card = element('div', 'video-list-card selected draft-isolated-card');
-    card.dataset.entryId = studioDraftTarget.item.id;
-    const title = element('strong', '', studioDraftTarget.item.title || 'Untitled draft');
-    const kindLabel = studioDraftTarget.kind === 'lesson' ? 'Lesson' : 'Assignment';
-    const stateLabel = studioDraftTarget.item.publication_state === 'draft' ? 'Draft' : 'In draft class/unit';
-    const meta = element('span', 'muted', `${stateLabel} · ${kindLabel}`);
-    const pathNote = element('small', 'muted', `${studioDraftTarget.course.title || studioDraftTarget.course.name} › ${studioDraftTarget.unit.title}`);
-    card.append(title, meta, pathNote);
-    const notice = element('p', 'muted draft-isolated-note', 'Published classes are temporarily disconnected while viewing this draft.');
-    const exitBtn = button('Return to published classes', () => { void exitStudioDraftMode(); }, 'primary small');
-    exitBtn.dataset.exitDraftSidebar = '1';
-    list.append(card, notice, exitBtn);
-    return;
-  }
-  if (sidebarHeading && sidebarHeading.textContent !== 'Videos') sidebarHeading.textContent = 'Videos';
+  // Isolated drafts have no content navigation. The breadcrumb and discussion
+  // already provide context and a way back to published classes.
+  if (cloudStorage && isLmsTeacher && studioDraftTarget) return;
   if (studioTabbed()) $('studio-content-tabs').hidden = false;
   const tabbed=studioTabbed();
   const lessonsActive=tabbed && studioKind==='lessons';
