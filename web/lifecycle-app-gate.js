@@ -76,12 +76,11 @@ export async function runGuardedLifecycleApp({
   if(!caps.writes_available){
     onMaintenance({document,window});return 'maintenance';
   }
-  const classesSurface=/^\/classes(?:\/|$)/.test(pathname);
-  if(!isClipResponseStudioPath(pathname)&&!classesSurface){
+  if(!isClipResponseStudioPath(pathname)){
     await initialize();return 'started';
   }
   let started=false,closed=false;
-  const session=createSession({locks,...(classesSurface?{prefix:'clipresponse:classes:v1:'}:{}),onChange:snapshot=>{
+  const session=createSession({locks,onChange:snapshot=>{
     if(started&&!closed&&snapshot.state==='lost') window?.location?.reload?.();
   }});
   const close=()=>{closed=true;session.release();};
@@ -94,6 +93,6 @@ export async function runGuardedLifecycleApp({
     catch(error){close();throw error;}
   };
   if(await session.acquire(identity.id)){await begin();return 'started';}
-  onBlocked({session,accountId:identity.id,onReady:begin,document,window,surface:classesSurface?'Classes':'Studio'});
+  onBlocked({session,accountId:identity.id,onReady:begin,document,window,surface:'Studio'});
   return 'blocked';
 }

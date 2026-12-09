@@ -174,7 +174,7 @@ async function handleRequest(request, env) {
     if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
   }
   let studioShellUser = null;
-  if (['/studio','/student','/index.html','/classes','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
+  if (['/studio','/student','/index.html','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
     const user = await actorFor(request,env.DB);
     studioShellUser = user;
     const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));

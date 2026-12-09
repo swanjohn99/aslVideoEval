@@ -388,12 +388,8 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
 
 test('Classes 2 generates unique stable invitation links, enrolls students, tracks member_count, and blocks removed students',async t=>{
   const {context,db,d1}=sqliteEnv(t);
-  // Minimal legacy tables required by classInvitationRoute lookup/policy checks
+  // Only the lifecycle policy is needed in addition to the blob schema.
   db.exec(`
-    CREATE TABLE classes (id TEXT PRIMARY KEY, name TEXT, publication_state TEXT, owner_id TEXT, deleted_at INTEGER);
-    CREATE TABLE class_invitations (class_id TEXT PRIMARY KEY, code TEXT UNIQUE);
-    CREATE TABLE class_memberships (id TEXT PRIMARY KEY, class_id TEXT, email TEXT, user_id TEXT, created_at INTEGER);
-    CREATE TABLE class_invitation_removals (class_id TEXT, user_id TEXT, PRIMARY KEY(class_id, user_id));
     CREATE TABLE lifecycle_policy (singleton INTEGER PRIMARY KEY, active_protocol INTEGER, writes_available INTEGER);
     INSERT INTO lifecycle_policy(singleton, active_protocol, writes_available) VALUES(1, 2, 1);
   `);
