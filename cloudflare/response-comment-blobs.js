@@ -592,6 +592,7 @@ function validateCommentArray(items,{requireTarget=false}={}){
       id:item.id,
       timestamp,
       parent_comment_id,
+      ...(typeof item.instruction==='boolean'?{instruction:item.instruction}:{}),
       comment_kind,
       ...(question?{question}:{}),
       body,

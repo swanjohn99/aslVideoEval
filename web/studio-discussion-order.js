@@ -1,0 +1,28 @@
+// Presentation only; server-side visibility is enforced before these records arrive.
+const compareCreated = (a,b) => (Number(a.created_at)||0)-(Number(b.created_at)||0) || String(a.id).localeCompare(String(b.id));
+export function partitionStudioDiscussion(comments,{isAssignment=false}={}){
+  const instructions=[],discussion=[];
+  for(const item of comments||[]){
+    // Older assignment-wide teacher notes were instructions/clarifications.
+    const instruction=item.is_prompt || (item.is_teacher && (item.is_study_material ||
+      item.instruction===true || (isAssignment && item.instruction!==false && !item.parent_comment_id)));
+    (instruction?instructions:discussion).push(item);
+  }
+  instructions.sort((a,b)=>Number(Boolean(b.is_prompt))-Number(Boolean(a.is_prompt))||compareCreated(a,b));
+  return {instructions,discussion};
+}
+export function orderDiscussionThreads(comments){
+  const ordered=[...(comments||[])].sort(compareCreated);
+  const byId=new Map(ordered.map(c=>[c.id,c]));
+  const rootId=c=>{
+    const seen=new Set([c.id]);let current=c;
+    while(current.parent_comment_id && byId.has(current.parent_comment_id)){
+      if(seen.has(current.parent_comment_id))return c.id;
+      seen.add(current.parent_comment_id);current=byId.get(current.parent_comment_id);
+    }
+    return current.id;
+  };
+  const children=new Map();
+  for(const c of ordered){const root=rootId(c);if(root!==c.id){if(!children.has(root))children.set(root,[]);children.get(root).push(c);}}
+  return ordered.filter(c=>rootId(c)===c.id).flatMap(c=>[c,...(children.get(c.id)||[])]);
+}

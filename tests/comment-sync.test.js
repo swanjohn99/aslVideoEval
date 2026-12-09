@@ -38,3 +38,19 @@ test('reply retains original student and timestamp',async()=>{
 test('permanent errors stop automatic retry',()=>{
   assert.equal(commentRetryable({status:401}),false);assert.equal(commentRetryable({code:'WORKSPACE_CHANGED'}),false);assert.equal(commentRetryable({status:503}),true);
 });
+
+test('explicit independent teacher comment does not modify an unlocked assignment definition',async()=>{
+  const calls=[];
+  await publishTeacherVideoComment({job:job({}, {instruction:false}), request:async(path,options)=>{
+    calls.push([path,options]);return {student_threads:[],teacher_comments:[],teacher_revision:1};
+  },teacherStore:{saveItemContent:async()=>{throw Error('must not modify definition');}}});
+  assert.match(calls[1][0],/teacher-comments$/);
+  assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,false);
+});
+test('post-lock instruction stays in discussion blob and keeps instructional identity',async()=>{
+  const calls=[];
+  await publishTeacherVideoComment({job:job({locked:true},{instruction:true}),request:async(path,options)=>{
+    calls.push([path,options]);return {teacher_comments:[],teacher_revision:2};
+  }});
+  assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,true);
+});
