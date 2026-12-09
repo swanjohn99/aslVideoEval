@@ -42,9 +42,10 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   assert.match(css,/header\.assignment-instructions-header\{flex:0 0 auto/);
 });
 
-test('teacher assignment header exposes an unwired right/left control beside Refresh',()=>{
+test('teacher discussion exposes a working position selector beside Refresh',()=>{
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/data-refresh[^>]*>↻ Refresh<\/button><button[^>]*data-panel-side-toggle[^>]*disabled hidden>Right \/ Left<\/button>/);
-  assert.match(src,/\$\('\[data-panel-side-toggle\]'\)\.hidden = !\(assignmentDiscussion && isTeacher\)/);
-  assert.doesNotMatch(src,/\$\('\[data-panel-side-toggle\]'\)\.onclick/);
+  assert.match(src,/data-refresh[^>]*>↻ Refresh<\/button><div[^>]*data-panel-side-toggle[^>]*role="group"/);
+  assert.match(src,/data-studio-panel-side="left" aria-pressed="false"/);
+  assert.match(src,/data-studio-panel-side="right" aria-pressed="true"/);
+  assert.match(src,/\$\('\[data-panel-side-toggle\]'\)\.hidden = !isTeacher/);
 });

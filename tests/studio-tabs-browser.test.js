@@ -38,6 +38,26 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       // Collapse is a layout operation: retain the actual mounted video and discussion.
       const video=await page.locator('#unit-discussion .unit-player video').elementHandle();
       const discussion=await page.locator('#unit-comments-panel').elementHandle();
+      const divider=page.locator('#studio-panel-divider');
+      const left=page.locator('[data-studio-panel-side="left"]');
+      const right=page.locator('[data-studio-panel-side="right"]');
+      await right.click();
+      await divider.dblclick();
+      const initial=await page.locator('#unit-comments-panel').boundingBox();
+      const grip=await divider.boundingBox();
+      await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);
+      await page.mouse.down();await page.mouse.move(grip.x-65,grip.y+grip.height/2,{steps:5});await page.mouse.up();
+      const resized=await page.locator('#unit-comments-panel').boundingBox();
+      assert.ok(resized.width>initial.width+30);
+      await left.click();
+      const moved=await page.locator('#unit-comments-panel').boundingBox();
+      const main=await page.locator('#unit-discussion .unit-watch').boundingBox();
+      assert.ok(moved.x+moved.width<=main.x+2);
+      assert.ok(Math.abs(moved.width-resized.width)<2);
+      assert.equal(await left.getAttribute('aria-pressed'),'true');
+      assert.equal(await video.evaluate(node=>node===document.querySelector('#unit-discussion .unit-player video')),true);
+      assert.equal(await discussion.evaluate(node=>node===document.getElementById('unit-comments-panel')),true);
+      await right.click();await divider.dblclick();
       await header.click();
       assert.equal(await page.locator('#unit-comments-panel').isVisible(),false);
       const item=page.locator('#lesson-list .teacher-content-button[data-entry-id="lesson:'+lessonId+'"]');
