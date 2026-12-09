@@ -36,7 +36,7 @@
 .workspace.teacher-content-expanded #video-list-panel{padding:8px 10px}
 .workspace.teacher-content-expanded #video-list-panel>.video-list-heading,
 .workspace.teacher-content-expanded #studio-content-tabs,
-.workspace.teacher-content-expanded #studio-assignments-panel,
+.workspace.teacher-content-expanded #video-list,
 .workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
 .workspace.teacher-content-compact:not(.teacher-content-expanded) #unit-discussion>.unit-comments{display:none!important}
 .workspace.teacher-library-discussion #video-list-panel{display:none!important}
