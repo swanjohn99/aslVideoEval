@@ -38,6 +38,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = null;
     this.teacherClassStore = null;
     this.lastTeacherProjection = null;
+    this.lastTeacherSyncAt = 0;
     this.pendingOperationalState = null;
     this.attachmentUploads=createAttachmentUploadAdapter(this);
     this.offlineMediaGrants = createOfflineMediaGrantStore();
@@ -77,6 +78,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = null;
     this.teacherClassStore?.close(); this.teacherClassStore = null;
     this.lastTeacherProjection = null;
+    this.lastTeacherSyncAt = 0;
     this.pendingOperationalState = null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
@@ -100,6 +102,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.teacherClassStore = createTeacherStudioStore({
         accountId:user.id,
         onChange:detail=>{
+          if (Number(detail?.syncedAt || 0) > this.lastTeacherSyncAt) {
+            this.lastTeacherSyncAt = Number(detail.syncedAt);
+          }
           this.lastTeacherSnapshot = null;
           this.lastTeacherProjection = null;
           this.onTeacherClassUpdated?.(detail);
@@ -251,12 +256,12 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastStudentProjection = projected;
     return projected;
   }
-  async loadTeacherClassBlobs({sync = true} = {}) {
+  async loadTeacherClassBlobs({sync = true, activeOnly = false} = {}) {
     if (!this.teacherClassStore) throw new Error('Sign in is required.');
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
-        snapshot = await this.teacherClassStore.sync();
+        snapshot = await this.teacherClassStore.sync({activeOnly});
         studioConnectivity.reportSuccess();
       } catch (error) {
         if (error?.status && error.status < 500) throw error;
@@ -265,6 +270,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       }
     } else {
       snapshot = await this.teacherClassStore.hydrate();
+    }
+    if (Number(snapshot?.lastSyncedAt || 0) > this.lastTeacherSyncAt) {
+      this.lastTeacherSyncAt = Number(snapshot.lastSyncedAt);
     }
     this.lastTeacherSnapshot = snapshot;
     const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {
@@ -285,7 +293,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   prefetchTeacherWorkspaceMetadata() {
     if (this.view !== 'teaching' || studioConnectivity.isOffline()) return null;
     if (this.pendingOperationalState?.view === 'teaching') return this.pendingOperationalState.promise;
-    const promise = this.request('/api/teacher/workspace-metadata').catch(error => {
+    const promise = this.request('/api/teacher/workspace-metadata?include_assets=0').catch(error => {
       if (error?.status && error.status < 500) throw error;
       return null;
     });
@@ -345,7 +353,7 @@ export class CloudflareStorage extends CloudCacheStorage {
             this.pendingOperationalState = null;
             operational = await pending;
           } else {
-            operational = await this.request('/api/teacher/workspace-metadata');
+            operational = await this.request('/api/teacher/workspace-metadata?include_assets=0');
           }
         } catch (error) {
           if (error?.status && error.status < 500) throw error;

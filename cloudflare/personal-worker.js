@@ -12,6 +12,7 @@ import {applications, appPermission, appFromPath, routeApplication, safeNext} fr
 import {actorFor, deleteSession, sessionCookie} from './session.js';
 import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
+import {createD1MetricsCollector,instrumentD1} from './d1-metrics.js';
 
 const routes = {
   '/grant': '/grant.html', '/invite': '/class-invitation.html',
@@ -223,7 +224,15 @@ async function handleRequest(request, env) {
 }
 export default {
   async fetch(request, env) {
-    return withReleaseHeader(await handleRequest(request, env), env);
+    const url = new URL(request.url);
+    const trackD1 = Boolean(env?.DB && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')));
+    if (!trackD1) return withReleaseHeader(await handleRequest(request, env), env);
+    const highReadThreshold = Number(env.D1_HIGH_READ_THRESHOLD) > 0 ? Number(env.D1_HIGH_READ_THRESHOLD) : undefined;
+    const collector = createD1MetricsCollector({route: url.pathname, method: request.method, highReadThreshold});
+    const instrumentedEnv = {...env, DB: instrumentD1(env.DB, collector)};
+    const response = await handleRequest(request, instrumentedEnv);
+    collector.logIfExpensive();
+    return withReleaseHeader(collector.attachHeaders(response), env);
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };

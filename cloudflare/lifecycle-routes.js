@@ -50,7 +50,10 @@ export async function handleLifecycleRoute(req,env,user,path) {
     return error('CLIENT_UPDATE_REQUIRED','Lifecycle writes are temporarily unavailable.',426);
   try{
     if(path==='/api/teacher/workspace-metadata'){
-      if(req.method==='GET') return respond(await loadWorkspaceMetadata(env,user));
+      if(req.method==='GET'){
+        const includeAssets=new URL(req.url).searchParams.get('include_assets')!=='0';
+        return respond(await loadWorkspaceMetadata(env,user,{includeAssets}));
+      }
       if(req.method!=='POST') return error('BAD_REQUEST','Unsupported workspace metadata request.',405);
       return respond(await saveWorkspaceMetadata(env,user,requireV2(await req.json())));
     }

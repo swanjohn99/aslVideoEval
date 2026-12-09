@@ -176,9 +176,15 @@ export function createClassesAdapter({
   async function hydrateLocal(){
     const data=await classStore.hydrate();
     meta=data.meta||{organizer_preferences:{}};
+    if(meta.activity_by_class&&typeof meta.activity_by_class==='object'){
+      assignmentActivity=structuredClone(meta.activity_by_class);
+    }
     if(owns()){
       records=data.classes||{};
       for(const [id,rec] of Object.entries(records)){
+        if(Number.isSafeInteger(rec.member_count)&&rec.member_count>=0){
+          memberCounts.set(id,rec.member_count);
+        }
         if(isStaleOutbox(rec.outbox)&&typeof classStore.discardOutbox==='function'){
           const wasPending=!['conflict','rejected'].includes(rec.outbox.status);
           records[id]=await classStore.discardOutbox(id,rec.serial);
@@ -188,6 +194,9 @@ export function createClassesAdapter({
     }else{
       const readOnlyRecords={};
       for(const [id,rec] of Object.entries(data.classes||{})){
+        if(Number.isSafeInteger(rec.member_count)&&rec.member_count>=0){
+          memberCounts.set(id,rec.member_count);
+        }
         if(rec.saved){
           readOnlyRecords[id]={...rec,working:rec.saved,dirty:false,marked_for_deletion:false,outbox:null};
         }
@@ -287,7 +296,15 @@ export function createClassesAdapter({
           memberCounts.set(item.class_id,item.member_count);
         }
         const local=records[item.class_id];
-        if(local&&(local.dirty||local.outbox))continue;
+        if(local&&(local.dirty||local.outbox)){
+          if(owns()&&((local.member_count??0)!==(item.member_count??0)||(local.updated_at??null)!==(item.updated_at??null))){
+            records[item.class_id]=await classStore.updateClassMeta?.(item.class_id,{
+              member_count:item.member_count??0,
+              updated_at:item.updated_at??null
+            })||local;
+          }
+          continue;
+        }
         if(!local||local.revision!==item.revision||local.active!==item.active){
           const fetched=await transport.readClass(item.class_id);
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
@@ -296,7 +313,9 @@ export function createClassesAdapter({
             records[item.class_id]=await classStore.installCleanClass(item.class_id,fetched.course,{
               revision:fetched.revision,
               active:fetched.active,
-              student_revision:fetched.student_revision
+              student_revision:fetched.student_revision,
+              member_count:item.member_count??0,
+              updated_at:item.updated_at??null
             },local?.serial);
           }else{
             records[item.class_id]={
@@ -306,6 +325,8 @@ export function createClassesAdapter({
               revision:fetched.revision,
               active:fetched.active,
               student_revision:fetched.student_revision,
+              member_count:item.member_count??0,
+              updated_at:item.updated_at??null,
               dirty:false,
               marked_for_deletion:false,
               outbox:null,
@@ -313,7 +334,24 @@ export function createClassesAdapter({
               serial:0
             };
           }
+        }else if(owns()&&((local.member_count??0)!==(item.member_count??0)||(local.updated_at??null)!==(item.updated_at??null))){
+          records[item.class_id]=await classStore.updateClassMeta?.(item.class_id,{
+            member_count:item.member_count??0,
+            updated_at:item.updated_at??null
+          })||local;
         }
+      }
+
+      if(owns()){
+        const syncedAt=now();
+        try{
+          meta=await classStore.setSyncMeta?.({
+            ...(Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
+            ...(remoteActivity&&typeof remoteActivity==='object'?{activity_by_class:assignmentActivity}:{}),
+            last_synced_at:syncedAt
+          })||meta;
+        }catch{}
+        controller.notifySync?.({syncedAt,origin:'classes2'});
       }
 
       // If any clean class became inactive by clock progression while stored as active=1,

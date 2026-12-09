@@ -29,18 +29,18 @@ async function ensureTeacherWorkspaceRow(env, teacherId) {
   return one(env, 'SELECT * FROM workspace_states WHERE user_id=?', teacherId);
 }
 
-/** Read teacher Response Library, Studio session preferences, and own media metadata. */
-export async function loadWorkspaceMetadata(env, user) {
+/** Read teacher Response Library, Studio session preferences, and optionally own media metadata. */
+export async function loadWorkspaceMetadata(env, user, {includeAssets = true} = {}) {
   const teacherId = requireId(user?.id, 'teacher');
-  const saved = await ensureTeacherWorkspaceRow(env, teacherId);
-  const assets = await all(env, `
+  const saved = await one(env, 'SELECT revision,library_json,session_json FROM workspace_states WHERE user_id=?', teacherId);
+  const assets = includeAssets ? await all(env, `
     SELECT id,kind,filename,mime,size,duration,width,height,archive_expires_at
     FROM assets
     WHERE owner_id=? AND archive_deleted_at IS NULL
       AND kind IN ('correction','reference','evaluated')
       AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=assets.id AND w.status<>'committed')
     ORDER BY id
-  `, teacherId);
+  `, teacherId) : [];
   return {
     revision: Number(saved?.revision || 0),
     state: {

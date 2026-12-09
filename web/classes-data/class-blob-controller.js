@@ -82,8 +82,18 @@ export function createClassBlobController({
         if(closed)return;
         if(event?.data?.type==='class-updated'){
           emitUpdate({
+            type:'class-updated',
             classId:event.data.classId||null,
             reason:event.data.reason||'remote',
+            source:'broadcast'
+          });
+        }else if(event?.data?.type==='sync-completed'){
+          emitUpdate({
+            type:'sync-completed',
+            classId:null,
+            reason:'sync-completed',
+            syncedAt:Number(event.data.syncedAt||0),
+            origin:event.data.origin||null,
             source:'broadcast'
           });
         }
@@ -93,6 +103,16 @@ export function createClassBlobController({
 
   const notify=(classId,reason='updated')=>{
     try{syncChannel?.postMessage({type:'class-updated',classId,reason});}catch{}
+  };
+
+  const notifySync=(detail={})=>{
+    try{
+      syncChannel?.postMessage({
+        type:'sync-completed',
+        syncedAt:Number(detail.syncedAt||Date.now()),
+        origin:detail.origin||null
+      });
+    }catch{}
   };
 
   async function readRecord(classId){
@@ -177,6 +197,7 @@ export function createClassBlobController({
     },
 
     notify,
+    notifySync,
 
     commitClass(classId,options={}){
       return withClassLock(namespace,classId,()=>commitClassUnlocked(classId,options));

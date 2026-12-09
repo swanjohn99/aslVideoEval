@@ -38,10 +38,11 @@ const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
 
 export function createPreviewTransport(){
   return {
-    async readRevisions(){
-      const data=await request('/teacher/classes/revisions');
+    async readRevisions({active}={}){
+      const suffix=active===1?'?active=1':active===0?'?active=0':'';
+      const data=await request('/teacher/classes/revisions'+suffix);
       if(!Array.isArray(data?.classes))throw Error('Invalid class revision metadata');
-      return data.classes.map(item=>{
+      const list=data.classes.map(item=>{
         if(typeof item?.class_id!=='string'||!validRevision(item.revision))throw Error('Invalid class revision entry');
         return {
           class_id:item.class_id,
@@ -52,9 +53,12 @@ export function createPreviewTransport(){
           member_count:validRevision(item.member_count)?item.member_count:0
         };
       });
+      if(validRevision(data.assets_revision))list.assets_revision=data.assets_revision;
+      if(validRevision(data.inactive_classes_revision))list.inactive_classes_revision=data.inactive_classes_revision;
+      return list;
     },
-    async readActivity(){
-      const data=await request('/teacher/activity');
+    async readActivity({activeOnly=false}={}){
+      const data=await request('/teacher/activity'+(activeOnly?'?active=1':''));
       return data?.classes&&typeof data.classes==='object'?data.classes:{};
     },
     async readClass(classId){

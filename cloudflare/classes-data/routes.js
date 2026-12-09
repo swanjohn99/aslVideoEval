@@ -1,4 +1,4 @@
-import {loadTeacherClassRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
+import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponse,saveStudentResponse,
   loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
@@ -144,8 +144,14 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const publishedOnly=new URL(req.url).searchParams.get('published')==='1';
-      const classes=await loadTeacherClassRevisions(env.DB,owner,{publishedOnly});
+      const params=new URL(req.url).searchParams;
+      const publishedOnly=params.get('published')==='1';
+      const activeParam=params.get('active');
+      const active=activeParam==='1'?1:activeParam==='0'?0:null;
+      const [classes,syncRevs]=await Promise.all([
+        loadTeacherClassRevisions(env.DB,owner,{publishedOnly,active}),
+        loadTeacherSyncRevisions(env.DB,owner)
+      ]);
       return reply({
         classes:classes.map(c=>({
           class_id:c.class_id,
@@ -154,7 +160,9 @@ export async function handleClasses2(req,env,user,path){
           student_revision:c.student_revision,
           updated_at:c.updated_at,
           member_count:c.member_count
-        }))
+        })),
+        assets_revision:syncRevs.assets_revision,
+        inactive_classes_revision:syncRevs.inactive_classes_revision
       });
     }catch(e){
       console.error('Classes2 class revision check failed',e);
@@ -165,8 +173,14 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/teacher/assets'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
+      const knownRaw=new URL(req.url).searchParams.get('known_revision');
+      const knownRevision=knownRaw!==null&&/^\d+$/.test(knownRaw)?Number(knownRaw):null;
+      const {assets_revision}=await loadTeacherSyncRevisions(env.DB,owner);
+      if(knownRevision!==null&&knownRevision===assets_revision){
+        return reply({assets_revision,unchanged:true});
+      }
       const assets=await loadTeacherPublishedAssets(env.DB,owner);
-      return reply({assets});
+      return reply({assets_revision,unchanged:false,assets});
     }catch(e){
       console.error('Classes2 teacher assets load failed',e);
       return error('RETRYABLE','Teacher asset metadata request failed.',503);
@@ -176,13 +190,15 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/teacher/activity'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const classId=new URL(req.url).searchParams.get('class_id');
+      const params=new URL(req.url).searchParams;
+      const classId=params.get('class_id');
       if(classId){
         const activity=await loadTeacherClassAssignmentActivity(env.DB,owner,classId);
         if(!activity)return error('NOT_FOUND','Class not found.',404);
         return reply(activity);
       }
-      const classes=await loadTeacherWorkspaceActivity(env.DB,owner);
+      const activeOnly=params.get('active')==='1';
+      const classes=await loadTeacherWorkspaceActivity(env.DB,owner,{activeOnly});
       return reply({classes});
     }catch(e){
       console.error('Classes2 teacher assignment activity load failed',e);

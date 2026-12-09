@@ -5773,7 +5773,7 @@ document.addEventListener('keydown', event => {
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
-window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace();});
+window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace({reason: 'focus'});});
 let policyRefreshFlight=null,policyTimer=null;
 async function refreshResponsePermissions(){
   if(!cloudStorage||!isLmsStudent||!state||document.hidden||studioConnectivity.isOffline())return;
@@ -5799,8 +5799,10 @@ async function refreshResponsePermissions(){
 window.addEventListener('focus',()=>void refreshResponsePermissions());
 window.addEventListener('online',()=>void refreshResponsePermissions());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions();});
+const FOCUS_SYNC_COOLDOWN_MS = 45_000;
+let lastCloudSyncAt = Date.now();
 let refreshingCloudWorkspace = false;
-async function refreshLmsNavigation() {
+async function refreshLmsNavigation({activeOnly = false} = {}) {
   if (!cloudStorage) return;
   if (storage.view === 'participating') {
     const studentData = await storage.loadStudentClassBlobs({sync: true});
@@ -5820,7 +5822,7 @@ async function refreshLmsNavigation() {
     return;
   }
   if (storage.view === 'teaching') {
-    const teacherData = await storage.loadTeacherClassBlobs({sync: true});
+    const teacherData = await storage.loadTeacherClassBlobs({sync: true, activeOnly});
     if (studioTransition || (typeof studioDraftTarget !== 'undefined' && studioDraftTarget) || (typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry)) return;
     lmsDashboard = {...(lmsDashboard || {}), content_lifecycle_active: true, class_blobs_teacher: true, classes_teaching: teacherData.classes_teaching};
     lmsClassTree = {classes: teacherData.classes_teaching};
@@ -5834,15 +5836,19 @@ async function refreshLmsNavigation() {
     return;
   }
 }
-async function refreshCloudWorkspace() {
+async function refreshCloudWorkspace({reason = 'manual'} = {}) {
   if (!cloudStorage || studioConnectivity.isOffline() || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return;
+  const isPassive = reason === 'focus' || reason === 'visibility';
+  const latestSyncAt = Math.max(lastCloudSyncAt, Number(storage?.lastTeacherSyncAt || 0));
+  if (isPassive && Date.now() - latestSyncAt < FOCUS_SYNC_COOLDOWN_MS) return;
   refreshingCloudWorkspace = true;
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
-    await refreshLmsNavigation();
+    await refreshLmsNavigation({activeOnly: isPassive});
     if(studioTransition)return;
     const fresh = await storage.loadWorkspace();
+    lastCloudSyncAt = Date.now();
     if (studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at,item.written_response_submission_revision]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
@@ -5881,7 +5887,7 @@ window.addEventListener('still-media-cache-changed', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && isLmsStudent) void refreshStudentOfflineIndicator();
-  if(!document.hidden)void refreshCloudWorkspace();
+  if(!document.hidden)void refreshCloudWorkspace({reason: 'visibility'});
 });
 window.addEventListener('focus',()=>void refreshStudentOrganization());
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));

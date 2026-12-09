@@ -73,10 +73,9 @@ export async function loadTeacherClassAssignmentActivity(database,teacherId,clas
   ).bind(classId,teacherId).first();
   if(!owned)return null;
   const {results}=await db.prepare(`
-    SELECT assignment_id, COUNT(*) AS students_started, COUNT(submitted_at) AS students_submitted
-    FROM assignment_response_blobs
+    SELECT assignment_id, students_started, students_submitted
+    FROM assignment_activity_counts
     WHERE class_id=?
-    GROUP BY assignment_id
     ORDER BY assignment_id
   `).bind(classId).all();
   return {
@@ -89,16 +88,15 @@ export async function loadTeacherClassAssignmentActivity(database,teacherId,clas
   };
 }
 
-export async function loadTeacherWorkspaceActivity(database,teacherId){
+export async function loadTeacherWorkspaceActivity(database,teacherId,{activeOnly=false}={}){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT r.class_id, r.assignment_id, COUNT(*) AS students_started, COUNT(r.submitted_at) AS students_submitted
-    FROM assignment_response_blobs r
-    JOIN class_blobs b ON b.class_id=r.class_id
-    WHERE b.teacher_id=? AND b.marked_for_deletion=0
-    GROUP BY r.class_id, r.assignment_id
-    ORDER BY r.class_id, r.assignment_id
+    SELECT a.class_id, a.assignment_id, a.students_started, a.students_submitted
+    FROM assignment_activity_counts a
+    JOIN class_blobs b ON b.class_id=a.class_id
+    WHERE b.teacher_id=? AND b.marked_for_deletion=0${activeOnly?' AND b.active=1':''}
+    ORDER BY a.class_id, a.assignment_id
   `).bind(teacherId).all();
   const byClass={};
   for(const row of results||[]){
@@ -111,18 +109,31 @@ export async function loadTeacherWorkspaceActivity(database,teacherId){
   return byClass;
 }
 
-export async function loadTeacherClassRevisions(database,teacherId,{publishedOnly=false}={}){
+export async function loadTeacherSyncRevisions(database,teacherId){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
-  // Read only metadata (zero BLOB reads) for non-deleted classes of this teacher.
-  // When publishedOnly is true (Teacher Studio), match the same student_data IS NOT NULL filter as Student Studio.
+  const row=await db.prepare(
+    'SELECT assets_revision, inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?'
+  ).bind(teacherId).first();
+  return {
+    assets_revision:Number(row?.assets_revision||0),
+    inactive_classes_revision:Number(row?.inactive_classes_revision||0)
+  };
+}
+
+export async function loadTeacherClassRevisions(database,teacherId,{publishedOnly=false,active=null}={}){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  // Read only metadata (zero BLOB reads, zero membership COUNT(*) scans) for non-deleted classes.
+  // Optional active=0|1 separates frequently refreshed active classes from archived/inactive classes.
+  const activeFilter=active===0||active===1?' AND b.active=?':'';
+  const bindings=active===0||active===1?[teacherId,active]:[teacherId];
   const {results}=await db.prepare(`
-    SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,
-      (SELECT COUNT(*) FROM class_blob_memberships m WHERE m.class_id=b.class_id) AS member_count
+    SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,b.member_count
     FROM class_blobs b
-    WHERE b.teacher_id=? AND b.marked_for_deletion=0${publishedOnly?' AND b.student_data IS NOT NULL':''}
+    WHERE b.teacher_id=? AND b.marked_for_deletion=0${activeFilter}${publishedOnly?' AND b.student_data IS NOT NULL':''}
     ORDER BY b.class_id
-  `).bind(teacherId).all();
+  `).bind(...bindings).all();
   return (results||[]).map(row=>({
     class_id:row.class_id,
     active:row.active,
@@ -472,22 +483,16 @@ export async function loadEnrolledStudentAssets(database,userId){
 export async function loadTeacherPublishedAssets(database,teacherId){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
+  // syncClassBlobAssets only stores assets owned by teacherId, so querying by
+  // v.owner_id=? uses the assets_owner index instead of an OR EXISTS full scan.
   const {results}=await db.prepare(`
-    SELECT DISTINCT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
     FROM assets v
-    WHERE v.archive_deleted_at IS NULL
+    WHERE v.owner_id=?
+      AND v.archive_deleted_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=v.id AND w.status<>'committed')
-      AND (
-        v.owner_id=?
-        OR EXISTS(
-          SELECT 1 FROM class_blobs b
-          JOIN class_blob_assets ba ON ba.class_id=b.class_id
-          WHERE ba.asset_id=v.id AND b.teacher_id=?
-            AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-        )
-      )
     ORDER BY v.id
-  `).bind(teacherId,teacherId).all();
+  `).bind(teacherId).all();
   return (results||[]).map(row=>({
     id:row.id,
     kind:row.kind,

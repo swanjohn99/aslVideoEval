@@ -351,10 +351,32 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return result;
     },
 
-    setAssets:async assets=>{
+    setAssets:async(assets,{revision}={})=>{
       check();
       const result=await storage.updateMeta(m=>{
         m.assets=Array.isArray(assets)?copy(assets):[];
+        if(Number.isSafeInteger(revision)&&revision>=0)m.assets_revision=revision;
+        return m;
+      });
+      check();
+      return result;
+    },
+
+    setSyncMeta:async(patch={})=>{
+      check();
+      const result=await storage.updateMeta(m=>{
+        if(patch.assets_revision!==undefined&&Number.isSafeInteger(patch.assets_revision)&&patch.assets_revision>=0){
+          m.assets_revision=patch.assets_revision;
+        }
+        if(patch.inactive_classes_revision!==undefined&&Number.isSafeInteger(patch.inactive_classes_revision)&&patch.inactive_classes_revision>=0){
+          m.inactive_classes_revision=patch.inactive_classes_revision;
+        }
+        if(patch.activity_by_class!==undefined&&patch.activity_by_class&&typeof patch.activity_by_class==='object'){
+          m.activity_by_class=copy(patch.activity_by_class);
+        }
+        if(patch.last_synced_at!==undefined&&Number.isFinite(patch.last_synced_at)&&patch.last_synced_at>=0){
+          m.last_synced_at=Number(patch.last_synced_at);
+        }
         return m;
       });
       check();

@@ -1,0 +1,366 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {loadWorkspaceMetadata} from '../../../cloudflare/review-lifecycle.js';
+import {createD1MetricsCollector,instrumentD1} from '../../../cloudflare/d1-metrics.js';
+import {encodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio-store.js';
+import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
+import {createClassStore,createMemoryClassStorage,teacherClassNamespace} from '../../../web/classes-data/workspace-store.js';
+
+const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
+const prefix='/api/classes-data';
+const teacher={id:'teacher-eff',email:'prof@example.edu',display_name:'Prof Sync',studio_view:'teaching',onboarding_pending:0};
+
+const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8');
+const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
+const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
+const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
+const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
+const m0133=await readFile(new URL('../../../migrations-personal/0133_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+
+function setupSqliteEnv(t){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(m0127);
+  db.exec(m0128);
+  db.exec(m0129);
+  db.exec(m0130);
+  db.exec(m0131);
+  db.exec(`
+    CREATE TABLE assets (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'reference',
+      filename TEXT NOT NULL DEFAULT 'video.mp4',
+      mime TEXT NOT NULL DEFAULT 'video/mp4',
+      size INTEGER NOT NULL DEFAULT 100,
+      duration REAL DEFAULT 10,
+      width INTEGER DEFAULT 640,
+      height INTEGER DEFAULT 480,
+      archive_expires_at INTEGER,
+      archive_deleted_at INTEGER
+    );
+    CREATE TABLE rich_text_attachments (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      ready INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE media_workflows (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL DEFAULT '',
+      asset_id TEXT,
+      status TEXT NOT NULL
+    );
+    CREATE TABLE workspace_states (
+      user_id TEXT PRIMARY KEY,
+      revision INTEGER NOT NULL DEFAULT 0,
+      library_json TEXT NOT NULL DEFAULT '[]',
+      session_json TEXT NOT NULL DEFAULT '{}',
+      write_token TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  db.exec(m0133);
+  const queries=[];
+  const makeStmt=(sql,params=[])=>({
+    bind:(...next)=>makeStmt(sql,next),
+    all:async()=>{
+      queries.push(sql);
+      const results=db.prepare(sql).all(...params);
+      return {results,meta:{rows_read:Math.max(1,results.length),rows_written:0,duration:0.4}};
+    },
+    first:async()=>{
+      queries.push(sql);
+      return db.prepare(sql).get(...params)??null;
+    },
+    run:async()=>{
+      queries.push(sql);
+      const res=db.prepare(sql).run(...params);
+      return {meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.3}};
+    },
+    _sql:sql,_params:params
+  });
+  const d1={
+    prepare:sql=>makeStmt(sql),
+    batch:async statements=>{
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const out=[];
+        for(const s of statements){
+          queries.push(s._sql);
+          const res=db.prepare(s._sql).run(...s._params);
+          out.push({meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.2}});
+        }
+        db.exec('COMMIT');
+        return out;
+      }catch(e){db.exec('ROLLBACK');throw e;}
+    }
+  };
+  return {db,queries,env:{APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1',DB:d1}};
+}
+
+const call=(path,options,envObj)=>handleClasses2(
+  new Request(new URL(prefix+path,origin),options),
+  envObj,
+  teacher,
+  new URL(prefix+path,origin).pathname
+);
+
+async function makeCourse(id,title,{active=true}={}){
+  return {
+    id,
+    title,
+    publication_state:'published',
+    starts_at:Date.now()-86400_000,
+    ends_at:active?null:Date.now()-1000,
+    revision:0,
+    timezone:'America/Los_Angeles',
+    deadline_time:'17:00',
+    tags:[],
+    favorite:false,
+    units:[]
+  };
+}
+
+async function saveClassViaRoute(envObj,course,{baseRevision=0,saveId='s1'}={}){
+  const encoded=await encodeClass(course,Date.now());
+  const parts=[encoded.teacher_bytes];
+  if(encoded.student_bytes)parts.push(encoded.student_bytes);
+  const res=await call('/teacher/classes/'+encodeURIComponent(course.id),{
+    method:'POST',
+    headers:{
+      'Origin':origin,
+      'Content-Type':'application/octet-stream',
+      'X-Base-Revision':String(baseRevision),
+      'X-Save-Id':saveId,
+      'X-Class-Active':String(encoded.active),
+      'X-Teacher-Byte-Length':String(encoded.teacher_bytes.byteLength),
+      'X-Student-Byte-Length':String(encoded.student_bytes?encoded.student_bytes.byteLength:0)
+    },
+    body:new Blob(parts)
+  },envObj);
+  assert.equal(res.status,200);
+  return res.json();
+}
+
+test('P0/P1/P2 server: incremental activity counts, incremental member_count, asset revision skipping, active/inactive separation, and zero-write workspace metadata GET',async t=>{
+  const {db,queries,env}=setupSqliteEnv(t);
+
+  // Create one active class and one inactive (ended) class.
+  const activeCourse=await makeCourse('cls-active','ASL 101',{active:true});
+  const inactiveCourse=await makeCourse('cls-inactive','ASL 100 Archive',{active:false});
+  await saveClassViaRoute(env,activeCourse,{saveId:'save-a1'});
+  await saveClassViaRoute(env,inactiveCourse,{saveId:'save-i1'});
+
+  // Enroll 2 students in active class and 1 in inactive class -> triggers maintain class_blobs.member_count.
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)")
+    .run('m1','cls-active','s1@example.edu','s1',100);
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)")
+    .run('m2','cls-active','s2@example.edu','s2',101);
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)")
+    .run('m3','cls-inactive','s1@example.edu','s1',102);
+
+  // Student responses -> triggers maintain assignment_activity_counts incrementally.
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a-cls-active','s1','cls-active','v1',100,NULL,100)
+  `).run();
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a-cls-active','s2','cls-active','v1',101,105,105)
+  `).run();
+  db.prepare(`
+    INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
+    VALUES('a-cls-inactive','s1','cls-inactive','v1',50,60,60)
+  `).run();
+
+  // P1: Revisions query reads member_count from class_blobs without touching class_blob_memberships.
+  queries.length=0;
+  const revAll=await (await call('/teacher/classes/revisions',{},env)).json();
+  assert.equal(revAll.classes.length,2);
+  assert.equal(revAll.classes.find(c=>c.class_id==='cls-active').member_count,2);
+  assert.equal(revAll.classes.find(c=>c.class_id==='cls-inactive').member_count,1);
+  assert.ok(revAll.inactive_classes_revision>=1);
+  assert.ok(!queries.some(q=>q.includes('class_blob_memberships')),'revisions should not scan class_blob_memberships');
+
+  // Remove 1 student -> member_count decrements automatically.
+  db.prepare("DELETE FROM class_blob_memberships WHERE id='m2'").run();
+  const revAfterRemove=await (await call('/teacher/classes/revisions?active=1',{},env)).json();
+  assert.deepEqual(revAfterRemove.classes.map(c=>c.class_id),['cls-active']);
+  assert.equal(revAfterRemove.classes[0].member_count,1);
+
+  // P2: Active-only vs inactive-only separation on /teacher/classes/revisions.
+  const revInactive=await (await call('/teacher/classes/revisions?active=0',{},env)).json();
+  assert.deepEqual(revInactive.classes.map(c=>c.class_id),['cls-inactive']);
+
+  // P0: Activity reads assignment_activity_counts (NOT assignment_response_blobs) and supports ?active=1.
+  queries.length=0;
+  const actAll=await (await call('/teacher/activity',{},env)).json();
+  assert.deepEqual(actAll.classes,{
+    'cls-active':{'a-cls-active':{students_started:2,students_submitted:1}},
+    'cls-inactive':{'a-cls-inactive':{students_started:1,students_submitted:1}}
+  });
+  assert.ok(queries.some(q=>q.includes('assignment_activity_counts')));
+  assert.ok(!queries.some(q=>q.includes('assignment_response_blobs')),'activity should not scan assignment_response_blobs');
+
+  // Update submitted_at on s1 -> incremental trigger increments students_submitted.
+  db.prepare("UPDATE assignment_response_blobs SET submitted_at=200 WHERE assignment_id='a-cls-active' AND student_id='s1'").run();
+  const actActive=await (await call('/teacher/activity?active=1',{},env)).json();
+  assert.deepEqual(actActive.classes,{
+    'cls-active':{'a-cls-active':{students_started:2,students_submitted:2}}
+  });
+
+  // P0: Asset metadata revision checking skips querying assets when known_revision matches.
+  db.prepare("INSERT INTO assets(id,owner_id,kind,filename,mime,size) VALUES('asset-1',?,'reference','lesson.mp4','video/mp4',500)").run(teacher.id);
+  const firstAssets=await (await call('/teacher/assets',{},env)).json();
+  assert.equal(firstAssets.unchanged,false);
+  assert.equal(firstAssets.assets_revision,1);
+  assert.equal(firstAssets.assets.length,1);
+
+  queries.length=0;
+  const unchangedAssets=await (await call('/teacher/assets?known_revision=1',{},env)).json();
+  assert.deepEqual(unchangedAssets,{assets_revision:1,unchanged:true});
+  assert.ok(!queries.some(q=>q.includes('FROM assets')),'unchanged known_revision must skip assets table query');
+
+  // Adding a second asset bumps assets_revision to 2 -> known_revision=1 now downloads updated assets.
+  db.prepare("INSERT INTO assets(id,owner_id,kind,filename,mime,size) VALUES('asset-2',?,'reference','lesson2.mp4','video/mp4',600)").run(teacher.id);
+  const updatedAssets=await (await call('/teacher/assets?known_revision=1',{},env)).json();
+  assert.equal(updatedAssets.unchanged,false);
+  assert.equal(updatedAssets.assets_revision,2);
+  assert.equal(updatedAssets.assets.length,2);
+
+  // GET workspace-metadata does not write to workspace_states and skips assets when includeAssets=false.
+  queries.length=0;
+  const meta=await loadWorkspaceMetadata(env,teacher,{includeAssets:false});
+  assert.equal(meta.revision,0);
+  assert.deepEqual(meta.assets,[]);
+  assert.ok(!queries.some(q=>/INSERT\s+OR\s+IGNORE/i.test(q)),'GET workspace-metadata must not write');
+  assert.ok(!queries.some(q=>q.includes('FROM assets')),'includeAssets=false must skip assets query');
+});
+
+test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision matches, preserves inactive classes on activeOnly sync, and shares sync results with Classes2',async()=>{
+  const storage=createMemoryClassStorage();
+  const ns=teacherClassNamespace({accountId:'t-share',origin:'https://example.test'});
+  const cActive=await makeCourse('c-act','Active Class',{active:true});
+  const cInactive=await makeCourse('c-inact','Archived Class',{active:false});
+
+  let assetCalls=0;
+  let revisionCalls=[];
+  let assetsRev=1;
+  let inactiveRev=1;
+
+  const transport={
+    async readRevisions({active}={}){
+      revisionCalls.push(active??'all');
+      const all=[
+        {class_id:'c-act',active:1,revision:1,student_revision:1,updated_at:100,member_count:3},
+        {class_id:'c-inact',active:0,revision:1,student_revision:1,updated_at:90,member_count:5}
+      ];
+      const list=active===1?all.filter(c=>c.active===1):active===0?all.filter(c=>c.active===0):all;
+      list.assets_revision=assetsRev;
+      list.inactive_classes_revision=inactiveRev;
+      return list;
+    },
+    async readClass(id){
+      const course=id==='c-act'?cActive:cInactive;
+      return {class_id:id,active:id==='c-act'?1:0,revision:1,student_revision:1,course};
+    },
+    async readAssets(){
+      assetCalls+=1;
+      return {assets_revision:assetsRev,unchanged:false,assets:[{id:'v1',filename:'v1.mp4'}]};
+    },
+    async readActivity({activeOnly=false}={}){
+      if(activeOnly)return {'c-act':{'a-c-act':{students_started:2,students_submitted:1}}};
+      return {
+        'c-act':{'a-c-act':{students_started:2,students_submitted:1}},
+        'c-inact':{'a-c-inact':{students_started:4,students_submitted:4}}
+      };
+    }
+  };
+
+  const studio=createTeacherStudioStore({accountId:'t-share',origin:'https://example.test',namespace:ns,storage,transport});
+  // Cold sync fetches revisions + assets once.
+  const first=await studio.sync();
+  assert.equal(assetCalls,1);
+  assert.equal(first.courses.length,2);
+  assert.equal(first.memberCounts.get('c-act'),3);
+  assert.equal(first.activityByClass['c-inact']['a-c-inact'].students_submitted,4);
+
+  // Warm activeOnly sync when assets_revision and inactive_classes_revision are unchanged:
+  // - 0 calls to readAssets
+  // - only active=1 requested (no active=0 fetch)
+  // - archived class & its cached activity are preserved!
+  revisionCalls=[];
+  const second=await studio.sync({activeOnly:true});
+  assert.equal(assetCalls,1,'unchanged assets_revision must skip readAssets');
+  assert.deepEqual(revisionCalls,[1],'unchanged inactive_classes_revision must only fetch active=1');
+  assert.equal(second.courses.length,2,'cached inactive class must be preserved');
+  assert.equal(second.activityByClass['c-inact']['a-c-inact'].students_submitted,4);
+
+  // Bump both assets_revision and inactive_classes_revision -> activeOnly sync fetches active=0 and readAssets!
+  assetsRev=2;
+  inactiveRev=2;
+  revisionCalls=[];
+  await studio.sync({activeOnly:true});
+  assert.equal(assetCalls,2,'changed assets_revision must re-fetch assets');
+  assert.deepEqual(revisionCalls,[1,0],'changed inactive_classes_revision must also fetch active=0');
+
+  // Shared IndexedDB: Classes2 hydrates member_count and assignmentActivity persisted by Teacher Studio!
+  const sharedStore=createClassStore(ns,{storage});
+  const adapter=createClassesAdapter({
+    namespace:ns,
+    store:sharedStore,
+    transport,
+    gate:{acquire:async()=>true,release(){},snapshot:()=>({active:true})}
+  });
+  const loaded=await adapter.load();
+  assert.equal(loaded.classStates['c-act'].memberCount,3);
+  assert.equal(loaded.assignmentActivity['c-act']['a-c-act'].students_started,2);
+
+  adapter.close();
+  studio.close();
+});
+
+test('P2 instrumentation: instrumentD1 tracks meta.rows_read, attaches headers, and logs high-read queries',async()=>{
+  const collector=createD1MetricsCollector({route:'/api/classes-data/teacher/activity',method:'GET',highReadThreshold:50});
+  const fakeDb={
+    prepare:sql=>({
+      bind:()=>({
+        all:async()=>({results:[{id:1}],meta:{rows_read:60,rows_written:0,duration:1.25}}),
+        run:async()=>({meta:{rows_read:2,rows_written:1,duration:0.5}})
+      })
+    }),
+    batch:async()=>[{meta:{rows_read:5,rows_written:1,duration:0.4}}]
+  };
+  const db=instrumentD1(fakeDb,collector);
+  const firstRow=await db.prepare('SELECT * FROM test WHERE id=?').bind(1).first();
+  assert.deepEqual(firstRow,{id:1});
+  await db.batch([db.prepare('UPDATE test SET x=1')]);
+
+  const snap=collector.snapshot();
+  assert.equal(snap.queries,2);
+  assert.equal(snap.rows_read,65);
+  assert.equal(snap.rows_written,1);
+
+  const res=collector.attachHeaders(Response.json({ok:true}));
+  assert.equal(res.headers.get('X-D1-Queries'),'2');
+  assert.equal(res.headers.get('X-D1-Rows-Read'),'65');
+  assert.equal(res.headers.get('X-D1-Rows-Written'),'1');
+  assert.match(res.headers.get('Server-Timing')||'',/d1;dur=.*r=65/);
+
+  const logs=[];
+  assert.equal(collector.logIfExpensive(msg=>logs.push(JSON.parse(msg))),true);
+  assert.equal(logs[0].event,'d1.high_rows_read');
+  assert.equal(logs[0].rows_read,65);
+});
+
+test('P1 cooldown: Studio app applies 30-60s focus/visibility cooldown and activeOnly passive refreshes',async()=>{
+  const appJs=await readFile(new URL('../../../web/app.js',import.meta.url),'utf8');
+  assert.match(appJs,/const FOCUS_SYNC_COOLDOWN_MS = 45_000;/);
+  assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'focus'\}\)/);
+  assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'visibility'\}\)/);
+  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive\}\)/);
+});

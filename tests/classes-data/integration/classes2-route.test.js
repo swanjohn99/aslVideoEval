@@ -23,6 +23,7 @@ const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
+const m0133=await readFile(new URL('../../../migrations-personal/0133_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -54,10 +55,12 @@ function sqliteEnv(t){
     );
     CREATE TABLE media_workflows (
       id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL DEFAULT '',
       asset_id TEXT,
       status TEXT NOT NULL
     );
   `);
+  db.exec(m0133);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -195,7 +198,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   // Initial empty revisions
   let rev=await call('/teacher/classes/revisions',{},context);
   assert.equal(rev.status,200);
-  assert.deepEqual(await rev.json(),{classes:[]});
+  assert.deepEqual(await rev.json(),{classes:[],assets_revision:0,inactive_classes_revision:0});
   assert.equal((await call('/teacher/classes/c1',{},context)).status,404);
 
   // 1. Save draft class -> student_data is NULL, student_revision is 0, student GET returns 404
