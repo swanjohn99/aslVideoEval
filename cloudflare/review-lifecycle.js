@@ -30,9 +30,16 @@ async function ensureTeacherWorkspaceRow(env, teacherId) {
 }
 
 /** Read teacher Response Library, Studio session preferences, and optionally own media metadata. */
-export async function loadWorkspaceMetadata(env, user, {includeAssets = true} = {}) {
+export async function loadWorkspaceMetadata(env, user, {includeAssets = true,knownRevision=null} = {}) {
   const teacherId = requireId(user?.id, 'teacher');
-  const saved = await one(env, 'SELECT revision,library_json,session_json FROM workspace_states WHERE user_id=?', teacherId);
+  const conditional=!includeAssets&&Number.isSafeInteger(knownRevision)&&knownRevision>=0;
+  const saved=conditional
+    ?await one(env,`SELECT revision,
+      CASE WHEN revision<>? THEN library_json END AS library_json,
+      CASE WHEN revision<>? THEN session_json END AS session_json
+      FROM workspace_states WHERE user_id=?`,knownRevision,knownRevision,teacherId)
+    :await one(env,'SELECT revision,library_json,session_json FROM workspace_states WHERE user_id=?',teacherId);
+  if(conditional&&Number(saved?.revision||0)===knownRevision)return {revision:knownRevision,unchanged:true};
   const assets = includeAssets ? await all(env, `
     SELECT id,kind,filename,mime,size,duration,width,height,archive_expires_at
     FROM assets

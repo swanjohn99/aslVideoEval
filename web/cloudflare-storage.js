@@ -290,10 +290,29 @@ export class CloudflareStorage extends CloudCacheStorage {
       activityByClass: snapshot.activityByClass
     });
   }
+  async readTeacherWorkspaceMetadata(){
+    const store=this.teacherClassStore;
+    const cached=await store?.readOperationalMetadata?.().catch(()=>null);
+    const known=Number.isSafeInteger(cached?.revision)&&cached?.state?cached.revision:null;
+    const path='/api/teacher/workspace-metadata?include_assets=0'+(known===null?'':'&known_revision='+known);
+    try{
+      const result=await this.request(path);
+      if(result?.unchanged===true){
+        if(known===null||result.revision!==known)throw Error('Invalid workspace revision acknowledgement');
+        return cached;
+      }
+      if(!Number.isSafeInteger(result?.revision)||!result?.state)throw Error('Invalid workspace metadata');
+      await store?.cacheOperationalMetadata?.(result).catch(()=>{});
+      return result;
+    }catch(error){
+      if(error?.status&&error.status<500)throw error;
+      return cached??null;
+    }
+  }
   prefetchTeacherWorkspaceMetadata() {
     if (this.view !== 'teaching' || studioConnectivity.isOffline()) return null;
     if (this.pendingOperationalState?.view === 'teaching') return this.pendingOperationalState.promise;
-    const promise = this.request('/api/teacher/workspace-metadata?include_assets=0').catch(error => {
+    const promise = this.readTeacherWorkspaceMetadata().catch(error => {
       if (error?.status && error.status < 500) throw error;
       return null;
     });
@@ -353,11 +372,13 @@ export class CloudflareStorage extends CloudCacheStorage {
             this.pendingOperationalState = null;
             operational = await pending;
           } else {
-            operational = await this.request('/api/teacher/workspace-metadata?include_assets=0');
+            operational = await this.readTeacherWorkspaceMetadata();
           }
         } catch (error) {
           if (error?.status && error.status < 500) throw error;
         }
+      } else if(!skipOperational){
+        operational=await this.teacherClassStore?.readOperationalMetadata?.().catch(()=>null);
       }
       const mergedAssets = new Map();
       for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);

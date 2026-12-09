@@ -143,8 +143,9 @@ export function createStudentStudioStore({
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       if(forceAssets||changed||!hasCachedAssets){
         try{
-          assets=await transport.readAssets();
-          await db.updateMeta(meta=>({...meta,assets,assets_revision_key:assetsRevisionKey}));
+          const downloaded=await transport.readAssets();
+          await db.updateMeta(meta=>({...meta,assets:downloaded,assets_revision_key:assetsRevisionKey}));
+          assets=downloaded;
         }catch(error){
           // Keep previously cached asset metadata if asset metadata lookup fails transiently.
           console.warn('Student asset metadata refresh deferred:',error.message);

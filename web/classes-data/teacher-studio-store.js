@@ -5,6 +5,7 @@
 // (Edit -> IndexedDB -> Outbox -> D1 -> Acknowledge) with two-way tab sync.
 import {createClassStore,createIndexedClassStorage,teacherClassNamespace,workspaceError} from './workspace-store.js';
 import {createClassBlobController} from './class-blob-controller.js';
+import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -201,7 +202,7 @@ export function createTeacherStudioStore({
 
   function normalizeAssetResponse(raw){
     if(Array.isArray(raw))return {ok:true,unchanged:false,assets:raw,assets_revision:null};
-    if(raw&&typeof raw==='object'){
+    if(raw&&typeof raw==='object'&&(raw.unchanged===true||Array.isArray(raw.assets))){
       return {
         ok:true,
         unchanged:Boolean(raw.unchanged),
@@ -209,7 +210,7 @@ export function createTeacherStudioStore({
         assets_revision:validRevision(raw.assets_revision)?raw.assets_revision:null
       };
     }
-    return {ok:true,unchanged:false,assets:[],assets_revision:null};
+    throw Error('Invalid teacher asset metadata response');
   }
 
   function recordCourse(record){
@@ -247,6 +248,14 @@ export function createTeacherStudioStore({
       return extractSnapshot(await classStore.hydrate());
     },
 
+    async readOperationalMetadata(){
+      return (await classStore.hydrate()).meta?.operational_metadata??null;
+    },
+
+    async cacheOperationalMetadata(value){
+      await classStore.setSyncMeta({operational_metadata:value});
+    },
+
     async flushPending(options={}){
       return controller.flushPending(options);
     },
@@ -277,28 +286,12 @@ export function createTeacherStudioStore({
       const cachedAssetsRev=validRevision(local.meta?.assets_revision)?local.meta.assets_revision:null;
       const hasCachedAssets=Array.isArray(local.meta?.assets)&&(cachedAssetsRev!==null||typeof local.meta?.assets_revision_key==='string');
       const cachedInactiveRev=validRevision(local.meta?.inactive_classes_revision)?local.meta.inactive_classes_revision:null;
-      const canScopeActive=Boolean(activeOnly&&cachedInactiveRev!==null);
-
-      // On cold start (or forced refresh), start readAssets in parallel with readRevisions.
-      // On warm sync, wait for readRevisions and skip /teacher/assets when unchanged.
+      activityByClass=structuredClone(local.meta?.activity_by_class||{});
       let assetsPromise=(forceAssets||!hasCachedAssets)?fetchAssets(null):null;
-
-      let remoteRevisions=await transport.readRevisions(canScopeActive?{active:1}:undefined);
+      const {revisions:remoteRevisions,preserveInactive:preservedInactiveOnly}=await readTeacherRevisionScope(
+        transport,{activeOnly,cachedInactiveRevision:cachedInactiveRev});
       const remoteAssetsRev=validRevision(remoteRevisions?.assets_revision)?remoteRevisions.assets_revision:null;
       const remoteInactiveRev=validRevision(remoteRevisions?.inactive_classes_revision)?remoteRevisions.inactive_classes_revision:null;
-
-      // If we scoped to active=1 but inactive_classes_revision changed remotely, fetch inactive=0 too.
-      let fetchedInactive=false;
-      if(canScopeActive&&(remoteInactiveRev===null||remoteInactiveRev!==cachedInactiveRev)){
-        const inactiveRevs=await transport.readRevisions({active:0});
-        const merged=new Map();
-        for(const item of remoteRevisions)merged.set(item.class_id,item);
-        for(const item of inactiveRevs)merged.set(item.class_id,item);
-        remoteRevisions=[...merged.values()];
-        fetchedInactive=true;
-      }
-
-      const preservedInactiveOnly=canScopeActive&&!fetchedInactive;
       const hasInlineActivity=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
       let activityUpdated=false;
       if(hasInlineActivity){
@@ -346,7 +339,7 @@ export function createTeacherStudioStore({
         ?(cachedAssetsRev===null||remoteAssetsRev!==cachedAssetsRev)
         :(!hasCachedAssets||local.meta?.assets_revision_key!==assetsRevisionKey);
       if(!assetsPromise&&assetsChangedByServerRev){
-        assetsPromise=fetchAssets(cachedAssetsRev);
+        assetsPromise=fetchAssets(hasCachedAssets?cachedAssetsRev:null);
       }
 
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
@@ -418,25 +411,25 @@ export function createTeacherStudioStore({
       }
 
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
-      let nextAssetsRev=remoteAssetsRev??cachedAssetsRev;
       if(assetsPromise){
         const assetResult=await assetsPromise;
-        if(assetResult?.assets_revision!==null&&assetResult?.assets_revision!==undefined){
-          nextAssetsRev=assetResult.assets_revision;
-        }
         if(assetResult?.ok&&!assetResult.unchanged&&Array.isArray(assetResult.assets)){
-          assets=assetResult.assets;
-          try{await classStore.setAssets(assets,{revision:nextAssetsRev??undefined,revisionKey:assetsRevisionKey});}
-          catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
+          // Commit the response and its revision together. Never acknowledge a
+          // failed fetch or write, including the legacy revision-key fallback.
+          try{
+            await classStore.setAssets(assetResult.assets,{
+              revision:assetResult.assets_revision??undefined,
+              ...(!preservedInactiveOnly?{revisionKey:assetsRevisionKey}:{})
+            });
+            assets=assetResult.assets;
+          }catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
         }
       }
 
       const syncedAt=Date.now();
       try{
         await classStore.setSyncMeta?.({
-          ...(nextAssetsRev!==null?{assets_revision:nextAssetsRev}:{}),
-          ...(!preservedInactiveOnly?{assets_revision_key:assetsRevisionKey}:{}),
-          ...(remoteInactiveRev!==null?{inactive_classes_revision:remoteInactiveRev}:{}),
+          ...(remoteInactiveRev!==null&&activityUpdated?{inactive_classes_revision:remoteInactiveRev}:{}),
           ...(activityUpdated?{activity_by_class:activityByClass}:{}),
           last_synced_at:syncedAt
         });
@@ -444,7 +437,7 @@ export function createTeacherStudioStore({
 
       controller.notifySync?.({syncedAt,origin:'teacher-studio'});
 
-      const next=extractSnapshot(changed?await classStore.hydrate():local);
+      const next=extractSnapshot(await classStore.hydrate());
       return {...next,assets,lastSyncedAt:syncedAt,changed,synced:true};
     },
 
