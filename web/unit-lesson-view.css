@@ -389,7 +389,7 @@
 .unit-pending-video-comments .unit-comment p,.unit-pending-video-comments .unit-comment small{flex-basis:100%;margin:0;overflow-wrap:anywhere}
 
 /* Teacher-only private discussion groups. Individual comment tiles retain their existing interactions. */
-.unit-header-controls[hidden]{display:none!important}
+
 .unit-review-progress{font-size:.76rem;color:var(--muted);margin:2px 3px 6px}
 .unit-student-review{display:grid;gap:5px;min-width:0;border-left:3px solid #bf8c42;border-radius:5px;padding:5px 5px 5px 7px;background:var(--soft)}
 .unit-student-review.is-reviewed{border-left-color:var(--mint,#54a982);background:color-mix(in srgb,var(--mint,#54a982) 9%,var(--panel))}
@@ -399,5 +399,12 @@
 .unit-student-review.is-reviewed .unit-student-review-heading span{color:var(--mint,#54a982)}
 .unit-student-review>.unit-comment{margin:0;min-width:0}
 .unit-student-review>.unit-comment>header>strong:first-child{display:none}
+.unit-instruction-group{border-left-color:var(--muted);background:var(--soft)}
+.unit-instruction-summary{cursor:pointer;font-weight:600;font-size:.82rem;overflow-wrap:anywhere}
+.unit-instruction-body{display:grid;gap:5px;margin-top:5px;min-width:0}
+.unit-instruction-body>.unit-comment{margin:0;min-width:0}
+.unit-add-instruction{margin-top:5px}
+.unit-discussion-reply{margin-inline-start:14px;border-inline-start:2px solid var(--muted)}
+.unit-comment-list>.unit-quick-bar{margin:0}
 .unit-review-done{justify-self:end;font-size:.72rem;padding:3px 8px;min-height:29px}
 .unit-reviewed-divider{font-size:.72rem;font-weight:600;color:var(--muted);border-top:1px solid var(--line);margin:8px 2px 2px;padding-top:6px}
