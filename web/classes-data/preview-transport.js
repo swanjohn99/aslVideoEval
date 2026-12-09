@@ -30,8 +30,8 @@ export async function prepareClassSave(record){
   if(record.marked_for_deletion){
     return {class_id:record.class_id,base_revision,save_id,action:'delete'};
   }
-  const {teacher_bytes,student_bytes,active,student_asset_ids}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
-  return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes,student_asset_ids:student_asset_ids||[]};
+  const {teacher_bytes,student_bytes,active,student_asset_ids,student_asset_signature}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
+  return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes,student_asset_ids:student_asset_ids||[],student_asset_signature};
 }
 
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
@@ -114,7 +114,8 @@ export function createPreviewTransport(){
           'X-Class-Active':String(req.active===0?0:1),
           'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
           'X-Student-Byte-Length':String(studentLen),
-          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{})
+          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{}),
+          ...(req.student_asset_signature?{'X-Student-Assets-Signature':req.student_asset_signature}:{})
         },
         body:new Blob(parts)
       })).json();

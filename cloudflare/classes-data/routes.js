@@ -84,7 +84,11 @@ function parseClassSaveHeaders(req){
   const teacher_length=parseByteLengthHeader(req,'X-Teacher-Byte-Length',{min:1,max:CLASS_LIMIT});
   const student_length=parseByteLengthHeader(req,'X-Student-Byte-Length',{min:0,max:CLASS_LIMIT});
   const assets_length=parseByteLengthHeader(req,'X-Student-Assets-Byte-Length',{min:0,max:STUDENT_ASSETS_LIMIT,optional:true});
-  return {active:Number(rawActive),teacher_length,student_length,assets_length};
+  const student_asset_signature=req.headers.get('X-Student-Assets-Signature');
+  if(student_asset_signature!==null&&!/^[0-9a-f]{64}$/.test(student_asset_signature)){
+    throw Object.assign(new Error('Invalid student asset signature'),{status:400});
+  }
+  return {active:Number(rawActive),teacher_length,student_length,assets_length,student_asset_signature};
 }
 
 const hasGzipHeader=bytes=>bytes.byteLength>=3&&bytes[0]===31&&bytes[1]===139&&bytes[2]===8;
@@ -380,7 +384,7 @@ export async function handleClasses(req,env,user,path){
     if(req.method==='POST'){
       if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
       const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
-      const {active,teacher_length,student_length,assets_length}=parseClassSaveHeaders(req);
+      const {active,teacher_length,student_length,assets_length,student_asset_signature}=parseClassSaveHeaders(req);
       const {teacher_data,student_data,student_asset_ids}=await readClassBlobs(req,teacher_length,student_length,assets_length);
       const receipt=await saveTeacherClass(env.DB,owner,classId,{
         base_revision,
@@ -388,7 +392,8 @@ export async function handleClasses(req,env,user,path){
         active,
         teacher_data,
         student_data,
-        student_asset_ids
+        student_asset_ids,
+        student_asset_signature
       });
       return reply(receipt);
     }

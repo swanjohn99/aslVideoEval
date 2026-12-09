@@ -66,7 +66,10 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
     }]
   });
 
-  const {student_bytes,student_asset_ids}=await encodeClass(course,3000);
+  const {student_bytes,student_asset_ids,student_asset_signature}=await encodeClass(course,3000);
+  assert.match(student_asset_signature,/^[a-f0-9]{64}$/);
+  const renamed=await encodeClass({...course,title:'Renamed'},3000);
+  assert.equal(renamed.student_asset_signature,student_asset_signature);
   assert.deepEqual(student_asset_ids,['vid-1','vid-lesson','vid-quiz']);
   const studentCourse=await decodeStudentClass(student_bytes);
 

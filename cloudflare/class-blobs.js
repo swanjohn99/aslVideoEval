@@ -1,6 +1,7 @@
 // Per-class compressed blob persistence in D1 (class_blobs).
 // Callers authenticate teacherId / student enrollment before calling this module.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
+import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
@@ -205,15 +206,23 @@ export async function loadTeacherClass(database,teacherId,classId){
   };
 }
 
-// Exact, collision-free set signature. The SQL save triggers verify ownership
-// and retain it only when every requested ID was verified. The client never
-// supplies a trusted signature; drafts always have an empty published set.
-function classAssetSetSignature(studentData,studentAssetIds){
-  return JSON.stringify(studentData&&Array.isArray(studentAssetIds)
-    ?[...new Set(studentAssetIds.filter(validId))].sort():[]);
+// Signed requests are already canonicalized in the browser: validate in
+// one pass and recompute the digest, without sorting/deduplicating again.
+// Unsigned older clients are accepted using the same canonical contract.
+async function verifiedClassAssetSet(studentData,studentAssetIds,suppliedSignature){
+  const raw=studentData?studentAssetIds:[];
+  const invalid=()=>Object.assign(new Error('Invalid student asset set signature'),{code:'INVALID_DOCUMENT',status:400});
+  if(suppliedSignature!=null&&!isCanonicalClassAssetIds(raw))throw invalid();
+  const ids=suppliedSignature==null?canonicalClassAssetIds(raw):raw;
+  const digest=await classAssetSetDigest(ids);
+  if(suppliedSignature!=null&&suppliedSignature!==digest)throw invalid();
+  return {
+    signature:Uint8Array.from(digest.match(/../g),pair=>parseInt(pair,16)),
+    json:JSON.stringify(ids)
+  };
 }
 
-export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[]},now=Date.now()){
+export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[],student_asset_signature=null},now=Date.now()){
   if(!validId(teacherId)||!validId(classId)||!validId(save_id)||!validActive(active)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
     !Number.isSafeInteger(now)||now<0||
@@ -223,16 +232,16 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   const db=primary(database);
   const revision=base_revision+1;
-  const assetSignature=classAssetSetSignature(student_data,student_asset_ids);
+  const {signature:assetSignature,json:assetIdsJson}=await verifiedClassAssetSet(student_data,student_asset_ids,student_asset_signature);
 
   if(base_revision===0){
     const studentRevision=student_data?1:0;
     let receipt=null;
     try{
       await db.prepare(`
-        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature)
-        VALUES(?,?,?,?,?,?,?,?,0,?,?)
-      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature).run();
+        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature,asset_set_pending_ids)
+        VALUES(?,?,?,?,?,?,?,?,0,?,?,?)
+      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature,assetIdsJson).run();
       receipt={class_id:classId,revision,student_revision:studentRevision,active,save_id};
     }catch(error){
       const existing=await db.prepare(
@@ -303,9 +312,10 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   try{
     const result=await db.prepare(`
       UPDATE class_blobs
-      SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?,asset_set_signature=?
+      SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?,asset_set_signature=?,
+          asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
-    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,assetSignature,classId,teacherId,base_revision,...activityGuardParams).run();
+    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,assetSignature,assetSignature,assetIdsJson,classId,teacherId,base_revision,...activityGuardParams).run();
     const changes=result?.meta?.changes??result?.changes??0;
     if(changes===0){
       const head=await db.prepare(

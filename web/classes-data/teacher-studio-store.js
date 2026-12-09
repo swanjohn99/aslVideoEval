@@ -114,7 +114,8 @@ export function createTeacherBlobTransport({
           'X-Class-Active':String(req.active===0?0:1),
           'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
           'X-Student-Byte-Length':String(studentLen),
-          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{})
+          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{}),
+          ...(req.student_asset_signature?{'X-Student-Assets-Signature':req.student_asset_signature}:{})
         },
         body:new Blob(parts)
       });
@@ -173,7 +174,7 @@ export function createTeacherStudioStore({
     if(record.marked_for_deletion){
       return {class_id:record.class_id,base_revision,save_id,action:'delete'};
     }
-    const {teacher_bytes,student_bytes,active,student_asset_ids}=await encodeCourse(record.working,Date.now());
+    const {teacher_bytes,student_bytes,active,student_asset_ids,student_asset_signature}=await encodeCourse(record.working,Date.now());
     return {
       class_id:record.class_id,
       base_revision,
@@ -182,7 +183,7 @@ export function createTeacherStudioStore({
       active,
       teacher_bytes,
       student_bytes,
-      student_asset_ids:student_asset_ids||[]
+      student_asset_ids:student_asset_ids||[],student_asset_signature
     };
   };
 
