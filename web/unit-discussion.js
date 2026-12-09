@@ -307,7 +307,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   $('[data-cancel-reply]').onclick = () => {
     replyTarget = null;
-    if (draft()) draft().parentId = null;
+    if (draft()) { draft().parentId = null; draft().standalone = true; }
     if (isTeacher && focusedComment && !focusedComment.is_teacher) {
       void focusCommentOnStage(null);
     }
@@ -949,7 +949,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         badge.className = 'unit-instruction-badge';
         badge.textContent = selected?.is_assignment ? 'Assignment' : 'Instructions';
         heading.append(badge);
-      } else if (item.is_study_material) {
+      } else if (instructionIds.has(item.id)) {
         const badge = document.createElement('span');
         badge.className = 'unit-instruction-badge';
         badge.textContent = item.asset_id ? 'Instruction video' : 'Instruction';
@@ -1015,6 +1015,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           entryDraft.timestamp = null;
           entryDraft.captured = true;
           entryDraft.resume = false;
+          player.pause();
           persistComposerDraft(selected, entryDraft);
           updateReplyBanner();
           updateTimeline();
@@ -1082,6 +1083,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         void focusCommentOnStage(item.is_prompt ? null : item);
       };
       article.onkeydown = event => {
+        if (event.target !== article) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           void focusCommentOnStage(item.is_prompt ? null : item);
@@ -1687,6 +1689,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         closeComposer();
         await loadComments();
         if (showNewInstruction && !destroyed && selected?.id === target.id) {
+          try { localStorage.setItem(instructionCollapseKey(selected), 'false'); } catch {}
           const added = comments.find(item => item.id === record.commentId);
           if (added) await focusCommentOnStage(added);
         }
@@ -1809,7 +1812,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const pendingPanel=document.createElement('div');
   pendingPanel.className='unit-pending-video-comments';
-  $('[data-comments]').before(pendingPanel);
+  $('[data-comments]').after(pendingPanel);
   const seenCompleted=new Set();
   let pendingSignature='';
   function renderPendingVideoComments(snapshot){
