@@ -51,8 +51,11 @@ export async function handleLifecycleRoute(req,env,user,path) {
   try{
     if(path==='/api/teacher/workspace-metadata'){
       if(req.method==='GET'){
-        const includeAssets=new URL(req.url).searchParams.get('include_assets')!=='0';
-        return respond(await loadWorkspaceMetadata(env,user,{includeAssets}));
+        const params=new URL(req.url).searchParams;
+        const includeAssets=params.get('include_assets')!=='0';
+        const rawRevision=params.get('known_revision');
+        const knownRevision=rawRevision!==null&&/^\d+$/.test(rawRevision)?Number(rawRevision):null;
+        return respond(await loadWorkspaceMetadata(env,user,{includeAssets,knownRevision}));
       }
       if(req.method!=='POST') return error('BAD_REQUEST','Unsupported workspace metadata request.',405);
       return respond(await saveWorkspaceMetadata(env,user,requireV2(await req.json())));

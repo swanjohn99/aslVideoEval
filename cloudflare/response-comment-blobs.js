@@ -135,6 +135,14 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
   return row;
 }
 
+export async function loadStudentResponseSyncRevision(database,studentId){
+  if(!validId(studentId))throw err('INVALID_REQUEST','Invalid student ID.',400);
+  const row=await primary(database).prepare(
+    'SELECT revision FROM student_response_sync_revisions WHERE student_id=?'
+  ).bind(studentId).first();
+  return Number(row?.revision||0);
+}
+
 export async function loadStudentResponseRevisions(database,studentId,{class_id=null}={}){
   if(!validId(studentId))throw err('INVALID_REQUEST','Invalid student ID.',400);
   if(class_id!==null&&!validId(class_id))throw err('INVALID_REQUEST','Invalid class ID.',400);

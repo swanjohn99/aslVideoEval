@@ -8,6 +8,9 @@ import {createD1MetricsCollector,instrumentD1} from '../../../cloudflare/d1-metr
 import {encodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio-store.js';
 import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
+import {createStudentResponseStore} from '../../../web/classes-data/student-response-store.js';
+import {createStudentStudioStore} from '../../../web/classes-data/student-studio-store.js';
+import {readTeacherRevisionScope} from '../../../web/classes-data/teacher-revision-sync.js';
 import {createClassStore,createMemoryClassStorage,teacherClassNamespace} from '../../../web/classes-data/workspace-store.js';
 
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
@@ -22,6 +25,8 @@ const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+
+const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -69,6 +74,7 @@ function setupSqliteEnv(t){
   `);
   db.exec(m0134);
   db.exec(m0135);
+  db.exec(m0136);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -321,7 +327,10 @@ test('P0/P1/P2 client: Teacher Studio skips asset fetch when assets_revision mat
     transport,
     gate:{acquire:async()=>true,release(){},snapshot:()=>({active:true})}
   });
+  revisionCalls=[];
   const loaded=await adapter.load();
+  assert.deepEqual(revisionCalls,[1],'Classes2 must reuse the cached archive revision from Studio');
+  assert.equal(loaded.classStates['c-inact'].memberCount,5);
   assert.equal(loaded.classStates['c-act'].memberCount,3);
   assert.equal(loaded.assignmentActivity['c-act']['a-c-act'].students_started,2);
 
@@ -341,7 +350,7 @@ test('P2 instrumentation: instrumentD1 tracks meta.rows_read, attaches headers, 
     batch:async()=>[{meta:{rows_read:5,rows_written:1,duration:0.4}}]
   };
   const db=instrumentD1(fakeDb,collector);
-  const firstRow=await db.prepare('SELECT * FROM test WHERE id=?').bind(1).first();
+  const firstRow=await db.prepare('SELECT * FROM test WHERE id=? LIMIT 1').bind(1).first();
   assert.deepEqual(firstRow,{id:1});
   await db.batch([db.prepare('UPDATE test SET x=1')]);
 
@@ -354,6 +363,7 @@ test('P2 instrumentation: instrumentD1 tracks meta.rows_read, attaches headers, 
   assert.equal(res.headers.get('X-D1-Queries'),'2');
   assert.equal(res.headers.get('X-D1-Rows-Read'),'65');
   assert.equal(res.headers.get('X-D1-Rows-Written'),'1');
+  assert.equal(res.headers.get('X-D1-Unmeasured-Queries'),'0');
   assert.match(res.headers.get('Server-Timing')||'',/d1;dur=.*r=65/);
 
   const logs=[];
@@ -368,4 +378,167 @@ test('P1 cooldown: Studio app applies 30-60s focus/visibility cooldown and activ
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'focus'\}\)/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'visibility'\}\)/);
   assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive\}\)/);
+});
+
+test('0136: student response index, revision triggers and unchanged request skip historical enumeration',async t=>{
+  const {db,queries,env}=setupSqliteEnv(t);
+  const plan=db.prepare('EXPLAIN QUERY PLAN SELECT assignment_id FROM assignment_response_blobs WHERE student_id=? ORDER BY assignment_id').all('s1');
+  assert.ok(plan.some(row=>row.detail.includes('idx_assignment_response_blobs_student_assignment')));
+  await saveClassViaRoute(env,await makeCourse('c-response','Response class'));
+  db.prepare(`INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,updated_at)
+    VALUES('a1','s1','c-response','v1',100,100)`).run();
+  const student={...teacher,id:'s1',studio_view:'participating'};
+  const response=async path=>{
+    const url=new URL(prefix+path,origin);
+    const res=await handleClasses2(new Request(url),env,student,url.pathname);
+    assert.equal(res.status,200);
+    return res.json();
+  };
+  const initial=await response('/student/responses/revisions?known_revision=-1');
+  assert.equal(initial.responses.length,1);
+  assert.equal(initial.sync_revision,1);
+  queries.length=0;
+  assert.deepEqual(await response('/student/responses/revisions?known_revision=1'),{sync_revision:1,unchanged:true});
+  assert.ok(!queries.some(q=>q.includes('FROM assignment_response_blobs')));
+  db.prepare("UPDATE assignment_response_blobs SET teacher_revision=1 WHERE assignment_id='a1' AND student_id='s1'").run();
+  const updated=await response('/student/responses/revisions?known_revision=1');
+  assert.equal(updated.sync_revision,2);
+  assert.equal(updated.responses[0].teacher_revision,1);
+  db.prepare("DELETE FROM assignment_response_blobs WHERE assignment_id='a1' AND student_id='s1'").run();
+  const removed=await response('/student/responses/revisions?known_revision=2');
+  assert.equal(removed.sync_revision,3);
+  assert.deepEqual(removed.responses,[]);
+});
+
+test('0136: enrolled asset key changes on archive metadata and class-asset link changes',async t=>{
+  const {db,env}=setupSqliteEnv(t);
+  await saveClassViaRoute(env,await makeCourse('asset-class','Asset class'));
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m','asset-class','s@example.edu','s1',100)").run();
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('v1',?)").run(teacher.id);
+  const student={...teacher,id:'s1',studio_view:'participating'};
+  const read=async()=>{
+    const url=new URL(prefix+'/student/classes/revisions?asset_revisions=1',origin);
+    const res=await handleClasses2(new Request(url),env,student,url.pathname);
+    assert.equal(res.status,200);
+    return res.json();
+  };
+  const first=await read();
+  db.prepare("INSERT INTO class_blob_assets(class_id,asset_id) VALUES('asset-class','v1')").run();
+  const linked=await read();
+  assert.notEqual(first.assets_revision_key,linked.assets_revision_key);
+  assert.deepEqual(first.classes,linked.classes);
+  db.prepare("UPDATE assets SET archive_expires_at=123 WHERE id='v1'").run();
+  const archived=await read();
+  assert.notEqual(linked.assets_revision_key,archived.assets_revision_key);
+  db.prepare("DELETE FROM class_blob_assets WHERE class_id='asset-class' AND asset_id='v1'").run();
+  assert.notEqual(archived.assets_revision_key,(await read()).assets_revision_key);
+});
+
+test('student response sync acknowledges only successful downloads and preserves queued work on unchanged checks',async()=>{
+  const storage=createMemoryClassStorage();
+  const meta={assignment_id:'a1',class_id:'c1',student_revision:1,teacher_revision:0,assignment_version:'v1',started_at:100};
+  let downloads=0,fail=true,seen=[];
+  const store=createStudentResponseStore({accountId:'s1',storage,transport:{
+    async readRevisions(_classId,{knownRevision}={}){
+      seen.push(knownRevision);
+      const list=knownRevision===5?[]:[meta];
+      list.sync_revision=5;
+      if(knownRevision===5)list.unchanged=true;
+      return list;
+    },
+    async readResponse(){downloads++;return fail?null:meta;}
+  }});
+  await store.sync();
+  assert.equal((await storage.readAll()).meta.response_sync_revision,undefined);
+  fail=false;
+  await store.sync();
+  assert.equal((await storage.readAll()).meta.response_sync_revision,5);
+  await store.sync();
+  assert.deepEqual(seen,[undefined,undefined,5]);
+  assert.equal(downloads,2);
+  store.close();
+});
+
+test('student asset cache retries after failed download and notices owner revision changes',async()=>{
+  const storage=createMemoryClassStorage();
+  let key='owners:1',calls=0,fail=false;
+  const store=createStudentStudioStore({accountId:'s1',storage,transport:{
+    async readRevisions(){const list=[];list.assets_revision_key=key;return list;},
+    async readAssets(){calls++;if(fail)throw Error('offline');return [{id:key}];}
+  }});
+  await store.sync();
+  await store.sync();
+  assert.equal(calls,1);
+  key='owners:2';fail=true;
+  assert.deepEqual((await store.sync()).assets,[{id:'owners:1'}]);
+  fail=false;
+  assert.deepEqual((await store.sync()).assets,[{id:'owners:2'}]);
+  assert.equal(calls,3);
+  store.close();
+});
+
+test('teacher asset cache retains the previous revision after a failed refresh and retries',async()=>{
+  const storage=createMemoryClassStorage();
+  let rev=1,calls=0,fail=false;
+  const store=createTeacherStudioStore({accountId:'t-retry',storage,transport:{
+    async readRevisions(){const list=[];list.assets_revision=rev;list.inactive_classes_revision=0;return list;},
+    async readAssets(){calls++;if(fail)throw Error('offline');return {assets_revision:rev,assets:[{id:'v'+rev}]};}
+  }});
+  await store.sync();
+  assert.equal((await storage.readAll()).meta.assets_revision,1);
+  rev=2;fail=true;
+  assert.deepEqual((await store.sync()).assets,[{id:'v1'}]);
+  assert.equal((await storage.readAll()).meta.assets_revision,1);
+  fail=false;
+  assert.deepEqual((await store.sync()).assets,[{id:'v2'}]);
+  assert.equal((await storage.readAll()).meta.assets_revision,2);
+  assert.equal(calls,3);
+  store.close();
+});
+
+test('archive helper preserves counters across active/inactive merge and leaves newer archive revision for retry',async()=>{
+  const transport={async readRevisions({active}={}){
+    const list=[{class_id:active===0?'archive':'active'}];
+    list.assets_revision=active===0?9:8;
+    list.inactive_classes_revision=active===0?4:3;
+    return list;
+  }};
+  const {revisions,preserveInactive}=await readTeacherRevisionScope(transport,{activeOnly:true,cachedInactiveRevision:2});
+  assert.equal(preserveInactive,false);
+  assert.deepEqual(revisions.map(x=>x.class_id),['active','archive']);
+  assert.equal(revisions.assets_revision,8);
+  assert.equal(revisions.inactive_classes_revision,3);
+});
+
+test('conditional teacher workspace metadata returns only an unchanged acknowledgement',async t=>{
+  const {db,env}=setupSqliteEnv(t);
+  db.prepare("INSERT INTO workspace_states(user_id,revision,library_json,session_json) VALUES(?,7,'[]','{}')").run(teacher.id);
+  assert.deepEqual(await loadWorkspaceMetadata(env,teacher,{includeAssets:false,knownRevision:7}),{revision:7,unchanged:true});
+  const changed=await loadWorkspaceMetadata(env,teacher,{includeAssets:false,knownRevision:6});
+  assert.equal(changed.revision,7);
+  assert.deepEqual(changed.state.library,[]);
+});
+
+test('D1 first instrumentation bounds a plain SELECT and preserves native first for complex limits',async()=>{
+  const executed=[];
+  const collector=createD1MetricsCollector();
+  const raw={prepare(sql){return {
+    bind(){return this;},
+    async all(){executed.push(['all',sql]);return {results:[{id:1}],meta:{rows_read:1}};},
+    async first(){executed.push(['first',sql]);return {id:1};}
+  };}};
+  const db=instrumentD1(raw,collector);
+  await db.prepare('SELECT id FROM test WHERE flag=?').bind(1).first();
+  await db.prepare('SELECT id FROM test LIMIT 50').first();
+  assert.deepEqual(executed,[['all','SELECT id FROM test WHERE flag=? LIMIT 1'],['first','SELECT id FROM test LIMIT 50']]);
+  assert.equal(collector.snapshot().unmeasured_queries,1);
+  assert.equal(collector.snapshot().rows_read,1);
+});
+
+test('student passive permission and organization refreshes propagate the reason',async()=>{
+  const app=await readFile(new URL('../../../web/app.js',import.meta.url),'utf8');
+  assert.match(app,/refreshResponsePermissions\(\{reason:'focus'\}\)/);
+  assert.match(app,/refreshResponsePermissions\(\{reason:'visibility'\}\)/);
+  assert.match(app,/refreshStudentOrganization\(\{reason:'focus'\}\)/);
+  assert.match(app,/lastPolicyAssignment===id&&Date\.now\(\)-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS/);
 });

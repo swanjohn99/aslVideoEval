@@ -2,6 +2,7 @@ import {definitionRevision} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
 import {createClassBlobController} from './class-blob-controller.js';
+import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -260,7 +261,7 @@ export function createClassesAdapter({
     return publish(deriveOverallStatus(anySaved?'saved':'clean'));
   }
 
-  async function fresh({beforeFresh}={}){
+  async function fresh({beforeFresh,activeOnly=true}={}){
     if(owns())await hydrateLocal();
     if(!online()){
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
@@ -270,28 +271,35 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      const remoteList=await transport.readRevisions();
+      const {revisions:remoteList,preserveInactive}=await readTeacherRevisionScope(
+        transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
       const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+      let activityUpdated=false;
+      const retainedActivity=()=>Object.fromEntries(Object.entries(assignmentActivity)
+        .filter(([id])=>preserveInactive&&records[id]?.active===0));
       if(hasInlineActivity){
-        const nextActivity={};
+        const nextActivity=retainedActivity();
         for(const item of remoteList){
           if(item.activity&&Object.keys(item.activity).length){
             nextActivity[item.class_id]=item.activity;
           }
         }
         assignmentActivity=nextActivity;
+        activityUpdated=true;
       }else if(typeof transport.readActivity==='function'){
-        const remoteActivity=await Promise.resolve().then(()=>transport.readActivity()).catch(()=>null);
+        const remoteActivity=await Promise.resolve().then(()=>transport.readActivity({activeOnly:preserveInactive})).catch(()=>null);
         if(closed)throw workspaceError('CLOSED','Workspace closed.');
         if(remoteActivity&&typeof remoteActivity==='object'){
-          assignmentActivity=remoteActivity;
+          assignmentActivity={...retainedActivity(),...remoteActivity};
+          activityUpdated=true;
         }
       }
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
 
       // Remove clean local classes that were deleted on the server.
       for(const [id,rec] of Object.entries(records)){
+        if(preserveInactive&&rec.active===0)continue;
         if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
           if(owns())await classStore.removeCleanClass(id,rec.serial);
           delete records[id];
@@ -356,7 +364,7 @@ export function createClassesAdapter({
         const syncedAt=now();
         try{
           meta=await classStore.setSyncMeta?.({
-            ...(Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
+            ...(activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
             activity_by_class:assignmentActivity,
             last_synced_at:syncedAt
           })||meta;
@@ -469,7 +477,7 @@ export function createClassesAdapter({
     const ids=classId
       ?[classId]
       :Object.keys(records).filter(id=>records[id].dirty||records[id].outbox);
-    if(!ids.length)return fresh();
+    if(!ids.length)return fresh({activeOnly:false});
 
     for(const id of ids){
       const rec=records[id];

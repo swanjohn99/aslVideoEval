@@ -23,14 +23,14 @@ function decodeInWorker(bytes){
 export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=decodeInWorker}={}){
   return {
     async readRevisions(){
-      const res=await fetchImpl(API_PREFIX+'/student/classes/revisions',{credentials:'same-origin',cache:'no-store'});
+      const res=await fetchImpl(API_PREFIX+'/student/classes/revisions?asset_revisions=1',{credentials:'same-origin',cache:'no-store'});
       if(!res.ok){
         const body=await res.json().catch(()=>({}));
         throw Object.assign(Error(body?.error?.message||'Student class revision check failed'),body?.error||{},{status:res.status});
       }
       const data=await res.json();
       if(!Array.isArray(data?.classes))throw Error('Invalid student class revision response');
-      return data.classes.map(item=>{
+      const list=data.classes.map(item=>{
         if(typeof item?.class_id!=='string'||!validRevision(item.revision))throw Error('Invalid student class revision entry');
         return {
           class_id:item.class_id,
@@ -39,6 +39,8 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
           updated_at:item.updated_at??null
         };
       });
+      if(typeof data.assets_revision_key==='string')list.assets_revision_key=data.assets_revision_key;
+      return list;
     },
     async readClass(classId){
       const res=await fetchImpl(API_PREFIX+'/student/classes/'+encodeURIComponent(classId),{credentials:'same-origin',cache:'no-store'});
@@ -62,7 +64,8 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
         throw Object.assign(Error(body?.error?.message||'Student asset metadata failed'),body?.error||{},{status:res.status});
       }
       const data=await res.json();
-      return Array.isArray(data?.assets)?data.assets:[];
+      if(!Array.isArray(data?.assets))throw Error('Invalid student asset metadata');
+      return data.assets;
     }
   };
 }
@@ -130,16 +133,19 @@ export function createStudentStudioStore({
       }
 
       // Refresh indexed asset metadata only on cold start or when enrolled class revisions changed.
-      const assetsRevisionKey=remoteRevisions
+      const classKey=remoteRevisions
         .map(item=>`${item.class_id}:${item.revision}:${item.active}`)
         .sort()
         .join('|');
+      const assetsRevisionKey=typeof remoteRevisions.assets_revision_key==='string'
+        ?JSON.stringify([classKey,remoteRevisions.assets_revision_key]):classKey;
       const hasCachedAssets=Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===assetsRevisionKey;
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       if(forceAssets||changed||!hasCachedAssets){
         try{
-          assets=await transport.readAssets();
-          await db.updateMeta(meta=>({...meta,assets,assets_revision_key:assetsRevisionKey}));
+          const downloaded=await transport.readAssets();
+          await db.updateMeta(meta=>({...meta,assets:downloaded,assets_revision_key:assetsRevisionKey}));
+          assets=downloaded;
         }catch(error){
           // Keep previously cached asset metadata if asset metadata lookup fails transiently.
           console.warn('Student asset metadata refresh deferred:',error.message);

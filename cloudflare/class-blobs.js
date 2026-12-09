@@ -217,7 +217,7 @@ async function syncClassBlobAssets(db,teacherId,classId,studentData,studentAsset
     owned=[...new Set([...verifiedAssets,...verifiedAttachments])];
   }
   const statements=[
-    db.prepare('DELETE FROM class_blob_assets WHERE class_id=?').bind(classId),
+    db.prepare('DELETE FROM class_blob_assets WHERE class_id=? AND asset_id NOT IN (SELECT value FROM json_each(?))').bind(classId,JSON.stringify(owned)),
     ...owned.map(assetId=>db.prepare('INSERT OR IGNORE INTO class_blob_assets(class_id,asset_id) VALUES(?,?)').bind(classId,assetId))
   ];
   await db.batch(statements);
@@ -419,23 +419,33 @@ export async function loadStudentClassRevisions(database,classIds){
   }));
 }
 
-export async function loadEnrolledStudentClassRevisions(database,userId){
+export async function loadEnrolledStudentClassRevisions(database,userId,{includeAssetRevisions=false}={}){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
-  // Zero BLOB reads: only metadata for published, non-deleted classes the student is enrolled in.
+  // Read owner counters before downloading asset metadata. A concurrent change
+  // then leaves an older key, causing a safe retry rather than a false cache hit.
+  const ownRevision=includeAssetRevisions?(await loadTeacherSyncRevisions(db,userId)).assets_revision:null;
   const {results}=await db.prepare(`
     SELECT b.class_id,b.active,b.student_revision,b.updated_at
+      ${includeAssetRevisions?',b.teacher_id,COALESCE(r.assets_revision,0) AS assets_revision':''}
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
+    ${includeAssetRevisions?'LEFT JOIN teacher_sync_revisions r ON r.teacher_id=b.teacher_id':''}
     WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ORDER BY b.class_id
   `).bind(userId).all();
-  return (results||[]).map(row=>({
+  const classes=(results||[]).map(row=>({
     class_id:row.class_id,
     active:row.active,
     revision:row.student_revision,
     updated_at:row.updated_at
   }));
+  if(includeAssetRevisions){
+    const owners=new Map([[userId,ownRevision]]);
+    for(const row of results||[])owners.set(row.teacher_id,Number(row.assets_revision||0));
+    classes.assets_revision_key=JSON.stringify([...owners.entries()].sort(([a],[b])=>a.localeCompare(b)));
+  }
+  return classes;
 }
 
 export async function loadStudentClass(database,classId){

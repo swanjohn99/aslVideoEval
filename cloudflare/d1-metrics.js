@@ -21,11 +21,13 @@ export function createD1MetricsCollector({
     queries: 0,
     rows_read: 0,
     rows_written: 0,
-    duration_ms: 0
+    duration_ms: 0,
+    unmeasured_queries: 0
   };
 
   function record(sql, meta) {
     totals.queries += 1;
+    if(meta?.rows_read===undefined)totals.unmeasured_queries+=1;
     const rowsRead = Number(meta?.rows_read || 0);
     const rowsWritten = Number(meta?.rows_written || 0);
     const duration = Number(meta?.duration || 0);
@@ -63,6 +65,7 @@ export function createD1MetricsCollector({
       headers.set('X-D1-Queries', String(totals.queries));
       headers.set('X-D1-Rows-Read', String(totals.rows_read));
       headers.set('X-D1-Rows-Written', String(totals.rows_written));
+      headers.set('X-D1-Unmeasured-Queries',String(totals.unmeasured_queries));
       const existingTiming = headers.get('Server-Timing');
       const d1Timing = `d1;dur=${(Math.round(totals.duration_ms * 100) / 100)};desc="q=${totals.queries},r=${totals.rows_read},w=${totals.rows_written}"`;
       headers.set('Server-Timing', existingTiming ? `${existingTiming}, ${d1Timing}` : d1Timing);
@@ -89,12 +92,12 @@ export function createD1MetricsCollector({
 const RAW_STMT = Symbol('d1-metrics-raw-stmt');
 const SQL_TEXT = Symbol('d1-metrics-sql');
 
-function wrapStatement(rawStmt, sql, collector) {
+function wrapStatement(rawStmt, sql, collector, prepare, bindings=[]) {
   const wrapper = {
     [RAW_STMT]: rawStmt,
     [SQL_TEXT]: sql,
     bind(...params) {
-      return wrapStatement(rawStmt.bind(...params), sql, collector);
+      return wrapStatement(rawStmt.bind(...params), sql, collector, prepare, params);
     },
     async all() {
       const result = await rawStmt.all();
@@ -107,12 +110,21 @@ function wrapStatement(rawStmt, sql, collector) {
       return result;
     },
     async first(colName) {
-      // D1's first() does not always return meta; prefer rawStmt.first when colName is passed
-      // or when raw() isn't needed, and still record query count.
-      if (typeof rawStmt.all === 'function' && colName === undefined) {
-        const result = await rawStmt.all();
-        collector.record(sql, result?.meta);
-        return result?.results?.[0] ?? null;
+      // Collect full D1 metadata only for a bounded SELECT. Never replace an
+      // unbounded first() with all(): doing so can scan/transfer every match.
+      if(colName===undefined&&/^\s*SELECT\b/i.test(sql)){
+        const trimmed=sql.trim().replace(/;$/,'');
+        let limited=null;
+        if(/\bLIMIT\s+1\s*$/i.test(trimmed))limited=rawStmt;
+        else if(!/\bLIMIT\b|;|--|\/\*/i.test(trimmed)){
+          limited=prepare(trimmed+' LIMIT 1');
+          if(bindings.length)limited=limited.bind(...bindings);
+        }
+        if(limited&&typeof limited.all==='function'){
+          const result=await limited.all();
+          collector.record(sql,result?.meta);
+          return result?.results?.[0]??null;
+        }
       }
       const row = colName === undefined ? await rawStmt.first() : await rawStmt.first(colName);
       collector.record(sql, row?.meta);
@@ -131,7 +143,7 @@ export function instrumentD1(db, collector) {
   if (!db || !collector) return db;
   return {
     prepare(sql) {
-      return wrapStatement(db.prepare(sql), sql, collector);
+      return wrapStatement(db.prepare(sql), sql, collector, query=>db.prepare(query));
     },
     async batch(statements) {
       const list = Array.isArray(statements) ? statements : [];

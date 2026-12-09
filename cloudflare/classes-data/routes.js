@@ -1,6 +1,6 @@
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
-  markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponse,saveStudentResponse,
+  markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
   loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
   loadLessonCommentRevisions,loadLessonComments,saveStudentLessonComments,
   saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy
@@ -148,10 +148,10 @@ export async function handleClasses2(req,env,user,path){
       const publishedOnly=params.get('published')==='1';
       const activeParam=params.get('active');
       const active=activeParam==='1'?1:activeParam==='0'?0:null;
-      const [classes,syncRevs]=await Promise.all([
-        loadTeacherClassRevisions(env.DB,owner,{publishedOnly,active}),
-        loadTeacherSyncRevisions(env.DB,owner)
-      ]);
+      // Capture the counter BEFORE reading the class rows. Never acknowledge
+      // a revision newer than the metadata snapshot used by the client.
+      const syncRevs=await loadTeacherSyncRevisions(env.DB,owner);
+      const classes=await loadTeacherClassRevisions(env.DB,owner,{publishedOnly,active});
       return reply({
         classes:classes.map(c=>({
           class_id:c.class_id,
@@ -211,8 +211,9 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/student/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const classes=await loadEnrolledStudentClassRevisions(env.DB,owner);
-      return reply({classes});
+      const includeAssetRevisions=new URL(req.url).searchParams.get('asset_revisions')==='1';
+      const classes=await loadEnrolledStudentClassRevisions(env.DB,owner,{includeAssetRevisions});
+      return reply({classes,...(includeAssetRevisions?{assets_revision_key:classes.assets_revision_key}:{})});
     }catch(e){
       console.error('Classes2 student revision check failed',e);
       return error('RETRYABLE','Student class revision check failed.',503);
@@ -439,6 +440,15 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
       const classId=url.searchParams.get('class_id')||null;
+      // Class-scoped and legacy callers keep the existing response shape.
+      // The full-sync client opts in, including on its first request.
+      const known=url.searchParams.get('known_revision');
+      if(!classId&&known!==null&&/^(?:-1|\d+)$/.test(known)){
+        const sync_revision=await loadStudentResponseSyncRevision(env.DB,userId);
+        if(Number(known)===sync_revision)return reply({sync_revision,unchanged:true});
+        const responses=await loadStudentResponseRevisions(env.DB,userId);
+        return reply({sync_revision,unchanged:false,responses});
+      }
       const responses=await loadStudentResponseRevisions(env.DB,userId,{class_id:classId});
       return reply({responses});
     }catch(e){return handleBlobError(e,'Student response revisions failed');}

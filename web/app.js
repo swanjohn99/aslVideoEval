@@ -180,10 +180,10 @@ function scheduleStudentOrganizationRefresh(){
   const now=Date.now(),next=nextOrganizationChange(lmsDashboard.classes_participating,now);
   if(next!==null)studentOrganizationTimer=setTimeout(()=>void refreshStudentOrganization(),Math.min(2147483647,Math.max(1,next-now+50)));
 }
-async function refreshStudentOrganization(){
+async function refreshStudentOrganization({reason='manual'}={}){
   if(!studentWorkspaceEnabled()||studioConnectivity.isOffline())return;
   try{
-    await refreshCloudWorkspace();
+    await refreshCloudWorkspace({reason});
   }catch(error){console.warn('Student organization refresh:',error.message);}
 }
 async function prepareStudentPreference(course,patch){
@@ -697,7 +697,7 @@ function restorePendingLibrary() {
 async function saveStudioMetadata(snapshot,baseLibrary) {
   if(!cloudStorage)return storage.saveWorkspace(snapshot,revision);
   for(let attempt=0;attempt<3;attempt++){
-    const latest=await storage.request('/api/teacher/workspace-metadata');
+    const latest=await storage.request('/api/teacher/workspace-metadata?include_assets=0');
     const merged=rebaseMediaWorkspace({base:{library:baseLibrary},local:{library:snapshot.library},
       remote:{library:latest.state.library},collections:['library']}).state.library;
     try {
@@ -5774,11 +5774,14 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace({reason: 'focus'});});
-let policyRefreshFlight=null,policyTimer=null;
-async function refreshResponsePermissions(){
+let policyRefreshFlight=null,policyTimer=null,lastPolicyRefreshAt=0,lastPolicyAssignment=null;
+async function refreshResponsePermissions({reason='manual'}={}){
   if(!cloudStorage||!isLmsStudent||!state||document.hidden||studioConnectivity.isOffline())return;
   if(policyRefreshFlight)return policyRefreshFlight;
   const id=state.session.assignment_id;if(!id)return;
+  const passive=reason==='focus'||reason==='visibility';
+  if(passive&&lastPolicyAssignment===id&&Date.now()-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS)return;
+  lastPolicyAssignment=id;lastPolicyRefreshAt=Date.now();
   policyRefreshFlight=(async()=>{
     try{const result=await storage.request('/api/student/assignments/'+encodeURIComponent(id)+'/final',{method:'GET'});if(state.session.assignment_id!==id)return;
       const policy=result.response_policy;if(!policy)return;
@@ -5788,7 +5791,7 @@ async function refreshResponsePermissions(){
       checkedStudentReview=null;lastRequestedStudentReviewAssignment=null;syncStudentUploadControls();
       for(const pane of document.querySelectorAll('.written-response>section'))void pane.refreshWriting?.();
       if(policy.can_respond===false){const pane=$('student-assignment-landing');if(pane){for(const input of pane.querySelectorAll('.written-response textarea'))input.readOnly=true;for(const control of pane.querySelectorAll('.written-response [data-written-submit],.student-quiz-panel input,.student-quiz-panel textarea,.student-quiz-panel button'))control.disabled=true;}}
-      await refreshCloudWorkspace();
+      await refreshCloudWorkspace({reason});
       clearTimeout(policyTimer);
       const assignmentCutoff=lmsAssignmentContext(id)?.assignment.closes_at;
       const next=[policy.next_change_at,assignmentCutoff].filter(value=>value!=null&&value>Date.now()).sort((a,b)=>a-b)[0];
@@ -5796,9 +5799,9 @@ async function refreshResponsePermissions(){
     }catch{}finally{policyRefreshFlight=null;}
   })();return policyRefreshFlight;
 }
-window.addEventListener('focus',()=>void refreshResponsePermissions());
+window.addEventListener('focus',()=>void refreshResponsePermissions({reason:'focus'}));
 window.addEventListener('online',()=>void refreshResponsePermissions());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions({reason:'visibility'});});
 const FOCUS_SYNC_COOLDOWN_MS = 45_000;
 let lastCloudSyncAt = Date.now();
 let refreshingCloudWorkspace = false;
@@ -5889,7 +5892,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && isLmsStudent) void refreshStudentOfflineIndicator();
   if(!document.hidden)void refreshCloudWorkspace({reason: 'visibility'});
 });
-window.addEventListener('focus',()=>void refreshStudentOrganization());
+window.addEventListener('focus',()=>void refreshStudentOrganization({reason:'focus'}));
 window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 

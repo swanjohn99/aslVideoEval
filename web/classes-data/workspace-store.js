@@ -386,6 +386,12 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         if(patch.activity_by_class!==undefined&&patch.activity_by_class&&typeof patch.activity_by_class==='object'){
           m.activity_by_class=copy(patch.activity_by_class);
         }
+        if(patch.operational_metadata&&Number.isSafeInteger(patch.operational_metadata.revision)){
+          const previous=m.operational_metadata;
+          if(!previous||patch.operational_metadata.revision>=previous.revision){
+            m.operational_metadata=copy(patch.operational_metadata);
+          }
+        }
         if(patch.last_synced_at!==undefined&&Number.isFinite(patch.last_synced_at)&&patch.last_synced_at>=0){
           m.last_synced_at=Number(patch.last_synced_at);
         }
