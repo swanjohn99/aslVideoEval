@@ -318,7 +318,7 @@ export function installReleaseGuard({
   win.addEventListener?.('pageshow', onPageShow);
 
   // On built releases, verify immediately on load so stale Service Worker shells
-  // (e.g. /classes2) detect a newer deployment right away when online.
+  // (e.g. /classes) detect a newer deployment right away when online.
   if (currentRelease && (!nav || nav.onLine !== false)) {
     void checkRelease({force: true});
   }

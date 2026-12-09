@@ -29,7 +29,7 @@ test('invitation return path is same-origin and exact',()=>{
   for(const invalid of ['//evil.test/invite','/invite-evil','https://evil.test/invite','/invite/other'])assert.equal(safeNext(invalid),null);
 });
 
-test('Classes2 enrollment through authenticated Worker routes',async t=>{
+test('Classes enrollment through authenticated Worker routes',async t=>{
   const app=await fixture();
   t.after(()=>app.close());
   const db=app.db,teacher=await app.account('owner'),student=await app.account('student'),removed=await app.account('removed');
@@ -97,7 +97,7 @@ test('Classes2 enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.api(api,{cookie:student.cookie})).status,404);
 });
 
-test('each newly saved Classes2 class has its own stable invitation',async t=>{
+test('each newly saved Classes class has its own stable invitation',async t=>{
   const app=await fixture();
   t.after(()=>app.close());
   const owner=await app.account('link-owner');

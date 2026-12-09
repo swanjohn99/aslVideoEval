@@ -16,6 +16,7 @@ export function namespaceKey(namespace){
 }
 
 export function teacherClassNamespace({accountId,origin=globalThis.location?.origin||'http://localhost'}={}){
+  // Preserve the existing IndexedDB and sync namespace across the route rename.
   return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:3};
 }
 

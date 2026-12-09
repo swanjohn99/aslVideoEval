@@ -1,4 +1,4 @@
-// Shared active/archive revision protocol for Classes2 and Teacher Studio.
+// Shared active/archive revision protocol for Classes and Teacher Studio.
 export async function readTeacherRevisionScope(transport,{activeOnly=false,cachedInactiveRevision=null}={}){
   const scoped=activeOnly&&Number.isSafeInteger(cachedInactiveRevision)&&cachedInactiveRevision>=0;
   const first=await transport.readRevisions(scoped?{active:1}:undefined);

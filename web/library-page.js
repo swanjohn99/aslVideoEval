@@ -26,7 +26,7 @@ async function boot(){
   account.setUser(status.user,{teacher:true});
   if(type==='composition'){
     document.title='Unit Library · ClipResponse';
-    const unitLibrary=createUnitLibrary({request,notify,onClose:()=>location.assign('/classes2')});
+    const unitLibrary=createUnitLibrary({request,notify,onClose:()=>location.assign('/classes')});
     await unitLibrary.open({});notify('');return;
   }
   const response=type==='response';
@@ -36,7 +36,7 @@ async function boot(){
     }}):request,
     pendingNamespace:response?'response':'teaching',
     notify,
-    onClose:({selectingEntry})=>{if(!selectingEntry)location.assign(response?'/studio?view=teaching':'/classes2');}
+    onClose:({selectingEntry})=>{if(!selectingEntry)location.assign(response?'/studio?view=teaching':'/classes');}
   });
   library.setUser();
   library.open(type,{navigate:false});

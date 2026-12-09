@@ -9,7 +9,7 @@ async function sources(dir){
   return (await readdir(dir,{withFileTypes:true})).filter(entry=>entry.isFile()&&/\.(js|mjs|jsonc|css|html)$/.test(entry.name))
     .map(entry=>join(dir,entry.name).replaceAll('\\','/')).sort();
 }
-const GENERATED_RELEASE_ASSETS=new Set(['release-id.js','classes2-offline-sw.js']);
+const GENERATED_RELEASE_ASSETS=new Set(['release-id.js','classes-offline-sw.js']);
 export async function releaseManifest(){
   const assets={};
   for(const name of (await readdir('dist')).sort()){

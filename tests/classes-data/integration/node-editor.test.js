@@ -14,15 +14,15 @@ test('node editor composes shared schedule first and configuration-only speciali
     assert.deepEqual(composeNodeSections({...spec,item:null},factories),[]);
   }
 });
-test('studioEditUrl builds teaching Studio deep links with edit=1 and from=classes2 for non-linked lessons and assignments only',()=>{
+test('studioEditUrl builds teaching Studio deep links with edit=1 and from=classes for non-linked lessons and assignments only',()=>{
   const course={id:'c-1'},unit={id:'u-1'},item={id:'i-1'};
   assert.equal(
     studioEditUrl({kind:'lesson',item,unit,course}),
-    '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&from=classes2&unit_lesson=i-1'
+    '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&from=classes&unit_lesson=i-1'
   );
   assert.equal(
     studioEditUrl({kind:'assignment',item,unit,course}),
-    '/studio?view=teaching&tab=assignments&class=c-1&unit=u-1&edit=1&from=classes2&assignment=i-1'
+    '/studio?view=teaching&tab=assignments&class=c-1&unit=u-1&edit=1&from=classes&assignment=i-1'
   );
   assert.equal(studioEditUrl({kind:'class',item,unit,course}),null);
   assert.equal(studioEditUrl({kind:'unit',item,unit,course}),null);
@@ -44,7 +44,7 @@ test('studioEditUrl builds teaching Studio deep links with edit=1 and from=class
     assert.equal(isLinkedLibraryItem(copied),false);
     assert.equal(
       studioEditUrl({kind:'lesson',item:copied,unit,course}),
-      '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&from=classes2&unit_lesson=i-1'
+      '/studio?view=teaching&tab=lessons&class=c-1&unit=u-1&edit=1&from=classes&unit_lesson=i-1'
     );
   }
 });

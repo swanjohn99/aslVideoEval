@@ -1,6 +1,6 @@
 import {cp, mkdir, readFile, writeFile, access} from 'node:fs/promises';
 import {writeReleaseManifest} from './lifecycle-release.mjs';
-import {buildClasses2Offline} from './classes2-offline-build.mjs';
+import {buildClassesOffline} from './classes-offline-build.mjs';
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
 await cp('shared/classes-data', 'dist/shared/classes-data', {recursive: true});
@@ -17,4 +17,4 @@ const modulesPresent = (await Promise.all(modules.map(file => access('web/' + fi
 const mediaModulesReady = modulesPresent && process.env.CLIPRESPONSE_MEDIA_V2_ENABLED === '1';
 await writeFile('dist/runtime-config.js', "export const mode = 'cloudflare';\nexport const mediaModulesReady = " + mediaModulesReady + ";\n");
 await writeReleaseManifest();
-await buildClasses2Offline();
+await buildClassesOffline();

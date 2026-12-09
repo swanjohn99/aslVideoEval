@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {gzipSync} from 'node:zlib';
 
-import {handleClasses2} from '../../../cloudflare/classes-data/routes.js';
+import {handleClasses} from '../../../cloudflare/classes-data/routes.js';
 import {saveTeacherClass} from '../../../cloudflare/class-blobs.js';
 import {saveStudentLessonComments} from '../../../cloudflare/response-comment-blobs.js';
 import {
@@ -86,7 +86,7 @@ async function callPrefs(env,user,path,init={}){
     headers:init.headers||{'Content-Type':'application/json'},
     body:init.body!==undefined?JSON.stringify(init.body):undefined
   });
-  const res=await handleClasses2(req,env,user,'/api/classes-data'+path.split('?')[0]);
+  const res=await handleClasses(req,env,user,'/api/classes-data'+path.split('?')[0]);
   return {status:res.status,body:await res.json()};
 }
 
@@ -175,7 +175,7 @@ test('createStudentPreferencesStore: debounced autosave, offline persistence + r
       throw new Error('Network unavailable');
     }
     const req=new Request(parsed.href,{method:options.method||'GET',headers:options.headers,body:options.body});
-    return handleClasses2(req,env,studentA,parsed.pathname);
+    return handleClasses(req,env,studentA,parsed.pathname);
   };
 
   // In-memory BroadcastChannel bus for multi-tab testing
@@ -420,7 +420,7 @@ test('server lesson comments & projection enforce future read-only and ended-cla
     err=>err.status===403&&err.code==='PARTICIPATION_CLOSED'
   );
 
-  // Verify projection & Student Classes2 UI helpers
+  // Verify projection & Student Classes UI helpers
   const projected=projectStudentStudioData([futureCourse,pastCourse],[],now);
   const futProj=projected.classes_participating.find(c=>c.id==='class-future');
   const pastProj=projected.classes_participating.find(c=>c.id==='class-past');
@@ -443,10 +443,10 @@ test('server lesson comments & projection enforce future read-only and ended-cla
 
   assert.equal(
     studentStudioUrl({course:pastProj,unit:pastProj.units[0],item:pastAssign}),
-    '/studio?view=participating&class=class-past&unit=u-past&assignment=a-extended&from=classes2'
+    '/studio?view=participating&class=class-past&unit=u-past&assignment=a-extended&from=classes'
   );
   assert.equal(
     studentStudioUrl({course:futProj,unit:futProj.units[0],item:futLesson}),
-    '/studio?view=participating&class=class-future&unit=u-fut&lesson=l-fut&from=classes2'
+    '/studio?view=participating&class=class-future&unit=u-fut&lesson=l-fut&from=classes'
   );
 });

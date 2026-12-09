@@ -281,7 +281,7 @@ test('createTeacherStudioStore.saveItemContent uses shared IndexedDB -> outbox -
   });
   await store.sync();
 
-  // Studio rejects title and publication_state mutations (Classes2 owns them)
+  // Studio rejects title and publication_state mutations (Classes owns them)
   await assert.rejects(
     ()=>store.saveItemContent('c1','l1',{title:'Renamed in Studio'},5000),
     err=>err.code==='READ_ONLY'
@@ -380,10 +380,10 @@ test('linked Library items project linked_library=true and block Studio content 
   assert.equal(editedCopy.item.comments[0].body,'Edited Copy Comment');
 });
 
-test('Classes2 and Teacher Studio share the same class store and controller without losing drafts or clashing',async()=>{
+test('Classes and Teacher Studio share the same class store and controller without losing drafts or clashing',async()=>{
   const ns=teacherClassNamespace({accountId:'teacher-shared',origin:'https://example.test'});
   const sharedStorage=createMemoryClassStorage();
-  const classes2Store=createClassStore(ns,{storage:sharedStorage});
+  const classesStore=createClassStore(ns,{storage:sharedStorage});
 
   const savedClass=await makeCourse('c-saved','Saved Class',{
     startsAt:1000,
@@ -399,11 +399,11 @@ test('Classes2 and Teacher Studio share the same class store and controller with
   });
   const unsavedNew=await makeCourse('c-new','Unsaved Local Class',{publicationState:'draft',startsAt:null,units:[]});
 
-  await classes2Store.installCleanClass('c-saved',savedClass,{revision:2,active:1,student_revision:2});
-  await classes2Store.installCleanClass('c-dirty',dirtyExisting,{revision:1,active:1,student_revision:1});
-  await classes2Store.editClass('c-dirty',{...dirtyExisting,title:'Dirty Local Edit'});
-  await classes2Store.editClass('c-new',unsavedNew);
-  await classes2Store.setOrganizerPreferences('teaching',{groupBy:'year'});
+  await classesStore.installCleanClass('c-saved',savedClass,{revision:2,active:1,student_revision:2});
+  await classesStore.installCleanClass('c-dirty',dirtyExisting,{revision:1,active:1,student_revision:1});
+  await classesStore.editClass('c-dirty',{...dirtyExisting,title:'Dirty Local Edit'});
+  await classesStore.editClass('c-new',unsavedNew);
+  await classesStore.setOrganizerPreferences('teaching',{groupBy:'year'});
 
   const downloads=[];
   const commits=[];
@@ -431,10 +431,10 @@ test('Classes2 and Teacher Studio share the same class store and controller with
     }
   });
 
-  // Namespace matches Classes2 exactly
+  // Namespace matches Classes exactly
   assert.deepEqual(studioStore.namespace,ns);
 
-  // Syncing in Studio does zero downloads for c-saved (already cached by Classes2),
+  // Syncing in Studio does zero downloads for c-saved (already cached by Classes),
   // skips overwriting c-dirty, never evicts unsaved new class c-new, and reflects live working title on c-dirty.
   const synced=await studioStore.sync();
   assert.deepEqual(downloads,[]);
@@ -442,23 +442,23 @@ test('Classes2 and Teacher Studio share the same class store and controller with
   assert.equal(synced.courses.find(c=>c.id==='c-dirty')?.title,'Dirty Local Edit');
   assert.equal(synced.courses.find(c=>c.id==='c-new'),undefined); // Unsaved new class has no saved snapshot
 
-  // Classes2 still has its unsaved local draft, unsaved new class, and organizer_preferences intact!
-  const afterClasses2=await classes2Store.hydrate();
-  assert.equal(afterClasses2.classes['c-dirty'].dirty,true);
-  assert.equal(afterClasses2.classes['c-dirty'].working.title,'Dirty Local Edit');
-  assert.equal(afterClasses2.classes['c-new'].dirty,true);
-  assert.equal(afterClasses2.classes['c-new'].working.title,'Unsaved Local Class');
-  assert.deepEqual(afterClasses2.meta.organizer_preferences,{teaching:{groupBy:'year'}});
-  assert.equal(afterClasses2.meta.assets.length,1);
+  // Classes still has its unsaved local draft, unsaved new class, and organizer_preferences intact!
+  const afterClasses=await classesStore.hydrate();
+  assert.equal(afterClasses.classes['c-dirty'].dirty,true);
+  assert.equal(afterClasses.classes['c-dirty'].working.title,'Dirty Local Edit');
+  assert.equal(afterClasses.classes['c-new'].dirty,true);
+  assert.equal(afterClasses.classes['c-new'].working.title,'Unsaved Local Class');
+  assert.deepEqual(afterClasses.meta.organizer_preferences,{teaching:{groupBy:'year'}});
+  assert.equal(afterClasses.meta.assets.length,1);
 
-  // Studio edits pre-lock content on c-dirty through the shared controller: preserves Classes2's title edit AND commits both cleanly
+  // Studio edits pre-lock content on c-dirty through the shared controller: preserves Classes's title edit AND commits both cleanly
   const savedBoth=await studioStore.saveItemContent('c-dirty','l2',{
     comments:[{id:'sc-1',body:'Pre-lock instruction',status:'published'}]
   },2000);
   assert.equal(commits.length,1);
   assert.equal(savedBoth.course.title,'Dirty Local Edit');
   assert.equal(savedBoth.item.comments[0].body,'Pre-lock instruction');
-  const finalState=await classes2Store.hydrate();
+  const finalState=await classesStore.hydrate();
   assert.equal(finalState.classes['c-dirty'].dirty,false);
   assert.equal(finalState.classes['c-dirty'].revision,2);
   assert.equal(finalState.classes['c-dirty'].saved.title,'Dirty Local Edit');
@@ -497,8 +497,8 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
   const commits=[];
   const ns=teacherClassNamespace({accountId:'teacher-study',origin:'https://example.test'});
   const sharedStorage=createMemoryClassStorage();
-  const classes2Store=createClassStore(ns,{storage:sharedStorage});
-  await classes2Store.installCleanClass('c-study',course,{revision:1,active:1,student_revision:1});
+  const classesStore=createClassStore(ns,{storage:sharedStorage});
+  await classesStore.installCleanClass('c-study',course,{revision:1,active:1,student_revision:1});
 
   const studioStore=createTeacherStudioStore({
     accountId:'teacher-study',

@@ -1,14 +1,14 @@
-# Student Classes2 Design Specification
+# Student Classes Design Specification
 
-Status: Implemented (D1 migration, Worker routes, local-first preferences store, Student Classes2 UI, and server-side participation checks).
+Status: Implemented (D1 migration, Worker routes, local-first preferences store, Student Classes UI, and server-side participation checks).
 
-Reuse the existing Classes2 tree and Studio components for students. The teacher owns the class structure; students can organize their own visible classes through personal tags and favorites (starred classes) without editing instructional data.
+Reuse the existing Classes tree and Studio components for students. The teacher owns the class structure; students can organize their own visible classes through personal tags and favorites (starred classes) without editing instructional data.
 
 ## 1. Visibility and access
 
 Display only published or inactive classes for which the authenticated student has current enrollment and retains access. Future and current published classes belong in the **Published** view; past (ended) classes belong in **Inactive**. Never expose drafts or classes the student is not authorized to access.
 
-| Class status | Student Classes2 | Student Studio |
+| Class status | Student Classes | Student Studio |
 | --- | --- | --- |
 | Published — current | Read-only structure; tags & favorites editable | Participation permitted* |
 | Published — future | Read-only structure; tags & favorites editable | Read-only (preview only; no participation) |
@@ -18,19 +18,19 @@ Display only published or inactive classes for which the authenticated student h
 \* Participation is subject to class, unit, lesson, and assignment dates, assignment submission windows, eligible student lists, quiz rules, and other applicable permissions. Draft descendants are excluded even within a published class.
 
 - Normal class completion preserves student access to the class in **Inactive**.
-- Explicit enrollment removal removes the class from Student Classes2 and evicts its cached `student_data` blob from IndexedDB on reconnect, while preserving the student's access to their own past submissions and returned feedback per [business-rules.md](business-rules.md).
+- Explicit enrollment removal removes the class from Student Classes and evicts its cached `student_data` blob from IndexedDB on reconnect, while preserving the student's access to their own past submissions and returned feedback per [business-rules.md](business-rules.md).
 
 ## 2. Student interface and Studio
 
 - Reuse class and unit expansion, search, **Published** / **Inactive** filters, **Favorites (Starred)** toggle and filter (`web/class-organization.js`), and **View in Studio**.
 - Allow creating, assigning, removing, renaming, deleting, and filtering by personal tags, as well as starring/unstarring favorites, on every visible class—including future and inactive classes.
-- Hide teacher-only actions: create or edit class content, copy, delete, publish/unpublish, schedule, Save Workspace, and teacher Discard Changes and Reload. Personal tags and favorites are the sole editable Classes2 data for students.
+- Hide teacher-only actions: create or edit class content, copy, delete, publish/unpublish, schedule, Save Workspace, and teacher Discard Changes and Reload. Personal tags and favorites are the sole editable Classes data for students.
 - Studio permits viewing accessible lessons, videos, assignments, previous submissions, grades, and feedback. Future Studio views prohibit all participation writes. Current and ended-class Studio views permit submissions, quiz attempts, and comments on published lessons and assignments whose own participation window is open (including unlimited items with no end/due date, items extending past class end, and individual extensions).
 - Follow [ui-design-guide.md](ui-design-guide.md): obvious, high-contrast controls (~36–42px click targets, no hover-only actions) and clear visual-first status indicators for saving, offline state, and conflicts.
 
 ## 3. Shared local-first data model
 
-- Student Classes2 and Student Studio share the same authorized per-class IndexedDB cache (`web/classes-data/student-studio-store.js`), composing published classes from multiple teachers via `GET /api/classes-data/student/classes/revisions` and `GET /api/classes-data/student/classes/:classId`.
+- Student Classes and Student Studio share the same authorized per-class IndexedDB cache (`web/classes-data/student-studio-store.js`), composing published classes from multiple teachers via `GET /api/classes-data/student/classes/revisions` and `GET /api/classes-data/student/classes/:classId`.
 - The browser performs search, tag/favorite filtering, sorting, and presentation.
 - Personal preferences are stored as a separate logical dataset keyed by the authenticated student—never embedded in teacher class blobs—and cached in a dedicated IndexedDB record/key so class blob sync never overwrites unsaved local preference edits.
 

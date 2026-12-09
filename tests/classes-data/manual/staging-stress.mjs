@@ -1,4 +1,4 @@
-// Manual, destructive browser test for the dedicated staging Classes2 test teacher.
+// Manual, destructive browser test for the dedicated staging Classes test teacher.
 // Authenticates via the staging-only test-session endpoint, then performs all
 // setup, edits, deletions, and assertions through the rendered UI.
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ const groups=[
   {name:'Spring 2026 inactive',count:6,start:'2026-01-12',end:'2026-05-15'},
   {name:'Spring 2025 inactive',count:6,start:'2025-01-13',end:'2025-05-16'}
 ];
-const prefix='Manual Classes2 stress';
+const prefix='Manual Classes stress';
 const browser=await chromium.launch({headless:true,...(process.platform==='win32'&&existsSync(chrome)?{executablePath:chrome}:{})});
 const context=await browser.newContext({acceptDownloads:false});
 const page=await context.newPage();
@@ -41,8 +41,8 @@ async function selectAll(){await page.getByRole('button',{name:'All',exact:true}
 async function waitClean(){
   await page.waitForFunction(()=>
     /^Workspace: (clean|saved)/.test(document.querySelector('#notice')?.textContent||'')&&
-    document.querySelectorAll('.classes2-class-badge').length===0,null,{timeout:30000});
-  assert.equal(await page.locator('.classes2-class-badge').count(),0,'No class should have a pending or rejected save');
+    document.querySelectorAll('.classes-class-badge').length===0,null,{timeout:30000});
+  assert.equal(await page.locator('.classes-class-badge').count(),0,'No class should have a pending or rejected save');
 }
 async function clearExisting(){
   await selectAll();
@@ -161,9 +161,9 @@ try{
     data:{user:'teacher'}
   });
   assert.equal(auth.status(),200,`Staging test sign-in failed (${auth.status()}): ${await auth.text()}`);
-  await page.goto(origin+'/classes2');
+  await page.goto(origin+'/classes');
   assert.equal(new URL(page.url()).origin,origin);
-  assert.equal(new URL(page.url()).pathname,'/classes2');
+  assert.equal(new URL(page.url()).pathname,'/classes');
   await page.locator('#account-menu-host').waitFor({state:'visible',timeout:30000});
   await page.getByText('Ready for offline workspace editing (page and assets cached).').waitFor({timeout:30000});
   await waitClean();

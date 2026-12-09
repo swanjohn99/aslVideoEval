@@ -10,7 +10,7 @@ const CHOICE_ICONS={
 };
 function choiceIcon(key){
   const svg=document.createElementNS(SVG_NS,'svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','classes2-choice-icon');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','classes-choice-icon');
   for(const [tag,spec] of CHOICE_ICONS[key]||[]){
     const shape=document.createElementNS(SVG_NS,tag);
     if(tag==='path')shape.setAttribute('d',spec);
@@ -22,15 +22,15 @@ function choiceIcon(key){
 }
 let radioSequence=0;
 function radioChoices(label,options,value){
-  const root=el('fieldset',null,'classes2-response-choices');
+  const root=el('fieldset',null,'classes-response-choices');
   root.append(el('legend',label));
-  const group=el('div',null,'classes2-choice-grid');root.append(group);
-  const name='classes2-choice-'+(++radioSequence),inputs=[];
+  const group=el('div',null,'classes-choice-grid');root.append(group);
+  const name='classes-choice-'+(++radioSequence),inputs=[];
   const api={element:root,onchange:null,get value(){return inputs.find(x=>x.checked)?.value;},set value(v){for(const x of inputs)x.checked=x.value===v;}};
   for(const [key,title] of options){
-    const input=el('input',null,'classes2-choice-input');input.type='radio';input.name=name;input.value=key;input.checked=key===value;
-    const labelNode=el('label',null,'classes2-choice-card');
-    labelNode.append(input,choiceIcon(key),el('span',title,'classes2-choice-label'));
+    const input=el('input',null,'classes-choice-input');input.type='radio';input.name=name;input.value=key;input.checked=key===value;
+    const labelNode=el('label',null,'classes-choice-card');
+    labelNode.append(input,choiceIcon(key),el('span',title,'classes-choice-label'));
     group.append(labelNode);inputs.push(input);
     input.onchange=()=>api.onchange?.();
   }
@@ -38,19 +38,19 @@ function radioChoices(label,options,value){
 }
 function check(label,value,hint){
   const input=el('input');input.type='checkbox';input.checked=value;
-  const l=el('label',null,'classes2-check');
+  const l=el('label',null,'classes-check');
   const text=el('span',label);
-  if(hint){text.append(document.createTextNode(' '),el('span',hint,'classes2-check-hint'));}
+  if(hint){text.append(document.createTextNode(' '),el('span',hint,'classes-check-hint'));}
   l.append(input,text);
   return {input,field:l};
 }
 function number(value,min=0,step=1){
   const n=el('input');n.type='number';n.min=String(min);n.step=String(step);n.value=value??'';return n;
 }
-// Assignment response guidance and video recording restrictions shared by Classes2 and Assignment Library.
+// Assignment response guidance and video recording restrictions shared by Classes and Assignment Library.
 // Video prompts, rich text, and timestamped quiz checkpoints are authored in Studio.
 export function createAssessmentEditor(item,{onChange=()=>{}}={}){
-  const root=el('section',null,'class-settings-section classes2-assessment-editor');root.dataset.editorSection='assessment';root.append(el('h3','Assignment options'));
+  const root=el('section',null,'class-settings-section classes-assessment-editor');root.dataset.editorSection='assessment';root.append(el('h3','Assignment options'));
   if(!item.assessment&&hasLegacyAssessment(item)){
     root.append(el('p','This assignment uses an older assessment definition. Its existing settings are retained; migration is not connected.'));
     return {element:root,changedPatch:()=>({}),getValue:()=>null,setDisabled:()=>{}};
@@ -61,20 +61,20 @@ export function createAssessmentEditor(item,{onChange=()=>{}}={}){
   if(original?.type==='quiz'){
     root.append(el('p','Video quiz checkpoints are now authored directly on the video in Studio.'));
   }
-  const panel=el('div',null,'classes2-assessment-panel');root.append(panel);
+  const panel=el('div',null,'classes-assessment-panel');root.append(panel);
   const response=radioChoices('Expected response format',EXPECTED_RESPONSE_FORMAT_OPTIONS,active.response_mode);
-  const guidanceNote=el('p','Shown as instructional guidance only. Both video and written response tools remain available to students.','classes2-field-note');
+  const guidanceNote=el('p','Shown as instructional guidance only. Both video and written response tools remain available to students.','classes-field-note');
   response.element.append(guidanceNote);
   const continuous=check('Continuous recording only',active.continuous_recording,'(no pausing)');
   const timed=check('Time-limited recording',active.timed_recording);
-  const limit=number(active.time_limit_seconds??120,1);limit.className='classes2-compact-num';limit.setAttribute('aria-label','Time limit in seconds');
-  const limitInline=el('span',null,'classes2-limit-inline');limitInline.append(limit,el('span','seconds','classes2-unit'));
-  const timedRow=el('div',null,'classes2-timed-row');timedRow.append(timed.field,limitInline);
-  const video=el('div',null,'classes2-recording-settings');video.append(el('h4','Video recording rules'),timedRow,continuous.field);
-  const attempts=number(active.max_attempts,1);attempts.placeholder='Unlimited';attempts.className='classes2-attempts-input';
+  const limit=number(active.time_limit_seconds??120,1);limit.className='classes-compact-num';limit.setAttribute('aria-label','Time limit in seconds');
+  const limitInline=el('span',null,'classes-limit-inline');limitInline.append(limit,el('span','seconds','classes-unit'));
+  const timedRow=el('div',null,'classes-timed-row');timedRow.append(timed.field,limitInline);
+  const video=el('div',null,'classes-recording-settings');video.append(el('h4','Video recording rules'),timedRow,continuous.field);
+  const attempts=number(active.max_attempts,1);attempts.placeholder='Unlimited';attempts.className='classes-attempts-input';
   const attemptsLabel=el('label','Maximum attempts');attemptsLabel.append(attempts);
-  const attemptsWrap=el('div',null,'classes2-attempts-field');attemptsWrap.append(attemptsLabel,el('span','Leave blank for unlimited','classes2-field-note'));
-  const row=el('div',null,'classes2-assessment-row');row.append(video,attemptsWrap);
+  const attemptsWrap=el('div',null,'classes-attempts-field');attemptsWrap.append(attemptsLabel,el('span','Leave blank for unlimited','classes-field-note'));
+  const row=el('div',null,'classes-assessment-row');row.append(video,attemptsWrap);
   let locked=false;
   function sync(){
     const isTimed=timed.input.checked;

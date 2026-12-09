@@ -17,7 +17,7 @@ test('libraryStudioEditUrl builds Studio edit links for Lesson and Assignment Li
   assert.equal(libraryStudioEditUrl({id:null,library_type:'unit'}),null);
 });
 
-test('assessmentForLibraryEntry preserves Classes2 assessment and maps legacy Library assignment defaults',()=>{
+test('assessmentForLibraryEntry preserves Classes assessment and maps legacy Library assignment defaults',()=>{
   const modern={
     assessment:{
       type:'submission',
@@ -49,7 +49,7 @@ test('assessmentForLibraryEntry preserves Classes2 assessment and maps legacy Li
   });
 });
 
-test('Teaching Library reuses Classes2 assessment editor and Studio edit mode wiring',()=>{
+test('Teaching Library reuses Classes assessment editor and Studio edit mode wiring',()=>{
   const libraryJs=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
   const libraryHtml=readFileSync(new URL('../web/library.html',import.meta.url),'utf8');
   const appJs=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
@@ -57,8 +57,8 @@ test('Teaching Library reuses Classes2 assessment editor and Studio edit mode wi
 
   assert.match(libraryJs,/import \{createAssessmentEditor\} from '\.\/classes-data\/assessment-editor\.js'/);
   assert.doesNotMatch(libraryJs,/assignment-draft-controls/);
-  assert.match(libraryJs,/classes2-edit-in-studio/);
-  assert.match(libraryHtml,/href="\/classes2\.css"/);
+  assert.match(libraryJs,/classes-edit-in-studio/);
+  assert.match(libraryHtml,/href="\/classes\.css"/);
   assert.match(appJs,/requestedLibraryEntryId = studioStartupParams\.get\('library_entry'\)/);
   assert.match(appJs,/backLabel: 'Back to Library'/);
   assert.match(appJs,/onSaveLibraryComments/);

@@ -63,7 +63,7 @@ test('isSameStudioTarget ignores transient launch params like edit and from', ()
   assert.equal(
     isSameStudioTarget(
       `${ORIGIN}/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1`,
-      '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l1',
+      '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l1',
       ORIGIN
     ),
     true
@@ -79,7 +79,7 @@ test('isSameStudioTarget ignores transient launch params like edit and from', ()
   assert.equal(
     isSameStudioTarget(
       `${ORIGIN}/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1`,
-      '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l2',
+      '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l2',
       ORIGIN
     ),
     false
@@ -102,10 +102,10 @@ test('openStudioTab opens a new named tab when no Studio lock is held and focuse
     focus() { calls.push(['focus']); }
   };
   const win = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
     open(url, name) { calls.push(['open', url, name]); return newTab; }
   };
-  const target = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l1';
+  const target = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l1';
   const result = await openStudioTab(target, {win, locks: createLocks([]), BroadcastChannelImpl: null});
   assert.equal(result, newTab);
   assert.deepEqual(calls, [
@@ -127,10 +127,10 @@ test('openStudioTab focuses an already open named Studio tab without reloading w
     focus() { calls.push(['focus']); }
   };
   const win = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
     open(url, name) { calls.push(['open', url, name]); return existingTab; }
   };
-  const target = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l1';
+  const target = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l1';
   const result = await openStudioTab(target, {win, locks: null, BroadcastChannelImpl: null});
   assert.equal(result, existingTab);
   assert.deepEqual(calls, [
@@ -151,10 +151,10 @@ test('openStudioTab navigates and focuses an already open named Studio tab when 
     focus() { calls.push(['focus']); }
   };
   const win = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { calls.push(['self.assign', url]); }},
     open(url, name) { calls.push(['open', url, name]); return existingTab; }
   };
-  const target = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes2&assignment=a2';
+  const target = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes&assignment=a2';
   await openStudioTab(target, {win, locks: null, BroadcastChannelImpl: null});
   assert.deepEqual(calls, [
     ['open', '', STUDIO_TAB_NAME],
@@ -166,7 +166,7 @@ test('openStudioTab navigates and focuses an already open named Studio tab when 
 test('openStudioTab falls back to current tab when popup is blocked and handles cross-origin tabs', async () => {
   const blockedCalls = [];
   const blockedWin = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN, assign(url) { blockedCalls.push(['self.assign', url]); }},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { blockedCalls.push(['self.assign', url]); }},
     open(url, name) { blockedCalls.push(['open', url, name]); return null; }
   };
   const target = '/studio?view=teaching&library_entry=lib-1&library_type=unit&edit=1&from=library';
@@ -228,13 +228,13 @@ test('openStudioTab hands off to an existing Studio tab over BroadcastChannel wi
   const classesCalls = [];
   const statuses = [];
   const classesWin = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN, assign(url) { classesCalls.push(['self.assign', url]); }},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { classesCalls.push(['self.assign', url]); }},
     open(url, name) { classesCalls.push(['open', url, name]); return {}; }
   };
   const locks = createLocks([`${STUDIO_LOCK_PREFIX}teacher-1`]);
 
-  // Same item: Studio acknowledges without reloading; Classes2 never calls window.open.
-  await openStudioTab('/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l1', {
+  // Same item: Studio acknowledges without reloading; Classes never calls window.open.
+  await openStudioTab('/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l1', {
     win: classesWin,
     locks,
     BroadcastChannelImpl: FakeBroadcastChannel,
@@ -247,8 +247,8 @@ test('openStudioTab hands off to an existing Studio tab over BroadcastChannel wi
   assert.equal(statuses[0].status, 'focused');
   assert.equal(statuses[0].isError, false);
 
-  // Different item: Studio navigates in its existing tab; Classes2 never calls window.open.
-  const nextTarget = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes2&assignment=a2';
+  // Different item: Studio navigates in its existing tab; Classes never calls window.open.
+  const nextTarget = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes&assignment=a2';
   await openStudioTab(nextTarget, {
     win: classesWin,
     locks,
@@ -290,11 +290,11 @@ test('openStudioTab reuses cached Window reference to focus Studio after opening
   };
   let openCount = 0;
   const classesWin = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN},
     open() { openCount += 1; return studioTab; }
   };
 
-  const firstUrl = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes2&unit_lesson=l1';
+  const firstUrl = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&edit=1&from=classes&unit_lesson=l1';
   await openStudioTab(firstUrl, {win: classesWin, locks, BroadcastChannelImpl: FakeBroadcastChannel, accountId: 'teacher-1'});
   assert.equal(openCount, 1);
 
@@ -307,7 +307,7 @@ test('openStudioTab reuses cached Window reference to focus Studio after opening
   });
 
   const statuses = [];
-  const secondUrl = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes2&assignment=a2';
+  const secondUrl = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes&assignment=a2';
   const result = await openStudioTab(secondUrl, {
     win: classesWin,
     locks,
@@ -342,7 +342,7 @@ test('openStudioTab respects Studio unsaved-work guard and unresponsive lock wit
   });
   let openCalls = 0;
   const classesWin = {
-    location: {href: `${ORIGIN}/classes2`, origin: ORIGIN},
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN},
     open() { openCalls += 1; return {}; }
   };
   const locks = createLocks([`${STUDIO_LOCK_PREFIX}teacher-1`]);
@@ -393,7 +393,7 @@ test('listenForStudioTabRequests ignores non-Studio or cross-origin URLs', async
   });
   const sender = new FakeBroadcastChannel('clipresponse:studio-tab:v1');
   sender.postMessage({type: 'studio-open-request', requestId: 'r1', url: 'https://evil.example/studio'});
-  sender.postMessage({type: 'studio-open-request', requestId: 'r2', url: '/classes2'});
+  sender.postMessage({type: 'studio-open-request', requestId: 'r2', url: '/classes'});
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(assigned, []);
   sender.close();

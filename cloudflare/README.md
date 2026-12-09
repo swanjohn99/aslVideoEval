@@ -20,15 +20,15 @@ The additive Google migration preserves existing users, classes, and sessions. A
 
 ## Routes and behavior
 
-- `/`, `/login`, and `/signup` serve the account portal. The authenticated staging Classes interface is `/classes2`; `/classes` redirects there for existing bookmarks.
+- `/`, `/login`, and `/signup` serve the account portal. The authenticated staging Classes interface is `/classes`; `/classes2` redirects there for existing bookmarks.
 - Unit lessons appear in the Studio teaching view. Each unit has separate lesson and assignment lists. Lessons contain a title, rich description, and optional video.
 - Migration `0008_unit_feedback.sql` remains part of the historical schema; migration `0112_unit_content_reset.sql` archives its existing unit videos and discussions.
 - Legacy unit-video and discussion endpoints return unavailable after the reset; their rows remain available through the read-only recovery query while video bytes follow existing retention settings.
 - `/studio?view=teaching&assignment=<id>` opens an owned assignment. Bare `/studio?view=participating` opens all videos submitted by the signed-in participant, newest student upload or published feedback first. Its class, unit, and assignment breadcrumb follows the player; choosing an empty assignment adds an upload tile at the top. Adding `class` or `assignment` keeps the class-scoped workspace.
 - `/api/auth/google/start` redirects to Google; `/api/auth/google/callback` completes sign-in and opens Review. `/api/auth/status` reports the current user; `POST /api/auth/logout` revokes the current session.
-- Classes2 and Studio read revision metadata from `/api/classes-data/teacher/classes/revisions` or `/api/classes-data/student/classes/revisions` and fetch changed compressed classes by ID. Teacher saves and deletes use `/api/classes-data/teacher/classes/:id` with revision and save-ID headers; student class reads use `/api/classes-data/student/classes/:id`.
+- Classes and Studio read revision metadata from `/api/classes-data/teacher/classes/revisions` or `/api/classes-data/student/classes/revisions` and fetch changed compressed classes by ID. Teacher saves and deletes use `/api/classes-data/teacher/classes/:id` with revision and save-ID headers; student class reads use `/api/classes-data/student/classes/:id`.
 - Owner invitation and roster routes are `/api/classes-data/teacher/classes/:id/invitation` and `/api/classes-data/teacher/classes/:id/members` (GET and DELETE for roster). Students redeem invitation codes through `/api/class-invitations/:code`.
-- Student assignment starts use `POST /api/classes-data/student/responses/:id/start`; responses and feedback use the Classes2 response routes.
+- Student assignment starts use `POST /api/classes-data/student/responses/:id/start`; responses and feedback use the Classes response routes.
 - `/api/uploads` starts an authenticated multipart upload. `/:id/parts/:number`, `/:id/complete`, and `DELETE /:id` transfer, complete, or cancel it. Uploads use retryable 10 MiB parts with a 2 GiB file limit. Student videos are saved locally before uploading; interrupted uploads have a Retry upload control after reload.
 - Teaching reviews use a persistent **Save / Undo** toggle for the instant student preview. Save and Undo only change the saved preview mode; they never render or replace the uploaded video.
 - **Publish** renders the current complete review in the browser, uploads the MP4, and atomically replaces the active submission. The original is deleted after the pointer changes; new publications do not create archive copies. A verified `{submission_id, upload_id}` is required, and stale renders are rejected.
@@ -53,7 +53,7 @@ Use Node.js 22 or newer and current Chrome or Edge.
 
 ### Class configuration
 
-Classes2 stores per-class compressed teacher and student projections in `class_blobs` (migration 0127 and later). Edits are local-first and use revision-checked per-class saves. Class membership and invitations use the blob membership tables (migration 0128). Assignment options are edited in Classes2; rich content and timestamped quiz checkpoints are authored in Studio.
+Classes stores per-class compressed teacher and student projections in `class_blobs` (migration 0127 and later). Edits are local-first and use revision-checked per-class saves. Class membership and invitations use the blob membership tables (migration 0128). Assignment options are edited in Classes; rich content and timestamped quiz checkpoints are authored in Studio.
 
 ```sh
 npm ci
@@ -64,6 +64,6 @@ npm run build:cloudflare
 
 The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, the `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` repository variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It resolves the app origin from the repository variable, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. See [R2.md](../R2.md) for credentials and archive retention.
 
-## Classes2 verification
+## Classes verification
 
 Run `npm run test:classes-data` for browser model and integration coverage, `npm run test:invitations` for authenticated enrollment, and `npm run test:all` for the wider suite. Historical migrations remain in the repository for existing database initialization and recovery; they are not the current class authoring API.

@@ -146,10 +146,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     choiceDialog.showModal();
   }
   const assessmentHost=document.createElement('div');assessmentHost.className='teaching-library-assessment-host';
-  const studioCallout=document.createElement('section');studioCallout.className='class-settings-section classes2-studio-callout';
+  const studioCallout=document.createElement('section');studioCallout.className='class-settings-section classes-studio-callout';
   const studioCalloutHeading=document.createElement('h3');studioCalloutHeading.textContent='Studio content';
   const studioCalloutText=document.createElement('p');studioCalloutText.textContent='Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.';
-  const studioCalloutBtn=document.createElement('button');studioCalloutBtn.type='button';studioCalloutBtn.className='secondary classes2-edit-in-studio';studioCalloutBtn.textContent='Edit in Studio';
+  const studioCalloutBtn=document.createElement('button');studioCalloutBtn.type='button';studioCalloutBtn.className='secondary classes-edit-in-studio';studioCalloutBtn.textContent='Edit in Studio';
   studioCalloutBtn.onclick=()=>void openEntryInStudio();
   studioCallout.append(studioCalloutHeading,studioCalloutText,studioCalloutBtn);
   $('teaching-library-validation-error').before(assessmentHost,studioCallout);
@@ -521,7 +521,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     select.onclick=()=>{const latest=targetEntry(selectionTarget);if(latest)choose(latest);};
     media.append(select);
     if(studioAuthored()){
-      const studio=document.createElement('button');studio.type='button';studio.className='secondary classes2-edit-in-studio';studio.textContent='Edit in Studio';studio.disabled=saving||!item.id;
+      const studio=document.createElement('button');studio.type='button';studio.className='secondary classes-edit-in-studio';studio.textContent='Edit in Studio';studio.disabled=saving||!item.id;
       studio.setAttribute('aria-label','Edit '+displayTitle(item)+' in Studio');
       studio.onclick=()=>void openEntryInStudio(item);
       media.append(studio);
