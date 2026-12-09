@@ -20,6 +20,9 @@ const m0137=await readFile(new URL('../../../migrations-personal/0137_student_th
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 
+const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
+const m0139=await readFile(new URL('../../../migrations-personal/0139_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+
 async function gzipJsonBytes(value){
   const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -62,6 +65,9 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
   db.exec(m0137);
   db.exec(m0131);
   db.exec(m0133);
+  db.exec('CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL)');
+  db.exec(m0136);
+  db.exec(m0139);
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
@@ -272,7 +278,8 @@ test('assignment_response_blobs: start, independent written + video submit, idem
   const revBody=await revRes.json();
   assert.equal(revBody.responses.length,1);
   assert.equal(revBody.responses[0].student_revision,2);
-  assert.equal(revBody.responses[0].teacher_revision,2);
+  assert.equal(revBody.responses[0].published_feedback_revision,1);
+  assert.equal(revBody.responses[0].teacher_revision,1);
   assert.ok(!queries.some(sql=>/submitted_data|teacher_feedback_data|published_feedback_data/.test(sql)));
 });
 
@@ -780,4 +787,41 @@ test('explicit thread review persists, protects ownership and revision, and reop
   assert.deepEqual(summary(),[1,0,0]);
   const studentView=await (await call('/lessons/l1/comments?class_id=c1',{user:studentA})).json();
   assert.equal(Object.hasOwn(studentView.student_threads[0],'reviewed_at'),false);
+});
+
+test('draft feedback does not invalidate a locked student response; publication does',async t=>{
+  const {call,db,queries}=setupEnv(t);
+  db.exec("INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,student_revision,updated_at) VALUES('a1','student-a','c1','ver-1',100,200,1,200)");
+  const save=async (revision,id,body)=>{
+    const result=await call('/teacher/responses/a1/student-a/feedback',{method:'POST',user:teacher,body:{expected_teacher_revision:revision,client_request_id:id,...body}});
+    assert.equal(result.status,200);
+    return result.json();
+  };
+  const list=async revision=>(await (await call('/student/responses/revisions?known_revision='+revision,{user:studentA})).json());
+  const initial=await list(-1);
+  assert.equal(initial.sync_revision,1);
+  await save(0,'draft-unlocked',{teacher_feedback:{written:'private'},lock:false});
+  assert.deepEqual(await list(1),{sync_revision:1,unchanged:true});
+  await save(1,'lock',{teacher_feedback:{written:'private edit'}});
+  assert.equal((await list(1)).sync_revision,2);
+  await save(2,'draft-locked',{teacher_feedback:{written:'private edit 2'}});
+  queries.length=0;
+  assert.deepEqual(await list(2),{sync_revision:2,unchanged:true});
+  assert.ok(!queries.some(sql=>sql.includes('FROM assignment_response_blobs')));
+  await save(3,'publish',{teacher_feedback:{written:'private'},published_feedback:{written:'visible'},publish:true});
+  const published=await list(2);
+  assert.equal(published.sync_revision,3);
+  assert.equal(published.responses[0].published_feedback_revision,1);
+  await save(4,'draft-after-publish',{teacher_feedback:{written:'new private'}});
+  assert.deepEqual(await list(3),{sync_revision:3,unchanged:true});
+  const visible=(await (await call('/student/responses/a1',{user:studentA})).json()).response;
+  assert.equal(visible.published_feedback_data.written,'visible');
+  assert.equal(visible.teacher_revision,1);
+  assert.equal('teacher_feedback_data' in visible,false);
+  await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
+  const revised=await list(3);
+  assert.equal(revised.sync_revision,4);
+  assert.equal(revised.responses[0].published_feedback_revision,2);
+  await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
+  assert.deepEqual(await list(4),{sync_revision:4,unchanged:true});
 });
