@@ -25,6 +25,7 @@ const m0137=await readFile(new URL('../../../migrations-personal/0137_student_th
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
+const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_class_asset_sets.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
@@ -75,6 +76,7 @@ function setupSqliteEnv(t){
   db.exec(m0134);
   db.exec(m0135);
   db.exec(m0136);
+  db.exec(m0138);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),

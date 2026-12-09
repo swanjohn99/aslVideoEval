@@ -205,37 +205,12 @@ export async function loadTeacherClass(database,teacherId,classId){
   };
 }
 
-async function verifyOwnedIds(db,table,teacherId,ids){
-  if(!ids.length)return [];
-  const verified=[];
-  for(let i=0;i<ids.length;i+=80){
-    const slice=ids.slice(i,i+80);
-    const placeholders=slice.map(()=>'?').join(',');
-    const {results}=await db.prepare(
-      `SELECT id FROM ${table} WHERE owner_id=? AND id IN (${placeholders})`
-    ).bind(teacherId,...slice).all();
-    for(const row of results||[])verified.push(row.id);
-  }
-  return verified;
-}
-
-async function syncClassBlobAssets(db,teacherId,classId,studentData,studentAssetIds){
-  const raw=studentData&&Array.isArray(studentAssetIds)?[...new Set(studentAssetIds.filter(validId))]:[];
-  let owned=[];
-  if(raw.length){
-    const attachments=raw.filter(id=>id.startsWith('attachment:'));
-    const assets=raw.filter(id=>!id.startsWith('attachment:'));
-    const [verifiedAssets,verifiedAttachments]=await Promise.all([
-      verifyOwnedIds(db,'assets',teacherId,assets),
-      verifyOwnedIds(db,'rich_text_attachments',teacherId,attachments)
-    ]);
-    owned=[...new Set([...verifiedAssets,...verifiedAttachments])];
-  }
-  const statements=[
-    db.prepare('DELETE FROM class_blob_assets WHERE class_id=? AND asset_id NOT IN (SELECT value FROM json_each(?))').bind(classId,JSON.stringify(owned)),
-    ...owned.map(assetId=>db.prepare('INSERT OR IGNORE INTO class_blob_assets(class_id,asset_id) VALUES(?,?)').bind(classId,assetId))
-  ];
-  await db.batch(statements);
+// Exact, collision-free set signature. The SQL save triggers verify ownership
+// and retain it only when every requested ID was verified. The client never
+// supplies a trusted signature; drafts always have an empty published set.
+function classAssetSetSignature(studentData,studentAssetIds){
+  return JSON.stringify(studentData&&Array.isArray(studentAssetIds)
+    ?[...new Set(studentAssetIds.filter(validId))].sort():[]);
 }
 
 export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[]},now=Date.now()){
@@ -248,15 +223,16 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   const db=primary(database);
   const revision=base_revision+1;
+  const assetSignature=classAssetSetSignature(student_data,student_asset_ids);
 
   if(base_revision===0){
     const studentRevision=student_data?1:0;
     let receipt=null;
     try{
       await db.prepare(`
-        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,0,?)
-      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now).run();
+        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature)
+        VALUES(?,?,?,?,?,?,?,?,0,?,?)
+      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature).run();
       receipt={class_id:classId,revision,student_revision:studentRevision,active,save_id};
     }catch(error){
       const existing=await db.prepare(
@@ -268,7 +244,6 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
       throw error;
     }
-    await syncClassBlobAssets(db,teacherId,classId,student_data,student_asset_ids);
     return receipt;
   }
 
@@ -328,9 +303,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   try{
     const result=await db.prepare(`
       UPDATE class_blobs
-      SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?
+      SET active=?,teacher_revision=?,student_revision=?,last_save_id=?,teacher_data=?,student_data=?,updated_at=?,asset_set_signature=?
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
-    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,classId,teacherId,base_revision,...activityGuardParams).run();
+    `).bind(active,revision,nextStudentRevision,save_id,teacher_data,student_data,now,assetSignature,classId,teacherId,base_revision,...activityGuardParams).run();
     const changes=result?.meta?.changes??result?.changes??0;
     if(changes===0){
       const head=await db.prepare(
@@ -358,7 +333,6 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     if(String(error).includes('WORKSPACE_CHANGED'))throw changed();
     throw error;
   }
-  await syncClassBlobAssets(db,teacherId,classId,student_data,student_asset_ids);
   return receipt;
 }
 

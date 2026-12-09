@@ -116,6 +116,12 @@ One row per `class_id`:
     rich-text attachment IDs (`collectStudentAssetIds`) and appends them via
     `X-Student-Assets-Byte-Length`. The Worker verifies teacher ownership in D1
     and syncs `class_blob_assets(class_id, asset_id)` without decompressing blobs.
+  - Migration `0138_atomic_class_asset_sets.sql` stores a server-canonicalized, ownership-verified
+    asset set on the class row. Matching sets skip all association reconciliation; changed sets
+    reconcile only differences through SQL triggers in the same revision-guarded write. Missing
+    or foreign IDs are excluded and leave the signature unverified for retry. Asset ownership
+    changes or deletion revoke affected links and invalidate the signature. Existing rows are
+    verified lazily on their next save. No browser API or payload format changes.
   - `GET /api/classes-data/student/assets`, `/media/:id`, thumbnails, and
     rich-text attachments authorize via indexed joins across
     `class_blob_memberships`, `class_blob_assets`, and published `class_blobs`.
