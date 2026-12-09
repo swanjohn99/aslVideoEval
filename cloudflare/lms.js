@@ -291,10 +291,10 @@ async function startUpload(env, user, body) {
   const multipart = await env.VIDEOS.createMultipartUpload(objectKey, {httpMetadata: {contentType: mime}});
   await run(env, `INSERT INTO uploads
     (id,owner_id,kind,assignment_id,submission_id,source_asset_id,expected_version,render_key,asset_id,object_key,multipart_id,
-     filename,mime,size,duration,width,height,state,created_at,recording_source)
-    VALUES(?,?,?,NULL,NULL,NULL,NULL,NULL,?,?,?,?,?,?,?,?,?,'pending',?,?)`,
+     filename,mime,size,metadata_json,state,created_at,recording_source)
+    VALUES(?,?,?,NULL,NULL,NULL,NULL,NULL,?,?,?,?,?,?,?,'pending',?,?)`,
     id, user.id, kind, assetId, objectKey, multipart.uploadId, name, mime, body.size,
-    details.duration, details.width, details.height, Date.now(), recordingSource);
+    JSON.stringify(details), Date.now(), recordingSource);
   return {id, asset_id: assetId, part_size: PART_SIZE};
 }
 
@@ -400,10 +400,10 @@ async function completeUploadBytes(env, upload) {
     await multipart.complete(parts.map(p => ({partNumber: p.part_number, etag: p.etag})));
     await env.DB.batch([
       statement(env, `INSERT OR IGNORE INTO assets
-        (id,owner_id,kind,object_key,filename,mime,size,duration,width,height,created_at,recording_source)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`,
         upload.asset_id, upload.owner_id, upload.kind, upload.object_key, upload.filename, upload.mime,
-        upload.size, upload.duration, upload.width, upload.height, Date.now(), upload.recording_source || 'unknown'),
+        upload.size, upload.metadata_json || '{}', Date.now()),
       statement(env, "UPDATE uploads SET state='complete' WHERE id=? AND state='pending'", upload.id)
     ]);
   }

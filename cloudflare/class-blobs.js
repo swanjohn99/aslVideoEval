@@ -498,11 +498,28 @@ export async function loadEnrolledStudentClass(database,userId,classId){
   };
 }
 
+function formatAssetRow(row){
+  let meta={};
+  try{meta=JSON.parse(row.metadata_json||'{}')||{};}catch{}
+  return {
+    id:row.id,
+    kind:row.kind,
+    filename:row.filename,
+    mime:row.mime,
+    size:row.size,
+    duration:meta.duration??0,
+    width:meta.width??0,
+    height:meta.height??0,
+    archive_expires_at:row.archive_expires_at??null,
+    url:`/media/${encodeURIComponent(row.id)}`
+  };
+}
+
 export async function loadEnrolledStudentAssets(database,userId){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
     FROM (
       SELECT v.id
       FROM assets v
@@ -522,25 +539,14 @@ export async function loadEnrolledStudentAssets(database,userId){
       )
     ORDER BY v.id
   `).bind(userId,userId).all();
-  return (results||[]).map(row=>({
-    id:row.id,
-    kind:row.kind,
-    filename:row.filename,
-    mime:row.mime,
-    size:row.size,
-    duration:row.duration,
-    width:row.width,
-    height:row.height,
-    archive_expires_at:row.archive_expires_at??null,
-    url:`/media/${encodeURIComponent(row.id)}`
-  }));
+  return (results||[]).map(formatAssetRow);
 }
 
 export async function loadTeacherPublishedAssets(database,teacherId){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.duration,v.width,v.height,v.archive_expires_at
+    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
     FROM (
       SELECT v.id
       FROM assets v
@@ -559,18 +565,7 @@ export async function loadTeacherPublishedAssets(database,teacherId){
       )
     ORDER BY v.id
   `).bind(teacherId,teacherId).all();
-  return (results||[]).map(row=>({
-    id:row.id,
-    kind:row.kind,
-    filename:row.filename,
-    mime:row.mime,
-    size:row.size,
-    duration:row.duration,
-    width:row.width,
-    height:row.height,
-    archive_expires_at:row.archive_expires_at??null,
-    url:`/media/${encodeURIComponent(row.id)}`
-  }));
+  return (results||[]).map(formatAssetRow);
 }
 
 export async function loadTeacherClassInvitation(database,teacherId,classId){

@@ -41,7 +41,7 @@ export async function loadWorkspaceMetadata(env, user, {includeAssets = true,kno
     :await one(env,'SELECT revision,library_json,session_json FROM workspace_states WHERE user_id=?',teacherId);
   if(conditional&&Number(saved?.revision||0)===knownRevision)return {revision:knownRevision,unchanged:true};
   const assets = includeAssets ? await all(env, `
-    SELECT id,kind,filename,mime,size,duration,width,height,archive_expires_at
+    SELECT id,kind,filename,mime,size,metadata_json,archive_expires_at
     FROM assets
     WHERE owner_id=? AND archive_deleted_at IS NULL
       AND kind IN ('correction','reference','evaluated')
@@ -54,18 +54,21 @@ export async function loadWorkspaceMetadata(env, user, {includeAssets = true,kno
       library: parseJson(saved?.library_json, []),
       session: parseJson(saved?.session_json, {})
     },
-    assets: assets.map(row => ({
-      id: row.id,
-      kind: row.kind,
-      filename: row.filename,
-      mime: row.mime,
-      size: row.size,
-      duration: row.duration,
-      width: row.width,
-      height: row.height,
-      archive_expires_at: row.archive_expires_at ?? null,
-      url: `/media/${encodeURIComponent(row.id)}`
-    }))
+    assets: assets.map(row => {
+      const meta = parseJson(row.metadata_json, {});
+      return {
+        id: row.id,
+        kind: row.kind,
+        filename: row.filename,
+        mime: row.mime,
+        size: row.size,
+        duration: meta.duration ?? 0,
+        width: meta.width ?? 0,
+        height: meta.height ?? 0,
+        archive_expires_at: row.archive_expires_at ?? null,
+        url: `/media/${encodeURIComponent(row.id)}`
+      };
+    })
   };
 }
 

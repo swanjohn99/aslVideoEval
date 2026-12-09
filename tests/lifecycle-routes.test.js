@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readdirSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
+import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
+import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
 
 function createDb(){
   const db=new DatabaseSync(':memory:');
@@ -9,7 +13,7 @@ function createDb(){
     CREATE TABLE lifecycle_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),active_protocol INTEGER NOT NULL DEFAULT 2,writes_available INTEGER NOT NULL DEFAULT 1,activated_at INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
     INSERT INTO lifecycle_policy VALUES(1,2,1,1,1,1);
     CREATE TABLE workspace_states(user_id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0,library_json TEXT NOT NULL DEFAULT '[]',session_json TEXT NOT NULL DEFAULT '{}',write_token TEXT);
-    CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT NOT NULL,object_key TEXT,filename TEXT,mime TEXT,size INTEGER,duration REAL,width INTEGER,height INTEGER,archived_at INTEGER,archive_expires_at INTEGER,archive_deleted_at INTEGER);
+    CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT NOT NULL,object_key TEXT,filename TEXT,mime TEXT,size INTEGER,metadata_json TEXT NOT NULL DEFAULT '{}',archived_at INTEGER,archive_expires_at INTEGER,archive_deleted_at INTEGER);
     CREATE TABLE media_workflows(id TEXT PRIMARY KEY,asset_id TEXT,status TEXT);
   `);
   const wrap=sql=>({
@@ -72,4 +76,55 @@ test('handleLifecycleRoute serves capabilities and GET/POST /api/teacher/workspa
     state:{library:[],session:{scale:1.5}}
   }),env,user,'/api/teacher/workspace-metadata');
   assert.equal(blocked.status,426);
+});
+
+test('full migrations-personal schema has no orphaned triggers and supports media uploads and asset reads',async()=>{
+  const dir=new URL('../migrations-personal',import.meta.url);
+  const db=new DatabaseSync(':memory:');
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort()){
+    db.exec(readFileSync(join(dir.pathname,file),'utf8'));
+  }
+  const tables=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map(r=>r.name));
+  const triggers=db.prepare("SELECT name,tbl_name,sql FROM sqlite_master WHERE type='trigger'").all();
+  const sqlKeywords=new Set(['NEW','OLD','SET','OF','ON','JSON_TREE','JSON_EACH']);
+  for(const tr of triggers){
+    const refs=[...(tr.sql||'').matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi)].map(m=>m[1]);
+    const missing=[...new Set(refs.filter(r=>!tables.has(r)&&!sqlKeywords.has(r.toUpperCase())))];
+    assert.deepEqual(missing,[],`Trigger ${tr.name} on ${tr.tbl_name} references missing tables: ${missing.join(', ')}`);
+  }
+
+  db.prepare("INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES('t1','t1@example.edu','Teacher','s','h',1000,1000)").run();
+  db.prepare(`INSERT INTO uploads(id,owner_id,kind,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,state,created_at,recording_source)
+    VALUES('up1','t1','reference','a1','reference/t1/a1/demo.mp4','mp1','demo.mp4','video/mp4',1234,'{"duration":12.5,"width":1280,"height":720}','pending',1000,'unknown')`).run();
+  db.prepare(`INSERT INTO media_workflows(id,owner_id,client_request_id,kind,destination_key,request_json,request_fingerprint,status,generation,current_upload_id,expires_at,created_at,updated_at)
+    VALUES('wf1','t1','req1','reference','reference:t1:a1','{}','fp1','uploading',1,'up1',9999999999999,1000,1000)`).run();
+  db.prepare(`INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at)
+    VALUES('a1','t1','reference','reference/t1/a1/demo.mp4','demo.mp4','video/mp4',1234,'{"duration":12.5,"width":1280,"height":720}',1000)`).run();
+  db.prepare("UPDATE media_workflows SET status='committed',asset_id='a1',updated_at=1001 WHERE id='wf1'").run();
+  db.prepare("INSERT INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) VALUES('assignment:x',1002,'media_start','t1')").run();
+
+  const d1={
+    prepare:sql=>({
+      bind:(...args)=>({
+        first:async()=>db.prepare(sql).get(...args)??null,
+        all:async()=>({results:db.prepare(sql).all(...args)}),
+        run:async()=>({meta:{changes:db.prepare(sql).run(...args).changes}})
+      })
+    })
+  };
+  const teacherAssets=await loadTeacherPublishedAssets(d1,'t1');
+  assert.equal(teacherAssets.length,1);
+  assert.equal(teacherAssets[0].duration,12.5);
+  assert.equal(teacherAssets[0].width,1280);
+  assert.equal(teacherAssets[0].height,720);
+
+  const studentAssets=await loadEnrolledStudentAssets(d1,'t1');
+  assert.equal(studentAssets.length,1);
+  assert.equal(studentAssets[0].duration,12.5);
+
+  const meta=await loadWorkspaceMetadata({DB:d1},{id:'t1'},{includeAssets:true});
+  assert.equal(meta.assets.length,1);
+  assert.equal(meta.assets[0].duration,12.5);
+  assert.equal(meta.assets[0].width,1280);
+  assert.equal(meta.assets[0].height,720);
 });

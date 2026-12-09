@@ -47,9 +47,7 @@ function sqliteEnv(t){
       filename TEXT NOT NULL DEFAULT 'video.mp4',
       mime TEXT NOT NULL DEFAULT 'video/mp4',
       size INTEGER NOT NULL DEFAULT 100,
-      duration REAL DEFAULT 10,
-      width INTEGER DEFAULT 640,
-      height INTEGER DEFAULT 480,
+      metadata_json TEXT NOT NULL DEFAULT '{"duration":10,"width":640,"height":480}',
       archive_expires_at INTEGER,
       archive_deleted_at INTEGER
     );
