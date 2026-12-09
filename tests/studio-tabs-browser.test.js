@@ -30,6 +30,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     if(compact){
       const header=page.locator('#teacher-expanded-content button');
       await header.waitFor({state:'visible'});
+      assert.equal(await page.locator('#studio-content-navigation').isVisible(),false);
+      assert.equal(await page.locator('#teacher-expanded-content').evaluate(node=>node.parentElement.classList.contains('workspace')),true);
       assert.equal(await header.getAttribute('aria-expanded'),'true');
       await page.locator('#unit-comments-panel').waitFor({state:'visible'});
       // Collapse is a layout operation: retain the actual mounted video and discussion.
@@ -43,10 +45,11 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       assert.equal(await item.locator('.teacher-content-class').count(),1);
       assert.equal(await item.locator('.teacher-content-title').count(),1);
       assert.equal(await item.locator('.video-list-context').count(),0);
-      const bounds=await page.locator('#video-list-panel').boundingBox();
+      const bounds=await page.locator('#studio-content-navigation').boundingBox();
       const stage=await page.locator('#unit-discussion .unit-watch').boundingBox();
       assert.ok(bounds.x>=stage.x+stage.width-2,'navigation is to the right of the player');
       await item.click();
+      assert.equal(await page.locator('#studio-content-navigation').isVisible(),false);
       assert.equal(await header.getAttribute('aria-expanded'),'true');
       assert.equal(await lessons.isVisible(),false);
       assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
@@ -69,7 +72,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     assert.equal(await value('Lesson'),lessonId);
     if(view==='participating'){
       await page.locator('#sidebar-toggle').click();
-      assert.equal(await page.locator('#video-list-panel').isVisible(),false);
+      assert.equal(await page.locator('#studio-content-navigation').isVisible(),false);
       await page.locator('#sidebar-toggle').click();
     }else assert.equal(await page.locator('#sidebar-toggle').isVisible(),false);
     assert.equal(await lessons.getAttribute('aria-selected'),'true');
@@ -89,6 +92,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       assert.equal(await item.locator('.teacher-content-title').count(),1);
       await item.click();
       assert.equal(await header.getAttribute('aria-expanded'),'true');
+      assert.equal(await page.locator('#studio-content-navigation').isVisible(),false);
       assert.equal(await page.locator('#studio-assignments-panel').isVisible(),false);
       assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
     }
