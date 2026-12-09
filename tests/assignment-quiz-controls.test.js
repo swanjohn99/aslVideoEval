@@ -1,39 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {canCreateAssignmentQuiz} from '../web/assignment-quiz-controls.js';
+import {createAssessmentEditor} from '../web/classes-data/assessment-editor.js';
+import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
 
-const enabled = overrides => canCreateAssignmentQuiz({
-  isAssignment:true,isTimed:false,savedAssetId:'',candidateFile:null,candidateValidated:false,...overrides,
+// Minimal DOM for exercising the real Classes2 configuration controls.
+function withEditor(item,fn){
+  const original=globalThis.document;
+  const node=tag=>({tag,textContent:'',children:[],dataset:{},checked:false,value:'',
+    append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
+  globalThis.document={createElement:node,createElementNS:(_ns,tag)=>node(tag),createTextNode:text=>({...node('#text'),textContent:text})};
+  try{return fn(createAssessmentEditor(item));}
+  finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+}
+const all=node=>[node,...node.children.flatMap(all)];
+
+test('Classes2 exposes four response guidance choices without changing the default',()=>{
+  withEditor({assessment:defaultAssessment()},editor=>{
+    const nodes=all(editor.element);
+    assert.deepEqual(nodes.filter(n=>n.type==='radio').map(n=>n.value),['video','written','both','choice']);
+    assert.ok(nodes.some(n=>n.textContent.includes('Both video and written response tools remain available')));
+    assert.deepEqual(editor.changedPatch(),{});
+    const radios=nodes.filter(n=>n.type==='radio');
+    for(const radio of radios)radio.checked=radio.value==='written';
+    assert.equal(editor.changedPatch().assessment.response_mode,'written');
+  });
 });
 
-test('quiz button stays disabled without a completed or uploaded video', () => {
-  assert.equal(enabled({}),false);
-  assert.equal(enabled({candidateFile:{name:'file.mp4'},candidateValidated:false}),false);
-  assert.equal(enabled({candidateFile:{name:'file.mp4'},candidateValidated:true}),true);
-  assert.equal(enabled({savedAssetId:'asset-123'}),true);
-});
-test('unverified replacement cannot use saved-video readiness', () => {
-  assert.equal(enabled({savedAssetId:'saved',candidateFile:{name:'bad.mp4'},candidateValidated:false}),false);
-  assert.equal(enabled({savedAssetId:'saved',candidateFile:{name:'good.mp4'},candidateValidated:true}),true);
-});
-test('quizzes are unavailable for units and timed assignments', () => {
-  assert.equal(enabled({isAssignment:false,savedAssetId:'asset'}),false);
-  assert.equal(enabled({isTimed:true,savedAssetId:'asset'}),false);
-  assert.equal(enabled({isTimed:true,candidateFile:{},candidateValidated:true}),false);
+test('Classes2 recording limits and attempts remain independent of response guidance',()=>{
+  withEditor({assessment:{...defaultAssessment(),response_mode:'written',timed_recording:true,time_limit_seconds:90,continuous_recording:true,max_attempts:2}},editor=>{
+    const nodes=all(editor.element),limit=nodes.find(n=>n['aria-label']==='Time limit in seconds');
+    const attempts=nodes.find(n=>n.placeholder==='Unlimited');
+    assert.equal(editor.getValue().time_limit_seconds,90);
+    assert.equal(editor.getValue().continuous_recording,true);
+    assert.equal(editor.getValue().max_attempts,2);
+    attempts.value='';
+    assert.equal(editor.changedPatch().assessment.max_attempts,null);
+    limit.value='0';
+    assert.throws(()=>editor.getValue());
+    editor.setDisabled(true);
+    assert.equal(limit.disabled,true);
+    assert.equal(attempts.disabled,true);
+  });
 });
 
-test('shared authoring mode and scheduling disclosure retain the main editor', async () => {
-  const html = await readFile(new URL('../web/cloud-portal.html', import.meta.url), 'utf8');
-  const script = await readFile(new URL('../web/cloud-portal.js', import.meta.url), 'utf8');
-  const controls = await readFile(new URL('../web/assignment-draft-controls.js', import.meta.url), 'utf8');
-  assert.ok(controls.includes("['submission','Submission'],['quiz','Quiz']"));
-  for(const label of ['Video response only','Written response only','Video and written response','Time-limited video recording','Continuous video recording','Enable additional written response'])assert.ok(controls.includes(label),label);
-  assert.ok(script.includes('typeHost:assignmentTypeHost'));
-  assert.ok(script.includes('assignmentDraftControls.validate()'));
-  assert.ok(html.includes('<details id="assignment-schedule-disclosure"'));
-  assert.ok(script.includes("disclosure.open=false"));
-  assert.ok(script.includes("$('assignment-schedule-disclosure').open=true"));
-  assert.ok(script.includes('assignmentEmbeddedSchedule.saveForParent()'));
-  assert.ok(script.includes('mountEmbeddedSchedule'));
+test('quiz checkpoints are authored in Studio and untouched Classes2 configuration does not replace them',()=>{
+  const quiz={...defaultAssessment('quiz'),questions:[{id:'q1',timestamp_ms:1000,type:'multiple_choice',question:'Choose one',choices:['A','B'],correct_choice:0}]};
+  withEditor({assessment:quiz},editor=>{
+    assert.ok(all(editor.element).some(n=>n.textContent.includes('authored directly on the video in Studio')));
+    assert.deepEqual(editor.changedPatch(),{});
+  });
+  assert.deepEqual(validateAssessment(quiz,{published:true}),quiz);
+  assert.throws(()=>validateAssessment(defaultAssessment('quiz'),{published:true}));
+  assert.throws(()=>validateAssessment({...quiz,questions:[{...quiz.questions[0],correct_choice:2}]},{published:true}));
 });
