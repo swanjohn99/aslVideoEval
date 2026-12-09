@@ -16,6 +16,7 @@ const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blob
 const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
+const m0137=await readFile(new URL('../../../migrations-personal/0137_student_thread_reviews.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 
@@ -57,6 +58,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
   db.exec(m0128);
   db.exec(m0129);
   db.exec(m0130);
+  db.exec(m0137);
   db.exec(m0131);
   db.exec(m0133);
   db.exec(`
@@ -736,3 +738,33 @@ test('createStudentResponseStore: persists offline start signals in pending_star
   assert.ok(remote.started_at>0);
 });
 
+
+test('explicit thread review persists, protects ownership and revision, and reopens only for published changes',async t=>{
+  const {call,db}=setupEnv(t);
+  const studentPath='/lessons/l1/student-comments';
+  const reviewPath=studentPath+'/student-a/review';
+  const get=async()=> (await (await call('/lessons/l1/comments?class_id=c1',{user:teacher})).json()).student_threads[0];
+  const save=(rev,comments)=>call(studentPath,{method:'POST',user:studentA,body:{class_id:'c1',expected_student_revision:rev,client_request_id:'s-'+rev,comments}});
+  const review=(rev,done,user=teacher)=>call(reviewPath,{method:'POST',user,body:{class_id:'c1',expected_student_revision:rev,done}});
+  const published={id:'p1',body:'Published response',created_at:100,status:'published'};
+  const draft={id:'d1',body:'Draft response',created_at:200,status:'draft'};
+  const summary=()=>JSON.parse(db.prepare("SELECT activity_json FROM class_comment_review_activity WHERE class_id='c1'").get().activity_json).l1;
+  assert.equal((await save(0,[published])).status,200);
+  assert.deepEqual(summary(),[1,0,0]);
+  assert.equal((await review(1,true,studentA)).status,403);
+  assert.equal((await review(0,true)).status,409);
+  assert.equal((await review(1,true)).status,200);
+  assert.ok((await get()).reviewed_at);
+  assert.deepEqual(summary(),[0,1,0]);
+  assert.equal((await save(1,[published,draft])).status,200);
+  assert.ok((await get()).reviewed_at);
+  assert.deepEqual(summary(),[0,1,0]);
+  assert.equal((await save(2,[published,{...draft,status:'published'}])).status,200);
+  assert.equal((await get()).reviewed_at,null);
+  assert.deepEqual(summary(),[1,0,0]);
+  assert.equal((await review(3,true)).status,200);
+  assert.equal((await review(3,false)).status,200);
+  assert.deepEqual(summary(),[1,0,0]);
+  const studentView=await (await call('/lessons/l1/comments?class_id=c1',{user:studentA})).json();
+  assert.equal(Object.hasOwn(studentView.student_threads[0],'reviewed_at'),false);
+});

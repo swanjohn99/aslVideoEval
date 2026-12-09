@@ -3,7 +3,7 @@ import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
   loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
   loadLessonCommentRevisions,loadLessonComments,saveStudentLessonComments,
-  saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy
+  saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy,setStudentThreadReview
 } from '../response-comment-blobs.js';
 import {loadStudentPreferences,loadStudentPreferencesRevision,saveStudentPreferences} from '../student-preferences.js';
 import {submissionDefaults} from '../submission-defaults.js';
@@ -621,6 +621,21 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
         replies:body?.replies
       }));
     }catch(e){return handleBlobError(e,'Teacher lesson replies save failed');}
+  }
+
+  // Explicit teacher-owned review status; independent of comments and replies.
+  const threadReviewMatch=/^\/lessons\/([^/]+)\/student-comments\/([^/]+)\/review$/.exec(route);
+  if(threadReviewMatch){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const lessonId=decodeClassId(threadReviewMatch[1]);
+    const studentId=decodeClassId(threadReviewMatch[2]);
+    if(!lessonId||!studentId)return error('INVALID_REQUEST','Invalid lesson or student ID',400);
+    try{
+      const body=await readJsonBody(req);
+      return reply(await setStudentThreadReview(env.DB,userId,lessonId,studentId,{
+        class_id:body?.class_id,expected_student_revision:body?.expected_student_revision,done:body?.done
+      }));
+    }catch(e){return handleBlobError(e,'Student thread review failed');}
   }
 
   // Lesson comments: toggle privacy without data migration

@@ -21,6 +21,7 @@ const m0127=await readFile(new URL('../../../migrations-personal/0127_class_blob
 const m0128=await readFile(new URL('../../../migrations-personal/0128_class_blob_invitations.sql',import.meta.url),'utf8');
 const m0129=await readFile(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8');
 const m0130=await readFile(new URL('../../../migrations-personal/0130_response_and_comment_blobs.sql',import.meta.url),'utf8');
+const m0137=await readFile(new URL('../../../migrations-personal/0137_student_thread_reviews.sql',import.meta.url),'utf8');
 const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment_activity_index.sql',import.meta.url),'utf8');
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
@@ -36,6 +37,7 @@ function setupSqliteEnv(t){
   db.exec(m0128);
   db.exec(m0129);
   db.exec(m0130);
+  db.exec(m0137);
   db.exec(m0131);
   db.exec(m0133);
   db.exec(`

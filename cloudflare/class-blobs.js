@@ -145,6 +145,20 @@ export async function loadTeacherSyncRevisions(database,teacherId){
   };
 }
 
+// Merge review counters into existing class metadata, without touching comment blobs.
+function mergeReviewActivity(activity,raw){
+  if(typeof raw!=='string')return activity;
+  try{
+    for(const [id,tuple] of Object.entries(JSON.parse(raw))){
+      if(!Array.isArray(tuple))continue;
+      activity[id]={...(Object.hasOwn(activity,id)?activity[id]:{}),review_counts:{
+        remaining:Number(tuple[0]||0),reviewed:Number(tuple[1]||0),unknown:Number(tuple[2]||0)
+      }};
+    }
+  }catch{}
+  return activity;
+}
+
 export async function loadTeacherClassRevisions(database,teacherId,{publishedOnly=false,active=null}={}){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
@@ -154,9 +168,10 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
   const bindings=active===0||active===1?[teacherId,active]:[teacherId];
   const {results}=await db.prepare(`
     SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,b.member_count,
-      a.activity_json
+      a.activity_json,r.activity_json AS review_activity_json
     FROM class_blobs b
     LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
+    LEFT JOIN class_comment_review_activity r ON r.class_id=b.class_id
     WHERE b.teacher_id=? AND b.marked_for_deletion=0${activeFilter}${publishedOnly?' AND b.student_data IS NOT NULL':''}
     ORDER BY b.class_id
   `).bind(...bindings).all();
@@ -168,7 +183,7 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
     updated_at:row.updated_at,
     last_save_id:row.last_save_id,
     member_count:Number(row.member_count||0),
-    activity:parseClassActivityJson(row.activity_json)
+    activity:mergeReviewActivity(parseClassActivityJson(row.activity_json),row.review_activity_json)
   }));
 }
 
