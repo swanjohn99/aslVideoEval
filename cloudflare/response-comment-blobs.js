@@ -128,7 +128,7 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
 
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,teacher_revision,published_at,locked,updated_at
+           student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
   `).bind(assignment_id,studentId).first();
@@ -150,10 +150,10 @@ export async function loadStudentResponseRevisions(database,studentId,{class_id=
   // Zero BLOB reads. Students retain access to their own response metadata even if unenrolled.
   const sql=class_id
     ?`SELECT assignment_id,class_id,assignment_version,started_at,submitted_at,
-             student_revision,teacher_revision,published_at,locked,updated_at
+             student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,updated_at
       FROM assignment_response_blobs WHERE student_id=? AND class_id=? ORDER BY assignment_id`
     :`SELECT assignment_id,class_id,assignment_version,started_at,submitted_at,
-             student_revision,teacher_revision,published_at,locked,updated_at
+             student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,updated_at
       FROM assignment_response_blobs WHERE student_id=? ORDER BY assignment_id`;
   const {results}=await (class_id?db.prepare(sql).bind(studentId,class_id):db.prepare(sql).bind(studentId)).all();
   return (results||[]).map(row=>({
@@ -163,7 +163,8 @@ export async function loadStudentResponseRevisions(database,studentId,{class_id=
     started_at:row.started_at,
     submitted_at:row.submitted_at??null,
     student_revision:row.student_revision,
-    teacher_revision:row.teacher_revision,
+    teacher_revision:row.teacher_revision, // Legacy student clients compare this field.
+    published_feedback_revision:row.published_feedback_revision,
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     updated_at:row.updated_at
@@ -177,7 +178,7 @@ export async function loadStudentResponse(database,studentId,assignmentId){
   // Retained even after class removal per business-rules.md.
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,teacher_revision,published_at,locked,
+           student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,
            submitted_data,published_feedback_data,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
@@ -195,7 +196,8 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     started_at:row.started_at,
     submitted_at:row.submitted_at??null,
     student_revision:row.student_revision,
-    teacher_revision:row.teacher_revision,
+    teacher_revision:row.teacher_revision, // Legacy student clients compare this field.
+    published_feedback_revision:row.published_feedback_revision,
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     submitted_data,
@@ -521,10 +523,14 @@ export async function saveTeacherFeedback(
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
     SET teacher_feedback_data=?,published_feedback_data=?,published_at=?,
+        published_feedback_revision=CASE WHEN ? THEN
+          CASE WHEN published_feedback_data IS NOT ? THEN published_feedback_revision+1 ELSE published_feedback_revision END
+          ELSE published_feedback_revision END,
         locked=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?
     WHERE assignment_id=? AND student_id=? AND teacher_revision=?
   `).bind(
     nextTeacherBlob,nextPublishedBlob,nextPublishedAt,
+    publish?1:0,nextPublishedBlob,
     nextLocked,nextRevision,client_request_id,now,
     assignmentId,studentId,existing.teacher_revision
   ).run();
