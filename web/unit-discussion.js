@@ -914,17 +914,19 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       return add;
     };
     const canAddInstruction = isTeacher && commentVideoId(selected);
-    $('[data-fixed-add-instruction]').hidden = !(assignment && canAddInstruction);
+    const fixedAddInstruction = $('[data-fixed-add-instruction]');
+    fixedAddInstruction.hidden = true;
     if (assignment) {
       // The controls live outside the scrolling list and survive list rerenders.
       instructionGroup.id = 'unit-assignment-instructions';
       instructionGroup.append(instructionBody);
-      // Assignment authors can open the composer even when the instructions are collapsed.
+      // Keep the fixed add action visible only while instructions are expanded.
       const toggle = $('[data-instructions-toggle]');
       $('[data-instructions-label]').textContent = 'Teacher instructions · ' + instructions.length;
       const setOpen = open => {
         instructionsOpen = open;
         instructionGroup.hidden = !open;
+        fixedAddInstruction.hidden = !(open && canAddInstruction);
         toggle.setAttribute('aria-expanded', String(open));
         $('[data-instructions-chevron]').textContent = open ? '▾' : '▸';
       };
