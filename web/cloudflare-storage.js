@@ -470,15 +470,16 @@ export class CloudflareStorage extends CloudCacheStorage {
     // The authorization decision is D1-backed. R2 may have expired while
     // the user's previously downloaded bytes are still available locally.
     const query = version ? '?version=' + encodeURIComponent(version) : '';
-    const response = await fetch(`/api/media/cache-permission/${encodeURIComponent(id)}${query}`, {
+    const response = await fetch(`/api/media/cached/${encodeURIComponent(id)}/permission${query}`, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
       // An older backend could still use 410 for R2 retention. It must not
       // evict or deny already-cached bytes; fresh downloads remain blocked.
       if (response.status === 410) return {allowed:true,download_available:false};
-      // Retryable server failures are not proof that an authorization grant
-      // was revoked. Only a definitive denial removes the cached video.
-      const denied = [401, 403, 404].includes(response.status);
+      // The media permission route explicitly returns 403 for unavailable or
+      // unauthorized assets. A 404 can instead mean a missing API route;
+      // fail closed without permanently revoking access or evicting the cache.
+      const denied = [401, 403].includes(response.status);
       if (denied) await this.evictMedia(id);
       const label=isAttachmentId(id)?'attachment':'video';
       const error = new Error(denied
