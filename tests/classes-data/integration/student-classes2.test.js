@@ -27,7 +27,8 @@ function createD1(){
     '../../../migrations-personal/0129_class_blob_assets.sql',
     '../../../migrations-personal/0130_response_and_comment_blobs.sql',
     '../../../migrations-personal/0132_student_preferences.sql',
-    '../../../migrations-personal/0133_class_assignment_activity.sql'
+    '../../../migrations-personal/0133_class_assignment_activity.sql',
+    '../../../migrations-personal/0137_student_thread_reviews.sql'
   ]){
     sqlite.exec(readFileSync(new URL(file,import.meta.url),'utf8'));
   }
