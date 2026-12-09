@@ -39,7 +39,10 @@
 .workspace.teacher-content-expanded #video-list,
 .workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
 .workspace.teacher-content-compact:not(.teacher-content-expanded) #unit-discussion>.unit-comments{display:none!important}
+.workspace.teacher-isolated-draft #video-list-panel,
 .workspace.teacher-library-discussion #video-list-panel{display:none!important}
+.workspace.teacher-isolated-draft #unit-discussion>.unit-comments,
+.workspace.teacher-isolated-draft #feedback-panel,
 .workspace.teacher-library-discussion #unit-discussion>.unit-comments{grid-row:1/-1}
 @media(min-width:801px){
   body .workspace.teacher-right-navigation,
@@ -48,9 +51,7 @@
     grid-template-rows:minmax(0,1fr);
   }
   body .workspace.teacher-right-navigation.teacher-content-expanded,
-  body.sofa .workspace.teacher-right-navigation.teacher-content-expanded,
-  body .workspace.teacher-right-navigation.teacher-isolated-draft,
-  body.sofa .workspace.teacher-right-navigation.teacher-isolated-draft{
+  body.sofa .workspace.teacher-right-navigation.teacher-content-expanded{
     grid-template-rows:auto minmax(0,1fr);
   }
   body .workspace.teacher-right-navigation:not(.teacher-content-compact):not(.teacher-isolated-draft):not(.teacher-library-discussion):is(.unit-discussion-active,.with-feedback),
@@ -74,6 +75,10 @@
   .workspace.teacher-right-navigation #video-list-panel{grid-column:1;grid-row:2;max-height:45vh;border-left:0;border-top:1px solid var(--line)}
   .workspace.teacher-right-navigation #unit-discussion>.unit-comments,
   .workspace.teacher-right-navigation #feedback-panel{grid-column:1;grid-row:3;border-left:0}
+  body .workspace.teacher-right-navigation.teacher-isolated-draft,
+  body.sofa .workspace.teacher-right-navigation.teacher-isolated-draft{grid-template-rows:auto auto}
+  .workspace.teacher-isolated-draft #unit-discussion>.unit-comments,
+  .workspace.teacher-isolated-draft #feedback-panel,
   .workspace.teacher-library-discussion #unit-discussion>.unit-comments{grid-row:2}
   .workspace.teacher-right-navigation #studio-content-tabs button{flex-basis:auto}
 }
