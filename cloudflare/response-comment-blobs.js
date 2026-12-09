@@ -640,9 +640,18 @@ export async function setStudentThreadReview(database,teacherId,lessonId,student
   return {student_id:studentId,student_revision:expected_student_revision,reviewed_at:done?now:null};
 }
 
-async function authorizeLessonReader(db,userId,classId){
-  if(await isClassTeacher(db,userId,classId))return {isTeacher:true};
-  if(await isEnrolledStudent(db,userId,classId))return {isTeacher:false};
+async function authorizeLessonReader(db,userId,classId,lessonId){
+  if(await isClassTeacher(db,userId,classId))return {isTeacher:true,assignment:false};
+  const row=await db.prepare(`SELECT b.student_data FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0`).bind(classId,userId).first();
+  if(row){
+    const course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);
+    for(const unit of course?.units||[]){
+      const item=(unit.items||[]).find(item=>item.id===lessonId);
+      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment'};
+    }
+  }
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
 
@@ -651,17 +660,17 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
     throw err('INVALID_REQUEST','Invalid lesson comment revision query.',400);
   }
   const db=primary(database);
-  const {isTeacher}=await authorizeLessonReader(db,userId,classId);
+  const {isTeacher,assignment}=await authorizeLessonReader(db,userId,classId,lessonId);
 
   const teacherMeta=await db.prepare(
     'SELECT teacher_id,revision,comments_private,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(forcePrivate||teacherMeta?.comments_private);
+  const commentsPrivate=Boolean(assignment||forcePrivate||teacherMeta?.comments_private);
 
   // Privacy is purely a read-scope check on the exact same storage layout.
   const studentRows=isTeacher||!commentsPrivate
     ?(await db.prepare(`
-        SELECT student_id,student_revision,teacher_revision,updated_at
+        SELECT student_id,student_revision,teacher_revision,updated_at,reviewed_at
         FROM lesson_student_comment_blobs
         WHERE lesson_id=? AND class_id=?
         ORDER BY student_id
@@ -681,41 +690,41 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
       student_id:r.student_id,
       student_revision:r.student_revision,
       teacher_revision:r.teacher_revision,
-      updated_at:r.updated_at
+      updated_at:r.updated_at,
+      ...(isTeacher?{reviewed_at:r.reviewed_at??null}:{})
     }))
   };
 }
 
-export async function loadLessonComments(database,userId,lessonId,classId,{forcePrivate=false}={}){
+export async function loadLessonComments(database,userId,lessonId,classId,{forcePrivate=false,studentIds=null,includeTeacher=true}={}){
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
   }
   const db=primary(database);
-  const {isTeacher}=await authorizeLessonReader(db,userId,classId);
+  const {isTeacher,assignment}=await authorizeLessonReader(db,userId,classId,lessonId);
 
+  if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id))))throw err('INVALID_REQUEST','Invalid student thread selection.',400);
   const teacherRow=await db.prepare(
-    'SELECT teacher_id,revision,comments_private,teacher_comments_data,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
+    'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(forcePrivate||teacherRow?.comments_private);
+  const commentsPrivate=Boolean(assignment||forcePrivate||teacherRow?.comments_private);
 
-  const studentRows=isTeacher||!commentsPrivate
-    ?(await db.prepare(`
-        SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at,published_comment_count,reviewed_at
-        FROM lesson_student_comment_blobs
-        WHERE lesson_id=? AND class_id=?
-        ORDER BY student_id
-      `).bind(lessonId,classId).all()).results||[]
-    :(await db.prepare(`
-        SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at
-        FROM lesson_student_comment_blobs
-        WHERE lesson_id=? AND class_id=? AND student_id=?
-      `).bind(lessonId,classId,userId).all()).results||[];
+  // Restrict rows in SQL, not after loading compressed private documents.
+  const allowedIds=studentIds===null?null:[...new Set(studentIds)].filter(id=>isTeacher||!commentsPrivate||id===userId);
+  const restricted=!isTeacher&&commentsPrivate;
+  const clause=allowedIds===null?'':' AND student_id IN ('+allowedIds.map(()=>'?').join(',')+')';
+  const studentRows=allowedIds?.length===0?[]:(await db.prepare(
+    'SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at'+
+    (isTeacher?',published_comment_count,reviewed_at':'')+
+    ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND class_id=?'+
+    (restricted?' AND student_id=?':'')+clause+' ORDER BY student_id'
+  ).bind(lessonId,classId,...(restricted?[userId]:[]),...(allowedIds||[])).all()).results||[];
 
   const classRow=await db.prepare('SELECT teacher_id FROM class_blobs WHERE class_id=?').bind(classId).first();
   const teacherId=teacherRow?.teacher_id||classRow?.teacher_id||null;
   const userNames=await resolveUserNames(db,[teacherId,...studentRows.map(r=>r.student_id)]);
 
-  const rawTeacherComments=teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
+  const rawTeacherComments=includeTeacher&&teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
   const teacherComments=filterVisibleComments(rawTeacherComments,{isAuthor:isTeacher,stripQuizKeys:!isTeacher});
   const backfill=[];
   const studentThreads=await Promise.all(studentRows.map(async row=>{
@@ -847,7 +856,7 @@ export async function saveStudentLessonComments(
     `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,lessonId,studentId,class_id,currentRev).run();
     if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
   }
-  return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,replayed:false};
+  return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
 
 export async function saveTeacherLessonComments(
@@ -895,7 +904,7 @@ export async function saveTeacherLessonComments(
     `).bind(compressed,nextRevision,client_request_id,nextPrivate,now,lessonId,teacherId,currentRev).run();
     if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher comments changed concurrently.',409);
   }
-  return {lesson_id:lessonId,revision:nextRevision,comments_private:Boolean(nextPrivate),replayed:false};
+  return {lesson_id:lessonId,revision:nextRevision,comments_private:Boolean(nextPrivate),comments:validated,replayed:false};
 }
 
 export async function saveTeacherLessonReplies(
@@ -937,7 +946,7 @@ export async function saveTeacherLessonReplies(
   `).bind(compressed,nextRevision,client_request_id,now,lessonId,studentId,existing.teacher_revision).run();
   if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher replies changed concurrently.',409);
 
-  return {lesson_id:lessonId,student_id:studentId,teacher_revision:nextRevision,replayed:false};
+  return {lesson_id:lessonId,student_id:studentId,teacher_revision:nextRevision,replies:validated,replayed:false};
 }
 
 export async function setLessonCommentPrivacy(database,teacherId,lessonId,classId,commentsPrivate,now=Date.now()){

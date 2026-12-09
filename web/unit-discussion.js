@@ -1,3 +1,4 @@
+import {createCommentController} from './classes-data/comment-controller.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {bindStudioVideoAspect,syncStudioPositionButtons} from './studio-layout.js?v=20261208-studio-layout';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -96,10 +97,10 @@ function createVideoThumbnailTile({assetId, storage, label, timestamp = null, ac
   return tile;
 }
 
-async function request(path, options = {}) {
+async function rawRequest(path, options = {}) {
   const response = await fetch(path, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', ...options.headers}});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error?.message || result.error || 'The request could not be completed.');
+  if (!response.ok) throw Object.assign(new Error(result.error?.message || result.error || 'The request could not be completed.'),{status:response.status,code:result.error?.code||result.code});
   return result;
 }
 
@@ -164,6 +165,15 @@ export function composerModeLabels({isStudyMaterial = false, hasVideo = false} =
 
 export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onReviewCounts = null}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
+  const accountRequest=async(path,options)=>{
+    if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
+    const result=await rawRequest(path,options);
+    if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
+    return result;
+  };
+  const commentController=userId?(storage.getCommentController?.(isTeacher,accountRequest)||createCommentController({accountId:userId,isTeacher,request:accountRequest})):null;
+  const request=commentController?.request||rawRequest;
+  const readDiscussion=(item,options)=>commentController?commentController.load(blobCommentsPath(item),options):rawRequest(blobCommentsPath(item));
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
   let blobState = null, replyTarget = null, focusedComment = null;
   const reviewsSaving=new Set();
@@ -388,7 +398,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-checkpoint-submit]').disabled = true;
     say('Submitting checkpoint answer…');
     try {
-      const latest = await request(blobCommentsPath(selected));
+      const latest = await readDiscussion(selected,{local:true});
       const ownThread = (latest.student_threads || []).find(t => t.student_id === userId);
       const existingComments = ownThread?.comments || [];
       const nextComments = [
@@ -414,7 +424,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         })
       });
       hideQuizCheckpoint();
-      await loadComments();
+      await loadComments({local:true});
       say('Checkpoint answered.');
       void player.play().catch(() => {});
     } catch (error) {
@@ -1069,7 +1079,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           event.stopPropagation();
           try {
             await toggleBlobCommentStatus(item);
-            await loadComments();
+            await loadComments({local:true});
           } catch (error) { say(error.message, true); }
         };
         actionsWrap.append(toggleBtn);
@@ -1086,7 +1096,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             if (isBlobLesson(selected)) await deleteBlobComment(item);
             else await request(`${commentPath(selected)}/${encodeURIComponent(item.id)}`, {method: 'DELETE'});
             if (focusedComment?.id === item.id) await focusCommentOnStage(null);
-            await loadComments();
+            await loadComments({local:true});
           } catch (error) { say(error.message, true); }
         };
         actionsWrap.append(remove);
@@ -1200,7 +1210,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             toggleReply.textContent = reply.status === 'draft' ? 'Publish' : 'To draft';
             toggleReply.onclick = async event => {
               event.stopPropagation();
-              try { await toggleBlobTeacherReplyStatus(item.author_id, reply); await loadComments(); }
+              try { await toggleBlobTeacherReplyStatus(item.author_id, reply); await loadComments({local:true}); }
               catch (error) { say(error.message, true); }
             };
             const delReply = document.createElement('button');
@@ -1209,7 +1219,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             delReply.textContent = 'Delete';
             delReply.onclick = async event => {
               event.stopPropagation();
-              try { await deleteBlobTeacherReply(item.author_id, reply.id); await loadComments(); }
+              try { await deleteBlobTeacherReply(item.author_id, reply.id); await loadComments({local:true}); }
               catch (error) { say(error.message, true); }
             };
             rActions.append(toggleReply, delReply);
@@ -1251,7 +1261,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     updateTimeline();
   }
 
-  async function loadComments() {
+  async function loadComments({local=false,force=false}={}) {
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
     if (!id) return;
     say('Loading comments…');
@@ -1261,7 +1271,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           ? {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)}
           : isDraftIsolated
             ? {teacher_comments: [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment || selected.comments_private)}
-            : await request(blobCommentsPath(selected));
+            : await readDiscussion(selected,{local,force});
         if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
         blobState = result;
         comments = mergeBlobComments(result);
@@ -1279,7 +1289,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       renderComments();
       say('');
     } catch (error) {
-      if (sequence === requestId) say(error.message, true);
+      if (sequence === requestId) {
+        if(error.cacheInvalidated||[401,403,404].includes(error.status)){blobState=null;comments=[];focusedComment=null;closeReplyOverlay();clearMediaPlayer(player);player.pause();player.removeAttribute('src');player.load();renderComments();}
+        say(error.message, true);
+      }
     }
   }
 
@@ -1476,7 +1489,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   $('[data-fixed-add-instruction]').onclick = () => openComposer({standalone:true,instruction:true});
   $('[data-refresh]').onclick = () => {
-    void loadComments();
+    void loadComments({force:true});
     const pending = selected && readPending(selected);
     if (pending) void postPending(selected, pending);
   };
@@ -1609,7 +1622,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             ? {teacher_comments: selected?.comments || [], teacher_revision: 0, student_threads: []}
             : isDraftIsolated
               ? {teacher_comments: [], teacher_revision: 0, student_threads: []}
-              : await request(blobCommentsPath(target));
+              : await readDiscussion(target,{local:true});
           const createdAt = record.createdAt || Date.now();
           const bodyText = String(record.body || '').trim() || (assetId ? 'Video comment' : '');
           const statusValue = record.status === 'draft' ? 'draft' : 'published';
@@ -1729,7 +1742,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         replyTarget = null;
         updateReplyBanner();
         closeComposer();
-        await loadComments();
+        await loadComments({local:true});
         if (showNewInstruction && !destroyed && selected?.id === target.id) {
           try { localStorage.setItem(instructionCollapseKey(selected), 'false'); } catch {}
           const added = comments.find(item => item.id === record.commentId);
@@ -1839,7 +1852,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     void postPending(target, record);
   }
 
-  const retryPending = () => { const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
+  const retryPending = () => { if(selected)void loadComments({force:true}); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
   const onBeforeUnload = event => {
     persistComposerDraft();
     if (hasUnsavedComposerDraft(draft())) {
@@ -1889,10 +1902,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       seenCompleted.add(job.id);
       if(!job.commentResult)continue;
       if(job.commentResult.item){selected={...selected,comments:job.commentResult.item.comments};}
-      void loadComments();
+      void loadComments({local:true});
     }
   }
   const unsubscribeMedia=isTeacher?storage.mediaSession?.subscribe(renderPendingVideoComments):null;
+  const unsubscribeComments=commentController?.subscribe(key=>{
+    if(!destroyed&&selected&&isBlobLesson(selected)&&!isLibraryEntry(selected)&&!isDraftIsolated&&commentController.matches(blobCommentsPath(selected),key))void loadComments({local:true});
+  });
   void choose(entry);
   return {
     hasPendingWork(){return posting||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
@@ -1913,6 +1929,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       persistComposerDraft();
       destroyed = true;
       unsubscribeMedia?.();
+      unsubscribeComments?.();
+      if(!storage.getCommentController&&!posting)commentController?.close();
       unbindStudioAspect?.();
       closeReplyOverlay();
       clearMediaPlayer(player);
