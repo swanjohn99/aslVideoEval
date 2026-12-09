@@ -34,7 +34,7 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
     comment_kind:record.commentKind||'video',...(record.question?{question:record.question}:{})};
   const locked=target.locked||target.student_started||(latest.student_threads||[]).some(t=>t.comments?.length);
   const study=target.is_assignment?!locked:(isDraftIsolated||target.publication_state==='draft');
-  if(study){
+  if(study && record.instruction !== false){
     const saved=await teacherStore.saveItemContent(target.class_id,target.id,{appendComment:comment});
     if(saved.status!=='saved'&&saved.status!=='clean')
       throw Object.assign(Error('Class save pending; retry after synchronization'),{code:'SAVE_PENDING'});
@@ -42,7 +42,7 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
   }
   const comments=latest.teacher_comments||[];
   if(comments.some(c=>c.id===common.id))return {};
-  await post('/teacher-comments',{expected_revision:latest.teacher_revision||0,comments:[...comments,comment],
+  await post('/teacher-comments',{expected_revision:latest.teacher_revision||0,comments:[...comments,{...comment,...(typeof record.instruction==='boolean'?{instruction:record.instruction}:{})}],
     ...(target.is_assignment?{comments_private:true}:{})});
   return {};
 }
