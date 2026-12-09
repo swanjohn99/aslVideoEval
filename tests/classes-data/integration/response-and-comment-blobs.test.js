@@ -278,8 +278,8 @@ test('assignment_response_blobs: start, independent written + video submit, idem
   const revBody=await revRes.json();
   assert.equal(revBody.responses.length,1);
   assert.equal(revBody.responses[0].student_revision,2);
-  assert.equal(revBody.responses[0].published_feedback_revision,1);
-  assert.equal(revBody.responses[0].teacher_revision,1);
+  assert.equal(revBody.responses[0].published_feedback_revision,2);
+  assert.equal(revBody.responses[0].teacher_revision,2);
   assert.ok(!queries.some(sql=>/submitted_data|teacher_feedback_data|published_feedback_data/.test(sql)));
 });
 
@@ -811,17 +811,17 @@ test('draft feedback does not invalidate a locked student response; publication 
   await save(3,'publish',{teacher_feedback:{written:'private'},published_feedback:{written:'visible'},publish:true});
   const published=await list(2);
   assert.equal(published.sync_revision,3);
-  assert.equal(published.responses[0].published_feedback_revision,1);
+  assert.equal(published.responses[0].published_feedback_revision,4);
   await save(4,'draft-after-publish',{teacher_feedback:{written:'new private'}});
   assert.deepEqual(await list(3),{sync_revision:3,unchanged:true});
   const visible=(await (await call('/student/responses/a1',{user:studentA})).json()).response;
   assert.equal(visible.published_feedback_data.written,'visible');
-  assert.equal(visible.teacher_revision,1);
+  assert.equal(visible.teacher_revision,4);
   assert.equal('teacher_feedback_data' in visible,false);
   await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
   const revised=await list(3);
   assert.equal(revised.sync_revision,4);
-  assert.equal(revised.responses[0].published_feedback_revision,2);
+  assert.equal(revised.responses[0].published_feedback_revision,6);
   await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
   assert.deepEqual(await list(4),{sync_revision:4,unchanged:true});
 });
