@@ -23,10 +23,20 @@ async function apiJson(fetchImpl,path,options={}){
 
 export function createStudentResponseTransport({fetchImpl=globalThis.fetch}={}){
   return {
-    async readRevisions(classId=null){
-      const query=classId?'?class_id='+encodeURIComponent(classId):'';
+    async readRevisions(classId=null,{knownRevision=null}={}){
+      const query=classId?'?class_id='+encodeURIComponent(classId):
+        '?known_revision='+ (Number.isSafeInteger(knownRevision)&&knownRevision>=0?knownRevision:-1);
       const data=await apiJson(fetchImpl,API_PREFIX+'/revisions'+query,{method:'GET'});
-      return Array.isArray(data?.responses)?data.responses:[];
+      if(data?.unchanged===true&&Number.isSafeInteger(data.sync_revision)&&data.sync_revision===knownRevision){
+        const list=[];
+        list.sync_revision=data.sync_revision;
+        list.unchanged=true;
+        return list;
+      }
+      if(!Array.isArray(data?.responses))throw Error('Invalid student response revision list');
+      const list=data.responses;
+      if(Number.isSafeInteger(data.sync_revision)&&data.sync_revision>=0)list.sync_revision=data.sync_revision;
+      return list;
     },
     async readResponse(assignmentId){
       const data=await apiJson(fetchImpl,API_PREFIX+'/'+encodeURIComponent(assignmentId),{method:'GET'});
@@ -58,6 +68,7 @@ export function createStudentResponseStore({
     {environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:1}
   );
   const startedInSession=new Set();
+  let syncTail=Promise.resolve();
 
   async function readRecord(assignmentId){
     const all=await db.readAll();
@@ -149,11 +160,15 @@ export function createStudentResponseStore({
       return readRecord(assignmentId);
     },
 
-    async sync(classId=null){
+    sync(classId=null){
+      // Serialize overlapping focus/navigation syncs; a queued sync can cheaply
+      // short-circuit after the preceding sync persists its revision.
+      const task=syncTail.then(async()=>{
       const local=await db.readAll();
       const localMap=local.classes||{};
-      const remoteList=await transport.readRevisions(classId);
-      let changed=false;
+      const knownRevision=classId?null:local.meta?.response_sync_revision;
+      const remoteList=await transport.readRevisions(classId,{knownRevision});
+      let changed=false,complete=true;
 
       for(const meta of remoteList){
         const existing=localMap[meta.assignment_id]?.server;
@@ -173,7 +188,15 @@ export function createStudentResponseStore({
         if(full){
           await writeRecord(meta.assignment_id,prev=>({...(prev||{}),server:full,pending_start:full.started_at?null:(prev?.pending_start??null)}));
           changed=true;
+        }else{
+          // The list changed concurrently, or the blob could not be retrieved.
+          // Do not acknowledge the revision; retry next sync.
+          complete=false;
         }
+      }
+
+      if(!classId&&complete&&!remoteList.unchanged&&Number.isSafeInteger(remoteList.sync_revision)&&remoteList.sync_revision>=0){
+        await db.updateMeta(meta=>({...meta,response_sync_revision:remoteList.sync_revision}));
       }
 
       // Flush any offline start signals queued locally before flushing quiz checkpoints.
@@ -191,6 +214,9 @@ export function createStudentResponseStore({
       }
 
       return {responses:(await db.readAll()).classes||{},changed};
+      });
+      syncTail=task.catch(()=>{});
+      return task;
     },
 
     async markStarted({assignment_id,class_id,assignment_version}){

@@ -341,7 +341,7 @@ test('P2 instrumentation: instrumentD1 tracks meta.rows_read, attaches headers, 
     batch:async()=>[{meta:{rows_read:5,rows_written:1,duration:0.4}}]
   };
   const db=instrumentD1(fakeDb,collector);
-  const firstRow=await db.prepare('SELECT * FROM test WHERE id=?').bind(1).first();
+  const firstRow=await db.prepare('SELECT * FROM test WHERE id=? LIMIT 1').bind(1).first();
   assert.deepEqual(firstRow,{id:1});
   await db.batch([db.prepare('UPDATE test SET x=1')]);
 
@@ -354,6 +354,7 @@ test('P2 instrumentation: instrumentD1 tracks meta.rows_read, attaches headers, 
   assert.equal(res.headers.get('X-D1-Queries'),'2');
   assert.equal(res.headers.get('X-D1-Rows-Read'),'65');
   assert.equal(res.headers.get('X-D1-Rows-Written'),'1');
+  assert.equal(res.headers.get('X-D1-Unmeasured-Queries'),'0');
   assert.match(res.headers.get('Server-Timing')||'',/d1;dur=.*r=65/);
 
   const logs=[];
