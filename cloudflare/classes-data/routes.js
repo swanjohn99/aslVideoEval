@@ -217,7 +217,7 @@ export async function handleClasses(req,env,user,path){
     try{
       const includeAssetRevisions=new URL(req.url).searchParams.get('asset_revisions')==='1';
       const classes=await loadEnrolledStudentClassRevisions(env.DB,owner,{includeAssetRevisions});
-      return reply({classes,...(includeAssetRevisions?{assets_revision_key:classes.assets_revision_key}:{})});
+      return reply({classes,...(includeAssetRevisions?{own_assets_revision:classes.own_assets_revision}:{})});
     }catch(e){
       console.error('Classes student revision check failed',e);
       return error('RETRYABLE','Student class revision check failed.',503);
@@ -227,8 +227,9 @@ export async function handleClasses(req,env,user,path){
   if(route==='/student/assets'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const assets=await loadEnrolledStudentAssets(env.DB,owner);
-      return reply({assets});
+      const includeAssetRevisions=new URL(req.url).searchParams.get('asset_revisions')==='1';
+      const result=await loadEnrolledStudentAssets(env.DB,owner,{includeAssetRevisions});
+      return reply(includeAssetRevisions?result:{assets:result});
     }catch(e){
       console.error('Classes student assets load failed',e);
       return error('RETRYABLE','Student asset metadata request failed.',503);
