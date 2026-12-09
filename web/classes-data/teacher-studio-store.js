@@ -461,7 +461,7 @@ export function createTeacherStudioStore({
             if(item.id!==itemId)continue;
             const linkMode=item.source?.mode||item.reuse_mode||null;
             const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
-            if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined)){
+            if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined||patch.appendComment!==undefined)){
               throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class in Studio; edit the original in the Library.');
             }
             if(patch.description!==undefined){
@@ -473,6 +473,12 @@ export function createTeacherStudioStore({
             if(patch.comments!==undefined){
               if(!Array.isArray(patch.comments))throw workspaceError('INVALID_REQUEST','Study comments must be an array.');
               item.comments=structuredClone(patch.comments);
+            }
+            if(patch.appendComment!==undefined){
+              const comment=patch.appendComment;
+              if(!comment?.id)throw workspaceError('INVALID_REQUEST','Comment ID is required.');
+              const current=Array.isArray(item.comments)?item.comments:[];
+              if(!current.some(c=>c.id===comment.id))item.comments=[...current,structuredClone(comment)];
             }
             if(item.type==='assignment'){
               item.definition_revision=await definitionRevision(item);

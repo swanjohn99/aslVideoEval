@@ -1414,6 +1414,25 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
     const target = selected && draftKey(selected) === id ? selected : null;
+    if(autoPublish && isTeacher && target && isBlobLesson(target) && !isLibraryEntry(target) && storage.mediaSession?.commentQueueAvailable){
+      const record=buildCommentRecord(target,entryDraft,'published',true);
+      const destination={id:target.id,class_id:target.class_id,is_assignment:!!target.is_assignment,
+        publication_state:target.publication_state,locked:!!target.locked,student_started:!!target.student_started};
+      posting=true;updateTimeline();
+      try{
+        await storage.mediaSession.enqueueComment(file,{target:destination,record,isDraftIsolated});
+        if(commentDrafts.get(id)?.commentId===record.commentId){
+          commentDrafts.delete(id);clearComposerDraft(localStorage,userId,record.targetId);
+        }
+        if(!destroyed&&selected?.id===target.id){
+          $('#unit-comment-body').value='';replyTarget=null;closeComposer();updateReplyBanner();
+          $('[data-question-toggle]').checked=false;$('[data-question-fields]').hidden=true;$('[data-question-choices]').value='';
+          say('Video comment saved locally. Synchronizing in background…');
+          renderPendingVideoComments(storage.mediaSession.snapshot());
+        }
+      }finally{posting=false;if(!destroyed)updateTimeline();}
+      return;
+    }
     const uploadDetails = !target || isBlobLesson(target)
       ? {kind: 'reference', filename: file.name || 'video-feedback.webm'}
       : {kind: 'unit_comment', feedback_video_id: entryDraft.targetId, filename: file.name || 'video-feedback.webm'};
@@ -1669,14 +1688,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   $('[data-question-choices]').oninput = () => syncQuestionChoicesSelect();
 
-  function submitComposer(statusValue = 'published') {
-    const target = selected, entryDraft = draft();
-    if (!target || !commentVideoId(target) || posting) return;
-    const existing = readPending(target);
-    if (existing) { void postPending(target, existing); return; }
-    if (!entryDraft?.body.trim() && !entryDraft?.file) return;
+  function buildCommentRecord(target,entryDraft,statusValue,hasNewVideo=false) {
     if (!entryDraft.captured) $('[data-capture]').click();
-
     const autoReplyTarget = !entryDraft.standalone && isTeacher && !replyTarget && focusedComment && !focusedComment.is_teacher && !focusedComment.is_prompt
       ? {student_id: focusedComment.author_id, comment_id: focusedComment.id, author_name: focusedComment.author_name}
       : null;
@@ -1697,7 +1710,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       };
     }
 
-    const record = {
+    return {
       targetId: commentVideoId(target),
       commentId: entryDraft.commentId,
       requestId: crypto.randomUUID(),
@@ -1706,7 +1719,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       status: statusValue,
       replyTarget: effectiveReplyTarget,
       parentCommentId,
-      commentKind: isQuizQuestion ? 'question' : (entryDraft.file ? 'video' : 'text'),
+      commentKind: isQuizQuestion ? 'question' : (hasNewVideo || entryDraft.file ? 'video' : 'text'),
       question: questionPayload,
       standalone: Boolean(entryDraft.standalone),
       timestamp: composerHasVideo() ? entryDraft.timestamp : null,
@@ -1715,6 +1728,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       localId: entryDraft.localId || null,
       resume: entryDraft.resume
     };
+  }
+  function submitComposer(statusValue = 'published') {
+    const target=selected,entryDraft=draft();
+    if(!target||!commentVideoId(target)||posting)return;
+    const existing=readPending(target);
+    if(existing){void postPending(target,existing);return;}
+    if(!entryDraft?.body.trim()&&!entryDraft?.file)return;
+    const record=buildCommentRecord(target,entryDraft,statusValue);
     try { persistPending(target, record); }
     catch (error) { say('Could not save the comment locally: ' + error.message, true); return; }
     void postPending(target, record);
@@ -1733,12 +1754,59 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   $('[data-form]').onsubmit = event => { event.preventDefault(); submitComposer('published'); };
   $('[data-save-draft]').onclick = () => submitComposer('draft');
 
+  const pendingPanel=document.createElement('div');
+  pendingPanel.className='unit-pending-video-comments';
+  $('[data-comments]').before(pendingPanel);
+  const seenCompleted=new Set();
+  let pendingSignature='';
+  function renderPendingVideoComments(snapshot){
+    if(destroyed||!isTeacher||!selected)return;
+    const relevant=snapshot.jobs.filter(j=>{
+      const t=j.commentPublication?.target;
+      return t?.id===selected.id&&t.class_id===selected.class_id&&j.status!=='discarded';
+    });
+    const pending=relevant.filter(j=>j.commentPublication.state!=='synced');
+    const signature=JSON.stringify(pending.map(j=>[j.id,j.status,j.error,j.commentPublication.state,j.commentPublication.error]));
+    if(signature!==pendingSignature){
+      pendingSignature=signature;pendingPanel.replaceChildren();
+      for(const job of pending){
+        const publication=job.commentPublication,record=publication.record;
+        const tile=document.createElement('article');tile.className='unit-comment';
+        const label=document.createElement('strong');label.textContent=record.replyTarget?'Pending video reply':'Pending video comment';
+        const body=document.createElement('p');body.textContent=record.body||'Video comment';
+        const statusLabel=document.createElement('small');
+        const failed=publication.state==='failed'||job.status==='failed';
+        statusLabel.textContent=failed?'Synchronization needs attention: '+(publication.error||job.error||'Retry'):
+          job.status==='synced'?'Publishing comment…':'Synchronizing video…';
+        const play=document.createElement('button');play.type='button';play.className='quiet small';play.textContent='Play local video';
+        play.onclick=()=>openVideoPopup({assetId:'local:'+job.mediaId,storage,title:'Pending video comment'});
+        tile.append(label,body,statusLabel,play);
+        if(failed){const retry=document.createElement('button');retry.type='button';retry.className='quiet small';retry.textContent='Retry';retry.onclick=()=>void storage.mediaSession.retryComment(job.id).catch(e=>say(e.message,true));tile.append(retry);}
+        pendingPanel.append(tile);
+      }
+    }
+    for(const job of relevant){
+      if(job.commentPublication.state!=='synced'||seenCompleted.has(job.id))continue;
+      seenCompleted.add(job.id);
+      if(!job.commentResult)continue;
+      if(job.commentResult.item){selected={...selected,comments:job.commentResult.item.comments};}
+      void loadComments();
+    }
+  }
+  const unsubscribeMedia=isTeacher?storage.mediaSession?.subscribe(renderPendingVideoComments):null;
   void choose(entry);
   return {
+    updateEntryComments(next){
+      if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
+      selected={...selected,comments:next.comments||[]};
+      if(blobState){comments=mergeBlobComments(blobState);renderComments();}
+      return true;
+    },
     player,
     destroy() {
       persistComposerDraft();
       destroyed = true;
+      unsubscribeMedia?.();
       closeReplyOverlay();
       clearMediaPlayer(player);
       window.removeEventListener('online', retryPending);

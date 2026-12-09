@@ -164,13 +164,13 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
 
   async function enqueue({ blob, mediaId = randomId(), clientRequestId = randomId(), destination,
     workflowId = null, filename, metadata = {}, commitWorkflow = true, attemptMetadata = null,
-    recordingSource = null, submitIntent = null, pins = [] } = {}) {
+    recordingSource = null, submitIntent = null, pins = [], commentPublication = null } = {}) {
     if (!destination) throw new TypeError('Upload destination is required.');
     if (!(blob instanceof Blob) || !blob.size) throw new TypeError('A nonempty Blob is required.');
     const owner = account, id = String(clientRequestId);
     const prior = await store.getJob(id, owner);
     const fingerprint = JSON.stringify({mediaId,destination,metadata,recordingSource,
-      attemptMetadata,submitIntent,commitWorkflow});
+      attemptMetadata,submitIntent,commitWorkflow,...(commentPublication?{commentPublication}:{})});
     if (prior) {
       if (protocolVersion === 2 && (prior.clientFingerprint !== fingerprint ||
           prior.protocolVersion !== 2)) throw new Error('IDEMPOTENCY_KEY_REUSED');
@@ -179,12 +179,13 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     const job = { id, clientRequestId: id, destination, workflowId, filename,
       protocolVersion,clientFingerprint:fingerprint,releaseId:activeReleaseId,
       metadata, attemptMetadata, recordingSource, submitIntent, commitWorkflow,
+      ...(commentPublication?{commentPublication}:{}),
       stage: 'local_persisted', status: 'queued', attempts: 0, nextAttemptAt: 0,
       uploadId: null, partSize: null, manifest: null, acknowledgedParts: [], bytesSent: 0 };
     let saved;
     try {
       saved = await store.saveLocal({ id: mediaId, owner, blob, kind: destination.kind || 'upload',
-        job, pins, attemptMetadata, recordingSource, submitIntent });
+        job, pins:commentPublication?[...pins,'comment:'+id]:pins, attemptMetadata, recordingSource, submitIntent });
     } catch (error) {
       const duplicate = await store.getJob(id, owner);
       if (duplicate && (protocolVersion !== 2 ||

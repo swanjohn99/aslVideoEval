@@ -1,5 +1,6 @@
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {studioConnectivity} from './studio-connectivity.js';
+import {createWorkerUploadManager} from './media-sync-worker-client.js';
 
 // PR4 adapter. All PR2/PR3 factories are injected or loaded lazily: a standalone
 // PR4 checkout must not import modules that have not yet merged.
@@ -12,7 +13,17 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const listeners = new Set(), jobs = new Map();
   let closed = false, references = 1, queue = uploadManager || null, player = playbackManager || null;
   let cachedPlayerFactory = null;
-  let localStore = store || null, initError = null;
+  let localStore = store || null, initError = null, unsubscribeWorkerConnectivity = null;
+  const syncWaiters = new Map();
+  const reflectJob = job => {
+    if (closed || !job?.id) return;
+    const previous = jobs.get(job.id);
+    jobs.set(job.id, {id:job.id,direction:'upload',name:job.filename||'Video',status:job.status,error:job.lastError||null,details:job.destination,
+      ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{}),
+      ...(job.commentResult?{commentResult:job.commentResult}:{})});
+    emit();
+    if(job.status==='synced'&&!job.commentPublication&&previous?.status!=='synced')globalThis.window?.dispatchEvent(new Event('still-media-synced'));
+  };
   const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
   const asId = item => String(item?.id || item?.job_id || item?.client_request_id || item || '');
@@ -37,18 +48,19 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       localStore ||= createStore?.({accountId, userId: accountId});
       const createTransport = dependencies.transport?.createCloudflareMediaTransport;
       transport ||= createTransport?.({storage, accountId, userId: accountId});
+      if(!queue && enableOptionalModules && !loadDependencies && !store && typeof globalThis.Worker==='function') {
+        try {
+          queue=await createWorkerUploadManager({accountId,protocolVersion,onChange:reflectJob,onError:error=>{if(!closed){initError=error;emit();}}});
+          if(closed){queue.stop();return;}
+          unsubscribeWorkerConnectivity=studioConnectivity.subscribe(offline=>queue.setOnline(!offline));
+        } catch(error){console.warn('Media worker unavailable; using existing local scheduler:',error.message);initError=null;}
+      }
       queue ||= dependencies.uploads?.createUploadManager?.({
         store: localStore, transport, accountId, userId: accountId,
         protocolVersion,
         autoStart:false,
         inspectMetadata: blob => storage.inspectUploadMetadata(blob),
-        onChange: job => {
-          if (closed || !job?.id) return;
-          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
-            status:job.status, error:job.lastError || null, details:job.destination});
-          emit();
-          if (job.status === 'synced') globalThis.window?.dispatchEvent(new Event('still-media-synced'));
-        }
+        onChange: reflectJob
       });
       if (localStore?.listJobs) {
         await localStore.importLegacyPending?.({owner:accountId});
@@ -67,7 +79,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         }
         for (const job of await localStore.listJobs(accountId)) {
           jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
-            status:job.status, error:job.lastError || null, details:job.destination});
+            status:job.status, error:job.lastError || null, details:job.destination,
+            ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
         }
         emit();
       }
@@ -136,6 +149,15 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     userId: accountId, get store() {return localStore;}, get uploadManager() {return queue;},
     get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
     get queueAvailable() {return !!queue?.enqueue;},
+    get commentQueueAvailable() {return !!queue?.supportsCommentPublication;},
+    async enqueueComment(blob,publication) {
+      assertOpen();await ready;assertOpen();
+      if(!queue?.supportsCommentPublication)throw Error('Background comment synchronization unavailable.');
+      const job=await queue.enqueue({blob,filename:blob.name||'video-feedback.webm',destination:{kind:'reference',filename:blob.name||'video-feedback.webm'},
+        commentPublication:{...publication,state:'queued'},clientRequestId:publication.record.commentId,mediaId:publication.record.commentId});
+      return {id:'local:'+job.mediaId,job_id:job.id};
+    },
+    retryComment(id){assertOpen();return queue?.retryComment?.(id)||Promise.reject(Error('Reload to restart background synchronization'));},
     describeAsset(assetId) {
       const id = String(assetId), record = storage?.records?.get(id) || {};
       return {...record, assetId:id,
@@ -218,8 +240,11 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     async awaitSynced(job) {
       assertOpen(); const id = asId(job);
       if (!queue?.awaitSynced) return job;
-      try {const result = await queue.awaitSynced(id); mutate(id, {status:'synced'}); return result;}
-      catch (error) {mutate(id, {status:'failed',error:error.message}); throw error;}
+      if(!syncWaiters.has(id)){
+        const wait=queue.awaitSynced(id).then(result=>{mutate(id,{status:'synced'});return result;}).finally(()=>syncWaiters.delete(id));
+        syncWaiters.set(id,wait);
+      }
+      return syncWaiters.get(id);
     },
     async retry(id) {assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.'); mutate(id, {status:'retrying', error:null}); return queue.retry(id);},
     async discard(id) {assertOpen(); if (!queue?.discard) throw new Error('Discard requires the durable upload queue.'); await queue.discard(id); mutate(id, {status:'discarded'});},
@@ -247,6 +272,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       // PR2 requires a nonempty replacement account ID.
       // Stop the previous account's runner outright. Never create a
       // synthetic account scheduler on logout; its records stay recoverable.
+      unsubscribeWorkerConnectivity?.();
       queue?.stop?.();
       player?.destroy?.();
       for (const job of jobs.values()) if (job.direction === 'download') player?.invalidateAsset?.(job.name);

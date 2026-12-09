@@ -346,7 +346,7 @@ function requestStudioNavigation(target) {
       if(studentWorkspaceEnabled()&&temporaryStudentClassId!==next.classId)temporaryStudentClassId=null;
       studioApplySelection(next);
       markWorkspaceRecent(next.classId);
-      if(isLmsTeacher && storage.lifecycle && studioKind==='assignments' && submission())await syncSelectedTeacherTile();
+      if(isLmsTeacher && storage.lifecycle && studioKind==='assignments' && submission() && !lmsAssignmentContext(state.session.assignment_id)?.assignment?.class_blobs)await syncSelectedTeacherTile();
       if(isLmsStudent && studioKind==='assignments' && next.itemId)void requestStudentReviewLockFromD1(next.itemId,{force:true});
       studioRestoringScroll=false;
       rememberStudioSelection();
@@ -2625,7 +2625,7 @@ storage.onTeacherClassUpdated = () => {
     void storage.findTeacherDraftTarget(target).then(found => {
       if (!found || !studioDraftTarget || studioDraftTarget.item?.id !== found.item?.id) return;
       studioDraftTarget = found;
-      renderDraftDiscussion();
+      if(!unitDiscussion?.updateEntryComments?.({...found.item,class_id:found.course?.id}))renderDraftDiscussion();
       renderProgress();
       renderTeacherClassPath();
     }).catch(() => {});
@@ -2647,7 +2647,7 @@ storage.onTeacherClassUpdated = () => {
     if (unitDiscussion && state) {
       const activeId = activeLessonId();
       const updatedEntry = activeId ? (state.unit_lessons || []).find(item => item.id === activeId) : null;
-      if (updatedEntry) renderUnitDiscussion(updatedEntry);
+      if (updatedEntry && !unitDiscussion.updateEntryComments?.(updatedEntry)) renderUnitDiscussion();
     }
   }).catch(() => {});
 };
