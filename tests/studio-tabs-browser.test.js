@@ -26,6 +26,9 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     assert.equal(await value('Unit'),unitId);
     assert.equal(await value('Lesson'),lessonId);
     assert.equal(await page.locator('select[aria-label="Assignment"]').count(),0);
+    assert.equal(await page.locator('#video-list').evaluate(node=>node.parentElement.id), 'video-list-panel');
+    assert.equal(await assignments.getAttribute('aria-controls'),'video-list');
+    assert.equal(await page.locator('#video-list').getAttribute('role'),'tabpanel');
     const compact=await page.locator('.workspace.teacher-content-compact').count()>0;
     if(compact){
       const header=page.locator('#teacher-expanded-content button');
@@ -64,6 +67,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     assert.equal(await value('Unit'),unitId);
     assert.equal(await page.locator('select[aria-label="Lesson"]').count(),0);
     assert.ok(await value('Assignment'));
+    if(!compact) assert.equal(await page.locator('#video-list').isVisible(),true);
+    assert.equal(await page.locator('#studio-lessons-panel').isVisible(),false);
     await lessons.click();
     await page.waitForFunction(()=>document.querySelector('#studio-lessons-tab')?.getAttribute('aria-selected')==='true');
     assert.equal(await value('Lesson'),lessonId);
@@ -89,7 +94,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       assert.equal(await item.locator('.teacher-content-title').count(),1);
       await item.click();
       assert.equal(await header.getAttribute('aria-expanded'),'true');
-      assert.equal(await page.locator('#studio-assignments-panel').isVisible(),false);
+      assert.equal(await page.locator('#video-list').isVisible(),false);
       assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
     }
     assert.deepEqual(errors,[]);
