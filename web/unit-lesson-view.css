@@ -132,27 +132,7 @@
 }
 .unit-comments-head-top{display:flex;align-items:center;gap:8px;min-width:0}
 .unit-comments-head-top h2{margin:0;font-size:1.08rem;font-weight:600;letter-spacing:-.015em}
-.unit-thread-pill{
-  font-size:.7rem;font-weight:600;letter-spacing:.03em;
-  color:var(--mint);border:1px solid #506c58;background:#1f2d25;
-  padding:2px 8px;border-radius:999px;white-space:nowrap;
-}
-.unit-thread-pill.is-private{
-  color:var(--warm);border-color:#6b5a42;background:#26221b;
-}
 .unit-refresh-btn{margin-left:auto;min-height:34px;padding:4px 10px;white-space:nowrap}
-.unit-header-controls{
-  display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.48fr);
-  gap:8px;align-items:end;
-}
-.unit-header-controls .unit-filter-label{
-  display:flex;flex-direction:column;align-items:stretch;gap:2px;
-  margin:0;min-width:0;font-size:.7rem;color:var(--muted);
-}
-.unit-header-controls .unit-filter-label select{
-  width:100%;min-height:34px;padding:4px 8px;margin:0;
-  background:var(--bg);color:var(--text);font-size:.78rem;
-}
 .unit-discussion .unit-status{min-height:0;margin:0;font-size:.74rem}
 .unit-discussion .unit-status:empty{display:none}
 .unit-quick-bar{
@@ -334,7 +314,6 @@
   color:var(--warm);border:1px solid var(--warm);border-radius:999px;
   padding:1px 6px;font-size:.6rem;font-weight:600;
 }
-.unit-more-student-comments{align-self:flex-start;margin-left:4px;font-size:.72rem}
 .unit-reply-overlay{
   position:absolute;inset:0;z-index:10;
   display:flex;flex-direction:column;gap:12px;
