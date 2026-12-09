@@ -351,12 +351,6 @@
 @media(max-width:800px){
   .unit-discussion .unit-watch .unit-stage-heading{flex-wrap:wrap}
 }
-.draft-isolated-card{
-  display:flex;flex-direction:column;gap:4px;padding:10px 12px;
-}
-.draft-isolated-note{
-  margin:8px 0 10px;font-size:.82rem;line-height:1.4;
-}
 .draft-breadcrumb-node{
   font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:16rem;
 }
