@@ -58,55 +58,77 @@ function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
   return changedIds;
 }
 
+function parseClassActivityJson(raw){
+  if(typeof raw!=='string'||!raw||raw==='{}')return {};
+  try{
+    const parsed=JSON.parse(raw);
+    if(!parsed||typeof parsed!=='object')return {};
+    const out={};
+    for(const [assignmentId,tuple] of Object.entries(parsed)){
+      if(!Array.isArray(tuple))continue;
+      const started=Number(tuple[0]||0);
+      const submitted=Number(tuple[1]||0);
+      if(started>0||submitted>0){
+        out[assignmentId]={
+          students_started:started,
+          students_submitted:submitted
+        };
+      }
+    }
+    return out;
+  }catch{
+    return {};
+  }
+}
+
 async function loadStartedAssignmentIds(db,classId){
-  const {results}=await db.prepare(
-    'SELECT DISTINCT assignment_id FROM assignment_response_blobs WHERE class_id=? ORDER BY assignment_id'
-  ).bind(classId).all();
-  return new Set((results||[]).map(r=>r.assignment_id));
+  const row=await db.prepare(
+    'SELECT activity_json FROM class_assignment_activity WHERE class_id=?'
+  ).bind(classId).first();
+  const activity=parseClassActivityJson(row?.activity_json);
+  return new Set(Object.keys(activity).filter(id=>activity[id].students_started>0));
 }
 
 export async function loadTeacherClassAssignmentActivity(database,teacherId,classId){
   if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
   const db=primary(database);
-  const owned=await db.prepare(
-    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
-  ).bind(classId,teacherId).first();
-  if(!owned)return null;
-  const {results}=await db.prepare(`
-    SELECT assignment_id, COUNT(*) AS students_started, COUNT(submitted_at) AS students_submitted
-    FROM assignment_response_blobs
-    WHERE class_id=?
-    GROUP BY assignment_id
-    ORDER BY assignment_id
-  `).bind(classId).all();
+  const row=await db.prepare(`
+    SELECT b.class_id, a.activity_json
+    FROM class_blobs b
+    LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
+    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+  `).bind(classId,teacherId).first();
+  if(!row)return null;
+  const activity=parseClassActivityJson(row.activity_json);
   return {
     class_id:classId,
-    assignments:(results||[]).map(row=>({
-      assignment_id:row.assignment_id,
-      students_started:Number(row.students_started||0),
-      students_submitted:Number(row.students_submitted||0)
+    assignments:Object.keys(activity).sort().map(assignment_id=>({
+      assignment_id,
+      students_started:activity[assignment_id].students_started,
+      students_submitted:activity[assignment_id].students_submitted
     }))
   };
 }
 
-export async function loadTeacherWorkspaceActivity(database,teacherId){
+export async function loadTeacherWorkspaceActivity(database,teacherId,{activeOnly=false,publishedOnly=false}={}){
   if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
   const db=primary(database);
+  const filters=['b.teacher_id=?','b.marked_for_deletion=0'];
+  if(activeOnly)filters.push('b.active=1');
+  if(publishedOnly)filters.push('b.student_data IS NOT NULL');
   const {results}=await db.prepare(`
-    SELECT r.class_id, r.assignment_id, COUNT(*) AS students_started, COUNT(r.submitted_at) AS students_submitted
-    FROM assignment_response_blobs r
-    JOIN class_blobs b ON b.class_id=r.class_id
-    WHERE b.teacher_id=? AND b.marked_for_deletion=0
-    GROUP BY r.class_id, r.assignment_id
-    ORDER BY r.class_id, r.assignment_id
+    SELECT a.class_id, a.activity_json
+    FROM class_blobs b
+    JOIN class_assignment_activity a ON a.class_id=b.class_id
+    WHERE ${filters.join(' AND ')}
+    ORDER BY a.class_id
   `).bind(teacherId).all();
   const byClass={};
   for(const row of results||[]){
-    if(!byClass[row.class_id])byClass[row.class_id]={};
-    byClass[row.class_id][row.assignment_id]={
-      students_started:Number(row.students_started||0),
-      students_submitted:Number(row.students_submitted||0)
-    };
+    const activity=parseClassActivityJson(row.activity_json);
+    if(Object.keys(activity).length){
+      byClass[row.class_id]=activity;
+    }
   }
   return byClass;
 }
@@ -118,8 +140,10 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
   // When publishedOnly is true (Teacher Studio), match the same student_data IS NOT NULL filter as Student Studio.
   const {results}=await db.prepare(`
     SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,
-      (SELECT COUNT(*) FROM class_blob_memberships m WHERE m.class_id=b.class_id) AS member_count
+      (SELECT COUNT(*) FROM class_blob_memberships m WHERE m.class_id=b.class_id) AS member_count,
+      a.activity_json
     FROM class_blobs b
+    LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
     WHERE b.teacher_id=? AND b.marked_for_deletion=0${publishedOnly?' AND b.student_data IS NOT NULL':''}
     ORDER BY b.class_id
   `).bind(teacherId).all();
@@ -130,7 +154,8 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
     student_revision:row.student_revision,
     updated_at:row.updated_at,
     last_save_id:row.last_save_id,
-    member_count:Number(row.member_count||0)
+    member_count:Number(row.member_count||0),
+    activity:parseClassActivityJson(row.activity_json)
   }));
 }
 

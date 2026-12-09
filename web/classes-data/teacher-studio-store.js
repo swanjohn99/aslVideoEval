@@ -63,7 +63,8 @@ export function createTeacherBlobTransport({
           revision:item.revision,
           student_revision:validRevision(item.student_revision)?item.student_revision:0,
           updated_at:item.updated_at??null,
-          member_count:validRevision(item.member_count)?item.member_count:0
+          member_count:validRevision(item.member_count)?item.member_count:0,
+          ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{})
         };
       });
     },
@@ -244,18 +245,23 @@ export function createTeacherStudioStore({
           console.warn('Teacher asset metadata refresh deferred:',error.message);
           return {ok:false,assets:null};
         });
-      const activityPromise=typeof transport.readActivity==='function'
-        ? Promise.resolve()
-            .then(()=>transport.readActivity())
-            .then(classes=>({ok:true,classes:classes&&typeof classes==='object'?classes:{}}))
-            .catch(error=>{
-              console.warn('Teacher assignment activity refresh deferred:',error.message);
-              return {ok:false,classes:null};
-            })
-        : Promise.resolve({ok:false,classes:null});
-      const [local,remoteRevisions,activityResult]=await Promise.all([localPromise,transport.readRevisions(),activityPromise]);
-      if(activityResult.ok){
-        activityByClass=activityResult.classes;
+      const [local,remoteRevisions]=await Promise.all([localPromise,transport.readRevisions()]);
+      const hasInlineActivity=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
+      if(hasInlineActivity){
+        const nextActivity={};
+        for(const item of remoteRevisions){
+          if(item.activity&&Object.keys(item.activity).length){
+            nextActivity[item.class_id]=item.activity;
+          }
+        }
+        activityByClass=nextActivity;
+      }else if(typeof transport.readActivity==='function'){
+        try{
+          const classes=await transport.readActivity();
+          activityByClass=classes&&typeof classes==='object'?classes:{};
+        }catch(error){
+          console.warn('Teacher assignment activity refresh deferred:',error.message);
+        }
       }
       const localClasses=local.classes||{};
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));

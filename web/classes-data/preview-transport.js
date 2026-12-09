@@ -49,7 +49,8 @@ export function createPreviewTransport(){
           revision:item.revision,
           student_revision:validRevision(item.student_revision)?item.student_revision:0,
           updated_at:item.updated_at??null,
-          member_count:validRevision(item.member_count)?item.member_count:0
+          member_count:validRevision(item.member_count)?item.member_count:0,
+          ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{})
         };
       });
     },

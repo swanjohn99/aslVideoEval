@@ -153,7 +153,8 @@ export async function handleClasses2(req,env,user,path){
           revision:c.revision,
           student_revision:c.student_revision,
           updated_at:c.updated_at,
-          member_count:c.member_count
+          member_count:c.member_count,
+          activity:c.activity
         }))
       });
     }catch(e){
@@ -176,13 +177,16 @@ export async function handleClasses2(req,env,user,path){
   if(route==='/teacher/activity'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      const classId=new URL(req.url).searchParams.get('class_id');
+      const params=new URL(req.url).searchParams;
+      const classId=params.get('class_id');
       if(classId){
         const activity=await loadTeacherClassAssignmentActivity(env.DB,owner,classId);
         if(!activity)return error('NOT_FOUND','Class not found.',404);
         return reply(activity);
       }
-      const classes=await loadTeacherWorkspaceActivity(env.DB,owner);
+      const activeOnly=params.get('active')==='1';
+      const publishedOnly=params.get('published')==='1';
+      const classes=await loadTeacherWorkspaceActivity(env.DB,owner,{activeOnly,publishedOnly});
       return reply({classes});
     }catch(e){
       console.error('Classes2 teacher assignment activity load failed',e);

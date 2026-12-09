@@ -703,3 +703,35 @@ test('Teacher Studio standalone composer replaces the stage and does not inherit
   saveComposerDraft(storage,'teacher','assignment:example',{body:'New instructions',standalone:true,timestamp:null});
   assert.equal(loadComposerDraft(storage,'teacher','assignment:example').standalone,true);
 });
+
+test('createTeacherStudioStore.sync consumes inline activity from readRevisions without calling readActivity',async()=>{
+  const c1=await makeCourse('c-inline','ASL Inline Activity');
+  let readActivityCalls=0;
+  const store=createTeacherStudioStore({
+    accountId:'teacher-inline',
+    origin:'https://example.test',
+    storage:createMemoryClassStorage(),
+    transport:{
+      async readRevisions(){
+        return [{
+          class_id:'c-inline',
+          active:1,
+          revision:1,
+          student_revision:1,
+          updated_at:100,
+          member_count:4,
+          activity:{a1:{students_started:3,students_submitted:2}}
+        }];
+      },
+      async readAssets(){return [];},
+      async readActivity(){
+        readActivityCalls++;
+        return {};
+      },
+      async readClass(){return {class_id:'c-inline',active:1,revision:1,student_revision:1,course:c1};}
+    }
+  });
+  const synced=await store.sync();
+  assert.equal(readActivityCalls,0,'readActivity should not be called when readRevisions includes inline activity');
+  assert.deepEqual(synced.activityByClass,{'c-inline':{a1:{students_started:3,students_submitted:2}}});
+});
