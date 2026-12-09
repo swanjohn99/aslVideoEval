@@ -144,9 +144,21 @@
 .assignment-instructions-header .unit-refresh-btn{
   margin-left:0;flex:none;min-height:30px;padding:4px 8px;font-size:.78rem;line-height:1.2;
 }
-.assignment-instructions-header .unit-panel-side-toggle{
-  flex:none;min-height:30px;padding:4px 8px;font-size:.78rem;line-height:1.2;white-space:nowrap;
+.unit-panel-side-toggle{
+  display:inline-flex;flex:none;gap:2px;padding:2px;border:1px solid var(--line);
+  border-radius:7px;white-space:nowrap;align-items:center;
 }
+.unit-panel-side-toggle[hidden]{display:none!important}
+.unit-panel-side-toggle button{
+  min-height:26px;padding:3px 7px;border:1px solid transparent;border-radius:4px;
+  font-size:.78rem;line-height:1.2;color:var(--muted);background:transparent;
+}
+.unit-panel-side-toggle button[aria-pressed="true"]{
+  background:var(--soft);border-color:var(--mint);color:var(--text);font-weight:600;
+}
+.unit-panel-side-toggle button:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+.unit-comments-head-top:has(>.unit-panel-side-toggle:not([hidden])){flex-wrap:wrap}
+@media(max-width:800px){.unit-panel-side-toggle{display:none}}
 .assignment-instructions-header .unit-fixed-add-instruction{
   align-self:flex-start;margin:0;min-height:32px;padding:5px 9px;font-size:.8rem;
 }

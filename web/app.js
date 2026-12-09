@@ -30,7 +30,8 @@ import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
-import {mountUnitDiscussion} from './unit-discussion.js?v=20261208-collapse-add-instruction';
+import {mountUnitDiscussion} from './unit-discussion.js?v=20261208-studio-layout';
+import {mountStudioLayout} from './studio-layout.js?v=20261208-studio-layout';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
 import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
@@ -6008,6 +6009,8 @@ void runGuardedLifecycleApp({initialize:boot,pathname:cloudStorage ? '/studio' :
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
 window.addEventListener('pagehide', () => {clearTimeout(offlineReadinessTimer);clearTimeout(studentOrganizationTimer); renderTask?.controller.abort(); pausePreview(); destroyPreview();});
+
+mountStudioLayout(document.querySelector('.workspace'));
 
 // Drag or keyboard-adjust the feedback panel without stretching the video aspect ratio.
 (() => {
