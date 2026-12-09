@@ -1,0 +1,79 @@
+/* Teacher Studio uses one right column: the list or one item header + its
+   existing discussion. Do not move or remount the live discussion DOM. */
+.teacher-content-button{
+  display:flex;align-items:center;gap:8px;width:100%;min-width:0;
+  padding:7px 9px;min-height:44px;text-align:left;border:1px solid var(--line);
+  border-radius:7px;background:var(--panel);color:var(--text);
+}
+.teacher-content-button:hover,.teacher-content-button:focus-visible{border-color:var(--mint)}
+.teacher-content-names{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.teacher-content-class,.teacher-content-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.teacher-content-class{font-size:.72rem;color:var(--muted);font-weight:400}
+.teacher-content-title{font-size:.86rem;font-weight:600}
+.teacher-content-chevron{flex:none;color:var(--muted);font-size:1rem}
+#teacher-expanded-content[hidden]{display:none!important}
+.workspace.teacher-right-navigation #video-list-panel[hidden],
+.workspace.teacher-right-navigation #unit-discussion[hidden],
+.workspace.teacher-right-navigation #feedback-panel[hidden]{display:none!important}
+.workspace.teacher-right-navigation #video-list-panel{
+  grid-column:2;grid-row:1;position:static;align-self:stretch;
+  min-width:0;min-height:0;height:auto;max-height:none;overflow:hidden;
+  border-left:1px solid var(--line);border-right:0;padding:10px;
+}
+.workspace.teacher-right-navigation #unit-discussion:not([hidden]){display:contents}
+.workspace.teacher-right-navigation #review-stage,
+.workspace.teacher-right-navigation #unit-discussion>.unit-watch{
+  grid-column:1;grid-row:1/-1;min-width:0;min-height:0;
+}
+.workspace.teacher-right-navigation #studio-empty-content{grid-column:1;grid-row:1/-1}
+.workspace.teacher-right-navigation #unit-discussion>.unit-comments,
+.workspace.teacher-right-navigation #feedback-panel{
+  grid-column:2;grid-row:2;min-width:0;min-height:0;
+}
+.workspace.teacher-right-navigation #written-review-panel{grid-column:1;grid-row:1/-1}
+.workspace.teacher-right-navigation #video-list,
+.workspace.teacher-right-navigation #lesson-list{gap:5px}
+.workspace.teacher-content-expanded #video-list-panel{padding:8px 10px}
+.workspace.teacher-content-expanded #video-list-panel>.video-list-heading,
+.workspace.teacher-content-expanded #studio-content-tabs,
+.workspace.teacher-content-expanded #studio-assignments-panel,
+.workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
+.workspace.teacher-content-compact:not(.teacher-content-expanded) #unit-discussion>.unit-comments{display:none!important}
+.workspace.teacher-library-discussion #video-list-panel{display:none!important}
+.workspace.teacher-library-discussion #unit-discussion>.unit-comments{grid-row:1/-1}
+@media(min-width:801px){
+  body .workspace.teacher-right-navigation,
+  body.sofa .workspace.teacher-right-navigation{
+    grid-template-columns:minmax(0,1fr) minmax(270px,var(--feedback-panel-width,340px));
+    grid-template-rows:minmax(0,1fr);
+  }
+  body .workspace.teacher-right-navigation.teacher-content-expanded,
+  body.sofa .workspace.teacher-right-navigation.teacher-content-expanded,
+  body .workspace.teacher-right-navigation.teacher-isolated-draft,
+  body.sofa .workspace.teacher-right-navigation.teacher-isolated-draft{
+    grid-template-rows:auto minmax(0,1fr);
+  }
+  body .workspace.teacher-right-navigation:not(.teacher-content-compact):not(.teacher-isolated-draft):not(.teacher-library-discussion):is(.unit-discussion-active,.with-feedback),
+  body.sofa .workspace.teacher-right-navigation:not(.teacher-content-compact):not(.teacher-isolated-draft):not(.teacher-library-discussion):is(.unit-discussion-active,.with-feedback){
+    grid-template-rows:minmax(100px,35%) minmax(0,1fr);
+  }
+  body .workspace.teacher-right-navigation.teacher-empty-workspace,
+  body.sofa .workspace.teacher-right-navigation.teacher-empty-workspace{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+  }
+}
+@media(max-width:800px){
+  body .workspace.teacher-right-navigation,
+  body.sofa .workspace.teacher-right-navigation{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;
+  }
+  .workspace.teacher-right-navigation #review-stage,
+  .workspace.teacher-right-navigation #unit-discussion>.unit-watch,
+  .workspace.teacher-right-navigation #studio-empty-content,
+  .workspace.teacher-right-navigation #written-review-panel{grid-column:1;grid-row:1}
+  .workspace.teacher-right-navigation #video-list-panel{grid-column:1;grid-row:2;max-height:45vh;border-left:0;border-top:1px solid var(--line)}
+  .workspace.teacher-right-navigation #unit-discussion>.unit-comments,
+  .workspace.teacher-right-navigation #feedback-panel{grid-column:1;grid-row:3;border-left:0}
+  .workspace.teacher-library-discussion #unit-discussion>.unit-comments{grid-row:2}
+  .workspace.teacher-right-navigation #studio-content-tabs button{flex-basis:auto}
+}

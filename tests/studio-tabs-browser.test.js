@@ -26,6 +26,34 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     assert.equal(await value('Unit'),unitId);
     assert.equal(await value('Lesson'),lessonId);
     assert.equal(await page.locator('select[aria-label="Assignment"]').count(),0);
+    const compact=await page.locator('.workspace.teacher-content-compact').count()>0;
+    if(compact){
+      const header=page.locator('#teacher-expanded-content button');
+      await header.waitFor({state:'visible'});
+      assert.equal(await header.getAttribute('aria-expanded'),'true');
+      await page.locator('#unit-comments-panel').waitFor({state:'visible'});
+      // Collapse is a layout operation: retain the actual mounted video and discussion.
+      const video=await page.locator('#unit-discussion .unit-player video').elementHandle();
+      const discussion=await page.locator('#unit-comments-panel').elementHandle();
+      await header.click();
+      assert.equal(await page.locator('#unit-comments-panel').isVisible(),false);
+      const item=page.locator('#lesson-list .teacher-content-button[data-entry-id="lesson:'+lessonId+'"]');
+      await item.waitFor({state:'visible'});
+      assert.equal(await item.getAttribute('aria-expanded'),'false');
+      assert.equal(await item.locator('.teacher-content-class').count(),1);
+      assert.equal(await item.locator('.teacher-content-title').count(),1);
+      assert.equal(await item.locator('.video-list-context').count(),0);
+      const bounds=await page.locator('#video-list-panel').boundingBox();
+      const stage=await page.locator('#unit-discussion .unit-watch').boundingBox();
+      assert.ok(bounds.x>=stage.x+stage.width-2,'navigation is to the right of the player');
+      await item.click();
+      assert.equal(await header.getAttribute('aria-expanded'),'true');
+      assert.equal(await lessons.isVisible(),false);
+      assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
+      assert.equal(await video.evaluate(node=>node===document.querySelector('#unit-discussion .unit-player video')),true);
+      assert.equal(await discussion.evaluate(node=>node===document.getElementById('unit-comments-panel')),true);
+      await header.click();
+    }
     await lessons.focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await assignments.evaluate(node=>node===document.activeElement),true);
@@ -39,9 +67,11 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     await lessons.click();
     await page.waitForFunction(()=>document.querySelector('#studio-lessons-tab')?.getAttribute('aria-selected')==='true');
     assert.equal(await value('Lesson'),lessonId);
-    await page.locator('#sidebar-toggle').click();
-    assert.equal(await page.locator('#video-list-panel').isVisible(),false);
-    await page.locator('#sidebar-toggle').click();
+    if(view==='participating'){
+      await page.locator('#sidebar-toggle').click();
+      assert.equal(await page.locator('#video-list-panel').isVisible(),false);
+      await page.locator('#sidebar-toggle').click();
+    }else assert.equal(await page.locator('#sidebar-toggle').isVisible(),false);
     assert.equal(await lessons.getAttribute('aria-selected'),'true');
     await page.setViewportSize({width:600,height:850});
     assert.equal(await lessons.isVisible(),true);
@@ -49,6 +79,19 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     await page.goto(new URL('/studio?'+new URLSearchParams({view,class:classId,unit:unitId,assignment:assignmentId,tab:'lessons'}),base).href);
     await page.waitForFunction(()=>document.querySelector('#studio-assignments-tab')?.getAttribute('aria-selected')==='true');
     assert.equal(await value('Assignment'),assignmentId);
+    if(compact){
+      const header=page.locator('#teacher-expanded-content button');
+      await header.waitFor({state:'visible'});
+      assert.equal(await header.getAttribute('data-entry-id'),'assignment:'+assignmentId);
+      await header.click();
+      const item=page.locator('#video-list .teacher-content-button[data-entry-id="assignment:'+assignmentId+'"]');
+      await item.waitFor({state:'visible'});
+      assert.equal(await item.locator('.teacher-content-title').count(),1);
+      await item.click();
+      assert.equal(await header.getAttribute('aria-expanded'),'true');
+      assert.equal(await page.locator('#studio-assignments-panel').isVisible(),false);
+      assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
+    }
     assert.deepEqual(errors,[]);
   });
 }
