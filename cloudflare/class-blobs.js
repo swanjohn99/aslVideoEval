@@ -4,6 +4,7 @@ import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
+import {isInactiveClass} from '../shared/classes-data/class-projection.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
 const MAX_CLASS_JSON_BYTES=10_000_000;
@@ -237,6 +238,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }catch{throw Object.assign(new Error('Invalid gzip class document'),{code:'INVALID_DOCUMENT',status:400});}
     if(!incomingCourse||incomingCourse.id!==classId||!Array.isArray(incomingCourse.units))throw Object.assign(new Error('Invalid class identity or schedule'),{code:'INVALID_DOCUMENT',status:400});
     validateScheduleHierarchy(incomingCourse);
+    active=isInactiveClass(incomingCourse,now)?0:1;
     if(studentCourse)validateScheduleHierarchy(studentCourse);
   }
 
