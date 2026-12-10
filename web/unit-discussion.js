@@ -250,6 +250,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   const composerHasVideo = () => !draft()?.standalone && hasStageVideo();
+  const isInstructionVideo = () => !focusedComment || Boolean(focusedComment.is_teacher && focusedComment.is_study_material);
+  const canAuthorQuizCheckpoint = () => Boolean(isTeacher && selected?.is_assignment && isBlobLesson(selected) && usesStudyComments(selected, blobState) && composerHasVideo() && isInstructionVideo() && !replyTarget);
 
   const participationBlocked = (item=selected) => studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
 
@@ -374,7 +376,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   window.addEventListener('still-local-cache-cleared', onLocalCacheCleared);
 
   function currentCheckpoints() {
-    if (isTeacher || participationBlocked() || !hasStageVideo()) return {questions: [], answeredIds: new Set(), answersByQuestionId: new Map()};
+    if (isTeacher || !selected?.is_assignment || participationBlocked() || !hasStageVideo()) return {questions: [], answeredIds: new Set(), answersByQuestionId: new Map()};
     return extractVideoQuestionCheckpoints(comments, {
       parentCommentId: focusedComment && !focusedComment.is_prompt ? focusedComment.id : null,
       studentId: userId
@@ -522,7 +524,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-submit]').disabled = posting || emptyDraft || participationBlocked();
     $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected) || participationBlocked();
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
-    const showQuestionComposer = Boolean(isTeacher && isBlobLesson(selected) && composerHasVideo() && !replyTarget && !(focusedComment && !focusedComment.is_teacher));
+    const showQuestionComposer = canAuthorQuizCheckpoint();
     $('[data-question-box]').hidden = !showQuestionComposer;
     if (!showQuestionComposer) {
       $('[data-question-toggle]').checked = false;
@@ -1525,7 +1527,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   $('[data-back]').onclick = () => seek((player.currentTime || 0) - 0.1);
   $('[data-forward]').onclick = () => seek((player.currentTime || 0) + 0.1);
-  $('[data-feedback]').onclick = () => openComposer({focus: true, instruction: isTeacher && !focusedComment && usesStudyComments(selected, blobState)});
+  $('[data-feedback]').onclick = () => openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
   player.ondblclick = () => $('[data-fullscreen]').click();
   range.oninput = () => seek(Number(range.value));
   attachPlaybackSpeedControls(player, {
@@ -1702,6 +1704,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
               })
             });
           } else if (isTeacher) {
+            if (record.commentKind === 'question' && (!target.is_assignment || !usesStudyComments(target, latest))) {
+              throw new Error('Quiz checkpoints can only be added to unlocked assignment instructions.');
+            }
             const newComment = {
               id: record.commentId,
               timestamp: record.timestamp,
@@ -1860,7 +1865,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       ? focusedComment.id
       : null);
 
-    const isQuizQuestion = Boolean(isTeacher && !effectiveReplyTarget && composerHasVideo() && $('[data-question-toggle]')?.checked);
+    const isQuizQuestion = Boolean(!effectiveReplyTarget && canAuthorQuizCheckpoint() && $('[data-question-toggle]')?.checked);
     let questionPayload = null;
     if (isQuizQuestion) {
       const choices = ($('[data-question-choices]').value || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -1884,7 +1889,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       commentKind: isQuizQuestion ? 'question' : (hasNewVideo || entryDraft.file ? 'video' : 'text'),
       question: questionPayload,
       standalone: Boolean(entryDraft.standalone),
-      instruction: Boolean(entryDraft.instruction),
+      instruction: isQuizQuestion || Boolean(entryDraft.instruction),
       timestamp: composerHasVideo() ? entryDraft.timestamp : null,
       jobId: entryDraft.jobId || null,
       assetId: entryDraft.assetId || null,

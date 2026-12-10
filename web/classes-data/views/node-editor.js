@@ -63,7 +63,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='de
     const callout=section('studio-authoring','Studio content');
     callout.classList.add('classes-studio-callout');
     callout.append(
-      el('p','','Prompt text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'),
+      el('p','',kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.'),
       button('Edit in Studio',()=>{dialog.close();onEditInStudio();},'secondary')
     );
     body.append(callout);

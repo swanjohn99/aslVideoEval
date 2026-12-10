@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {unitTeachingEntries,adjacentUnitEntry} from '../web/unit-lesson-sidebar.js';
+import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from '../web/classes-data/student-studio-projection.js';
 
 const classes=[{id:'c1',name:'ASL 1',units:[{id:'u1',title:'First'},{id:'u2',title:'Second'}]},
   {id:'c2',name:'ASL 2',units:[{id:'u3',title:'Third'}]}];
@@ -29,10 +30,42 @@ test('legacy unit discussion tiles are ignored',()=>{
   assert.deepEqual(order(entries),['lesson:text','lesson:video']);
 });
 
-test('empty draft lessons do not generate tiles; a pending video does',()=>{
+test('sidebar includes empty, comment-only, and isolated draft lessons in projected order',()=>{
   const entries=unitTeachingEntries({classes,lessons:[
-    lesson('draft','u1',0,{}),
-    lesson('pending','u1',1,{pending_job_id:'job'}),
-    lesson('text','u1',2,{description:[{type:'text',text:'Text only'}]})]});
-  assert.deepEqual(order(entries),['lesson:pending','lesson:text']);
+    lesson('empty','u1',0,{publication_state:'published'}),
+    lesson('comment-only','u1',1,{comments:[{id:'instruction',body:'Read'}]}),
+    lesson('draft','u1',2,{publication_state:'draft'}),
+    null
+  ]});
+  assert.deepEqual(order(entries),['lesson:empty','lesson:comment-only','lesson:draft']);
+  assert.equal(adjacentUnitEntry(entries,'empty',1)?.item.id,'comment-only');
+});
+
+test('teacher and student Studio apply identical publication filters to empty lessons and assignments',()=>{
+  const items=(state,start,end,suffix)=>['lesson','assignment'].map(type=>({
+    id:type+suffix,type,title:type+suffix,publication_state:state,starts_at:start,ends_at:end,comments:[]
+  }));
+  const course={id:'c',title:'Class',publication_state:'published',starts_at:null,ends_at:null,units:[
+    {id:'u',title:'Unit',publication_state:'published',items:[
+      ...items('published',null,null,'-current'),
+      ...items('published',5000,null,'-future'),
+      ...items('published',1000,2000,'-past'),
+      ...items('draft',null,null,'-draft')
+    ]},
+    {id:'hidden',title:'Draft unit',publication_state:'draft',items:items('published',null,null,'-hidden')}
+  ]};
+  const draftCourse={...course,id:'draft-c',publication_state:'draft',units:[{id:'draft-u',title:'Hidden',publication_state:'published',items:items('published',null,null,'-draft-parent')}]};
+  for(const [project,classKey] of [[projectStudentStudioData,'classes_participating'],[projectTeacherStudioData,'classes_teaching']]){
+    const data=project([course,draftCourse],[],3000);
+    assert.deepEqual(data[classKey].map(c=>c.id),['c']);
+    assert.deepEqual(data[classKey][0].units.map(u=>u.id),['u']);
+    const entries=unitTeachingEntries({classes:data[classKey],lessons:data.unit_lessons});
+    assert.deepEqual(entries.map(e=>e.item.id),['lesson-current','lesson-future','lesson-past']);
+    assert.deepEqual(data.assignments.map(a=>a.id),['assignment-current','assignment-future','assignment-past']);
+    assert.deepEqual(entries.map(e=>e.item.can_participate),[true,false,false]);
+    assert.deepEqual(data.assignments.map(a=>a.can_submit),[true,false,false]);
+  }
+  const target=findTeacherStudioDraftTarget([course],[],{classId:'c',unitId:'u',lessonId:'lesson-draft'},3000);
+  assert.equal(target?.isDraft,true);
+  assert.equal(unitTeachingEntries({classes:[target.course],lessons:[target.item]})[0].item.id,'lesson-draft');
 });

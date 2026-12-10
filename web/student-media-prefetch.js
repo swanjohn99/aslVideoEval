@@ -20,6 +20,14 @@ export function collectStudentPrefetchAssets({
       registerAttachment(node);known.add(node.id);add(node.id,tier);
     }
   }
+  function addStudyComments(comments,tier){
+    for(const comment of Array.isArray(comments)?comments:[]){
+      if(!comment||comment.status==='draft')continue;
+      add(comment.asset_id,tier);
+      addAttachments(comment.description,tier);
+      if(Array.isArray(comment.body))addAttachments(comment.body,tier);
+    }
+  }
   for (const submission of submissions) {
     const tier = submission.id === selectedSubmissionId ||
       submission.assignment_id === selectedAssignmentId ? 0 : 1;
@@ -37,12 +45,14 @@ export function collectStudentPrefetchAssets({
       if(assignment.response_policy?.history_only&&assignment.id!==selectedAssignmentId)continue;
       const tier = assignment.id === selectedAssignmentId ? 0 : 1;
       add(assignment.video_asset_id, tier);
+      addStudyComments(assignment.comments,tier);
       add(assignment.evaluation_attempt?.teacher_asset_id, tier);
       if(!assignment.scheduled)addAttachments(assignment.description_rich,tier);
     }
   for (const entry of unitVideos){
     const tier=entry.id === selectedUnitVideoId ? 0 : 2;
     add(entry.asset_id,tier);addAttachments(entry.description,tier);
+    addStudyComments(entry.comments,tier);
   }
   return buckets.flat();
 }

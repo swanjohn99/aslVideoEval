@@ -16,8 +16,8 @@ function projectStudentStudyComments(comments){
     if(!c||typeof c!=='object'||c.status==='draft')continue;
     const next={...c};
     if(next.question&&typeof next.question==='object'){
-      const {correct_choice,...pubQuestion}=next.question;
-      void correct_choice;
+      const {correct_choice,correct_answer,...pubQuestion}=next.question;
+      void correct_choice;void correct_answer;
       next.question=pubQuestion;
     }
     visible.push(next);
@@ -33,10 +33,11 @@ function projectStudentItem(item){
     title:item.title,
     publication_state:'published',
     starts_at:item.starts_at??null,
-    ends_at:item.ends_at??null,
-    description:item.description??null,
-    asset_id:item.asset_id??null
+    ends_at:item.ends_at??null
   };
+  // Preserve old prompts when present; don't create them on comment-native items.
+  if(own(item,'description'))base.description=item.description;
+  if(own(item,'asset_id'))base.asset_id=item.asset_id;
   if(own(item,'comments')&&Array.isArray(item.comments)){
     base.comments=projectStudentStudyComments(item.comments);
   }
@@ -138,7 +139,10 @@ export function collectStudentAssetIds(studentCourse){
       if(typeof item.asset_id==='string'&&item.asset_id.trim())ids.add(item.asset_id.trim());
       if(item.description!=null)collectDescriptionAssetIds(item.description,ids);
       for(const c of arrays(item.comments)){
-        if(c&&c.status!=='draft'&&typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
+        if(!c||c.status==='draft')continue;
+        if(typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
+        if(c.description!=null)collectDescriptionAssetIds(c.description,ids);
+        if(c.body!=null)collectDescriptionAssetIds(c.body,ids);
       }
     }
   }

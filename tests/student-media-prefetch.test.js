@@ -24,6 +24,20 @@ test('collect all authorized linked videos, never unpublished feedback or unknow
   assert.ok(!actual.includes('private-feedback'));
 });
 
+test('prefetch published instruction video comments equally for lessons and assignments',()=>{
+  const instructions=[
+    {id:'one',asset_id:'instruction-video',status:'published'},
+    {id:'two',asset_id:'timed-reply-video',parent_comment_id:'one',timestamp:4,status:'published'},
+    {id:'draft',asset_id:'draft-video',status:'draft'},
+    {id:'unavailable',asset_id:'unknown',status:'published'}
+  ];
+  assert.deepEqual(collectStudentPrefetchAssets({
+    classes:[{units:[{assignments:[{id:'a',comments:instructions}]}]}],
+    unitVideos:[{id:'l',comments:[{id:'l1',asset_id:'lesson-video',status:'published'}]}],
+    knownAssetIds:['instruction-video','timed-reply-video','draft-video','lesson-video']
+  }),['instruction-video','timed-reply-video','lesson-video']);
+});
+
 test('skip missing assets and local-only IDs', () => {
   assert.deepEqual(collectStudentPrefetchAssets({
     submissions:[{asset_id:'local:pending',published:true,

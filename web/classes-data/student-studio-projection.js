@@ -64,9 +64,10 @@ function projectAssessmentFields(assessment){
 function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='participating',memberCounts=null,activityByClass=null,includeDrafts=false}={}){
   const isTeacher=relationship==='teaching';
   const allowDrafts=isTeacher&&includeDrafts;
+  const visibleNode=node=>Boolean(node&&(allowDrafts||node.publication_state==='published'));
   const assetById=new Map((assets||[]).filter(a=>a?.id).map(a=>[a.id,a]));
   const sortedCourses=[...(courses||[])]
-    .filter(c=>c&&(allowDrafts||c.publication_state==='published'))
+    .filter(visibleNode)
     .sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''))||String(a.id).localeCompare(String(b.id)));
 
   const unitLessons=[];
@@ -76,12 +77,12 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
     const courseStart=finite(course.starts_at);
     const courseEnd=finite(course.ends_at);
     const units=(Array.isArray(course.units)?course.units:[])
-      .filter(u=>u&&(allowDrafts||u.publication_state==='published'))
+      .filter(visibleNode)
       .map((unit,unitIndex)=>{
         const {start:unitStart,end:unitEnd}=effectiveSchedule(course,unit);
         const unitStatus=classCategory({starts_at:unitStart,ends_at:unitEnd},now);
         const rawItems=(Array.isArray(unit.items)?unit.items:[])
-          .filter(item=>item&&(allowDrafts||item.publication_state==='published'));
+          .filter(visibleNode);
 
         const lessons=[];
         const assignments=[];
