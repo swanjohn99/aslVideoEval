@@ -1151,7 +1151,6 @@ async function toggleTeacherContent(item) {
 const compactListSnapshots = new WeakMap();
 function renderProgress(view = buildSubmissionView()) {
   syncTeacherContentPanel();
-  updateTeacherUploadVisibility();
   // Isolated drafts have no content navigation. The breadcrumb and discussion
   // already provide context and a way back to published classes.
   if (cloudStorage && isLmsTeacher && studioDraftTarget) return;
@@ -1548,11 +1547,11 @@ function renderTeacherClassPath() {
       }
     });
     if(course.archived_at)box.append(element('span','archived-class-breadcrumb',`${course.name} · Archived`));
-    if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
+    if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {return;}
     const visibleUnits=studioUnits(course);
     box.append(element('span', 'path-separator', '›'));
     select('Unit', visibleUnits.map(item => [item.id, item.title]), unit.id, id => selectUnitContext(course, visibleUnits.find(item => item.id === id)));
-    if (!visibleUnits.some(item=>item.id===unit.id)) {updateTeacherUploadVisibility();return;}
+    if (!visibleUnits.some(item=>item.id===unit.id)) {return;}
     const unitEntries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons})
       .filter(entry=>entry.item.unit_id===unit.id);
     if(unitEntries.length){
@@ -1562,7 +1561,6 @@ function renderTeacherClassPath() {
       ]),(selectedUnitLesson?'lesson:'+selectedUnitLesson.id:null),
       id=>navigateUnitEntry(unitEntries.find(entry=>entry.type+':'+entry.item.id===id)));
     }
-    updateTeacherUploadVisibility();
     return;
   }
   const active = allClasses.find(course => course.units.some(unit => unit.assignments.some(item => item.id === state?.session.assignment_id)))
@@ -1618,7 +1616,6 @@ function renderTeacherClassPath() {
   };
   if (!classes.length && !currentArchivedClass) {
     box.append(element('span', 'muted', allClasses.length ? 'No visible classes' : 'No classes yet'));
-    updateTeacherUploadVisibility();
     return;
   }
   const courseChoices = classes.map(course => [course.id, `${course.name}`]);
@@ -1660,14 +1657,13 @@ function renderTeacherClassPath() {
     // Visibility of the student buttons is managed by syncStudentUploadControls.
   }
   const course = active || fallbackCourse;
-  if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {updateTeacherUploadVisibility();return;}
+  if (!classes.some(item=>item.id===course.id)&&!course.archived_at) {return;}
   join();
   const visibleUnits=studioUnits(course);
   const units = visibleUnits;
   const fallbackUnit = units[0];
   if (!fallbackUnit) {
     box.append(element('span', 'muted', course.units.length ? 'No visible units' : 'No units yet'));
-    updateTeacherUploadVisibility();
     return;
   }
   select('Unit', units.map(unit => [unit.id, unit.title]), activeUnit?.id || fallbackUnit?.id, async unitId => {
@@ -1679,13 +1675,12 @@ function renderTeacherClassPath() {
       selectUnitContext(course,unit);
     }
   });
-  if (activeUnit && !units.some(item=>item.id===activeUnit.id)) {updateTeacherUploadVisibility();return;}
+  if (activeUnit && !units.some(item=>item.id===activeUnit.id)) {return;}
   join();
   const unit = activeUnit || fallbackUnit;
   const assignments = unit?.assignments || [];
-  if(!assignments.length){box.append(element('span','muted','No assignments yet'));updateTeacherUploadVisibility();return;}
+  if(!assignments.length){box.append(element('span','muted','No assignments yet'));return;}
   select('Assignment', assignments.map(item => [item.id, item.title]), state?.session.assignment_id || assignments[0]?.id, changeAssignment);
-  updateTeacherUploadVisibility();
 }
 function renderStudioBreadcrumb(box) {
   if (isLmsTeacher && typeof studioDraftTarget !== 'undefined' && studioDraftTarget) {
@@ -1699,7 +1694,6 @@ function renderStudioBreadcrumb(box) {
     exitBtn.id = 'exit-draft-studio';
     exitBtn.dataset.exitDraftBreadcrumb = '1';
     box.append(badge, courseLabel, sep1, unitLabel, sep2, itemLabel, exitBtn);
-    updateTeacherUploadVisibility();
     return;
   }
   const context=studioContext(), {course,unit}=studioUnit(context);
@@ -1721,10 +1715,10 @@ function renderStudioBreadcrumb(box) {
     const next=classes.find(row=>row.id===id);if(next)return navigateStudioContext(studioKind,{classId:id,unitId:studioUnits(next)[0]?.id||null});
   },'No visible classes');
   if(course?.archived_at)box.append(element('span','archived-class-breadcrumb',course.name+' · Archived'));
-  if(course && !classes.some(row=>row.id===course.id) && !course.archived_at){updateTeacherUploadVisibility();return;}
+  if(course && !classes.some(row=>row.id===course.id) && !course.archived_at){return;}
   join();
   select('Unit',units.map(row=>[row.id,row.title]),unit?.id,id=>navigateStudioContext(studioKind,{classId:course.id,unitId:id}),'No visible units');
-  if(unit && !units.some(row=>row.id===unit.id)){updateTeacherUploadVisibility();return;}
+  if(unit && !units.some(row=>row.id===unit.id)){return;}
   join();
   const ids=studioIds(studioKind,context);
   if(studioKind==='lessons') {
@@ -1742,7 +1736,6 @@ function renderStudioBreadcrumb(box) {
       details.id='view-assignment';details.disabled=!state.submissions.some(item=>item.assignment_id===state.session.assignment_id);box.append(details);
     }
   }
-  updateTeacherUploadVisibility();
 }
 function openFolderButton() {
   const control = button('Open folder', async () => {
@@ -5519,64 +5512,6 @@ attachPlaybackSpeedControls($('clip-video'));
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback); // Kept for non-Cloudflare/local review; hidden in cloud Studio.
-function currentBreadcrumbUploadAssignment() {
-  if (!cloudStorage || !isLmsTeacher || unitDiscussionContext || (studioTabbed()&&(studioKind!=='assignments'||studioEmptyContext))) return null;
-  // Read the actual breadcrumb selection instead of relying on saved studio
-  // session state or a possibly stale lmsClassTree.
-  const breadcrumb = $('video-path');
-  const classId = breadcrumb.querySelector('select[aria-label="Class"]')?.value;
-  const unitId = breadcrumb.querySelector('select[aria-label="Unit"]')?.value;
-  const assignmentId = breadcrumb.querySelector('select[aria-label="Assignment"]')?.value;
-  if (!classId || !unitId || !assignmentId) return null;
-  const course = (lmsDashboard?.classes_teaching || []).find(item => item.id === classId);
-  const unit = course?.units.find(item => item.id === unitId);
-  const assignment = unit?.assignments.find(item => item.id === assignmentId);
-  return assignment || null;
-}
-function updateTeacherUploadVisibility() {
-  const target=studioTabbed()?currentBreadcrumbUploadAssignment():null;
-  const isTeacherReview = cloudStorage && isLmsTeacher && !unitDiscussionContext && (!studioTabbed()||(studioKind==='assignments'&&!studioEmptyContext&&!!target&&target.extra_time_seconds==null&&!Number(target.quiz_question_count||0)));
-  $('assignment-inbox').hidden = !isTeacherReview;
-  const button = $('assignment-inbox-upload');
-  // Never permanently disable this control based on a transient breadcrumb
-  // render: the click handler validates the current selection.
-  button.disabled = !isTeacherReview;
-  button.title = 'Upload student videos to the assignment shown in the breadcrumb';
-}
-let selectedTeacherUploadAssignmentId = null;
-bindClick('assignment-inbox-upload', () => {
-  const assignment = currentBreadcrumbUploadAssignment();
-  if (!assignment) {
-    notify('Select an assignment in the Class › Unit › Assignment breadcrumb first.', true);
-    return;
-  }
-  if (assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0)) {
-    notify('Upload student vids is only available for regular assignments, not timed assignments or quizzes.', true);
-    return;
-  }
-  selectedTeacherUploadAssignmentId = assignment.id;
-  $('assignment-inbox-files').click();
-});
-$('assignment-inbox-files').addEventListener('change', event => {
-  const files = [...event.target.files]; event.target.value = '';
-  const assignmentId = selectedTeacherUploadAssignmentId;
-  selectedTeacherUploadAssignmentId = null;
-  if (!files.length) return;
-  if (currentBreadcrumbUploadAssignment()?.id !== assignmentId) {
-    notify('The selected assignment changed. Select files again for the current assignment.', true);
-    return;
-  }
-  void (async () => {
-    const errors = [];
-    for (const file of files) {
-      if (!file.type.startsWith('video/')) {errors.push(`${file.name}: not a video`); continue;}
-      try {
-        await storage.saveVideo(file, {kind: 'assignment_inbox', assignment_id: assignmentId, filename: file.name});
-      } catch (error) {errors.push(`${file.name}: ${error.message}`);}
-    }
-    if (errors.length) notify(`${errors.length} video${errors.length === 1 ? '' : 's'} could not be saved locally: ${errors.slice(0, 3).join('; ')}`, true);
-  })();
-});
 bindClick('download-current-video', async () => {
   const button = $('download-current-video');
   const item = buildSubmissionView().submission;
