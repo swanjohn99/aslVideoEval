@@ -1,29 +1,29 @@
 # Manual staging Classes stress test
 
-Run via the **Test Classes on staging** GitHub Actions workflow (`.github/workflows/test-classes-staging.yml`), or locally with `STAGING_TEST_AUTH_SECRET` set:
+Run **Test Classes on staging** from GitHub Actions, or locally with
+STAGING_TEST_AUTH_SECRET set: npm run test:classes:staging.
 
-```powershell
-$env:STAGING_TEST_AUTH_SECRET = "<staging-secret>"
-npm run test:classes:staging
-```
+The runner uses the staging-only test-session endpoint and a headless Chromium
+browser. Class creation, schedule editing, publication, filtering, and deletion
+use the rendered Classes UI; no direct class mutation API calls are made.
 
-The runner authenticates as the preconfigured staging test teacher via the
-staging-only `POST /api/auth/test-session` endpoint, then launches headless
-Chrome through Playwright. After sign-in, all class creation, edits,
-publication, deletion, and checks are browser interactions on `/classes`. It
-signs out at the end of the run and does not take screenshots.
+**Use only the dedicated staging test teacher.** Cleanup deletes only exact
+fixture names in the reserved [ClipResponse staging stress] namespace and
+fails if a matching class cannot be deleted. Other classes, including legacy
+Manual Classes stress fixtures, are left untouched. The 30 new fixtures remain
+after the run for inspection; the next run replaces them.
 
-**This destroys all existing classes owned by the dedicated staging test
-teacher.** It checks that every existing class has an enabled **Delete class**
-control before deleting anything, deletes them through the UI, and requires an
-empty workspace before creating test data. If inactive deletion is still
-disabled, it fails without deleting classes and reports their titles. Do not
-point this test at production or a workspace with real class data.
+Dates are generated relative to execution in America/New_York; the browser
+runs in UTC. Six classes each are created in Draft, Current published, Future
+published, Recent inactive, and Historical inactive groups, each with a unit,
+assignment and lesson. The test uses the visible preventive calendar, checks
+equal parent/child dates, blocked child and parent dates and their tooltips,
+inherited schedule labels, and grace periods beyond the class end.
+It exercises Publish All and verifies descendant publication state,
+Draft/Published/Inactive filters, and inactive read-only/delete controls.
 
-The current scenario uses December 2026 dates and creates six classes in each
-group: draft, current published, Spring 2027 published, Spring 2026 inactive,
-and Spring 2025 inactive. Each class gets one unit with one assignment and one
-lesson before its schedule and publication are set. The runner reloads and
-verifies 30 classes, 30 units, 30 assignments, 30 lessons, and 12 classes in
-the Inactive view, then prints browser-observed API request counts. Cloudflare
-D1 row reads and writes are outside this browser-only test.
+A fresh browser context with only the existing login cookies verifies server
+persistence independently of the original IndexedDB cache. The runner signs
+out at the end, reports browser errors and counts observed Classes API reads
+and writes. It does not measure D1 row operations, test Student Studio, or
+author media/comments.
