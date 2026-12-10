@@ -90,7 +90,7 @@ const offsetDate=(date,days)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(
 
 // Shared date-first edit presentation; creation callers retain their existing
 // default and inherited-date contract.
-export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00',manual=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date'}){
+export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00',manual=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date',preventive=false,getDurationStart=null,getDurationEnd=null,acceptEnd=null}){
   const initial=periodDefaults({kind,start,end,timezone,deadlineTime,manual});
   const group=node('div'),pair=node('div'),startField=node('label','Start date'),endField=node('label',endLabel+' (optional)');
   const endInput=node('input'),clearStart=node('button','Clear ×'),clearEnd=node('button','Clear ×');
@@ -109,7 +109,7 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   // Manual closures stay fixed. Assignment academic due dates are independent.
   const fixedEnd=kind!=='assignment'&&(manual||kind==='class'&&!initialExact);
   function refresh(){
-    const a=startInput.value,b=endInput.value,days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
+    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
     if(max!==rangeMax){
       rangeMax=max;duration.max=String(max);
       const tickValues=max<=104?Array.from({length:max+1},(_,i)=>i):[0,...labels,max];
@@ -120,14 +120,14 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     const w=Math.floor(days/7),d=days%7;
     readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
     duration.setAttribute('aria-valuetext',readout.textContent);
-    endInput.min=a||'';endInput.disabled=locked||!a;duration.disabled=locked||!a;
-    clearStart.disabled=locked||!a;clearEnd.disabled=locked||!b;startInput.disabled=locked;
-    note.textContent=!a?'Select a start date to set the duration.':kind==='class'?'Changing the start date keeps the end date unchanged. Choose an end date or adjust the duration slider to change it.':b&&fixedEnd&&!explicitEnd?'Stored cutoff: '+lifecycleDate(end,timezone)+'. Edit the end date to replace it.':'Drag to set whole weeks, or fine-tune the date above. An empty '+endLabel.toLowerCase()+' has no deadline.';
+    endInput.min=preventive?'':a||'';endInput.disabled=locked||(!preventive&&!a);duration.disabled=locked||!a;
+    clearStart.disabled=locked||!startInput.value;clearEnd.disabled=locked||!endInput.value;startInput.disabled=locked;
+    note.textContent=preventive?'Changing a date never moves another stored date. Clear a date to inherit its parent boundary (if any). Adjust duration to change the end date deliberately.':!a?'Select a start date to set the duration.':kind==='class'?'Changing the start date keeps the end date unchanged. Choose an end date or adjust the duration slider to change it.':b&&fixedEnd&&!explicitEnd?'Stored cutoff: '+lifecycleDate(end,timezone)+'. Edit the end date to replace it.':'Drag to set whole weeks, or fine-tune the date above. An empty '+endLabel.toLowerCase()+' has no deadline.';
   }
   function notify(){refresh();onChange();}
   function changeStart(){
     const next=startInput.value,days=inclusiveDays(lastStart,endInput.value);
-    if(kind!=='class'&&next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
+    if(!preventive&&kind!=='class'&&next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
     // Remember the last selected start while it is temporarily cleared, so
     // restoring or replacing it preserves the visible duration.
     if(next)lastStart=next;notify();
@@ -137,11 +137,16 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   clearEnd.onclick=()=>editEnd('');
   startInput.addEventListener('input',changeStart);
   endInput.addEventListener('input',()=>editEnd(endInput.value));
-  duration.addEventListener('input',()=>{if(startInput.value)editEnd(Number(duration.value)===0?'':inclusiveEndDate(startInput.value,Number(duration.value)));});
+  duration.addEventListener('input',()=>{const a=(preventive?getDurationStart?.():null)||startInput.value;if(a){const value=Number(duration.value)===0?'':inclusiveEndDate(a,Number(duration.value));if(!acceptEnd||acceptEnd(value))editEnd(value);else notify();}});
   refresh();
-  return {group,duration,endInput,clearStart,clearEnd,initial,refresh,
+  function setWeekMarks(min,max){
+    const values=max===0?[]:[...new Set([min,...labels.filter(x=>x>min&&x<max),max])];
+    ticks.replaceChildren(...values.map(value=>{const option=node('option');option.value=String(value);return option;}));
+    marks.replaceChildren(...values.map(value=>{const mark=node('span',value+'w');mark.style.left=(max===min?50:(value-min)/(max-min)*100)+'%';return mark;}));
+  }
+  return {group,duration,endInput,clearStart,clearEnd,initial,refresh,maximumWeeks:()=>rangeMax,setWeekMarks,
     valid(){
-      if(locked)return true;
+      if(locked||preventive)return true;
       try{
         const a=startInput.value,b=endInput.value;
         // Existing inherited-start rows must remain editable without forcing
@@ -156,7 +161,7 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
       // Changing a class start alone must never write its end date.
       // Preserve the stored timestamp unless the teacher edits the end explicitly.
       if(!explicitEnd)return {};
-      if(value===original&&startInput.value===initial.startDate)return {};
+      if(value===original&&(preventive||startInput.value===initial.startDate))return {};
       if(value===original&&!value)return {};
       return {end:value};
     },

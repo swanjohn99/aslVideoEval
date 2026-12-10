@@ -32,7 +32,7 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   const classSettings=kind==='class'?(factories.classSettings||createClassSettingsSection)(item,classOptions):null;
   const schedule=(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{});
   const sections=[schedule];
-  if(classSettings)sections.push(classSettings);
+  if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
     sections.push((factories.assessment||createAssessmentEditor)(item));
     sections.push(schedule.assignmentDeadline);
@@ -75,19 +75,22 @@ export function openNodeEditor({kind,item,course,renameOnly=false,focus='details
   const header=el('header','class-settings-head'),heading=el('div');heading.append(el('p','eyebrow',kind.toUpperCase()),el('h2','',headingText));
   header.append(heading,close);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);
   dialog.onclose=()=>dialog.remove();
-  dialog.addEventListener('cancel',e=>{if(save.disabled)e.preventDefault();});
+  let saving=false;
+  const updateSave=()=>{save.disabled=saving||sections.some(part=>part.valid&&!part.valid());};
+  form.addEventListener('schedule-validity-change',updateSave);updateSave();
+  dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
     const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}
     const removeMemberIds=sections.flatMap(part=>part.selectedRemovalIds?.()||[]);
     if(removeMemberIds.length&&!confirm('Remove selected students? They will lose access and cannot rejoin this class using its invitation. Past submissions will be retained.'))return;
-    save.disabled=cancel.disabled=close.disabled=true;msg.textContent='';
+    saving=true;save.disabled=cancel.disabled=close.disabled=true;msg.textContent='';
     try{
       const patch={};if(item&&name!==item.title)patch.title=name;
       for(const part of sections)Object.assign(patch,part.changedPatch());
       if(await onDone({name,patch,removeMemberIds})!==false)dialog.close();
     }catch(e){msg.textContent=e.message;}
-    finally{save.disabled=cancel.disabled=close.disabled=false;}
+    finally{saving=false;cancel.disabled=close.disabled=false;updateSave();}
   };
   dialog.showModal();
   const rosterTarget=focus==='roster'?sections.find(s=>s.rosterHeading)?.rosterHeading:null;
