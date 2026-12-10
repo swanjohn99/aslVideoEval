@@ -29,7 +29,7 @@ import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
-import {mountUnitDiscussion} from './unit-discussion.js?v=20261208-studio-layout';
+import {mountUnitDiscussion} from './unit-discussion.js?v=20261209-html-first';
 import {mountStudioLayout} from './studio-layout.js?v=20261208-studio-layout';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
@@ -1035,10 +1035,10 @@ function teacherActiveContent() {
 function teacherContentKey(item) {return (item.kind === 'lessons' ? 'lesson:' : 'assignment:') + item.id;}
 function updateTeacherReviewCount(card,counts){
   const label=reviewCountLabel(counts);
-  let counter=card.querySelector('.teacher-content-review-count');
-  if(!label){counter?.remove();return;}
-  if(!counter){counter=element('span','teacher-content-review-count');card.querySelector('.teacher-content-names').append(counter);}
-  counter.textContent=label;
+  const counter=card.querySelector('.teacher-content-review-count');
+  counter.hidden=!label;
+  counter.textContent=label||'';
+  if(!label)return;
   counter.classList.toggle('is-reviewed',counts.unknown===0&&counts.remaining===0&&counts.reviewed>0);
 }
 function teacherReviewCountsChanged(entry,counts){
@@ -1057,20 +1057,16 @@ function teacherReviewCountsChanged(entry,counts){
   }
 }
 function teacherContentButton(item, expanded = false) {
-  const card = element('button', 'teacher-content-button');
-  card.type = 'button';
+  const card = $('studio-content-card-template').content.firstElementChild.cloneNode(true);
   card.dataset.entryId = teacherContentKey(item);
   card.setAttribute('aria-expanded', String(expanded));
-  card.setAttribute('aria-controls', 'unit-comments-panel');
-  const names = element('span','teacher-content-names');
-  const course = element('span','teacher-content-class',item.course || 'Class');
-  const title = element('span','teacher-content-title',item.title || 'Untitled');
+  const course = card.querySelector('.teacher-content-class');
+  const title = card.querySelector('.teacher-content-title');
+  course.textContent = item.course || 'Class';
+  title.textContent = item.title || 'Untitled';
   course.title = course.textContent; title.title = title.textContent;
-  const chevron = element('span','teacher-content-chevron',expanded ? '⌃' : '⌄');
-  chevron.setAttribute('aria-hidden','true');
-  names.append(course,title); card.append(names,chevron);
+  card.querySelector('.teacher-content-chevron').textContent = expanded ? '⌃' : '⌄';
   if(isLmsTeacher)updateTeacherReviewCount(card,item.review_counts);
-  card.addEventListener('click', () => void toggleTeacherContent(item));
   return card;
 }
 function rememberTeacherListPosition() {
@@ -1104,6 +1100,16 @@ function syncTeacherContentPanel() {
     }else if(isLmsTeacher)updateTeacherReviewCount(existing,item.review_counts);
   } else header.replaceChildren();
 }
+// Delegate navigation clicks to the permanent panel.
+$('video-list-panel').addEventListener('click', event => {
+  const card = event.target.closest?.('.teacher-content-button[data-entry-id]');
+  if (!card || !$('video-list-panel').contains(card)) return;
+  const key = card.dataset.entryId;
+  const separator = key.indexOf(':');
+  const type = key.slice(0, separator);
+  if (type !== 'lesson' && type !== 'assignment') return;
+  void toggleTeacherContent({kind:type === 'lesson' ? 'lessons' : 'assignments',id:key.slice(separator+1)});
+});
 async function toggleTeacherContent(item) {
   if (!teacherCompactNavigation() || studioTransition) return;
   const active = teacherActiveContent();
@@ -1127,6 +1133,7 @@ async function toggleTeacherContent(item) {
     $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
   }
 }
+const compactListSnapshots = new WeakMap();
 function renderProgress(view = buildSubmissionView()) {
   syncTeacherContentPanel();
   updateTeacherUploadVisibility();
@@ -1224,6 +1231,25 @@ function renderProgress(view = buildSubmissionView()) {
 
   const leadingPlaceholders = teacherSidebar || studentCompact || lessonsActive ? [] : placeholders;
   const compact = teacherCompactNavigation();
+  // Skip unchanged simple compact lists; replacement chains keep their existing path.
+  const compactItems = compact && !leadingPlaceholders.length && actual.length && actual.every(({type,item}) =>
+    type === 'lesson' || (type === 'quiz' && lmsAssignmentContext(item.id)?.assignment?.class_blobs &&
+      !lmsAssignmentContext(item.id)?.assignment?.replacement_group_id))
+    ? actual.map(({type,item}) => {
+      const ctx = type === 'quiz' ? lmsAssignmentContext(item.id) : null;
+      return {kind:type === 'lesson' ? 'lessons' : 'assignments',id:item.id,title:ctx?.assignment.title || item.title,
+        course:ctx?.course.name || item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,
+        review_counts:ctx?.assignment.review_counts || item.review_counts};
+    }) : null;
+  const signature = compactItems ? JSON.stringify(compactItems) : null;
+  if (signature && compactListSnapshots.get(list) === signature &&
+      list.children.length === compactItems.length &&
+      compactItems.every((item,index) => list.children[index]?.dataset.entryId === teacherContentKey(item))) {
+    if (!teacherContentExpanded) restoreSidebarPosition();
+    if(lessonsActive)$('review-progress').textContent='';else updateProgressLabel(view);
+    return;
+  }
+  if (signature) compactListSnapshots.set(list,signature); else compactListSnapshots.delete(list);
   const cards = actual.map(({type, item}, index) => {
     const position = index + leadingPlaceholders.length;
     if (compact && type === 'lesson') return teacherContentButton({kind:'lessons',id:item.id,title:item.title,course:item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,review_counts:item.review_counts});
@@ -5165,6 +5191,11 @@ function cacheCurrentTeacherAssignment() {
   if (assetId) void storage.cacheTeacherMedia([assetId]);
 }
 
+function showStudioStartupError(error) {
+  if (!document.documentElement.hasAttribute('data-studio-startup')) return;
+  $('studio-startup-message').textContent = 'Unable to open Studio: ' + error.message;
+  $('studio-startup-retry').hidden = false;
+}
 async function boot() {
   listenForStudioTabRequests({
     getAccountId: () => lmsUser?.id || null,
@@ -5318,6 +5349,8 @@ async function boot() {
       }
     }
     render(); viewChanged();
+    $('studio-startup').hidden = true;
+    document.documentElement.removeAttribute('data-studio-startup');
     if(studioLibraryEntry||studioDraftTarget){}
     else if(studioTabbed())studioUrl();
     else if (cloudStorage) {
@@ -5341,7 +5374,7 @@ async function boot() {
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
     }});
-  } catch (error) {$('save-state').textContent = 'Connection failed'; notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
+  } catch (error) {$('save-state').textContent = 'Connection failed'; showStudioStartupError(error); notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); updateHint();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
@@ -5987,7 +6020,7 @@ document.addEventListener('visibilitychange', () => {if (document.hidden) {pause
 window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive) {event.preventDefault(); event.returnValue = '';}});
 // Every Cloudflare entry to this Studio shell shares the same tab lock, including /index.html.
 void runGuardedLifecycleApp({initialize:boot,pathname:cloudStorage ? '/studio' : location.pathname})
-  .catch(error=>notify('Unable to start the review studio: '+error.message,true));
+  .catch(error=>{showStudioStartupError(error);notify('Unable to start the review studio: '+error.message,true);});
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));
 window.addEventListener('pagehide', () => {clearTimeout(offlineReadinessTimer);clearTimeout(studentClassRefreshTimer); renderTask?.controller.abort(); pausePreview(); destroyPreview();});

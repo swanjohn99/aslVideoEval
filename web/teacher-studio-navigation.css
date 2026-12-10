@@ -142,3 +142,24 @@
 .student-studio-panel-controls[hidden],
 .workspace.student-compact-navigation.teacher-content-expanded.unit-discussion-active #student-studio-panel-controls{display:none!important}
 .workspace.student-compact-navigation.teacher-content-compact:not(.teacher-content-expanded) #feedback-panel{display:none!important}
+
+/* Cloud startup scaffold; keep real panels measurable but not visible until ready. */
+#studio-startup[hidden]{display:none!important}
+#studio-startup{display:none}
+html[data-studio-startup] .workspace{position:relative}
+html[data-studio-startup] .workspace > :not(#studio-startup),
+html[data-studio-startup] .topbar > *,
+html[data-studio-startup] .bottom-bar > *{visibility:hidden}
+html[data-studio-startup] #studio-startup{position:absolute;inset:0;z-index:10;display:grid;grid-template-columns:minmax(0,1fr) 8px var(--studio-side-size,35%);background:var(--bg,#17201f);color:var(--text)}
+.studio-startup-main{grid-column:1;grid-row:1;display:grid;place-content:center;text-align:center;padding:24px}
+.studio-startup-side{grid-column:3;grid-row:1;background:var(--panel,#26352e);padding:12px;border-left:1px solid var(--line)}
+.studio-startup-tabs{font-weight:600;margin-bottom:16px}
+.studio-startup-placeholder{height:44px;border:1px solid var(--line);border-radius:7px;margin:8px 0;opacity:.65}
+.workspace[data-studio-panel-side="left"] #studio-startup{grid-template-columns:var(--studio-side-size,35%) 8px minmax(0,1fr)}
+.workspace[data-studio-panel-side="left"] .studio-startup-main{grid-column:3}
+.workspace[data-studio-panel-side="left"] .studio-startup-side{grid-column:1;border-left:0;border-right:1px solid var(--line)}
+@media(max-width:800px){
+  html[data-studio-startup] #studio-startup{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,1fr) auto}
+  html[data-studio-startup] #studio-startup .studio-startup-main{grid-column:1;grid-row:1}
+  html[data-studio-startup] #studio-startup .studio-startup-side{grid-column:1;grid-row:2;border:0;border-top:1px solid var(--line)}
+}
