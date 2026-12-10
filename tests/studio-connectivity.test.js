@@ -45,9 +45,9 @@ test('the student header has only one readiness indicator with orange offline st
   assert.match(html,/id="studio-offline-ready"[^>]*>Ready for offline use<\/span>/);
   assert.doesNotMatch(html,/id="studio-connection-status"/);
   assert.match(app,/studioConnectivity\.mount\(\{header:document\.querySelector\('\.topbar'\)\}\)/);
-  assert.match(css,/\.studio-offline-ready\{[^}]*color:#82dca2/);
-  assert.match(css,/\.topbar\.studio-offline \.studio-offline-ready\{color:#ffc98a/);
-  assert.match(css,/\.topbar\.studio-offline \.studio-offline-ready::before\{background:#ffb86a/);
+  assert.match(css,/\.studio-offline-ready\{[^}]*color:var\(--ui-success-text\)/);
+  assert.match(css,/\.topbar\.studio-offline \.studio-offline-ready\{color:var\(--ui-warning-text\)/);
+  assert.match(css,/\.topbar\.studio-offline \.studio-offline-ready::before\{background:var\(--ui-warning-border\)/);
 });
 
 test('HTTP or abort errors do not misreport offline', () => {
