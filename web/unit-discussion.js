@@ -6,7 +6,7 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
 
-import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationMessage, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
+import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
@@ -251,14 +251,16 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const composerHasVideo = () => !draft()?.standalone && hasStageVideo();
 
-  const participationBlocked = (item=selected) => studioParticipationStart(item,{isTeacher})!==null;
+  const participationBlocked = (item=selected) => studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
 
   function syncParticipationControls() {
-    const message=studioParticipationMessage(selected,{isTeacher});
+    const options={isTeacher,now:Date.now()};
+    const message=studioParticipationMessage(selected,options);
     const blocked=Boolean(message);
     const quickBar=$('[data-quick-bar]');
     const openBtn=$('[data-open-composer]');
     const stageBtn=$('[data-feedback]');
+    openBtn.textContent=studioResponseButtonLabel(selected,options);
     openBtn.disabled=stageBtn.disabled=blocked;
     for(const node of [quickBar,openBtn,stageBtn])node.title=message;
     if(blocked){
@@ -276,13 +278,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function scheduleParticipationRefresh(){
     clearTimeout(participationTimer);
-    const start=studioParticipationStart(selected,{isTeacher});
-    if(start!==null)participationTimer=setTimeout(()=>{
+    const next=studioParticipationNextChange(selected,{isTeacher});
+    if(next!==null)participationTimer=setTimeout(()=>{
       if(destroyed)return;
-      syncParticipationControls();
+      updateTimeline();
       renderComments();
       scheduleParticipationRefresh();
-    },Math.min(2147483647,Math.max(1,start-Date.now())));
+    },Math.min(2147483647,Math.max(1,next-Date.now())));
   }
 
   function openComposer({focus = true, standalone = false, instruction = false, parentId = null, preserveReply = false} = {}) {
@@ -548,8 +550,6 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       isStudyMaterial: isInstructionAuthoringMode(),
       hasVideo: composerHasVideo()
     });
-    const openBtn = $('[data-open-composer]');
-    if (openBtn) openBtn.textContent = selected?.is_assignment && !isTeacher ? '+ Add response' : '+ Add comment';
     const stageBtn = $('[data-feedback]');
     if (stageBtn) stageBtn.textContent = labels.stageButton;
     const heading = $('[data-composer-heading]');
@@ -1967,7 +1967,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       // Preserve the editor only for comment-only changes. Other class
       // changes must retain the existing full-refresh behavior.
       const shape=item=>JSON.stringify([item.title,item.publication_state,item.asset_id||item.video_asset_id||null,
-        item.description_rich||item.description||[],item.starts_at,item.ends_at,item.locked,item.student_started,
+        item.description_rich||item.description||[],item.starts_at,item.ends_at,item.closes_at,item.locked,item.student_started,
         item.comments_private,item.response_policy,item.quiz_question_count,item.effective_starts_at,item.release_at,item.schedule_timezone]);
       if(shape(next)!==shape(selected))return false;
       selected={...selected,comments:next.comments||[]};
