@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
+import {isStudioInstruction,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
     {id:'instruction',is_teacher:true,instruction:true,created_at:40},{id:'prompt',is_prompt:true,is_teacher:true,created_at:99},
@@ -53,4 +53,34 @@ test('teacher discussion exposes a working position selector beside Refresh',()=
   assert.match(src,/data-studio-panel-side="left" aria-pressed="false"/);
   assert.match(src,/data-studio-panel-side="right" aria-pressed="true"/);
   assert.match(src,/syncStudioPositionButtons\(root, root\.closest\('\.workspace'\)\?\.dataset\.studioPanelSide \|\| 'right'\)/);
+});
+
+test('instruction classification is shared by the card and the selected text stage',()=>{
+  const items=[
+    {id:'prompt',is_prompt:true},
+    {id:'study',is_teacher:true,is_study_material:true},
+    {id:'explicit',is_teacher:true,instruction:true},
+    {id:'legacy',is_teacher:true},
+    {id:'reply',is_teacher:true,parent_comment_id:'student'},
+    {id:'independent',is_teacher:true,instruction:false},
+    {id:'student',is_teacher:false}
+  ];
+  for(const isAssignment of [false,true]){
+    const opts={isAssignment};
+    const {instructions}=partitionStudioDiscussion(items,opts);
+    assert.deepEqual(items.filter(item=>isStudioInstruction(item,opts)).map(item=>item.id).sort(),instructions.map(item=>item.id).sort());
+    assert.equal(isStudioInstruction(items[3],opts),isAssignment);
+    assert.equal(isStudioInstruction(items[4],opts),false);
+    assert.equal(isStudioInstruction(items[5],opts),false);
+    assert.equal(isStudioInstruction(null,opts),false);
+  }
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
+  assert.match(src,/focusedTextHeading\.hidden = instruction/);
+  assert.match(src,/const instruction = instructionIds\.has\(item\.id\)/);
+  assert.match(src,/if \(!instruction\) \{\s*const author/);
+  assert.match(src,/if \(heading\.childElementCount\) article\.append\(heading\)/);
+  assert.doesNotMatch(src,/unit-instruction-badge/);
+  assert.match(css,/\.unit-comment\.is-instruction\{[^}]*--instruction-surface/);
+  assert.match(css,/\.unit-comment\.is-discussion-comment\{[^}]*--discussion-surface/);
 });

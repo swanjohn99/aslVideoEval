@@ -1,12 +1,14 @@
 // Presentation only; server-side visibility is enforced before these records arrive.
 const compareCreated = (a,b) => (Number(a.created_at)||0)-(Number(b.created_at)||0) || String(a.id).localeCompare(String(b.id));
+export function isStudioInstruction(item,{isAssignment=false}={}){
+  // Older assignment-wide teacher notes were instructions/clarifications.
+  return Boolean(item && (item.is_prompt || (item.is_teacher && (item.is_study_material ||
+    item.instruction===true || (isAssignment && item.instruction!==false && !item.parent_comment_id)))));
+}
 export function partitionStudioDiscussion(comments,{isAssignment=false}={}){
   const instructions=[],discussion=[];
   for(const item of comments||[]){
-    // Older assignment-wide teacher notes were instructions/clarifications.
-    const instruction=item.is_prompt || (item.is_teacher && (item.is_study_material ||
-      item.instruction===true || (isAssignment && item.instruction!==false && !item.parent_comment_id)));
-    (instruction?instructions:discussion).push(item);
+    (isStudioInstruction(item,{isAssignment})?instructions:discussion).push(item);
   }
   instructions.sort((a,b)=>Number(Boolean(b.is_prompt))-Number(Boolean(a.is_prompt))||compareCreated(a,b));
   return {instructions,discussion};
