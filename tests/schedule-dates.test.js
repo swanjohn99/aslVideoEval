@@ -5,13 +5,13 @@ import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeSchedule
 import {createScheduleEditor} from '../web/schedule-editor.js';
 import {createPeriodForm, periodDefaults} from '../web/schedule-period-fields.js';
 test('fixed class timezone and daylight saving offsets',()=>{
-  assert.equal(scheduleTimestamp('2027-01-11','America/New_York'),Date.UTC(2027,0,11,6));
+  assert.equal(scheduleTimestamp('2027-01-11','America/New_York'),Date.UTC(2027,0,11,5));
   assert.equal(scheduleTimestamp('2027-05-21','America/New_York',true),Date.UTC(2027,4,22,4));
-  assert.equal(scheduleTimestamp('2027-03-14','America/New_York'),Date.UTC(2027,2,14,6));
+  assert.equal(scheduleTimestamp('2027-03-14','America/New_York'),Date.UTC(2027,2,14,5));
   assert.equal(scheduleTimestamp('2027-03-14','America/New_York',true),Date.UTC(2027,2,15,4));
-  assert.equal(scheduleTimestamp('2027-11-07','America/New_York'),Date.UTC(2027,10,7,5));
+  assert.equal(scheduleTimestamp('2027-11-07','America/New_York'),Date.UTC(2027,10,7,4));
   assert.equal(scheduleTimestamp('2027-11-07','America/New_York',true),Date.UTC(2027,10,8,5));
-  assert.equal(scheduleTimestamp('2027-05-21','Asia/Kolkata'),Date.UTC(2027,4,20,19,30));
+  assert.equal(scheduleTimestamp('2027-05-21','Asia/Kolkata'),Date.UTC(2027,4,20,18,30));
   assert.equal(normalizeScheduleTimezone('Asia/Kolkata'),'Asia/Kolkata');
   assert.equal(displayScheduleDate(Date.UTC(2027,4,22,4),'America/New_York',true),'05/21/2027');
   assert.equal(scheduleDate(Date.UTC(2027,0,11,6),'America/New_York'),'2027-01-11');
@@ -217,4 +217,19 @@ test('class start and end edits remain independent in either order',()=>{
       assert.deepEqual(e.changedPatch(),{start:'2027-04-03',end:'2027-04-15'});
     }
   }finally{globalThis.document=old;}
+});
+
+test('local midnight works across offsets and daylight-saving transitions',()=>{
+  const day='2027-01-11';
+  for(const [zone,expected] of [['UTC','2027-01-11T00:00:00.000Z'],['America/New_York','2027-01-11T05:00:00.000Z'],['America/Los_Angeles','2027-01-11T08:00:00.000Z'],['Asia/Kolkata','2027-01-10T18:30:00.000Z'],['Asia/Kathmandu','2027-01-10T18:15:00.000Z'],['Pacific/Kiritimati','2027-01-10T10:00:00.000Z'],['Pacific/Honolulu','2027-01-11T10:00:00.000Z']]){
+    const start=scheduleTimestamp(day,zone,false,'17:00');
+    assert.equal(new Date(start).toISOString(),expected);
+    assert.equal(scheduleDate(start,zone),day);
+    assert.equal(scheduleDate(scheduleTimestamp(day,zone,true,'00:00'),zone,true),day);
+  }
+  const zone='America/New_York';
+  assert.equal(scheduleTimestamp('2027-03-15',zone)-scheduleTimestamp('2027-03-14',zone),23*3600000);
+  assert.equal(scheduleTimestamp('2027-11-08',zone)-scheduleTimestamp('2027-11-07',zone),25*3600000);
+  assert.equal(new Date(scheduleTimestamp('2027-09-05','America/Santiago')).toISOString(),'2027-09-05T04:00:00.000Z');
+  assert.throws(()=>scheduleTimestamp('2011-12-30','Pacific/Apia'));
 });

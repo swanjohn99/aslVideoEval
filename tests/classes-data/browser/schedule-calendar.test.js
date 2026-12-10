@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {scheduleConstraints,blockedDateReason} from '../../../web/schedule-calendar.js';
 import {scheduleTimestamp} from '../../../web/schedule-dates.js';
-const t=d=>scheduleTimestamp('2027-01-'+String(d).padStart(2,'0'),'UTC');
+// Explicit non-midnight instants exercise equal timestamp boundaries.
+const t=d=>Date.UTC(2027,0,d,1);
 const assignment={id:'a',type:'assignment',title:'Final project',starts_at:t(13),ends_at:t(22),grace_days:30,closes_at:t(29)};
 const unit={id:'u',title:'Unit 1',starts_at:t(11),ends_at:t(24),items:[assignment]};
 const course={id:'c',title:'Class',timezone:'UTC',starts_at:t(1),ends_at:t(29),units:[unit]};
@@ -64,4 +65,44 @@ test('blocked date tooltips describe only the violated boundary and never includ
   assert.match(reason(parent,t(21),'end',t(11)),/^Blocked because one of the assignments ends on /);
   const root=scheduleConstraints({kind:'class',item:course,course});
   assert.match(reason(root,t(12),'start',t(29)),/^Blocked because one of the units starts on /);
+});
+
+test('same local start date is selectable even when the parent was published later that day',()=>{
+  const day='2027-03-14';
+  for(const zone of ['UTC','America/New_York','America/Los_Angeles','Europe/London','Asia/Kolkata','Asia/Kathmandu','Pacific/Kiritimati','Australia/Lord_Howe']){
+  const published=scheduleTimestamp(day,zone,true,'14:30');
+  const normal=scheduleTimestamp(day,zone);
+  const end=scheduleTimestamp('2027-03-20',zone,true,'17:00');
+  const a={id:'a',type:'assignment',starts_at:null,ends_at:end};
+  const l={id:'l',type:'lesson',starts_at:null,ends_at:end};
+  const u={id:'u',starts_at:null,ends_at:end,items:[a,l]};
+  const c={id:'c',timezone:zone,starts_at:published,ends_at:end,units:[u]};
+  assert.ok(normal<published);
+  for(const [kind,item] of [['unit',u],['assignment',a],['lesson',l]]){
+    const constraints=scheduleConstraints({kind,item,course:c});
+    assert.equal(constraints.startForDate(day),published);
+    assert.equal(constraints.allowed(constraints.startForDate(day),'start',end),true);
+    assert.equal(constraints.allowed(constraints.startForDate('2027-03-13'),'start',end),false);
+    assert.equal(constraints.startForDate('2027-03-15'),scheduleTimestamp('2027-03-15',zone));
+    assert.equal(constraints.startForDate(''),null);
+  }
+  u.starts_at=published+3600000;
+  const child=scheduleConstraints({kind:'assignment',item:a,course:c});
+  assert.equal(child.startForDate(day),u.starts_at);
+  assert.equal(child.allowed(child.startForDate(day),'start',end),true);
+  }
+});
+
+test('midnight end does not permit the next displayed calendar day as a start',()=>{
+  for(const zone of ['UTC','America/New_York','Asia/Kolkata']){
+    const start=scheduleTimestamp('2027-03-14',zone),end=scheduleTimestamp('2027-03-14',zone,true);
+    const a={id:'a',type:'assignment',starts_at:start,ends_at:end};
+    const u={id:'u',starts_at:start,ends_at:end,items:[a]};
+    const c={id:'c',timezone:zone,starts_at:start,ends_at:end,units:[u]};
+    const constraints=scheduleConstraints({kind:'assignment',item:a,course:c});
+    assert.equal(constraints.allowed(start,'start',end),true);
+    assert.equal(constraints.allowed(end,'start',end),false);
+    assert.equal(constraints.allowed(end,'end',end),false);
+    assert.match(blockedDateReason(end,'start',end,constraints,zone),/ends on/);
+  }
 });

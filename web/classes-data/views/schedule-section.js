@@ -36,7 +36,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
     if(value===originalDate){
       return original!=null&&original>now&&zone!==currentZone()&&!(side==='end'&&kind!=='assignment'&&item.end_origin==='manual_close')?rebaseCalendarTimezone(original,zone,currentZone()):original;
     }
-    return scheduleTimestamp(value,currentZone(),side==='end',currentDeadline());
+    return side==='start'?getConstraints().startForDate(value):scheduleTimestamp(value,currentZone(),true,currentDeadline());
   }
   const durationStart=()=>start.value||scheduleDate(getConstraints().inherited('start'),currentZone());
   const durationEnd=()=>scheduleDate(getConstraints().inherited('end'),currentZone(),true);
@@ -47,7 +47,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   function changedPatch(){
     if(!calendar.valid())throw Error('Resolve conflicting schedule dates before saving.');
     const patch={};
-    if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,currentZone());
+    if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=start.value?getValue('start'):null;
     const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,currentZone(),true,currentDeadline());
     return patch;
   }

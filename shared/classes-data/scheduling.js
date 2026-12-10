@@ -1,5 +1,5 @@
 import {fail} from './contracts.js';
-import {shiftCalendarDays,rebaseCalendarTimezone} from './schedule-dates.js';
+import {shiftCalendarDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
 
 const children=node=>Array.isArray(node?.units)?node.units:Array.isArray(node?.items)?node.items:[];
 const finite=value=>Number.isSafeInteger(value)&&Math.abs(value)<=8.64e15?value:null;
@@ -132,16 +132,24 @@ export function scheduleConstraints({kind,item,course,unit:parentUnit,timezone=c
   const markers=[parentStart,parentEnd].filter(Boolean);
   function limits(side,other){
     const own=other==null?null:{value:other,side:side==='start'?'end':'start',label:side==='start'?(kind==='assignment'?'Assignment due date':'End date'):'Start date',name:'',kind:'self'};
-    const lower=strongest([parentStart,side==='end'?childEnd:null,side==='end'?own:null].filter(Boolean),'max');
-    const upper=strongest([parentEnd,side==='start'?childStart:null,side==='start'?own:null].filter(Boolean),'min');
+    const lower=strongest([parentStart,side==='end'?own:null,side==='end'?childEnd:null].filter(Boolean),'max');
+    const upper=strongest([parentEnd,side==='start'?own:null,side==='start'?childStart:null].filter(Boolean),'min');
     return {lower,upper,markers};
   }
-  function allowed(value,side,other){
-    if(value==null)return true; // unbounded side (after resolving inheritance)
+  function violations(value,side,other){
+    if(value==null)return []; // unbounded side (after resolving inheritance)
     const {lower,upper}=limits(side,other);
-    return (!lower||value>=lower.value)&&(!upper||value<=upper.value);
+    return [lower&&(value<lower.value||side==='end'&&lower.side==='start'&&!calendarStartWithinEnd(lower.value,value,timezone))?lower:null,
+      upper&&(value>upper.value||side==='start'&&upper.side==='end'&&!calendarStartWithinEnd(value,upper.value,timezone))?upper:null].filter(Boolean);
   }
-  return {parentStart,parentEnd,childStart,childEnd,limits,allowed,markers,
+  const allowed=(value,side,other)=>violations(value,side,other).length===0;
+  // A publication instant may be later than the normal date-only start time.
+  // Selecting its local calendar date must not open a child before its parent.
+  function startForDate(date){
+    const value=scheduleTimestamp(date,timezone);
+    return value!=null&&parentStart&&value<parentStart.value&&scheduleDate(parentStart.value,timezone)===date?parentStart.value:value;
+  }
+  return {parentStart,parentEnd,childStart,childEnd,limits,allowed,violations,markers,startForDate,
     inherited:side=>(side==='start'?parentStart:parentEnd)?.value??null};
 }
 

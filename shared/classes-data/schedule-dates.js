@@ -22,6 +22,11 @@ export function scheduleDate(timestamp,timezone='UTC',end=false){
   const p=parts(Number(timestamp)-(end?1:0),timezone);
   return pad(p.year,4)+'-'+pad(p.month)+'-'+pad(p.day);
 }
+// A midnight end belongs to the preceding displayed calendar day. Do not
+// accept the next day's start just because both instants happen to be equal.
+export function calendarStartWithinEnd(start,end,timezone='UTC'){
+  return start==null||end==null||start<end||start===end&&scheduleDate(start,timezone)===scheduleDate(end,timezone,true);
+}
 function parseDate(value){
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new RangeError('Choose a valid calendar date.');
   const [y,m,d]=value.split('-').map(Number);
@@ -45,8 +50,8 @@ export function scheduleTimestamp(value,timezone='UTC',end=false,deadlineTime='0
   const {y,m,d}=parseDate(value);
   const deadline=normalizeDeadlineTime(deadlineTime);
   const [hour,minute]=deadline.split(':').map(Number);
-  // Midnight is the end of the selected calendar day, preserving legacy schedules.
-  const target=Date.UTC(y,m-1,d+(end&&deadline==='00:00'?1:0),end?hour:1,end?minute:0);
+  // Start at local midnight. A midnight deadline ends the selected calendar day.
+  const target=Date.UTC(y,m-1,d+(end&&deadline==='00:00'?1:0),end?hour:0,end?minute:0);
   // Find the offsets on both sides of a DST transition, including half-hour
   // changes. Repeated local times choose the earlier instant; nonexistent
   // times move forward by the gap (the usual compatible DST policy).
