@@ -1,5 +1,4 @@
 import {scheduleDate,inclusiveEndDate} from './schedule-dates.js';
-import {lifecycleDate} from './schedule-summary.js';
 // The calendar renders shared business-rule constraints; no independent date policy.
 export {scheduleConstraints} from '../shared/classes-data/scheduling.js';
 
@@ -8,13 +7,22 @@ const formatDate=d=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZo
 const dayOffset=(d,n)=>{const date=new Date(d+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+n);return date.toISOString().slice(0,10);};
 const monthOffset=(m,n)=>{const date=new Date(m+'-01T12:00:00Z');date.setUTCMonth(date.getUTCMonth()+n);return date.toISOString().slice(0,7);};
 const boundaryDate=(b,zone)=>scheduleDate(b.value,zone,b.side==='end');
-const describe=(b,zone)=>b.label+(b.name?' · '+b.name:'')+' · '+lifecycleDate(b.value,zone);
+// Only describe the actual violated boundary, not every possible limit or item title.
+export function blockedDateReason(value,side,other,constraints,zone){
+  const {lower,upper}=constraints.limits(side,other);
+  const blocked=[lower&&value<lower.value?lower:null,upper&&value>upper.value?upper:null].filter(Boolean);
+  if(!blocked.length)return 'Blocked because this date is unavailable.';
+  return 'Blocked because '+blocked.map(b=>{
+    const subject=b.kind==='self'?'this item':b===constraints.parentStart||b===constraints.parentEnd?'the parent '+b.kind:'one of the '+b.kind+'s';
+    return subject+' '+(b.side==='start'?'starts':'ends')+' on '+formatDate(boundaryDate(b,zone));
+  }).join(' and ')+'.';
+}
 
 // Calendar buttons own interaction; the original inputs retain the existing
 // edit/patch contract but are hidden, so invalid dates cannot be typed in.
 export function mountScheduleCalendar({period,start,getConstraints,getTimezone,getValue,onChange=()=>{}}){
   const inputs={start,end:period.endInput},clear={start:period.clearStart,end:period.clearEnd};
-  const buttons={},panel=el('div','schedule-calendar'),summary=el('div','schedule-calendar-context');
+  const buttons={},panel=el('div','schedule-calendar');
   const status=el('p','schedule-calendar-warning');status.setAttribute('role','status');
   let active=null,month=null;
   panel.hidden=true;
@@ -24,7 +32,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     input.hidden=true;input.parentElement.after(button);buttons[side]=button;
     button.onclick=()=>{if(active===side){close();return;}active=side;month=null;refresh(true);};
   }
-  period.group.append(summary,panel,status);
+  period.group.append(panel,status);
   function other(side){return getValue(side==='start'?'end':'start');}
   function valueFor(side,date){return getValue(side,date);}
   function canChoose(side,date,constraints){try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}}
@@ -32,14 +40,6 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
   function choose(date){
     const side=active;if(!canChoose(side,date,getConstraints()))return;
     inputs[side].value=date;inputs[side].dispatchEvent(new Event('input',{bubbles:true}));close();
-  }
-  function reason(side,bounds){
-    const zone=getTimezone(),lines=[];
-    if(bounds.lower)lines.push('Earliest: '+describe(bounds.lower,zone));
-    if(bounds.upper)lines.push('Latest: '+describe(bounds.upper,zone));
-    const child=side==='start'?getConstraints().childStart:getConstraints().childEnd;
-    if(child&&[bounds.lower,bounds.upper].some(b=>b?.id===child.id&&b?.value===child.value&&b?.side===child.side))lines.push('To move beyond this limit, change '+child.name+' first.');
-    return lines.join(' • ');
   }
   function calendarMonthHasChoices(m,side,constraints){
     const date=m+'-01',count=new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5)),0)).getUTCDate();
@@ -69,17 +69,24 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     const count=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
     for(let i=0;i<count;i++){
       const d=dayOffset(first,i),marks=constraints.markers.filter(b=>boundaryDate(b,zone)===d),b=el('button','schedule-calendar-day',String(i+1));b.type='button';
-      b.disabled=!canChoose(side,d,constraints);
+      const blocked=!canChoose(side,d,constraints);
+      if(blocked)b.setAttribute('aria-disabled','true');
       b.setAttribute('aria-pressed',String(inputs[side].value===d));
       const labels=marks.map(b=>b.label);
-      b.setAttribute('aria-label',formatDate(d)+(labels.length?', '+labels.join(', '):'')+(b.disabled?', unavailable':''));
-      b.title=b.disabled?reason(side,bounds):labels.join(', ');
+      let explanation='';
+      if(blocked){
+        try{explanation=blockedDateReason(valueFor(side,d),side,other(side),constraints,zone);}
+        catch{explanation='Blocked because this date is unavailable.';}
+      }
+      b.setAttribute('aria-label',formatDate(d)+(labels.length?', '+labels.join(', '):'')+(blocked?', '+explanation:''));
+      // aria-disabled keeps the button hoverable and focusable; choose() still
+      // enforces the actual constraint for every activation.
+      b.title=blocked?explanation:labels.join(', ');
       if(marks.length){b.classList.add('schedule-calendar-boundary');b.append(el('span','schedule-calendar-dot','•'));}
-      b.onclick=()=>choose(d);grid.append(b);
+      b.onclick=()=>{if(!blocked)choose(d);};grid.append(b);
     }
     panel.append(grid,el('p','schedule-calendar-legend','Crossed-out dates cannot be selected.'));
     for(const b of constraints.markers)panel.append(el('p','schedule-calendar-legend','• '+b.label+': '+formatDate(boundaryDate(b,zone))));
-    panel.append(el('p','schedule-calendar-legend',reason(side,bounds)||'Choose a date. Crossed-out dates are unavailable.'));
     const done=el('button','schedule-calendar-done','Close calendar');done.type='button';done.onclick=close;panel.append(done);
   }
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
@@ -93,15 +100,8 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       clear[side].disabled=start.disabled||!date||!constraints.allowed(inherited,side,other(side));
       clear[side].title=clear[side].disabled&&date?'The inherited date would conflict with this schedule.':'Clear explicit date';
     }
-    const lines=[];
-    for(const b of constraints.markers)lines.push(b.label+': '+formatDate(boundaryDate(b,zone)));
-    if(constraints.childStart)lines.push('Start no later than '+lifecycleDate(constraints.childStart.value,zone)+' ('+constraints.childStart.name+'). Change that item first to move the start later.');
-    if(constraints.childEnd)lines.push('End no earlier than '+lifecycleDate(constraints.childEnd.value,zone)+' ('+constraints.childEnd.name+'). Change that item first to move the end earlier.');
-    for(const side of ['start','end'])if(inputs[side].value&&clear[side].disabled&&!start.disabled)lines.push('Clearing the '+(side==='end'?period.endInput.parentElement.textContent.trim().toLowerCase(): 'start date')+' would create a scheduling conflict.');
-    summary.textContent=lines.join(' • ');
-    summary.hidden=!lines.length;
     const a=getValue('start'),b=getValue('end'),valid=constraints.allowed(a,'start',b)&&constraints.allowed(b,'end',a);
-    status.textContent=valid?'':'The selected schedule conflicts with the dates above. Change the conflicting dates before saving.';
+    status.textContent=valid?'':'Resolve conflicting schedule dates before saving.';
     status.hidden=valid;
     // Keep the duration control limited to whole weeks whose computed end is
     // valid. The Clear button is the deliberate way to remove a stored end.
@@ -120,7 +120,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
         period.setWeekMarks(min,max);
       }else period.setWeekMarks(0,0);
     }else {range.disabled=true;period.setWeekMarks(0,0);}
-    if(active){renderCalendar(constraints);if(focus)(panel.querySelector('[aria-pressed="true"]:not(:disabled)')||panel.querySelector('.schedule-calendar-day:not(:disabled)')||panel.querySelector('.schedule-calendar-done'))?.focus();}
+    if(active){renderCalendar(constraints);if(focus)(panel.querySelector('[aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled)')||panel.querySelector('.schedule-calendar-day:not([aria-disabled="true"]):not(:disabled)')||panel.querySelector('.schedule-calendar-done'))?.focus();}
     onChange(valid);
     return valid;
   }
