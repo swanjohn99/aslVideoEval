@@ -22,17 +22,16 @@
 .schedule-slider-dates input[hidden]{display:none!important}
 .schedule-calendar-trigger{display:block;width:100%;min-height:40px;text-align:left;font:inherit}
 .schedule-calendar-trigger::after{content:' ▾';float:right}
-.schedule-calendar-context,.schedule-calendar-warning,.schedule-calendar-legend{font-size:.875rem;line-height:1.45;margin:0}
-.schedule-calendar-context{border-inline-start:3px solid #6b8ab1;padding-inline-start:.6rem}
+.schedule-calendar-warning,.schedule-calendar-legend{font-size:.875rem;line-height:1.45;margin:0}
 .schedule-calendar-warning{border-inline-start:3px solid #c7782a;padding-inline-start:.6rem;font-weight:600}
 .schedule-calendar{border:1px solid currentColor;border-radius:.55rem;padding:.65rem;display:flex;flex-direction:column;gap:.5rem;max-width:28rem}
-.schedule-calendar[hidden],.schedule-calendar-context[hidden],.schedule-calendar-warning[hidden]{display:none!important}
+.schedule-calendar[hidden],.schedule-calendar-warning[hidden]{display:none!important}
 .schedule-calendar-header{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .schedule-calendar-header button{min-width:40px;min-height:40px;font-size:1.35rem}
 .schedule-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.2rem}
 .schedule-calendar-weekday{text-align:center;font-size:.75rem;font-weight:600}
 .schedule-calendar .schedule-calendar-day{position:relative;min-width:0;min-height:38px;padding:.2rem 0;font-size:.9rem;text-align:center}
-.schedule-calendar-day:disabled{text-decoration:line-through;opacity:.55;cursor:not-allowed}
+.schedule-calendar-day[aria-disabled=true]{text-decoration:line-through;opacity:.55;cursor:not-allowed}
 .schedule-calendar-day[aria-pressed=true]{background:#3067ac;color:white;border-color:#3067ac;font-weight:700}
 .schedule-calendar-day.schedule-calendar-boundary{outline:2px solid #438465;outline-offset:-2px}
 .schedule-calendar-dot{position:absolute;bottom:0;right:3px;font-size:.65rem}
