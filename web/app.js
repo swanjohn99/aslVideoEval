@@ -4,6 +4,7 @@ import {createStudioNavigation, captureListPosition, restoreListPosition} from '
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {displayScheduleDate} from './schedule-dates.js';
+import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
@@ -1033,7 +1034,7 @@ function teacherActiveContent() {
     return item ? {kind:'lessons', id:item.id, title:item.title, course:item.course_name || unitDiscussionContext?.course?.name, review_counts:item.review_counts} : null;
   }
   const ctx = lmsAssignmentContext(state.session.assignment_id);
-  return ctx?.assignment?.class_blobs ? {kind:'assignments', id:ctx.assignment.id, title:ctx.assignment.title, course:ctx.course.name,review_counts:ctx.assignment.review_counts} : null;
+  return ctx?.assignment?.class_blobs ? {kind:'assignments', id:ctx.assignment.id, title:ctx.assignment.title, course:ctx.course.name,review_counts:ctx.assignment.review_counts,deadline:studioAssignmentDeadline(ctx.assignment,ctx.course.schedule_timezone)} : null;
 }
 function teacherContentKey(item) {return (item.kind === 'lessons' ? 'lesson:' : 'assignment:') + item.id;}
 function updateTeacherReviewCount(card,counts){
@@ -1059,6 +1060,13 @@ function teacherReviewCountsChanged(entry,counts){
     if(card.dataset.entryId===key)updateTeacherReviewCount(card,counts);
   }
 }
+function updateStudioContentDeadline(card,deadline){
+  const line=card.querySelector('.teacher-content-deadline');
+  line.hidden=!deadline;
+  line.textContent=deadline?.label||'';
+  line.title=deadline?.tooltip||'';
+  line.classList.toggle('is-closed',Boolean(deadline?.closed));
+}
 function teacherContentButton(item, expanded = false) {
   const card = $('studio-content-card-template').content.firstElementChild.cloneNode(true);
   card.dataset.entryId = teacherContentKey(item);
@@ -1070,6 +1078,7 @@ function teacherContentButton(item, expanded = false) {
   course.title = course.textContent; title.title = title.textContent;
   card.querySelector('.teacher-content-chevron').textContent = expanded ? '⌃' : '⌄';
   if(isLmsTeacher)updateTeacherReviewCount(card,item.review_counts);
+  updateStudioContentDeadline(card,item.deadline);
   return card;
 }
 function rememberTeacherListPosition() {
@@ -1100,7 +1109,10 @@ function syncTeacherContentPanel() {
     const existing = header.firstElementChild;
     if (existing?.dataset.entryId !== teacherContentKey(item) || existing.querySelector('.teacher-content-title')?.textContent !== (item.title || 'Untitled') || existing.querySelector('.teacher-content-class')?.textContent !== (item.course || 'Class')) {
       header.replaceChildren(teacherContentButton(item,true));
-    }else if(isLmsTeacher)updateTeacherReviewCount(existing,item.review_counts);
+    }else{
+      if(isLmsTeacher)updateTeacherReviewCount(existing,item.review_counts);
+      updateStudioContentDeadline(existing,item.deadline);
+    }
   } else header.replaceChildren();
 }
 // Delegate navigation clicks to the permanent panel.
@@ -1237,12 +1249,13 @@ function renderProgress(view = buildSubmissionView()) {
   // Skip unchanged simple compact lists; replacement chains keep their existing path.
   const compactItems = compact && !leadingPlaceholders.length && actual.length && actual.every(({type,item}) =>
     type === 'lesson' || (type === 'quiz' && lmsAssignmentContext(item.id)?.assignment?.class_blobs &&
-      !lmsAssignmentContext(item.id)?.assignment?.replacement_group_id))
+      (!lmsAssignmentContext(item.id)?.assignment?.replacement_group_id || lmsAssignmentContext(item.id)?.assignment?.replacement_group_id===item.id)))
     ? actual.map(({type,item}) => {
       const ctx = type === 'quiz' ? lmsAssignmentContext(item.id) : null;
       return {kind:type === 'lesson' ? 'lessons' : 'assignments',id:item.id,title:ctx?.assignment.title || item.title,
         course:ctx?.course.name || item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,
-        review_counts:ctx?.assignment.review_counts || item.review_counts};
+        review_counts:ctx?.assignment.review_counts || item.review_counts,
+        deadline:ctx?studioAssignmentDeadline(ctx.assignment,ctx.course.schedule_timezone):null};
     }) : null;
   const signature = compactItems ? JSON.stringify(compactItems) : null;
   if (signature && compactListSnapshots.get(list) === signature &&
@@ -1255,10 +1268,11 @@ function renderProgress(view = buildSubmissionView()) {
   if (signature) compactListSnapshots.set(list,signature); else compactListSnapshots.delete(list);
   const cards = actual.map(({type, item}, index) => {
     const position = index + leadingPlaceholders.length;
+    if (compactItems) return teacherContentButton(compactItems[index]);
     if (compact && type === 'lesson') return teacherContentButton({kind:'lessons',id:item.id,title:item.title,course:item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,review_counts:item.review_counts});
     if (compact && type === 'quiz') {
       const context = lmsAssignmentContext(item.id);
-      if (context?.assignment?.class_blobs) return teacherContentButton({kind:'assignments',id:item.id,title:context.assignment.title,course:context.course.name,review_counts:context.assignment.review_counts});
+      if (context?.assignment?.class_blobs) return teacherContentButton({kind:'assignments',id:item.id,title:context.assignment.title,course:context.course.name,review_counts:context.assignment.review_counts,deadline:studioAssignmentDeadline(context.assignment,context.course.schedule_timezone)});
     }
     if (type === 'quiz') return emptySubmissionCard(item.id, position);
     if (type === 'lesson') return unitLessonCard(item, position);
@@ -1283,13 +1297,23 @@ function renderProgress(view = buildSubmissionView()) {
     list.append(element('p', 'muted', tabbed?(lessonsActive?'No lessons available.':'No assignments or submissions yet.'):allParticipating ? 'No classes or submissions yet.' : 'No lessons or videos in this folder.'));
   if(cloudStorage&&!lessonsActive){
     const groups=new Map();
-    for(const tile of [...list.children]){
+    const entries=[...list.children].map(tile=>{
       const entry=tile.dataset.entryId||'';
-      const concrete=entry.startsWith('assignment:')?entry.slice(11):state.submissions.find(row=>row.id===entry||'submission:'+row.id===entry)?.assignment_id;
-      const context=lmsAssignmentContext(concrete);const groupId=context?.assignment.replacement_group_id;
-      if(!groupId)continue;
+      const assignmentId=entry.startsWith('assignment:')?entry.slice(11):state.submissions.find(row=>row.id===entry||'submission:'+row.id===entry)?.assignment_id;
+      const context=lmsAssignmentContext(assignmentId);
+      return {tile,assignmentId,context,groupId:context?.assignment.replacement_group_id};
+    });
+    const multiVersionGroups=studioMultiVersionGroups(entries);
+    for(const {tile,groupId,context} of entries){
+      if(!groupId||(compact&&!multiVersionGroups.has(groupId)))continue;
       let group=groups.get(groupId);
-      if(!group){group=element('section','assignment-chain');const root=lmsAssignmentContext(groupId)?.assignment||context.assignment;group.append(element('h3','assignment-chain-title',root.title));list.insertBefore(group,tile);groups.set(groupId,group);}
+      if(!group){
+        group=element('section','assignment-chain');
+        const root=lmsAssignmentContext(groupId)?.assignment||context.assignment;
+        group.append(element('h3','assignment-chain-title',compact?'Assignment versions':root.title));
+        if(compact)group.setAttribute('aria-label',root.title+' versions');
+        list.insertBefore(group,tile);groups.set(groupId,group);
+      }
       tile.classList.add('assignment-chain-child');group.append(tile);
     }
   }
