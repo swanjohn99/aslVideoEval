@@ -1,6 +1,6 @@
 import {createSliderPeriod} from '../../schedule-period-fields.js';
 import {scheduleDate,scheduleTimestamp,rebaseCalendarTimezone} from '../../schedule-dates.js';
-import {classesScheduleFields,lifecycleDate} from '../../schedule-summary.js';
+import {classesScheduleFields,lifecycleDate,scheduledEndLabel} from '../../schedule-summary.js';
 import {el,field,section} from './controls.js';
 import {mountScheduleCalendar} from '../../schedule-calendar.js';
 import {scheduleConstraints,scheduledFinalSubmission} from '../../../shared/classes-data/scheduling.js';
@@ -73,8 +73,8 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
       try{
         const days=daysValue(),due=getValue('end');
         const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:Object.hasOwn(period.changedEnd(),'end')||days!==(item.grace_days??0)||item.ends_at==null,timezone:currentZone()});
-        academicVal.textContent=due==null?'No due date':lifecycleDate(due,currentZone())+(!period.endInput.value?' (Same as unit)':'');
-        cutoffVal.textContent=preview.scheduled==null?'No final submission date':lifecycleDate(preview.scheduled,currentZone());
+        academicVal.textContent=due==null?'No due date':scheduledEndLabel(due,currentZone())+(!period.endInput.value?' (Same as unit)':'');
+        cutoffVal.textContent=preview.scheduled==null?'No final submission date':scheduledEndLabel(preview.scheduled,currentZone());
         manual.hidden=!preview.manual;
         manual.textContent=preview.manual?'Manual submission closure: '+lifecycleDate(item.closes_at,zone,'No cutoff')+'. This is separate from the scheduled final submission date.':'';
       }catch{academicVal.textContent='Invalid due date or grace period';cutoffVal.textContent='';manual.hidden=true;}
