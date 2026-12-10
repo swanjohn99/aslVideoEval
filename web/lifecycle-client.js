@@ -69,7 +69,9 @@ export function createLifecycleClient(storage) {
     storage.mediaUrls.set(id,urls.get(id));
     return urls.get(id);
   }
+  const isBlobAssignment=id=>lastData?.state.assignments.some(a=>a.id===id&&a.class_blobs);
   async function student(assignmentId, {localOnly = false} = {}) {
+    if(isBlobAssignment(assignmentId))throw new Error('This assignment uses the Classes response workflow.');
     await session.ready;
     if(students.has(assignmentId)) return students.get(assignmentId);
     const assignment=lastData?.state.assignments.find(a=>a.id===assignmentId)||{id:assignmentId};
@@ -439,7 +441,11 @@ export function createLifecycleClient(storage) {
     await session.ready;
     if(!session.store || !session.queueAvailable)throw new Error('Durable video storage could not start. Reload in current Chrome or Edge.');
     lastData=data;
-    if(storage.view==='participating'&&await refreshCapabilities())for(const assignment of data.state.assignments){
+    // BLOB assignments have their own response/comment stores. The retired
+    // final-intent API must not block startup or reconcile/delete their drafts.
+    for(const id of students.keys())if(isBlobAssignment(id))students.delete(id);
+    const legacyAssignments=data.state.assignments.filter(a=>!a.class_blobs);
+    if(storage.view==='participating'&&legacyAssignments.length&&await refreshCapabilities())for(const assignment of legacyAssignments){
       if(assignment.extra_time_seconds==null&&!assignment.quiz_question_count){
         const existing=students.get(assignment.id)?.snapshot();
         if(existing?.ordinary&&existing.identity.contentRevisionId!==assignment.content_revision_id)students.delete(assignment.id);
@@ -463,7 +469,7 @@ export function createLifecycleClient(storage) {
     if(storage.view==='participating') for(const record of drafts) {
       if(!record.target.startsWith('assignment:'))continue;
       const assignmentId=record.target.slice(11).split(':revision:')[0];
-      if(!data.state.assignments.some(a=>a.id===assignmentId))continue;
+      if(!legacyAssignments.some(a=>a.id===assignmentId))continue;
       // Unsubmitted legacy attachments and timed-attempt candidates must
       // never become visible submissions just because media was cached.
       if(!record.finalIntent && !record.studentDraft)continue;
@@ -542,6 +548,7 @@ export function createLifecycleClient(storage) {
       await session.ready;
       await refreshCapabilities();
       for(const [id,c] of students) {
+        if(isBlobAssignment(id))continue;
         const before=c.snapshot();
         if(!before.intent || before.intent.acknowledged && before.intent.mediaReady)continue;
         await c.recover();

@@ -9,7 +9,6 @@ import {loadStudentPreferences,loadStudentPreferencesRevision,saveStudentPrefere
 import {submissionDefaults} from '../submission-defaults.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
-const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 const PREFIX='/api/classes-data';
 const CLASS_LIMIT=MAX_PART_SIZE;
 const STUDENT_ASSETS_LIMIT=65_536;
@@ -24,7 +23,14 @@ const publicClassesUser=user=>({
   onboarding_pending:Boolean(user.onboarding_pending),
   ...submissionDefaults(user)
 });
-export const isClassesHost=(req,env)=>new URL(req.url).origin===ORIGIN&&env.APP_ORIGIN===ORIGIN;
+// The deployment's canonical HTTPS origin is authoritative for both environments.
+export const isClassesHost=(req,env)=>{
+  if(typeof env.APP_ORIGIN!=='string'||!env.APP_ORIGIN)return false;
+  try{
+    const configured=new URL(env.APP_ORIGIN);
+    return configured.protocol==='https:'&&(configured.origin===env.APP_ORIGIN||configured.origin+'/'===env.APP_ORIGIN)&&new URL(req.url).origin===configured.origin;
+  }catch{return false;}
+};
 
 export async function classesPage(req,env,resolveActor){
   if(!isClassesHost(req,env))return error('NOT_FOUND','Not found',404);
@@ -138,7 +144,7 @@ function decodeClassId(segment){
 
 export async function handleClasses(req,env,user,path){
   if(!isClassesHost(req,env))return error('NOT_FOUND','Not found',404);
-  if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes staging is not enabled.',503);
+  if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes data is not enabled.',503);
   if(!user?.id)return error('UNAUTHENTICATED','Sign in is required.',401);
   if(user.onboarding_pending)return error('FORBIDDEN','Complete account setup first.',403);
   const owner=user.id;

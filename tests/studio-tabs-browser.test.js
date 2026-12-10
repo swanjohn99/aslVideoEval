@@ -17,6 +17,12 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     const context=await browser.newContext({storageState,viewport:{width:1360,height:900}});
     const page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    const obsoleteStudentRequests=[];
+    if(view==='participating')page.on('request',request=>{
+      const path=new URL(request.url()).pathname;
+      if(/^\/api\/student\/assignments\/[^/]+\/(final|review|attempts|submit)$/.test(path)||path==='/api/student/re-record-check')
+        obsoleteStudentRequests.push(path);
+    });
     const params=new URLSearchParams({view,class:classId,unit:unitId,unit_lesson:lessonId,tab:'assignments'});
     await page.goto(new URL('/studio?'+params,base).href);
     const lessons=page.getByRole('tab',{name:/Lessons/}),assignments=page.getByRole('tab',{name:/Assignments/});
@@ -120,5 +126,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       assert.ok(await page.locator('#unit-comments-panel').isVisible() || await page.locator('#review-stage').isVisible());
     }
     assert.deepEqual(errors,[]);
+    assert.deepEqual(obsoleteStudentRequests,[],'BLOB Student Studio must not use retired submission routes');
+    assert.notEqual(await page.locator('#save-state').textContent(),'Connection failed');
   });
 }
