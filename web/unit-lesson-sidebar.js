@@ -5,10 +5,9 @@ export function unitTeachingEntries({classes=[],lessons=[]}={}) {
   classes.forEach((course,classIndex)=>(course.units||[]).forEach((unit,unitIndex)=>{
     groups.set(String(unit.id),{classIndex,unitIndex,className:course.name,unitName:unit.title});
   }));
-  const entries=[
-    ...lessons.filter(lesson=>lesson && (lesson.asset_id||lesson.pending_job_id||
-      (Array.isArray(lesson.description)&&lesson.description.length))).map(item=>({type:'lesson',item}))
-  ];
+  // The shared Studio projection owns visibility (including explicit draft
+  // isolation). Instructional content is optional for both item types.
+  const entries=lessons.filter(Boolean).map(item=>({type:'lesson',item}));
   const group=entry=>groups.get(String(entry.item.unit_id))||{
     classIndex:Number.MAX_SAFE_INTEGER,unitIndex:Number.MAX_SAFE_INTEGER,
     className:entry.item.course_name||'',unitName:entry.item.unit_title||''
