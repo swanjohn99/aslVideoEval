@@ -318,7 +318,7 @@ test('createStudentPreferencesStore: debounced autosave, offline persistence + r
   storeB.close();
 });
 
-test('server lesson comments & projection enforce future read-only and ended-class open lessons/assignments',async()=>{
+test('server lesson comments & projection enforce inherited lesson closures and assignment grace after class end',async()=>{
   const db=createD1();
   const now=1_760_000_000_000;
   const day=86_400_000;
@@ -372,10 +372,9 @@ test('server lesson comments & projection enforce future read-only and ended-cla
   );
 
   // 2. Ended (inactive) class with:
-  //    - unlimited lesson (ends_at: null) -> comments ALLOWED
-  //    - lesson with ends_at past class end -> comments ALLOWED
-  //    - lesson with ends_at in the past -> comments REJECTED (403)
-  //    - assignment with closes_at past class end -> comments ALLOWED
+  //    - inherited lesson end -> comments REJECTED (403)
+  //    - explicit lesson end within class -> comments REJECTED (403)
+  //    - assignment grace beyond class end -> comments ALLOWED
   const pastCourse=await seedClass({
     id:'class-past',
     title:'Past ASL',
@@ -389,28 +388,16 @@ test('server lesson comments & projection enforce future read-only and ended-cla
       publication_state:'published',
       items:[
         {id:'l-unlimited',type:'lesson',title:'Unlimited Lesson',publication_state:'published',ends_at:null},
-        {id:'l-extended',type:'lesson',title:'Extended Lesson',publication_state:'published',ends_at:now+3*day},
-        {id:'l-closed',type:'lesson',title:'Closed Lesson',publication_state:'published',ends_at:now-day},
-        {id:'a-extended',type:'assignment',title:'Extended Assignment',publication_state:'published',closes_at:now+3*day}
+        {id:'l-closed',type:'lesson',title:'Closed Lesson',publication_state:'published',ends_at:now-3*day},
+        {id:'a-extended',type:'assignment',title:'Extended Assignment',publication_state:'published',ends_at:now-2*day,grace_days:5,closes_at:now+3*day,close_origin:'scheduled'}
       ]
     }]
   });
 
-  const unlimitedSave=await saveStudentLessonComments(db,'student-1','l-unlimited',{
-    class_id:'class-past',
-    expected_student_revision:0,
-    client_request_id:'req-unlim',
-    comments:[{id:'c1',body:'Still open!',published:true,created_at:now}]
-  },now);
-  assert.equal(unlimitedSave.student_revision,1);
-
-  const extendedSave=await saveStudentLessonComments(db,'student-1','l-extended',{
-    class_id:'class-past',
-    expected_student_revision:0,
-    client_request_id:'req-ext',
-    comments:[{id:'c2',body:'Extended lesson comment',published:true,created_at:now}]
-  },now);
-  assert.equal(extendedSave.student_revision,1);
+  await assert.rejects(()=>saveStudentLessonComments(db,'student-1','l-unlimited',{
+    class_id:'class-past',expected_student_revision:0,client_request_id:'req-unlim',
+    comments:[{id:'c1',body:'Too late',published:true,created_at:now}]
+  },now),err=>err.status===403&&err.code==='PARTICIPATION_CLOSED');
 
   const assignSave=await saveStudentLessonComments(db,'student-1','a-extended',{
     class_id:'class-past',
@@ -444,12 +431,12 @@ test('server lesson comments & projection enforce future read-only and ended-cla
   const pastUnlimited=pastProj.units[0].lessons.find(l=>l.id==='l-unlimited');
   const pastClosed=pastProj.units[0].lessons.find(l=>l.id==='l-closed');
   const pastAssign=pastProj.units[0].assignments[0];
-  assert.equal(pastUnlimited.can_participate,true);
-  assert.equal(studentItemStatusBadge(pastUnlimited,pastProj,now).label,'Open');
+  assert.equal(pastUnlimited.can_participate,false);
+  assert.equal(studentItemStatusBadge(pastUnlimited,pastProj,now).label,'Closed');
   assert.equal(pastClosed.can_participate,false);
   assert.equal(studentItemStatusBadge(pastClosed,pastProj,now).label,'Closed');
   assert.equal(pastAssign.can_submit,true);
-  assert.equal(studentItemStatusBadge(pastAssign,pastProj,now).label,'Open');
+  assert.equal(studentItemStatusBadge(pastAssign,pastProj,now).label,'Late');
 
   assert.equal(
     studentStudioUrl({course:pastProj,unit:pastProj.units[0],item:pastAssign}),

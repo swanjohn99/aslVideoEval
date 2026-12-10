@@ -1,1 +1,1 @@
-export * from '../shared/schedule-dates.js';
+export * from '../shared/classes-data/schedule-dates.js';

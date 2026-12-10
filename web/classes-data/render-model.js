@@ -229,7 +229,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     case 'lifecycle':{
       need();const operation=command.operation;
-      if(!['draft','publish','publish_all','close'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
+      if(!['draft','publish','publish_all','close','reopen'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
       if(operation==='draft')entity.publication_state='draft';
       if(operation==='publish'||operation==='publish_all'){
         const instant=now();
@@ -241,6 +241,11 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         entity.publication_state='published';
         const check=record=>{if(record.type==='assignment')validateInstructionalContent({...record,publication_state:'published'});if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])check(child);};
         check(entity);
+      }
+      if(operation==='reopen'){
+        if(entity.type!=='assignment'||entity.close_origin!=='manual_close')fail('INVALID_EDIT','Only a manually closed assignment can be reopened.');
+        entity.close_origin='scheduled';
+        entity.closes_at=null;
       }
       if(operation==='close'){
         const instant=now();

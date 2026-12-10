@@ -182,7 +182,8 @@ function lifecycle(kind,item,course,enabled){
   const target=status.querySelector('summary');target.className='browser-status-target';target.dataset.publicationState=item.publication_state;target.setAttribute('aria-label','Publication options for '+item.title+', currently '+item.publication_state);
   primary.append(status);
   if(kind==='class'||kind==='unit')primary.append(button('Publish All',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'publish_all'})),'secondary',!enabled));
-  primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
+  if(kind==='assignment'&&item.close_origin==='manual_close')primary.append(button('Reopen submissions',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'reopen'})),'secondary',!enabled));
+  else primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
   host.append(date,primary);return host;
 }
 async function copyClassInvitation(course){

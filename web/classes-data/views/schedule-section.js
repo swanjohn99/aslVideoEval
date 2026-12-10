@@ -61,7 +61,11 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
     };
     grace.addEventListener('input',updateDeadline);updateDeadline();
     result.assignmentDeadline={element:extension,changedPatch(){
-      const days=daysValue();return days===(item.grace_days??0)?{}:{grace_days:days};
+      const days=daysValue();
+      const patch=changedPatch();
+      const due=(Object.hasOwn(patch,'ends_at')?patch.ends_at:item.ends_at)??effectiveSchedule(course,unit).end;
+      scheduledFinalSubmission(due,days,currentZone());
+      return days===(item.grace_days??0)?{}:{grace_days:days};
     }};
   }
   return result;

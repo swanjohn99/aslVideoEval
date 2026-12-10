@@ -62,5 +62,6 @@ test('assignment deadline preview preserves a stored manual cutoff and untouched
   assert.equal(result.actual,item.closes_at);
   assert.equal(result.scheduled,due+2*86400000);
   assert.equal(assignmentDeadlinePreview({closes_at:due},{due,grace:1,changed:false,timezone:'UTC'}).actual,due);
+  assert.equal(assignmentDeadlinePreview({closes_at:due,close_origin:'scheduled'},{due,grace:1,changed:false,timezone:'UTC'}).actual,due+86400000);
   assert.equal(assignmentDeadlinePreview({closes_at:due},{due:null,grace:1,changed:true,timezone:'UTC'}).actual,null);
 });

@@ -1,11 +1,12 @@
 import {fail} from './contracts.js';
-import {shiftCalendarDays,rebaseCalendarTimezone} from '../schedule-dates.js';
+import {shiftCalendarDays,rebaseCalendarTimezone} from './schedule-dates.js';
 
 const children=node=>Array.isArray(node?.units)?node.units:Array.isArray(node?.items)?node.items:[];
-const finite=value=>Number.isFinite(value)?value:null;
+const finite=value=>Number.isSafeInteger(value)&&Math.abs(value)<=8.64e15?value:null;
 const max=(a,b)=>a==null?b:b==null?a:Math.max(a,b);
 const min=(a,b)=>a==null?b:b==null?a:Math.min(a,b);
-const ownEnd=item=>item?.type==='assignment'&&Object.hasOwn(item,'due_at')?finite(item.due_at):finite(item?.ends_at);
+const rawEnd=item=>item?.type==='assignment'&&Object.hasOwn(item,'due_at')?item.due_at:item?.ends_at;
+const ownEnd=item=>finite(rawEnd(item));
 
 // Runtime bounds also protect students reading older, inconsistent schedules.
 export function effectiveSchedule(...nodes){
@@ -18,7 +19,7 @@ export function validateScheduleHierarchy(course){
   function visit(node,parent,parentNode){
     const start=finite(node?.starts_at),end=ownEnd(node);
     const bad=message=>fail((node?.title||node?.id||'Item')+': '+message,'INVALID_SCHEDULE',{entity_ids:[node?.id,parentNode?.id].filter(Boolean)});
-    if(node?.starts_at!=null&&start===null||node?.ends_at!=null&&end===null)bad('Choose valid schedule dates.');
+    if(node?.starts_at!=null&&start===null||rawEnd(node)!=null&&end===null)bad('Choose valid schedule dates.');
     if(start!=null&&end!=null&&end<start)bad('End date cannot precede start date.');
     if(parent){
       if(start!=null&&parent.start!=null&&start<parent.start||end!=null&&parent.start!=null&&end<parent.start)
@@ -42,7 +43,9 @@ export function validateScheduleHierarchy(course){
 export function scheduledFinalSubmission(due,grace=0,timezone='UTC'){
   if(due==null)return null;
   if(!Number.isSafeInteger(grace)||grace<0)throw new RangeError('Choose a nonnegative whole-day grace period.');
-  return grace===0?due:shiftCalendarDays(due,grace,timezone);
+  const cutoff=grace===0?due:shiftCalendarDays(due,grace,timezone);
+  if(finite(cutoff)==null)throw new RangeError('Final submission date is outside the supported calendar range.');
+  return cutoff;
 }
 
 export function participationWindow(course,unit,item){
@@ -66,7 +69,7 @@ export function refreshAssignmentCutoffs(course,previousCourse){
     if(item.type!=='assignment'||item.close_origin==='manual_close')continue;
     const before=previous.get(item.id),due=effectiveSchedule(course,unit,item).end;
     const oldDue=before?effectiveSchedule(previousCourse,before.unit,before.item).end:null;
-    if(!before||due!==oldDue||item.grace_days!==before.item.grace_days||course.timezone!==previousCourse?.timezone){
+    if(!before||due!==oldDue||item.ends_at!==before.item.ends_at||item.grace_days!==before.item.grace_days||course.timezone!==previousCourse?.timezone||before.item.close_origin==='manual_close'){
       item.closes_at=scheduledFinalSubmission(due,item.grace_days??0,course.timezone||'UTC');
       item.close_origin='scheduled';
     }

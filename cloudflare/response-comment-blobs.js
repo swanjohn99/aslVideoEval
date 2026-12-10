@@ -806,7 +806,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
 
 async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,now=Date.now()){
   const row=await db.prepare(`
-    SELECT b.student_data,b.teacher_revision AS class_revision
+    SELECT b.teacher_data,b.teacher_revision AS class_revision
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
     WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
@@ -815,7 +815,7 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     throw err('FORBIDDEN','You are not enrolled in this published class.',403);
   }
   let course=null;
-  try{course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);}catch{
+  try{course=await gunzipJson(row.teacher_data,null,MAX_CLASS_JSON_BYTES);}catch{
     throw err('FORBIDDEN','Published class data is unavailable.',403);
   }
   if(!course||typeof course!=='object')throw err('FORBIDDEN','Published class data is unavailable.',403);
@@ -833,6 +833,8 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     if(!isPublished(course,matchedUnit,matchedItem)){
       throw err('FORBIDDEN','This published item is unavailable.',403);
     }
+    if(matchedItem.type==='assignment'&&Array.isArray(matchedItem.submission_student_ids)&&matchedItem.submission_student_ids.length&&!matchedItem.submission_student_ids.includes(studentId))
+      throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
     const {start:effectiveStart,cutoff}=participationWindow(course,matchedUnit,matchedItem);
     if(effectiveStart!=null&&now<effectiveStart){
       throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
