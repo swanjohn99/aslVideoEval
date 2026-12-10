@@ -1767,7 +1767,21 @@ function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
   if (!force && lastRequestedStudentReviewAssignment === assignmentId) return Promise.resolve(checkedStudentReview);
   lastRequestedStudentReviewAssignment = assignmentId;
   const requestId = ++studentReviewCheckSequence;
-  const promise = storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'})
+  const blobAssignment=lmsAssignmentContext(assignmentId)?.assignment;
+  // The ordinary BLOB discussion owns its own thread locks; quiz/timed response
+  // status belongs to the response store, not the retired re-record endpoint.
+  if(blobAssignment?.class_blobs && !blobAssignment.quiz_question_count && blobAssignment.extra_time_seconds==null){
+    return Promise.resolve(null);
+  }
+  const readLock=blobAssignment?.class_blobs
+    ? async()=>{
+        const record=await storage.studentResponseStore.getResponse(assignmentId,{refresh:true});
+        const response=record?.server;
+        return {published:Boolean(response?.published_at),in_progress_locked:Boolean(response?.locked),
+          replacement_not_allowed:Boolean(response?.locked||response?.published_at)};
+      }
+    : ()=>storage.request(`/api/student/re-record-check?assignment_id=${encodeURIComponent(assignmentId)}`, {method:'GET'});
+  const promise = Promise.resolve().then(readLock)
     .then(async result => {
       if (requestId !== studentReviewCheckSequence || currentAssignment()?.id !== assignmentId) return null;
       const published = !!result.published;
@@ -1779,9 +1793,9 @@ function requestStudentReviewLockFromD1(assignmentId, {force = false} = {}) {
       // The lightweight D1 check controls Record/Upload immediately. Only a
       // review-status transition needs the full canonical workspace, including
       // published feedback and the published video's asset binding.
-      if ((original && (published !== !!original.published ||
+      if (!blobAssignment?.class_blobs && ((original && (published !== !!original.published ||
           (!published && inProgress !== !!original.in_progress_locked))) ||
-          (!original && (published || inProgress))) {
+          (!original && (published || inProgress)))) {
         await refreshCloudWorkspace();
       }
       return checkedStudentReview;
@@ -2296,7 +2310,7 @@ function renderStudentAssignmentLanding() {
       return;
     }
     const attempt = context.assignment.evaluation_attempt;
-    if (!attempt&&!context.assignment.response_policy?.history_only) {
+    if (!attempt&&!context.assignment.class_blobs&&!context.assignment.response_policy?.history_only) {
       // A teacher reset invalidates any pending recording from the previous attempt.
       const assignmentId = context.assignment.id;
       void storage.pendingSubmission(assignmentId).then(file => {
@@ -2320,7 +2334,15 @@ function renderStudentAssignmentLanding() {
         }).catch(error => console.warn('Timed evaluation recovery:', error.message));
       }
     }
-    if (usedAttempts < maxAttempts && !context.assignment.submission?.published && !context.assignment.submission?.locked) {
+    if(context.assignment.class_blobs){
+      // The old attempt API no longer exists. Do not start a recording or
+      // fabricate an attempt without server-enforced limits and a durable claim.
+      landing.append(element('p','timed-attempt-status','Timed evaluation is temporarily unavailable. Any existing recording remains saved on this device.'));
+      void storage.pendingSubmission(context.assignment.id).then(file=>{
+        if(file?.evaluationAttemptId&&landing.isConnected&&state?.session.assignment_id===context.assignment.id)
+          actions.append(videoDownloadButton({filename:file.name,getBlob:async()=>file,notify}));
+      }).catch(()=>{});
+    }else if (usedAttempts < maxAttempts && !context.assignment.submission?.published && !context.assignment.submission?.locked) {
       const start = button('Start evaluation', () => {
         start.disabled = true;
         void startTimedEvaluation({assignment:context.assignment, storage,
@@ -5818,7 +5840,17 @@ async function refreshResponsePermissions({reason='manual'}={}){
   if(passive&&lastPolicyAssignment===id&&Date.now()-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS)return;
   lastPolicyAssignment=id;lastPolicyRefreshAt=Date.now();
   policyRefreshFlight=(async()=>{
-    try{const result=await storage.request('/api/student/assignments/'+encodeURIComponent(id)+'/final',{method:'GET'});if(state.session.assignment_id!==id)return;
+    try{
+      if(lmsAssignmentContext(id)?.assignment?.class_blobs){
+        await refreshCloudWorkspace({reason});
+        if(state.session.assignment_id===id){
+          const assignment=lmsAssignmentContext(id)?.assignment;
+          if(assignment&&(assignment.quiz_question_count||assignment.extra_time_seconds!=null))
+            await requestStudentReviewLockFromD1(id,{force:true});
+        }
+        return;
+      }
+      const result=await storage.request('/api/student/assignments/'+encodeURIComponent(id)+'/final',{method:'GET'});if(state.session.assignment_id!==id)return;
       const policy=result.response_policy;if(!policy)return;
       if(storage.lifecycle){const controller=await storage.lifecycle.student(id);controller.applyServerUpdate(result);}
       const context=lmsAssignmentContext(id);if(context)context.assignment.response_policy=policy;
