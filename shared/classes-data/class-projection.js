@@ -16,8 +16,8 @@ function projectStudentStudyComments(comments){
     if(!c||typeof c!=='object'||c.status==='draft')continue;
     const next={...c};
     if(next.question&&typeof next.question==='object'){
-      const {correct_choice,...pubQuestion}=next.question;
-      void correct_choice;
+      const {correct_choice,correct_answer,...pubQuestion}=next.question;
+      void correct_choice;void correct_answer;
       next.question=pubQuestion;
     }
     visible.push(next);
@@ -139,7 +139,10 @@ export function collectStudentAssetIds(studentCourse){
       if(typeof item.asset_id==='string'&&item.asset_id.trim())ids.add(item.asset_id.trim());
       if(item.description!=null)collectDescriptionAssetIds(item.description,ids);
       for(const c of arrays(item.comments)){
-        if(c&&c.status!=='draft'&&typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
+        if(!c||c.status==='draft')continue;
+        if(typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
+        if(c.description!=null)collectDescriptionAssetIds(c.description,ids);
+        if(c.body!=null)collectDescriptionAssetIds(c.body,ids);
       }
     }
   }
