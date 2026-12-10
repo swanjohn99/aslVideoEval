@@ -135,6 +135,7 @@ One row per `class_id`:
     `X-Student-Assets-Signature`. The server checks canonical order in one pass and
     independently verifies the digest, then verifies ownership in D1 when needed.
     No student blob decompression is needed for this asset-set operation.
+  - **Target instructional model (not yet migrated):** extract video asset IDs and rich-text attachment IDs from published instructional comments and their authorized timed descendants, including resolved linked Library material where applicable. Do not depend on a standalone item-level primary video or description. Preserve separate discussion-media authorization and private/draft/version boundaries; do not grant class-wide asset access merely because an asset is referenced by a private reply. During migration keep legacy references authorized until their replacement comments are verified. See [class architecture](class-architecture.md).
   - Migration `0138_atomic_class_asset_sets.sql` persists only a verified 32-byte
     digest on the class row; transient reconciliation JSON is cleared within the
     same SQL transaction. Matching digests skip all association reconciliation;
