@@ -13,7 +13,7 @@ test('built Classes release caches its shell, Web Worker closure, and serves pag
     await mkdir(join(dir,'shared'),{recursive:true});
     await cp('shared/classes-data',join(dir,'shared/classes-data'),{recursive:true});
     const assets=await buildClassesOffline(dir);
-    for(const path of ['/favicon.svg','/cloud-portal.css?v=20261127-visible-select','/classes.css','/account-menu.css','/schedule-slider.css',
+    for(const path of ['/favicon.svg','/cloud-portal.css?v=20261127-visible-select','/classes.css','/account-menu.css','/schedule-slider.css','/ui-palette.css',
       '/classes-data/preview.js','/classes-data/offline-shell.js','/classes-data/workspace-store.js','/classes-data/classes-adapter.js',
       '/classes-data/workspace-compression-worker.js','/shared/classes-data/workspace-binary-limits.js',
       '/classes-data/views/node-editor.js','/shared/classes-data/model.js'])assert.ok(assets.includes(path),path);
