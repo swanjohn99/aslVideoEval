@@ -54,7 +54,7 @@ const defaultPublishedClassBytes=await gzipJsonBytes({
   ]
 });
 
-function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
+function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec('PRAGMA foreign_keys = ON;');
@@ -91,7 +91,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
     bind:(...next)=>makeStatement(sql,next),
     all:async()=>{queries.push(sql);return {results:db.prepare(sql).all(...params)};},
     first:async()=>{queries.push(sql);return db.prepare(sql).get(...params)??null;},
-    run:async()=>{queries.push(sql);const r=db.prepare(sql).run(...params);return {meta:{changes:r.changes}};}
+    run:async()=>{queries.push(sql);beforeRun?.(sql,db);const r=db.prepare(sql).run(...params);return {meta:{changes:r.changes}};}
   });
   const env={
     APP_ORIGIN:origin,
@@ -824,4 +824,91 @@ test('draft feedback does not invalidate a locked student response; publication 
   assert.equal(revised.responses[0].published_feedback_revision,6);
   await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
   assert.deepEqual(await list(4),{sync_revision:4,unchanged:true});
+});
+
+
+test('student save consolidates initial reads; accepted replay precedes lock and deadline checks but requires enrollment',async t=>{
+  const {call,db,queries}=setupEnv(t);
+  const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
+    client_request_id:'once',patch:{written:{text:'Accepted'}}};
+  const submit=()=>call('/student/responses/a1',{method:'POST',body});
+  queries.length=0;
+  assert.equal((await submit()).status,200);
+  const reads=()=>queries.filter(sql=>/^\s*SELECT\b/i.test(sql));
+  assert.equal(reads().length,1);
+  assert.match(reads()[0],/LEFT JOIN assignment_response_blobs/);
+  db.prepare("UPDATE assignment_response_blobs SET locked=1 WHERE assignment_id='a1' AND student_id='student-a'").run();
+  const closed=await gzipJsonBytes({id:'c1',publication_state:'published',units:[]});
+  db.prepare("UPDATE class_blobs SET teacher_data=?,student_data=?,teacher_revision=2,student_revision=2,last_save_id='s2' WHERE class_id='c1'").run(closed,closed);
+  queries.length=0;
+  const replay=await submit();
+  assert.equal(replay.status,200);
+  assert.equal((await replay.json()).replayed,true);
+  assert.equal(reads().length,1);
+  db.prepare("DELETE FROM class_blob_memberships WHERE user_id='student-a'").run();
+  assert.equal((await submit()).status,403);
+});
+
+test('student response save rejects cross-class replay and updates',async t=>{
+  const {call,db}=setupEnv(t);
+  const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
+    client_request_id:'once',patch:{written:{text:'Accepted'}}};
+  assert.equal((await call('/student/responses/a1',{method:'POST',body})).status,200);
+  db.prepare("INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at) VALUES('c2','teacher-1',1,1,1,'s1',?,?,0,1000)").run(defaultPublishedClassBytes,defaultPublishedClassBytes);
+  db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m3','c2','a@example.edu','student-a',1000)").run();
+  for(const request of [{...body,class_id:'c2'},{...body,class_id:'c2',client_request_id:'new',expected_student_revision:1}]){
+    const result=await call('/student/responses/a1',{method:'POST',body:request});
+    assert.equal(result.status,403);
+  }
+  assert.equal(db.prepare("SELECT student_revision FROM assignment_response_blobs WHERE assignment_id='a1'").get().student_revision,1);
+});
+
+test('guarded student first insert rejects enrollment revoked after validation',async t=>{
+  const {call,db}=setupEnv(t,{beforeRun(sql,db){
+    if(/INSERT INTO assignment_response_blobs/.test(sql)){
+      db.prepare("DELETE FROM class_blob_memberships WHERE user_id='student-a'").run();
+    }
+  }});
+  const res=await call('/student/responses/a1',{method:'POST',body:{class_id:'c1',assignment_version:'v1',expected_student_revision:0,
+    client_request_id:'new',patch:{written:{text:'No longer authorized'}}}});
+  assert.equal(res.status,403);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM assignment_response_blobs').get().n,0);
+});
+
+test('guarded student update rejects a class revision change after validation',async t=>{
+  const {call,db}=setupEnv(t,{beforeRun(sql,db){
+    if(/UPDATE assignment_response_blobs\s+SET submitted_data/.test(sql)){
+      db.prepare("UPDATE class_blobs SET teacher_revision=2,last_save_id='s2' WHERE class_id='c1'").run();
+    }
+  }});
+  const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
+    client_request_id:'first',patch:{written:{text:'First'}}};
+  assert.equal((await call('/student/responses/a1',{method:'POST',body})).status,200);
+  const res=await call('/student/responses/a1',{method:'POST',body:{...body,expected_student_revision:1,client_request_id:'next'}});
+  assert.equal(res.status,409);
+  assert.equal((await res.json()).error.code,'REVISION_CONFLICT');
+  assert.equal(db.prepare("SELECT student_revision FROM assignment_response_blobs WHERE assignment_id='a1'").get().student_revision,1);
+});
+
+test('lesson authorization uses one class lookup and denies nonmembers and unknown items',async t=>{
+  const {call,db,queries}=setupEnv(t);
+  for(const user of [teacher,studentA]){
+    queries.length=0;
+    const res=await call('/lessons/l1/comments?class_id=c1',{user});
+    assert.equal(res.status,200);
+    assert.equal((await res.json()).teacher_id,teacher.id);
+    assert.equal(queries.filter(sql=>/FROM class_blobs\b|JOIN class_blobs\b/.test(sql)).length,1);
+  }
+  const body={class_id:'c1',expected_student_revision:0,client_request_id:'invalid',comments:[{id:'c',body:'Comment'}]};
+  assert.equal((await call('/lessons/unknown/student-comments',{method:'POST',body})).status,403);
+  db.prepare("DELETE FROM class_blob_memberships WHERE user_id='student-a'").run();
+  assert.equal((await call('/lessons/l1/comments?class_id=c1')).status,403);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lesson_student_comment_blobs').get().n,0);
+});
+
+test('student comment saves fail closed on corrupt class data',async t=>{
+  const {call,db}=setupEnv(t,{classBytes:new Uint8Array([1,2,3])});
+  const body={class_id:'c1',expected_student_revision:0,client_request_id:'invalid',comments:[{id:'c',body:'Comment'}]};
+  assert.equal((await call('/lessons/l1/student-comments',{method:'POST',body})).status,403);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lesson_student_comment_blobs').get().n,0);
 });

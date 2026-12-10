@@ -40,26 +40,46 @@ async function isClassTeacher(db,userId,classId){
   return Boolean(row);
 }
 
-async function isEnrolledStudent(db,userId,classId){
-  const row=await db.prepare(`
-    SELECT 1 FROM class_blob_memberships m
-    JOIN class_blobs b ON b.class_id=m.class_id
-    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-  `).bind(classId,userId).first();
-  return Boolean(row);
+// Recheck authorization in the same SQL statement as the write: the class
+// revision pins the document validated by the Worker, and membership can change
+// independently of the document.
+const studentWriteGuard=`EXISTS (
+  SELECT 1 FROM class_blob_memberships m
+  JOIN class_blobs b ON b.class_id=m.class_id
+  WHERE m.class_id=? AND m.user_id=? AND b.teacher_revision=?
+    AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+)`;
+const participationConflict=()=>err('REVISION_CONFLICT','Class participation or submission changed concurrently. Your local draft is preserved.',409);
+
+async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=null,requestId=null,assignmentVersion=null,expectedRevision=null){
+  // Keep the standalone start path small; save loads response and enrollment
+  // together. Skip the teacher BLOB for replay/conflict paths.
+  const row=assignmentId===null
+    ?await db.prepare(`
+      SELECT b.teacher_data,b.teacher_revision AS class_revision
+      FROM class_blob_memberships m
+      JOIN class_blobs b ON b.class_id=m.class_id
+      WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    `).bind(classId,studentId).first()
+    :await db.prepare(`
+      SELECT b.teacher_revision AS class_revision,
+        CASE WHEN r.assignment_id IS NULL OR (
+          r.class_id=b.class_id AND r.locked=0
+          AND r.last_student_request_id IS NOT ?
+          AND r.assignment_version=? AND r.student_revision=?
+        ) THEN b.teacher_data ELSE NULL END AS teacher_data,
+        r.assignment_id,r.student_id,r.class_id,r.assignment_version,r.started_at,
+        r.submitted_at,r.student_revision,r.last_student_request_id,r.locked,r.submitted_data
+      FROM class_blob_memberships m
+      JOIN class_blobs b ON b.class_id=m.class_id
+      LEFT JOIN assignment_response_blobs r ON r.assignment_id=? AND r.student_id=m.user_id
+      WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    `).bind(requestId,assignmentVersion,expectedRevision,assignmentId,classId,studentId).first();
+  if(!row)throw err('FORBIDDEN','You are not enrolled in this published class.',403);
+  return row;
 }
 
-async function verifyStudentAssignmentParticipation(db,studentId,classId,assignmentId,assignmentVersion,now){
-  const row=await db.prepare(`
-    SELECT b.teacher_data
-    FROM class_blob_memberships m
-    JOIN class_blobs b ON b.class_id=m.class_id
-    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-  `).bind(classId,studentId).first();
-  if(!row){
-    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
-  }
-  const course=await gunzipJson(row.teacher_data,null,MAX_CLASS_JSON_BYTES);
+function validateAssignmentParticipation(course,studentId,assignmentId,assignmentVersion,now){
   let matchedUnit=null;
   let matchedItem=null;
   for(const unit of Array.isArray(course?.units)?course.units:[]){
@@ -117,21 +137,29 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
     throw err('INVALID_REQUEST','Invalid assignment start parameters.',400);
   }
   const db=primary(database);
-  await verifyStudentAssignmentParticipation(db,studentId,class_id,assignment_id,assignment_version,now);
+  const context=await loadStudentAssignmentContext(db,studentId,class_id);
+  validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignment_id,assignment_version,now);
   await db.prepare(`
     INSERT OR IGNORE INTO assignment_response_blobs(
       assignment_id,student_id,class_id,assignment_version,
       started_at,submitted_at,student_revision,teacher_revision,
       published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data,updated_at
-    ) VALUES(?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?)
-  `).bind(assignment_id,studentId,class_id,assignment_version,now,now).run();
+    ) SELECT ?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?
+    WHERE ${studentWriteGuard}
+  `).bind(assignment_id,studentId,class_id,assignment_version,now,now,class_id,studentId,context.class_revision).run();
 
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
            student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,updated_at
     FROM assignment_response_blobs
-    WHERE assignment_id=? AND student_id=?
-  `).bind(assignment_id,studentId).first();
+    WHERE assignment_id=? AND student_id=? AND class_id=? AND ${studentWriteGuard}
+  `).bind(assignment_id,studentId,class_id,class_id,studentId,context.class_revision).first();
+  if(!row)throw participationConflict();
+  if(row.assignment_version!==assignment_version){
+    throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved.',409,{
+      server_assignment_version:row.assignment_version
+    });
+  }
   return row;
 }
 
@@ -300,17 +328,12 @@ export async function saveStudentResponse(
     throw err('INVALID_REQUEST','Invalid student submission request.',400);
   }
   const db=primary(database);
-  if(!await isEnrolledStudent(db,studentId,class_id)){
-    throw err('FORBIDDEN','You are not enrolled in this published class.',403);
+  const context=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,
+    client_request_id,assignment_version,expected_student_revision);
+  const existing=context.assignment_id===null?null:context;
+  if(existing&&existing.class_id!==class_id){
+    throw err('FORBIDDEN','This response does not belong to this class.',403);
   }
-
-  const existing=await db.prepare(`
-    SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,teacher_revision,last_student_request_id,published_at,locked,
-           submitted_data,updated_at
-    FROM assignment_response_blobs
-    WHERE assignment_id=? AND student_id=?
-  `).bind(assignmentId,studentId).first();
 
   // Idempotent retry of the exact latest accepted student request.
   if(existing&&existing.last_student_request_id===client_request_id){
@@ -343,7 +366,7 @@ export async function saveStudentResponse(
     });
   }
 
-  await verifyStudentAssignmentParticipation(db,studentId,class_id,assignmentId,assignment_version,now);
+  validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignmentId,assignment_version,now);
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const nextData=applyStudentPatch(currentData,patch,now);
@@ -351,21 +374,26 @@ export async function saveStudentResponse(
   const nextRevision=currentRev+1;
 
   if(!existing){
-    try{
-      await db.prepare(`
-        INSERT INTO assignment_response_blobs(
-          assignment_id,student_id,class_id,assignment_version,
-          started_at,submitted_at,student_revision,teacher_revision,
-          last_student_request_id,published_at,locked,
-          submitted_data,teacher_feedback_data,published_feedback_data,updated_at
-        ) VALUES(?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?)
-      `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now).run();
-    }catch(e){
-      // Race with concurrent insert/start: recheck idempotency or report conflict.
-      const raced=await db.prepare(
-        'SELECT student_revision,last_student_request_id,submitted_at,started_at,submitted_data,locked,assignment_version FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?'
-      ).bind(assignmentId,studentId).first();
-      if(raced?.last_student_request_id===client_request_id){
+    const inserted=await db.prepare(`
+      INSERT INTO assignment_response_blobs(
+        assignment_id,student_id,class_id,assignment_version,
+        started_at,submitted_at,student_revision,teacher_revision,
+        last_student_request_id,published_at,locked,
+        submitted_data,teacher_feedback_data,published_feedback_data,updated_at
+      ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?
+      WHERE ${studentWriteGuard}
+      ON CONFLICT(assignment_id,student_id) DO NOTHING
+    `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,
+      class_id,studentId,context.class_revision).run();
+    if(!inserted?.meta?.changes){
+      // A simultaneous first save may have succeeded. Recheck current enrollment
+      // before acknowledging it, without applying the new-save deadline checks.
+      const raced=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,
+        client_request_id,assignment_version,expected_student_revision);
+      if(raced.assignment_id!==null&&raced.class_id!==class_id){
+        throw err('FORBIDDEN','This response does not belong to this class.',403);
+      }
+      if(raced.assignment_id!==null&&raced.last_student_request_id===client_request_id){
         return {
           assignment_id:assignmentId,student_id:studentId,class_id,
           assignment_version:raced.assignment_version,started_at:raced.started_at,
@@ -373,18 +401,18 @@ export async function saveStudentResponse(
           locked:Boolean(raced.locked),submitted_data:await gunzipJson(raced.submitted_data,null),replayed:true
         };
       }
-      throw err('REVISION_CONFLICT','A newer submission was saved concurrently. Your local draft is preserved.',409,{
-        student_revision:raced?.student_revision??0
-      });
+      throw participationConflict();
     }
   }else{
     const result=await db.prepare(`
       UPDATE assignment_response_blobs
       SET submitted_data=?,submitted_at=?,student_revision=?,last_student_request_id=?,updated_at=?
-      WHERE assignment_id=? AND student_id=? AND student_revision=? AND locked=0
-    `).bind(compressed,now,nextRevision,client_request_id,now,assignmentId,studentId,currentRev).run();
+      WHERE assignment_id=? AND student_id=? AND class_id=? AND assignment_version=?
+        AND student_revision=? AND locked=0 AND ${studentWriteGuard}
+    `).bind(compressed,now,nextRevision,client_request_id,now,assignmentId,studentId,class_id,assignment_version,currentRev,
+      class_id,studentId,context.class_revision).run();
     if(!result?.meta?.changes){
-      throw err('REVISION_CONFLICT','This submission changed or was locked concurrently. Your local draft is preserved.',409);
+      throw participationConflict();
     }
   }
 
@@ -651,15 +679,19 @@ export async function setStudentThreadReview(database,teacherId,lessonId,student
 }
 
 async function authorizeLessonReader(db,userId,classId,lessonId){
-  if(await isClassTeacher(db,userId,classId))return {isTeacher:true,assignment:false};
-  const row=await db.prepare(`SELECT b.student_data FROM class_blob_memberships m
-    JOIN class_blobs b ON b.class_id=m.class_id
-    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0`).bind(classId,userId).first();
+  const row=await db.prepare(`
+    SELECT b.teacher_id,CASE WHEN b.teacher_id=? THEN NULL ELSE b.student_data END AS student_data
+    FROM class_blobs b
+    LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=? AND b.teacher_id<>?
+    WHERE b.class_id=? AND b.marked_for_deletion=0
+      AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
+  `).bind(userId,userId,userId,classId,userId).first();
+  if(row?.teacher_id===userId)return {isTeacher:true,assignment:false,teacherId:row.teacher_id};
   if(row){
     const course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);
     for(const unit of course?.units||[]){
       const item=(unit.items||[]).find(item=>item.id===lessonId);
-      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment'};
+      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment',teacherId:row.teacher_id};
     }
   }
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
@@ -711,7 +743,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
     throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
   }
   const db=primary(database);
-  const {isTeacher,assignment}=await authorizeLessonReader(db,userId,classId,lessonId);
+  const {isTeacher,assignment,teacherId:classTeacherId}=await authorizeLessonReader(db,userId,classId,lessonId);
 
   if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id))))throw err('INVALID_REQUEST','Invalid student thread selection.',400);
   const teacherRow=await db.prepare(
@@ -730,8 +762,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
     (restricted?' AND student_id=?':'')+clause+' ORDER BY student_id'
   ).bind(lessonId,classId,...(restricted?[userId]:[]),...(allowedIds||[])).all()).results||[];
 
-  const classRow=await db.prepare('SELECT teacher_id FROM class_blobs WHERE class_id=?').bind(classId).first();
-  const teacherId=teacherRow?.teacher_id||classRow?.teacher_id||null;
+  const teacherId=teacherRow?.teacher_id||classTeacherId;
   const userNames=await resolveUserNames(db,[teacherId,...studentRows.map(r=>r.student_id)]);
 
   const rawTeacherComments=includeTeacher&&teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
@@ -774,7 +805,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
 
 async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,now=Date.now()){
   const row=await db.prepare(`
-    SELECT b.student_data
+    SELECT b.student_data,b.teacher_revision AS class_revision
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
     WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
@@ -783,8 +814,10 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     throw err('FORBIDDEN','You are not enrolled in this published class.',403);
   }
   let course=null;
-  try{course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);}catch{return;}
-  if(!course||typeof course!=='object')return;
+  try{course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);}catch{
+    throw err('FORBIDDEN','Published class data is unavailable.',403);
+  }
+  if(!course||typeof course!=='object')throw err('FORBIDDEN','Published class data is unavailable.',403);
   if(course.publication_state!=='published'){
     throw err('FORBIDDEN','This class is not published.',403);
   }
@@ -813,9 +846,10 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     }else if(matchedItem.ends_at!==null&&matchedItem.ends_at!==undefined&&now>=matchedItem.ends_at){
       throw err('PARTICIPATION_CLOSED','This lesson is closed for participation.',403);
     }
-  }else if(now<courseStart){
-    throw err('PARTICIPATION_NOT_OPEN','This class has not started yet.',403);
+  }else{
+    throw err('FORBIDDEN','This published item is unavailable.',403);
   }
+  return row.class_revision;
 }
 
 export async function saveStudentLessonComments(
@@ -830,12 +864,13 @@ export async function saveStudentLessonComments(
     throw err('INVALID_REQUEST','Invalid student comment save request.',400);
   }
   const db=primary(database);
-  await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
+  const classRevision=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
   const validated=validateCommentArray(comments,{requireTarget:false});
 
   const existing=await db.prepare(
-    'SELECT student_revision,last_student_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
+    'SELECT class_id,student_revision,last_student_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
   ).bind(lessonId,studentId).first();
+  if(existing&&existing.class_id!==class_id)throw err('FORBIDDEN','This comment thread does not belong to this class.',403);
   if(existing&&existing.last_student_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,student_revision:existing.student_revision,replayed:true};
   }
@@ -850,20 +885,25 @@ export async function saveStudentLessonComments(
   const nextRevision=currentRev+1;
 
   if(!existing){
-    await db.prepare(`
+    const result=await db.prepare(`
       INSERT INTO lesson_student_comment_blobs(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
         last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature
-      ) VALUES(?,?,?,1,0,?,?,NULL,?,?,?)
-    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature).run();
+      ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?
+      WHERE ${studentWriteGuard}
+      ON CONFLICT(lesson_id,student_id) DO NOTHING
+    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,
+      class_id,studentId,classRevision).run();
+    if(!result?.meta?.changes)throw participationConflict();
   }else{
     const result=await db.prepare(`
       UPDATE lesson_student_comment_blobs
       SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
         reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
         published_comment_count=?,published_comment_signature=?
-      WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=?
-    `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,lessonId,studentId,class_id,currentRev).run();
+      WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard}
+    `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,lessonId,studentId,class_id,currentRev,
+      class_id,studentId,classRevision).run();
     if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
   }
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
