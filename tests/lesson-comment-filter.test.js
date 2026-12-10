@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isStudioInstruction,showStudioCommentAuthor,studioStageAuthor,studioParticipationStart,studioParticipationMessage,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
+import {isStudioInstruction,showStudioCommentAuthor,studioStageAuthor,studioParticipationStart,studioParticipationEnd,studioParticipationMessage,studioResponseButtonLabel,studioParticipationNextChange,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
     {id:'instruction',is_teacher:true,instruction:true,created_at:40},{id:'prompt',is_prompt:true,is_teacher:true,created_at:99},
@@ -131,4 +131,28 @@ test('future participation tooltip uses effective start rather than leaf start',
   assert.match(src,/quickBar\.tabIndex=0/);
   assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\)\) return/);
   assert.match(src,/clearTimeout\(participationTimer\)/);
+});
+
+test('student assignment response button uses the effective start and actual cutoff in class timezone',()=>{
+  const start=Date.UTC(2027,0,2,2),due=Date.UTC(2027,0,3,2),end=Date.UTC(2027,0,5,2);
+  const assignment={is_assignment:true,starts_at:start-86400000,release_at:start,due_at:due,closes_at:end,schedule_timezone:'America/New_York'};
+  const date=t=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:assignment.schedule_timezone}).format(t);
+  assert.equal(studioResponseButtonLabel(assignment,{now:start-1}),'Starts on '+date(start));
+  assert.match(studioParticipationMessage(assignment,{now:start-1}),/You can add a response once the assignment opens/);
+  assert.equal(studioParticipationNextChange(assignment,{now:start-1}),start);
+  assert.equal(studioResponseButtonLabel(assignment,{now:start}),'+ Add response');
+  assert.equal(studioResponseButtonLabel(assignment,{now:due}),'+ Add response');
+  assert.equal(studioParticipationNextChange(assignment,{now:due}),end);
+  assert.equal(studioParticipationEnd(assignment,{now:end}),end);
+  assert.equal(studioResponseButtonLabel(assignment,{now:end}),'Ended on '+date(end));
+  assert.match(studioParticipationMessage(assignment,{now:end}),/New responses are no longer accepted/);
+  assert.equal(studioParticipationNextChange(assignment,{now:end}),null);
+  assert.equal(studioResponseButtonLabel({...assignment,closes_at:null},{now:end}),'+ Add response');
+  assert.equal(studioResponseButtonLabel(assignment,{now:end,isTeacher:true}),'+ Add comment');
+  assert.equal(studioParticipationEnd(assignment,{now:end,isTeacher:true}),null);
+  assert.equal(studioResponseButtonLabel({...assignment,is_assignment:false},{now:end}),'+ Add comment');
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(src,/openBtn\.textContent=studioResponseButtonLabel\(selected,options\)/);
+  assert.match(src,/studioParticipationNextChange\(selected,\{isTeacher\}\)/);
+  assert.match(src,/item\.starts_at,item\.ends_at,item\.closes_at/);
 });

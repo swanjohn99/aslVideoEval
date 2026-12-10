@@ -49,14 +49,41 @@ export function studioParticipationStart(item,{isTeacher=false,now=Date.now()}={
   const start=Number(raw);
   return raw!=null&&Number.isFinite(start)&&start>now?start:null;
 }
-export function studioParticipationMessage(item,options){
+// An assignment's own cutoff includes the scheduled grace period or manual close.
+// Do not substitute a parent class end or the academic due date.
+function assignmentCutoff(item,{isTeacher=false}={}){
+  if(isTeacher||!item?.is_assignment)return null;
+  const raw=item.closes_at;
+  const end=Number(raw);
+  return raw!=null&&raw!==''&&Number.isFinite(end)?end:null;
+}
+export function studioParticipationEnd(item,{isTeacher=false,now=Date.now()}={}){
+  const cutoff=assignmentCutoff(item,{isTeacher});
+  return cutoff!==null&&now>=cutoff?cutoff:null;
+}
+function participationDate(item,timestamp,includeTime){
+  const format={dateStyle:'medium',...(includeTime?{timeStyle:'short'}:{}),timeZone:item.schedule_timezone||'UTC'};
+  try{return new Intl.DateTimeFormat(undefined,format).format(timestamp);}
+  catch{return new Intl.DateTimeFormat(undefined,{...format,timeZone:'UTC'}).format(timestamp);}
+}
+export function studioParticipationMessage(item,options={}){
   const start=studioParticipationStart(item,options);
-  if(start===null)return '';
-  let date;
-  try{
-    date=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:item.schedule_timezone||'UTC'}).format(start);
-  }catch{
-    date=new Date(start).toLocaleString();
-  }
-  return 'Class participation starts on '+date+' ('+(item.schedule_timezone||'UTC')+').';
+  const end=studioParticipationEnd(item,options);
+  if(start!==null)return 'Class participation starts on '+participationDate(item,start,true)+' ('+(item.schedule_timezone||'UTC')+').'+
+    (item.is_assignment?' You can add a response once the assignment opens.':'');
+  if(end!==null)return 'Assignment participation ended on '+participationDate(item,end,true)+' ('+(item.schedule_timezone||'UTC')+'). New responses are no longer accepted.';
+  return '';
+}
+export function studioResponseButtonLabel(item,options={}){
+  if(options.isTeacher||!item?.is_assignment)return '+ Add comment';
+  const start=studioParticipationStart(item,options);
+  if(start!==null)return 'Starts on '+participationDate(item,start,false);
+  const end=studioParticipationEnd(item,options);
+  return end!==null?'Ended on '+participationDate(item,end,false):'+ Add response';
+}
+export function studioParticipationNextChange(item,{isTeacher=false,now=Date.now()}={}){
+  const start=studioParticipationStart(item,{isTeacher,now});
+  const cutoff=assignmentCutoff(item,{isTeacher});
+  const dates=[start,cutoff].filter(value=>value!==null&&value>now);
+  return dates.length?Math.min(...dates):null;
 }
