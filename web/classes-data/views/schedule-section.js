@@ -45,7 +45,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
   calendar.refresh();
   function changedPatch(){
-    if(!calendar.valid())throw Error('Resolve the conflicting schedule dates shown in the Schedule section before saving.');
+    if(!calendar.valid())throw Error('Resolve conflicting schedule dates before saving.');
     const patch={};
     if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,currentZone());
     const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,currentZone(),true,currentDeadline());
