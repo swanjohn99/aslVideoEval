@@ -1,5 +1,6 @@
-import {scheduleDate, scheduleTimestamp, calendarDayDelta, shiftCalendarDays, normalizeScheduleTimezone, normalizeDeadlineTime} from './schedule-dates.js';
-import {lifecycleDate} from './schedule-summary.js';
+import {scheduleDate, scheduleTimestamp, calendarDayDelta, normalizeScheduleTimezone, normalizeDeadlineTime} from './schedule-dates.js';
+import {lifecycleDate,scheduledEndLabel} from './schedule-summary.js';
+import {scheduledFinalSubmission} from '../shared/classes-data/scheduling.js';
 import {createSliderPeriod} from './schedule-period-fields.js';
 
 const node=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
@@ -58,10 +59,10 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
         const due=dueChanged?scheduleTimestamp(patch.end,zone,true,deadline):item.ends_at;
         const grace=Number(fields.get('grace_days').value);
         const stored=item.closes_at??null, manual=item.close_origin==='manual_close';
-        const proposed=manual?stored:dueChanged||graceChanged?shiftCalendarDays(due,grace,zone):stored;
-        preview.append(node('p','Academic due: '+lifecycleDate(due,zone,'No due date')+' · Grace: '+grace+' calendar days.'));
+        const proposed=manual?stored:dueChanged||graceChanged?scheduledFinalSubmission(due,grace,zone):stored;
+        preview.append(node('p','Academic due: '+scheduledEndLabel(due,zone,'No due date')+' · Grace: '+grace+' calendar days.'));
         preview.append(node('p','Submission closes (stored'+(manual?' manual cutoff':'')+'): '+lifecycleDate(stored,timezone,'No cutoff')));
-        if(proposed!==stored||dueChanged||graceChanged)preview.append(node('p','Proposed submission closes: '+lifecycleDate(proposed,zone,'No cutoff')+(manual?' (manual cutoff preserved)':'')+'.'));
+        if(proposed!==stored||dueChanged||graceChanged)preview.append(node('p','Proposed submission closes: '+(manual?lifecycleDate(proposed,zone,'No cutoff'):scheduledEndLabel(proposed,zone,'No cutoff'))+(manual?' (manual cutoff preserved)':'')+'.'));
       }
     }catch(error){preview.append(node('p',error.message));}
   }
