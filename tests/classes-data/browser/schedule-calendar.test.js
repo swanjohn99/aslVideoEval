@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scheduleConstraints} from '../../../web/schedule-calendar.js';
+import {scheduleConstraints,blockedDateReason} from '../../../web/schedule-calendar.js';
 import {scheduleTimestamp} from '../../../web/schedule-dates.js';
 const t=d=>scheduleTimestamp('2027-01-'+String(d).padStart(2,'0'),'UTC');
 const assignment={id:'a',type:'assignment',title:'Final project',starts_at:t(13),ends_at:t(22),grace_days:30,closes_at:t(29)};
@@ -47,4 +47,21 @@ test('unbounded sides do not invent restrictions and replacement versions are in
   const parent=scheduleConstraints({kind:'unit',item:u,course:c});
   assert.equal(parent.allowed(t(14),'end',null),false);
   assert.equal(parent.childEnd.name,'Version 2');
+});
+
+test('blocked date tooltips describe only the violated boundary and never include item names',()=>{
+  const child=scheduleConstraints({kind:'assignment',item:assignment,course});
+  const reason=(c,value,side,other)=>blockedDateReason(value,side,other,c,'UTC');
+  const parentStart=reason(child,t(10),'start',t(22));
+  assert.match(parentStart,/^Blocked because the parent unit starts on /);
+  assert.ok(!parentStart.includes('Unit 1'));
+  assert.match(reason(child,t(25),'end',t(13)),/^Blocked because the parent unit ends on /);
+  assert.match(reason(child,t(23),'start',t(22)),/^Blocked because this item ends on /);
+  const parent=scheduleConstraints({kind:'unit',item:unit,course});
+  const descendant=reason(parent,t(14),'start',t(24));
+  assert.match(descendant,/^Blocked because one of the assignments starts on /);
+  assert.ok(!descendant.includes('Final project'));
+  assert.match(reason(parent,t(21),'end',t(11)),/^Blocked because one of the assignments ends on /);
+  const root=scheduleConstraints({kind:'class',item:course,course});
+  assert.match(reason(root,t(12),'start',t(29)),/^Blocked because one of the units starts on /);
 });
