@@ -242,6 +242,9 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
   const app=readFileSync(new URL('../../../web/app.js',import.meta.url),'utf8');
   const discussion=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  const studioHtml=readFileSync(new URL('../../../web/index.html',import.meta.url),'utf8');
+  const studioTemplate=studioHtml.match(/<template id="studio-discussion-template">([\s\S]*?)<\/template>/)?.[1];
+  assert.ok(studioTemplate,'Studio discussion template exists');
   assert.match(entry,/studioEditUrl/);
   assert.match(entry,/!isLinkedLibraryItem\(item\)/);
   assert.match(entry,/button\('Edit in Studio'/);
@@ -255,14 +258,20 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.doesNotMatch(discussion,/Previous \$\{unitKindLabel\}|Next \$\{unitKindLabel\}/);
   assert.doesNotMatch(discussion,/data-stage-banner|Back to prompt|'s note/);
   assert.doesNotMatch(discussion,/data-edit-title-btn|data-title-editor|data-toggle-item-publish/);
+  assert.match(studioTemplate,/data-open-composer/);
   assert.match(discussion,/data-open-composer/);
   assert.doesNotMatch(discussion,/data-quick-record|quickRecordBtn/);
+  assert.doesNotMatch(studioTemplate,/data-quick-record|data-stage-banner|data-edit-title-btn|data-title-editor|data-toggle-item-publish/);
+  assert.match(studioTemplate,/data-record-feedback/);
   assert.match(discussion,/data-record-feedback/);
+  assert.match(studioTemplate,/data-upload-feedback/);
   assert.match(discussion,/data-upload-feedback/);
-  assert.match(discussion,/class="unit-stage-composer"/);
+  assert.match(studioTemplate,/class="unit-stage-composer"/);
+  assert.match(discussion,/cloneTemplate\(\x27studio-discussion-template\x27\)/);
   assert.match(discussion,/createVideoThumbnailTile/);
   assert.ok(
-    discussion.indexOf('data-quick-bar') < discussion.indexOf('<div class="unit-comment-list" data-comments></div>'),
+    studioTemplate.includes('data-quick-bar') && studioTemplate.includes('data-comments') &&
+    studioTemplate.indexOf('data-quick-bar') < studioTemplate.indexOf('data-comments'),
     'Right-panel Add comment/instructions action should appear above the comments list'
   );
   assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);

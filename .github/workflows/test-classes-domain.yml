@@ -1,0 +1,37 @@
+name: Classes and instructional content tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'cloudflare/**'
+      - 'shared/**'
+      - 'migrations*/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/test-classes-domain.yml'
+      - '.github/workflows/deploy-staging.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test Classes workspace and browser domain
+        run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/release-verification.test.mjs tests/grant.test.js
+      - name: Test shared instructional content and assessment contracts
+        run: node --test tests/classes-data/integration/instructional-content.test.js
+      - name: Test Studio HTML-first scaffold
+        run: node --test tests/studio-html-first.test.js

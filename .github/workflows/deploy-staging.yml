@@ -35,10 +35,6 @@ jobs:
             package-lock.json
             slide-recorder/package-lock.json
       - run: npm ci
-      - name: Test Classes workspace and browser domain
-        run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/release-verification.test.mjs tests/grant.test.js
-      - name: Test shared instructional content and assessment contracts
-        run: node --test tests/classes-data/integration/instructional-content.test.js
       - run: npm run build:cloudflare
         env:
           CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
