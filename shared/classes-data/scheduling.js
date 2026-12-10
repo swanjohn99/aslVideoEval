@@ -1,5 +1,5 @@
 import {fail} from './contracts.js';
-import {shiftCalendarDays,rebaseCalendarTimezone} from './schedule-dates.js';
+import {shiftCalendarDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp} from './schedule-dates.js';
 
 const children=node=>Array.isArray(node?.units)?node.units:Array.isArray(node?.items)?node.items:[];
 const finite=value=>Number.isSafeInteger(value)&&Math.abs(value)<=8.64e15?value:null;
@@ -141,7 +141,13 @@ export function scheduleConstraints({kind,item,course,unit:parentUnit,timezone=c
     const {lower,upper}=limits(side,other);
     return (!lower||value>=lower.value)&&(!upper||value<=upper.value);
   }
-  return {parentStart,parentEnd,childStart,childEnd,limits,allowed,markers,
+  // A publication instant may be later than the normal date-only start time.
+  // Selecting its local calendar date must not open a child before its parent.
+  function startForDate(date){
+    const value=scheduleTimestamp(date,timezone);
+    return value!=null&&parentStart&&value<parentStart.value&&scheduleDate(parentStart.value,timezone)===date?parentStart.value:value;
+  }
+  return {parentStart,parentEnd,childStart,childEnd,limits,allowed,markers,startForDate,
     inherited:side=>(side==='start'?parentStart:parentEnd)?.value??null};
 }
 
