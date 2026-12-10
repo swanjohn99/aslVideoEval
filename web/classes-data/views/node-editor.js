@@ -32,7 +32,7 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   const classSettings=kind==='class'?(factories.classSettings||createClassSettingsSection)(item,classOptions):null;
   const schedule=(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{});
   const sections=[schedule];
-  if(classSettings)sections.push(classSettings);
+  if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
     sections.push((factories.assessment||createAssessmentEditor)(item));
     sections.push(schedule.assignmentDeadline);
