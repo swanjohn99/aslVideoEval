@@ -104,6 +104,15 @@ One row per `class_id`:
 
 ## Student Studio
 
+- Student asset metadata uses an independent browser-generated key: its own
+  asset revision and each authorized class ID plus asset revision, not content
+  revisions or active status. Actual link, visible metadata and availability
+  changes bump only affected counters atomically. No per-student fan-out or
+  asset scans on revision checks. Cache the revision snapshot from the asset
+  response's own SQL statement, only after success. On known class-scope
+  changes with a failed asset request, discard stale metadata and retry.
+  Remote media authorization remains unchanged.
+
 - **Per-class IndexedDB store (`web/classes-data/student-studio-store.js`):**
   Keyed by `class_id` across all teachers the student is enrolled with, reusing
   `createIndexedClassStorage` and browser Web Worker gunzip (`decodeStudentClass`).

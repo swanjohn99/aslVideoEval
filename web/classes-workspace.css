@@ -315,3 +315,46 @@ body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.content-ou
 body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>:is(.browser-end-cell,.browser-status-cell,.hierarchy-row-actions){grid-row:2}
 body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.assignment-upload-status{grid-row:3}
 @media(max-width:760px){body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.hierarchy-row-actions{grid-row:3}body.cloud-classes-mode .teacher-content-outline:has(.inline-rename)>.assignment-upload-status{grid-row:4}}
+
+/* Student Classes: use the shared outline cells, not the teacher edit/action
+   grid. Nested rows retain the same track boundaries; only the name is indented. */
+body.cloud-classes-mode.classes-student-mode .student-browser{
+  --browser-date-width:minmax(0,210px);
+  --browser-status-width:90px;
+  --browser-action-width:124px;
+  --student-outline-columns:minmax(0,1fr) var(--browser-date-width) var(--browser-status-width) var(--browser-action-width);
+  container-type:inline-size;
+}
+body.cloud-classes-mode.classes-student-mode .student-browser :is(.classes-student-outline,.browser-sort-header){
+  display:grid;grid-template-columns:var(--student-outline-columns);gap:8px 10px;align-items:center;min-width:0;padding:10px 8px;
+}
+body.cloud-classes-mode.classes-student-mode .student-browser :is(.class-expanded-panel,.unit-expanded-panel,.teaching-units,.ordered-teaching-content,.ordered-content-group){
+  margin-inline:0;padding-inline:0;min-width:0;
+}
+body.cloud-classes-mode.classes-student-mode .student-browser .teaching-unit{margin-inline:0;padding-inline:0;min-width:0}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-name-cell{
+  grid-column:1;grid-row:1;display:flex;align-items:center;flex-wrap:nowrap;gap:6px;min-width:0;
+}
+body.cloud-classes-mode.classes-student-mode .unit-accordion-row>.browser-name-cell{padding-inline-start:18px}
+body.cloud-classes-mode.classes-student-mode .classes-student-content-row>.browser-name-cell{padding-inline-start:42px}
+body.cloud-classes-mode.classes-student-mode .browser-name-cell>:is(.accordion-toggle,.content-kind,.classes-class-badge,.class-favorite){flex:none}
+body.cloud-classes-mode.classes-student-mode .browser-name-cell>:is(.classes-student-title,.classes-student-item-title){
+  flex:1 1 0;min-width:0;white-space:normal;overflow-wrap:anywhere;text-overflow:clip;
+}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-end-cell{grid-column:2;grid-row:1;display:block;min-width:0;overflow-wrap:anywhere}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-status-cell{grid-column:3;grid-row:1;min-width:0}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.hierarchy-row-actions{grid-column:4;grid-row:1;display:flex;justify-content:flex-end;min-width:0}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.hierarchy-row-actions>button{width:auto;min-height:36px;max-width:100%;white-space:normal}
+body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-secondary-metadata{grid-column:1/-1;grid-row:2;min-width:0}
+body.cloud-classes-mode.classes-student-mode .student-browser .browser-sort-header{padding-block:6px}
+@container(max-width:760px){
+  body.cloud-classes-mode.classes-student-mode .student-browser .classes-student-outline{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-name-cell{grid-column:1/-1;grid-row:1;flex-wrap:wrap}
+  body.cloud-classes-mode.classes-student-mode .unit-accordion-row>.browser-name-cell{padding-inline-start:12px}
+  body.cloud-classes-mode.classes-student-mode .classes-student-content-row>.browser-name-cell{padding-inline-start:24px}
+  body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-end-cell{grid-column:1;grid-row:2}
+  body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-status-cell{grid-column:2;grid-row:2}
+  body.cloud-classes-mode.classes-student-mode .classes-student-outline>.hierarchy-row-actions{grid-column:1/-1;grid-row:3;justify-content:flex-start}
+  body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-secondary-metadata{grid-column:1/-1;grid-row:4}
+  body.cloud-classes-mode.classes-student-mode .student-browser .browser-sort-header{grid-template-columns:minmax(0,1fr) auto auto}
+}

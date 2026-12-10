@@ -21,7 +21,7 @@ const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
-const m0139=await readFile(new URL('../../../migrations-personal/0139_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
 
 async function gzipJsonBytes(value){
   const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -67,7 +67,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes}={}){
   db.exec(m0133);
   db.exec('CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL)');
   db.exec(m0136);
-  db.exec(m0139);
+  db.exec(m0140);
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
