@@ -93,10 +93,10 @@ export function decorateMenuIcons(root){
   }
 }
 
-export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels=false}={}){
-  host.classList.toggle('student-browser',results.some(match=>!!match.course.student_organization));
+export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels=false,studentOutline=false}={}){
+  host.classList.toggle('student-browser',studentOutline||results.some(match=>!!match.course.student_organization));
   const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);decorateBrowserBranch(row,match.course,{preserveScheduleLabels});return row;}));
+  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);if(!studentOutline)decorateBrowserBranch(row,match.course,{preserveScheduleLabels});return row;}));
   decorateMenuIcons(host);
   if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
 }
@@ -122,6 +122,21 @@ export function browserScheduleCell(control){
   const cell=el('div','browser-end-cell');
   if(control)cell.append(control);
   return cell;
+}
+
+// A read-only outline is already laid out by the student adapter. The cells
+// use the same schedule/status/action vocabulary as the teacher outline.
+export function studentOutlineCells(row,{name,schedule,status,actions,metadata=null}){
+  row.classList.add('browser-outline-row','classes-student-outline');
+  name.classList.add('browser-name-cell');
+  const end=browserScheduleCell(schedule);
+  const state=el('div','browser-status-cell');state.append(status);
+  row.append(name,end,state,actions);
+  if(metadata){
+    metadata.classList.add('browser-secondary-metadata');
+    row.append(metadata);
+  }
+  return row;
 }
 
 // Content rows use the same live status disclosure and action menu as their parents.

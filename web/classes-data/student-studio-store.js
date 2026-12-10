@@ -6,6 +6,23 @@ import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-bin
 const API_PREFIX='/api/classes-data';
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
 export const STUDENT_SYNC_MAX_AGE_MS=45_000;
+
+// Version the key so previously cached teacher-wide keys cannot match.
+function assetKey(own,pairs){
+  if(!validRevision(own)||!Array.isArray(pairs)||pairs.some(pair=>
+    !Array.isArray(pair)||typeof pair[0]!=='string'||!validRevision(pair[1])))
+    throw Error('Invalid student asset revisions');
+  return JSON.stringify(['class-assets-v1',own,[...pairs].sort((a,b)=>a[0].localeCompare(b[0]))]);
+}
+function classAssetKey(list){
+  return assetKey(list.own_assets_revision,list.map(c=>[c.class_id,c.assets_revision]));
+}
+function sameClassAssetScope(a,b){
+  try{
+    const x=JSON.parse(a),y=JSON.parse(b);
+    return x[0]===y[0]&&JSON.stringify(x[2])===JSON.stringify(y[2]);
+  }catch{return false;}
+}
 const localSyncLocks=new Map();
 function withSyncLock(name,lockManager,task){
   if(lockManager?.request)return lockManager.request(name,task);
@@ -47,10 +64,12 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
           class_id:item.class_id,
           active:item.active===0?0:1,
           revision:item.revision,
+          assets_revision:item.assets_revision,
           updated_at:item.updated_at??null
         };
       });
-      if(typeof data.assets_revision_key==='string')list.assets_revision_key=data.assets_revision_key;
+      list.own_assets_revision=data.own_assets_revision;
+      classAssetKey(list);
       return list;
     },
     async readClass(classId){
@@ -69,14 +88,14 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
       return {class_id:classId,active:active===0?0:1,revision,course};
     },
     async readAssets(){
-      const res=await fetchImpl(API_PREFIX+'/student/assets',{credentials:'same-origin',cache:'no-store'});
+      const res=await fetchImpl(API_PREFIX+'/student/assets?asset_revisions=1',{credentials:'same-origin',cache:'no-store'});
       if(!res.ok){
         const body=await res.json().catch(()=>({}));
         throw Object.assign(Error(body?.error?.message||'Student asset metadata failed'),body?.error||{},{status:res.status});
       }
       const data=await res.json();
       if(!Array.isArray(data?.assets))throw Error('Invalid student asset metadata');
-      return data.assets;
+      return {assets:data.assets,revisionKey:assetKey(data.own_assets_revision,data.class_asset_revisions)};
     }
   };
 }
@@ -120,7 +139,7 @@ export function createStudentStudioStore({
       const localClasses=local.classes||{};
       const remoteRevisions=await transport.readRevisions();
       const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
-      let changed=false;
+      let changed=false,missingClass=false;
 
       // Evict classes no longer returned (unenrollment, unpublish, or deletion).
       for(const localId of Object.keys(localClasses)){
@@ -138,6 +157,7 @@ export function createStudentStudioStore({
         }
         const downloaded=await transport.readClass(remote.class_id);
         if(!downloaded){
+          missingClass=true;
           if(existing){
             await db.updateClass(remote.class_id,()=>null);
             changed=true;
@@ -154,24 +174,27 @@ export function createStudentStudioStore({
         changed=true;
       }
 
-      // Refresh indexed asset metadata only on cold start or when enrolled class revisions changed.
-      const classKey=remoteRevisions
-        .map(item=>`${item.class_id}:${item.revision}:${item.active}`)
-        .sort()
-        .join('|');
-      const assetsRevisionKey=typeof remoteRevisions.assets_revision_key==='string'
-        ?JSON.stringify([classKey,remoteRevisions.assets_revision_key]):classKey;
-      const hasCachedAssets=Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===assetsRevisionKey;
+      // Class content changes do not invalidate independent asset metadata.
+      const assetsRevisionKey=classAssetKey(remoteRevisions);
+      const cachedKey=local.meta?.assets_revision_key;
+      const hasCachedAssets=Array.isArray(local.meta?.assets)&&cachedKey===assetsRevisionKey;
       let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       let assetsChanged=false;
-      if(forceAssets||changed||!hasCachedAssets){
+      if(forceAssets||missingClass||!hasCachedAssets){
         try{
           const downloaded=await transport.readAssets();
-          await db.updateMeta(meta=>({...meta,assets:downloaded,assets_revision_key:assetsRevisionKey}));
-          assetsChanged=JSON.stringify(downloaded)!==JSON.stringify(assets);
-          assets=downloaded;
+          // Store the actual snapshot key, not the earlier revision-check key.
+          await db.updateMeta(meta=>({...meta,assets:downloaded.assets,assets_revision_key:downloaded.revisionKey}));
+          assetsChanged=JSON.stringify(downloaded.assets)!==JSON.stringify(assets);
+          assets=downloaded.assets;
         }catch(error){
-          // Keep previously cached asset metadata if asset metadata lookup fails transiently.
+          // A known class-access change may revoke cached metadata. Discard
+          // the stale collection if the newly authorized refresh failed.
+          if(missingClass||!sameClassAssetScope(cachedKey,assetsRevisionKey)){
+            assetsChanged=assets.length>0;
+            assets=[];
+            await db.updateMeta(meta=>({...meta,assets:[],assets_revision_key:null}));
+          }
           console.warn('Student asset metadata refresh deferred:',error.message);
         }
       }
@@ -182,7 +205,7 @@ export function createStudentStudioStore({
       const next=extractSnapshot(await db.readAll());
       const event={type:'student-sync-completed',changed:changed||assetsChanged,syncedAt};
       try{if(!closed)channel?.postMessage(event);}catch{}
-      return {...next,assets,changed,synced:true};
+      return {...next,assets,changed:changed||assetsChanged,synced:true};
   }
 
   return {

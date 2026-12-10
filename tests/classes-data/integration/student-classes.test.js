@@ -35,11 +35,11 @@ function createD1(){
   // Asset-set triggers depend on the production asset tables and the scoped
   // class revision trigger introduced by 0135.
   sqlite.exec(`
-    CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL);
+    CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,kind TEXT,filename TEXT,mime TEXT,size INTEGER,metadata_json TEXT,archive_expires_at INTEGER,archive_deleted_at INTEGER);
     CREATE TABLE rich_text_attachments(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL);
     CREATE TABLE media_workflows(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,asset_id TEXT,status TEXT NOT NULL);
   `);
-  for(const file of ['0135_teacher_sync_efficiency.sql','0138_atomic_class_asset_sets.sql']){
+  for(const file of ['0135_teacher_sync_efficiency.sql','0138_atomic_class_asset_sets.sql','0139_student_class_asset_revisions.sql']){
     sqlite.exec(readFileSync(new URL('../../../migrations-personal/'+file,import.meta.url),'utf8'));
   }
   const wrap=statement=>({

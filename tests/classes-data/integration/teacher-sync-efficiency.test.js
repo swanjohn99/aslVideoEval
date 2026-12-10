@@ -26,9 +26,13 @@ const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
 const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_class_asset_sets.sql',import.meta.url),'utf8');
+const m0139=await readFile(new URL('../../../migrations-personal/0139_student_class_asset_revisions.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
+
+const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+const m0141=await readFile(new URL('../../../migrations-personal/0141_selective_inactive_sync_triggers.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -77,6 +81,9 @@ function setupSqliteEnv(t){
   db.exec(m0135);
   db.exec(m0136);
   db.exec(m0138);
+  db.exec(m0139);
+  db.exec(m0140);
+  db.exec(m0141);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -402,38 +409,73 @@ test('0136: student response index, revision triggers and unchanged request skip
   queries.length=0;
   assert.deepEqual(await response('/student/responses/revisions?known_revision=1'),{sync_revision:1,unchanged:true});
   assert.ok(!queries.some(q=>q.includes('FROM assignment_response_blobs')));
-  db.prepare("UPDATE assignment_response_blobs SET teacher_revision=1 WHERE assignment_id='a1' AND student_id='s1'").run();
-  const updated=await response('/student/responses/revisions?known_revision=1');
-  assert.equal(updated.sync_revision,2);
+  db.prepare("UPDATE assignment_response_blobs SET teacher_revision=1,updated_at=200 WHERE assignment_id='a1' AND student_id='s1'").run();
+  queries.length=0;
+  assert.deepEqual(await response('/student/responses/revisions?known_revision=1'),{sync_revision:1,unchanged:true});
+  assert.ok(!queries.some(q=>q.includes('FROM assignment_response_blobs')));
+  db.prepare("UPDATE assignment_response_blobs SET locked=1 WHERE assignment_id='a1' AND student_id='s1'").run();
+  const locked=await response('/student/responses/revisions?known_revision=1');
+  assert.equal(locked.sync_revision,2);
+  assert.equal(locked.responses[0].locked,true);
+  db.prepare("UPDATE assignment_response_blobs SET published_feedback_revision=1,published_at=200 WHERE assignment_id='a1' AND student_id='s1'").run();
+  const updated=await response('/student/responses/revisions?known_revision=2');
+  assert.equal(updated.sync_revision,3);
+  assert.equal(updated.responses[0].published_feedback_revision,1);
   assert.equal(updated.responses[0].teacher_revision,1);
   db.prepare("DELETE FROM assignment_response_blobs WHERE assignment_id='a1' AND student_id='s1'").run();
-  const removed=await response('/student/responses/revisions?known_revision=2');
-  assert.equal(removed.sync_revision,3);
+  const removed=await response('/student/responses/revisions?known_revision=3');
+  assert.equal(removed.sync_revision,4);
   assert.deepEqual(removed.responses,[]);
 });
 
-test('0136: enrolled asset key changes on archive metadata and class-asset link changes',async t=>{
+test('0139: class assets invalidate independently of content and unrelated teacher assets',async t=>{
   const {db,env}=setupSqliteEnv(t);
-  await saveClassViaRoute(env,await makeCourse('asset-class','Asset class'));
+  const course=await makeCourse('asset-class','Asset class');
+  await saveClassViaRoute(env,course);
+  await saveClassViaRoute(env,await makeCourse('other-class','Other class'));
   db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m','asset-class','s@example.edu','s1',100)").run();
-  db.prepare("INSERT INTO assets(id,owner_id) VALUES('v1',?)").run(teacher.id);
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('v1',?),('other',?),('mine','s1')").run(teacher.id,teacher.id);
   const student={...teacher,id:'s1',studio_view:'participating'};
-  const read=async()=>{
-    const url=new URL(prefix+'/student/classes/revisions?asset_revisions=1',origin);
+  const read=async(path='/student/classes/revisions?asset_revisions=1')=>{
+    const url=new URL(prefix+path,origin);
     const res=await handleClasses(new Request(url),env,student,url.pathname);
     assert.equal(res.status,200);
     return res.json();
   };
-  const first=await read();
+  const key=async()=>{const r=await read();return [r.own_assets_revision,r.classes.map(c=>[c.class_id,c.assets_revision])];};
+  const first=await key();
+  db.prepare("INSERT INTO class_blob_assets(class_id,asset_id) VALUES('other-class','other')").run();
+  db.prepare("UPDATE assets SET filename='other.mp4' WHERE id='other'").run();
+  assert.deepEqual(await key(),first);
+  await saveClassViaRoute(env,{...course,title:'Renamed'},{baseRevision:1,saveId:'rename'});
+  assert.deepEqual(await key(),first);
   db.prepare("INSERT INTO class_blob_assets(class_id,asset_id) VALUES('asset-class','v1')").run();
-  const linked=await read();
-  assert.notEqual(first.assets_revision_key,linked.assets_revision_key);
-  assert.deepEqual(first.classes,linked.classes);
+  const linked=await key();
+  assert.notDeepEqual(linked,first);
+  const snapshot=await read('/student/assets?asset_revisions=1');
+  assert.deepEqual([snapshot.own_assets_revision,snapshot.class_asset_revisions],linked);
+  assert.deepEqual(snapshot.assets.map(a=>a.id),['mine','v1']);
   db.prepare("UPDATE assets SET archive_expires_at=123 WHERE id='v1'").run();
-  const archived=await read();
-  assert.notEqual(linked.assets_revision_key,archived.assets_revision_key);
+  const archived=await key();
+  assert.notDeepEqual(archived,linked);
+  db.prepare("UPDATE assets SET metadata_json=json_set(metadata_json,'$.irrelevant',1) WHERE id='v1'").run();
+  assert.deepEqual(await key(),archived);
+  db.prepare("INSERT INTO media_workflows(id,asset_id,status) VALUES('w','v1','uploading')").run();
+  const blocked=await key();
+  assert.notDeepEqual(blocked,archived);
+  assert.deepEqual((await read('/student/assets?asset_revisions=1')).assets.map(a=>a.id),['mine']);
+  db.prepare("UPDATE media_workflows SET status='committed' WHERE id='w'").run();
+  const committed=await key();
+  assert.notDeepEqual(committed,blocked);
   db.prepare("DELETE FROM class_blob_assets WHERE class_id='asset-class' AND asset_id='v1'").run();
-  assert.notEqual(archived.assets_revision_key,(await read()).assets_revision_key);
+  const unlinked=await key();
+  assert.notDeepEqual(unlinked,committed);
+  db.prepare("UPDATE assets SET filename='mine-new.mp4' WHERE id='mine'").run();
+  const ownChanged=await key();
+  assert.notEqual(ownChanged[0],unlinked[0]);
+  assert.deepEqual(ownChanged[1],unlinked[1]);
+  db.prepare("DELETE FROM class_blob_memberships WHERE id='m'").run();
+  assert.deepEqual((await key())[1],[]);
 });
 
 test('student response sync acknowledges only successful downloads and preserves queued work on unchanged checks',async()=>{
@@ -463,15 +505,15 @@ test('student response sync acknowledges only successful downloads and preserves
 
 test('student asset cache retries after failed download and notices owner revision changes',async()=>{
   const storage=createMemoryClassStorage();
-  let key='owners:1',calls=0,fail=false;
+  let key=1,calls=0,fail=false;
   const store=createStudentStudioStore({accountId:'s1',storage,transport:{
-    async readRevisions(){const list=[];list.assets_revision_key=key;return list;},
-    async readAssets(){calls++;if(fail)throw Error('offline');return [{id:key}];}
+    async readRevisions(){const list=[];list.own_assets_revision=key;return list;},
+    async readAssets(){calls++;if(fail)throw Error('offline');return {assets:[{id:'owners:'+key}],revisionKey:JSON.stringify(['class-assets-v1',key,[]])};}
   }});
   await store.sync();
   await store.sync();
   assert.equal(calls,1);
-  key='owners:2';fail=true;
+  key=2;fail=true;
   assert.deepEqual((await store.sync()).assets,[{id:'owners:1'}]);
   fail=false;
   assert.deepEqual((await store.sync()).assets,[{id:'owners:2'}]);
@@ -543,4 +585,41 @@ test('student passive permission refreshes propagate the reason to shared class 
   assert.match(app,/refreshResponsePermissions\(\{reason:'visibility'\}\)/);
   assert.match(app,/await refreshCloudWorkspace\(\{reason\}\)/);
   assert.match(app,/lastPolicyAssignment===id&&Date\.now\(\)-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS/);
+});
+
+test('selective sync triggers preserve asset visibility and skip no-op archived activity updates',async t=>{
+  const {db}=setupSqliteEnv(t);
+  const owner='sync-owner';
+  const revision=()=>db.prepare('SELECT assets_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(owner)?.assets_revision||0;
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('sync-asset',?)").run(owner);
+  assert.equal(revision(),1);
+  db.exec("UPDATE assets SET filename=filename WHERE id='sync-asset'");
+  assert.equal(revision(),1);
+  db.exec("UPDATE assets SET filename='changed.mp4' WHERE id='sync-asset'");
+  assert.equal(revision(),2);
+  db.prepare("INSERT INTO media_workflows(id,owner_id,status) VALUES('sync-w',?,'ready')").run(owner);
+  db.exec("UPDATE media_workflows SET status='uploading' WHERE id='sync-w'");
+  assert.equal(revision(),2);
+  db.exec("UPDATE media_workflows SET asset_id='sync-asset' WHERE id='sync-w'");
+  assert.equal(revision(),3);
+  db.exec("UPDATE media_workflows SET status='ready' WHERE id='sync-w'");
+  assert.equal(revision(),3);
+  db.exec("UPDATE media_workflows SET status='committed' WHERE id='sync-w'");
+  assert.equal(revision(),4);
+  db.exec("UPDATE media_workflows SET asset_id=NULL WHERE id='sync-w'");
+  assert.equal(revision(),4);
+  db.exec("UPDATE assets SET owner_id='new-owner' WHERE id='sync-asset'");
+  assert.equal(revision(),5);
+  assert.equal(db.prepare("SELECT assets_revision FROM teacher_sync_revisions WHERE teacher_id='new-owner'").get().assets_revision,1);
+  db.prepare("INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at) VALUES('sync-archive',?,0,1,1,'first',X'01',X'01',0,100)").run(owner);
+  const archived=()=>db.prepare('SELECT inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(owner).inactive_classes_revision;
+  db.exec("INSERT INTO class_assignment_activity(class_id,activity_json,updated_at) VALUES('sync-archive','{}',100)");
+  const base=archived();
+  db.exec("UPDATE class_assignment_activity SET updated_at=200 WHERE class_id='sync-archive'");
+  db.exec("UPDATE class_blobs SET member_count=member_count WHERE class_id='sync-archive'");
+  assert.equal(archived(),base);
+  db.exec("UPDATE class_assignment_activity SET activity_json='{\"a\":[1,1]}' WHERE class_id='sync-archive'");
+  assert.equal(archived(),base+1);
+  db.exec("UPDATE class_blobs SET member_count=member_count+1 WHERE class_id='sync-archive'");
+  assert.equal(archived(),base+2);
 });

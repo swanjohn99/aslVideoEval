@@ -175,7 +175,10 @@ export function createStudentResponseStore({
         const existing=localMap[meta.assignment_id]?.server;
         const upToDate=existing&&
           existing.student_revision===meta.student_revision&&
-          existing.teacher_revision===meta.teacher_revision&&
+          (meta.published_feedback_revision===undefined
+            ? existing.teacher_revision===meta.teacher_revision
+            : existing.published_feedback_revision===meta.published_feedback_revision)&&
+          existing.class_id===meta.class_id&&
           (existing.started_at??null)===(meta.started_at??null)&&
           (existing.submitted_at??null)===(meta.submitted_at??null)&&
           (existing.published_at??null)===(meta.published_at??null)&&
