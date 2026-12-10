@@ -3,6 +3,7 @@
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
+import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
 const MAX_CLASS_JSON_BYTES=10_000_000;
@@ -227,8 +228,20 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const db=primary(database);
   const revision=base_revision+1;
   const {signature:assetSignature,json:assetIdsJson}=await verifiedClassAssetSet(student_data,student_asset_ids,student_asset_signature);
+  let incomingCourse;
+  async function validateIncoming(){
+    let studentCourse;
+    try{
+      incomingCourse=await gunzipClassJson(teacher_data);
+      if(student_data)studentCourse=await gunzipClassJson(student_data);
+    }catch{throw Object.assign(new Error('Invalid gzip class document'),{code:'INVALID_DOCUMENT',status:400});}
+    if(!incomingCourse||incomingCourse.id!==classId||!Array.isArray(incomingCourse.units))throw Object.assign(new Error('Invalid class identity or schedule'),{code:'INVALID_DOCUMENT',status:400});
+    validateScheduleHierarchy(incomingCourse);
+    if(studentCourse)validateScheduleHierarchy(studentCourse);
+  }
 
   if(base_revision===0){
+    await validateIncoming();
     const studentRevision=student_data?1:0;
     let receipt=null;
     try{
@@ -271,6 +284,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     return {class_id:classId,revision:existing.teacher_revision,student_revision:existing.student_revision,active:existing.active,save_id};
   }
   if(existing.teacher_revision!==base_revision)throw changed();
+  await validateIncoming();
 
   // Authoritative assignment-lock check: only inspect class JSON when the class is
   // published (students could start concurrently) or already has started assignments.
@@ -278,12 +292,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   let changedOrDeletedIds=[];
   if(existing.was_published||startedIds.size>0){
     if(!existing.teacher_data)throw changed();
-    let existingCourse,incomingCourse;
+    let existingCourse;
     try{
-      [existingCourse,incomingCourse]=await Promise.all([
-        gunzipClassJson(existing.teacher_data),
-        gunzipClassJson(teacher_data)
-      ]);
+      existingCourse=await gunzipClassJson(existing.teacher_data);
     }catch{
       throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
     }

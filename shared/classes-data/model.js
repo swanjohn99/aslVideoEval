@@ -1,6 +1,7 @@
 import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uniqueIds,nullable,own,canonicalJson,hashJson,digest} from './contracts.js';
 
 import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
+import {validateScheduleHierarchy,participationWindow} from './scheduling.js';
 
 // Convert existing class documents at their read boundary. The old academic due
 // date was authoritative; never substitute the final submission cutoff.
@@ -26,23 +27,10 @@ const itemFields=[...required,'type','description','asset_id'];
 const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
 const libraryLinkFields=['library_id','reuse_mode','source'];
 const additionalAssignmentFields=['assignment_metadata','assessment','comments',...libraryLinkFields,...legacyAssessmentFields];
-function dateOrder(start,end,record){
-  if(start!==null&&end!==null&&start>=end&&record.end_origin!=='manual_close'&&record.close_origin!=='manual_close')
-    fail('Schedule end must follow start','INVALID_SCHEDULE',{entity_ids:[record.id]});
-}
 function core(v){
   id(v.id);string(v.title);if(!v.title.trim())fail('Empty title');
   state(v.publication_state);timestamp(v.starts_at);timestamp(v.ends_at);
-  dateOrder(v.starts_at,v.ends_at,v);
   for(const key of originFields)if(own(v,key))nullable(v[key],string);
-}
-function checkParent(v,parent,unit=false){
-  if(!parent)return;
-  if(v.starts_at!==null&&parent.starts_at!==null&&v.starts_at<parent.starts_at&&v.start_origin!=='publish'&&parent.start_origin!=='publish')
-    fail('Child starts before parent','INVALID_SCHEDULE',{entity_ids:[v.id,parent.id]});
-  // Assignment windows are independent after class end; unit schedules are not.
-  if(unit&&v.ends_at!==null&&parent.ends_at!==null&&v.ends_at>parent.ends_at&&parent.end_origin!=='manual_close')
-    fail('Unit ends after class','INVALID_SCHEDULE',{entity_ids:[v.id,parent.id]});
 }
 function classHeader(v){
   keys(v,classFields,originFields,'class');core(v);integer(v.revision);
@@ -52,13 +40,13 @@ function classHeader(v){
     fail('Invalid deadline time','INVALID_SCHEDULE',{entity_ids:[v.id]});
   uniqueIds(v.tags);bool(v.favorite);return v;
 }
-function unitHeader(v,parent){keys(v,required,originFields,'unit');core(v);checkParent(v,parent,true);return v;}
+function unitHeader(v,parent){keys(v,required,originFields,'unit');core(v);return v;}
 const lessonOptionalFields=[...originFields,'comments_private','comments',...libraryLinkFields];
 function itemHeader(v,parent){
   object(v);oneOf(v.type,['lesson','assignment'],'item type');
   keys(v,v.type==='assignment'?[...itemFields,...assignmentFields]:itemFields,
     v.type==='assignment'?[...originFields,...additionalAssignmentFields]:lessonOptionalFields,'item');
-  core(v);checkParent(v,parent);
+  core(v);
   if(v.type==='lesson'&&own(v,'comments_private'))bool(v.comments_private,'comments_private');
   if(own(v,'comments'))array(v.comments,c=>{object(c,'study comment');canonicalJson(c);});
   if(own(v,'library_id'))nullable(v.library_id,id);
@@ -71,10 +59,6 @@ function itemHeader(v,parent){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
     integer(v.grace_days,'grace days');timestamp(v.closes_at);
     nullable(v.close_origin,string);uniqueIds(v.submission_student_ids);digest(v.definition_revision);
-    if(v.closes_at!==null&&v.starts_at!==null&&v.closes_at<=v.starts_at&&v.close_origin!=='manual_close')
-      fail('Assignment closes before start','INVALID_SCHEDULE',{entity_ids:[v.id]});
-    if(v.ends_at!==null&&v.closes_at!==null&&v.closes_at<v.ends_at&&v.close_origin!=='manual_close')
-      fail('Assignment cutoff before due date','INVALID_SCHEDULE',{entity_ids:[v.id]});
     for(const field of additionalAssignmentFields)if(own(v,field))canonicalJson(v[field]);
   }
   return v;
@@ -124,10 +108,11 @@ export async function* validateClass(records,{seen=new Set(),verifyDefinitions=t
   }
   if(!course)fail('Missing class root');
 }
-export async function validateSingleClass(course){
+export async function validateSingleClass(course,{validateSchedule=true}={}){
   object(course,'class');
   const seen=new Set();
   for await(const record of validateClass(classRecords(course),{seen})){void record;}
+  if(validateSchedule)validateScheduleHierarchy(course);
   return JSON.parse(canonicalJson(course));
 }
 export async function validateWorkspace(v){
@@ -135,14 +120,17 @@ export async function validateWorkspace(v){
   if(v.schema_version!==PROTOCOL_VERSION)fail('Unsupported workspace schema');
   id(v.teacher_id);integer(v.revision);array(v.classes,()=>{});
   const seen=new Set();
-  for(const course of v.classes)for await(const record of validateClass(classRecords(course),{seen})){void record;}
+  for(const course of v.classes){
+    for await(const record of validateClass(classRecords(course),{seen})){void record;}
+    validateScheduleHierarchy(course);
+  }
   return JSON.parse(canonicalJson(v));
 }
 export const isPublished=(...ancestors)=>ancestors.length>0&&ancestors.every(x=>x?.publication_state==='published');
 export function canParticipate({course,unit,item,membership,eligible,now}){
   if(!membership||!eligible||!isPublished(course,unit,item)||item.type!=='assignment')return false;
-  const start=Math.max(course.starts_at??0,unit.starts_at??0,item.starts_at??0);
-  return now>=start&&(item.closes_at===null||now<item.closes_at);
+  const {start,cutoff}=participationWindow(course,unit,item);
+  return (start==null||now>=start)&&(cutoff==null||now<cutoff);
 }
 // Adapter helper: use a dedicated opaque bag for new assignment-type fields.
 // This preserves fields through a round trip without expanding the public view.

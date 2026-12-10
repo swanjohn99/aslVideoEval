@@ -25,7 +25,7 @@ export async function decodeClass(bytes){
   if(bytes.length>MAX_PART_SIZE)throw Error('Class exceeds compressed size limit');
   const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
   const course=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-  return validateSingleClass(normalizeLegacyAssignmentDates(course));
+  return validateSingleClass(normalizeLegacyAssignmentDates(course),{validateSchedule:false});
 }
 
 export async function decodeStudentClass(bytes){
