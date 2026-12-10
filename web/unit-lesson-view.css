@@ -407,10 +407,50 @@
 .unit-student-review.is-reviewed .unit-student-review-heading span{color:var(--mint,#54a982)}
 .unit-student-review>.unit-comment{margin:0;min-width:0}
 .unit-student-review>.unit-comment>header>strong:first-child{display:none}
-.unit-instruction-group{border-left-color:var(--muted);background:var(--soft)}
-.unit-instruction-summary{cursor:pointer;font-weight:600;font-size:.82rem;overflow-wrap:anywhere}
+/* Semantic colors are blended with the active theme surface, including light mode. */
+.unit-discussion{
+  --instruction-accent:#d6a454;
+  --instruction-surface:color-mix(in srgb,var(--instruction-accent) 16%,var(--panel));
+  --instruction-group-surface:color-mix(in srgb,var(--instruction-accent) 8%,var(--panel));
+  --discussion-accent:#7eb8e0;
+  --discussion-surface:color-mix(in srgb,var(--discussion-accent) 13%,var(--panel));
+}
+.unit-discussion .unit-instruction-group{
+  border-left-color:var(--instruction-accent);background:var(--instruction-group-surface);
+  padding:5px;gap:4px;
+}
+.unit-instruction-summary{cursor:pointer;font-weight:600;font-size:.86rem;overflow-wrap:anywhere}
 .unit-instruction-body{display:grid;gap:5px;margin-top:5px;min-width:0}
 .unit-instruction-body>.unit-comment{margin:0;min-width:0}
+.unit-discussion .unit-comment.is-instruction{
+  background:var(--instruction-surface);border-inline-start:3px solid var(--instruction-accent);
+  padding:8px 10px;gap:4px;
+}
+.unit-discussion .unit-comment.is-instruction>p{margin:0;overflow-wrap:anywhere}
+.unit-discussion .unit-comment.is-instruction>footer{flex-wrap:wrap;row-gap:2px}
+.unit-discussion .unit-comment.is-instruction .unit-comment-actions{flex-wrap:wrap;gap:4px;max-width:100%}
+.unit-discussion .unit-comment.is-instruction .unit-text-button{min-height:30px}
+.unit-discussion .unit-comment.is-discussion-comment{
+  background:var(--discussion-surface);border-inline-start:3px solid var(--discussion-accent);
+}
+.unit-discussion .unit-comment.is-instruction.selected{
+  border-color:var(--instruction-accent);box-shadow:0 0 0 1px var(--instruction-accent);
+}
+.unit-discussion .unit-comment.is-discussion-comment.selected{
+  border-color:var(--discussion-accent);box-shadow:0 0 0 1px var(--discussion-accent);
+}
+.unit-discussion .unit-focused-text.is-instruction{
+  background:var(--instruction-surface);border-inline-start:3px solid var(--instruction-accent);
+}
+.unit-discussion .unit-focused-text>[data-focused-text-heading][hidden]{display:none}
+.unit-discussion .unit-instructions-actions{
+  background:var(--instruction-group-surface);border-radius:6px;padding:2px 6px;
+}
+.unit-discussion .unit-submissions-heading{
+  background:var(--discussion-surface);border-inline-start:3px solid var(--discussion-accent);
+  border-radius:5px;padding:6px 8px;
+}
+.unit-discussion .unit-comment:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 .unit-add-instruction{margin-top:5px}
 .unit-discussion-reply{margin-inline-start:14px;border-inline-start:2px solid var(--muted)}
 .unit-comment-list>.unit-quick-bar{margin:0}

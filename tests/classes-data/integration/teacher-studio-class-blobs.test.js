@@ -678,8 +678,8 @@ test('Teacher Studio projects student_started from activityByClass and switches 
 
   const {readFileSync}=await import('node:fs');
   const discussionSrc=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(discussionSrc,/unit-instruction-badge/);
-  assert.match(discussionSrc,/Instruction video/);
+  assert.match(discussionSrc,/instruction \? ' is-instruction' : ' is-discussion-comment'/);
+  assert.doesNotMatch(discussionSrc,/unit-instruction-badge/);
 });
 
 
