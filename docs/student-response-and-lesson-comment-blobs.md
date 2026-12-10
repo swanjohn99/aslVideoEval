@@ -117,6 +117,17 @@ All student response types for an assignment live inside this single JSON docume
 
 Both lessons and class-blob assignments share the same single-writer comment blob tables (`lesson_id` holds either a lesson ID or an assignment ID). Assignment threads pass `?private=1` (`forcePrivate: true`) so they are always strictly private per student.
 
+### Instructional material versus discussion
+
+The agreed target model (December 10, 2026) preserves two logical collections, both using the same comment schema:
+
+- Instructional comments live in the item definition in the class BLOB (or the corresponding Library definition). For an assignment, teacher text/video instructions and their timed annotations are protected when the first student starts working. Subsequent teacher additions are discussion clarifications or replies, not modifications to the locked definition. Library reuse includes instructional material, not class-specific discussion.
+- Independent discussion remains in the existing single-writer teacher comments, student comments and teacher replies BLOBs. Draft lesson/Library instructional authoring and published lesson discussion retain their existing lifecycle and permissions.
+
+Every video comment instance (instruction, student response, public/private lesson comment, feedback, or reply) may have timed text/video comments. Authorized assignment instructional videos may also have timed quiz questions; lessons cannot have quizzes. The logical view may expose a nested timed-comments array, while the physical representation can retain flat stable parent/target IDs across authorized BLOBs. Do not attach context-specific comments to the globally reusable asset ID, or collapse distinct writers into a shared mutable BLOB. The same model, timeline, and rendering logic applies to all video purposes. Question keys, drafts, private replies and version-protected material must retain their existing security boundaries.
+
+Item visibility is independent of whether any comments or assets exist. Lesson and assignment Studio listings must apply the same publication/ancestor filters; scheduling affects participation. The current legacy item-level description, primary asset, pending job and synthetic prompt paths are to be migrated, not removed before their content and references are safely preserved. See [class architecture](class-architecture.md) for the target and migration boundary.
+
 ### D1 schema (`cloudflare/response-comment-blobs.js`)
 
 1. **Teacher class-wide comments (`lesson_teacher_comment_blobs`):**
@@ -142,10 +153,10 @@ Both lessons and class-blob assignments share the same single-writer comment blo
 
 ### Comment & reply item fields
 
-- **Top-level / child comment (`teacher_comments_data` and `student_comments_data`):**
+- **Top-level / child comment (`teacher_comments_data` and `student_comments_data`; instructional comments use the same logical contract):**
   - `id`, `body`, `asset_id` (optional video), `timestamp` (nullable non-negative seconds), `created_at`
   - `status`: `'draft' | 'published'` (defaults to `'published'`)
-  - `parent_comment_id`: nullable ID linking a student's timestamped self-annotation to their video comment or linking a student's locked checkpoint answer to a teacher's timestamped quiz question comment
+  - `parent_comment_id`: nullable ID linking a timed comment to the specific parent video comment instance, or linking a student's locked checkpoint answer to a teacher's timestamped quiz question comment; cross-writer replies retain their authorized `target_comment_id` relationship.
   - `comment_kind`: `'text' | 'video' | 'question'`
   - `question` (optional, when `comment_kind === 'question'`): `{prompt, choices, correct_choice}` — `correct_choice` / `correct_answer` are stripped server-side before returning to students
 - **Teacher reply (`teacher_replies_data`):**
@@ -181,7 +192,7 @@ Both lessons and class-blob assignments share the same single-writer comment blo
   - Teacher Studio loads both published and draft classes, units, lessons, and assignments from `teacher_data`; Student Studio remains strictly restricted to published items.
 - **Center panel (`web/unit-discussion.js`, `web/quiz-core.js`):**
   - Selecting a text comment (including the opening teacher prompt) displays formatted text; selecting a video comment loads that video along with its timestamped markers and comments.
-  - Published `comment_kind === 'question'` comments on any video enforce Edpuzzle-style checkpoint gating for students (`extractVideoQuestionCheckpoints`, `nextUnansweredQuestion`, `clampQuizSeek`): seeking is clamped at the next unanswered checkpoint, playback pauses for answer submission, and submitted answers are persisted as locked student comments (`parent_comment_id = question.id`).
+  - Published `comment_kind === 'question'` comments on authorized assignment instructional videos (never lessons) enforce Edpuzzle-style checkpoint gating for students (`extractVideoQuestionCheckpoints`, `nextUnansweredQuestion`, `clampQuizSeek`): seeking is clamped at the next unanswered checkpoint, playback pauses for answer submission, and submitted answers are persisted as locked student comments (`parent_comment_id = question.id`).
   - Teachers author non-linked pre-lock lesson/assignment instructional content (videos, text, and timestamped quiz checkpoints) directly in Studio via `createTeacherStudioStore.saveItemContent()`, which routes through the shared local-first class-blob controller (`web/classes-data/class-blob-controller.js`: `Edit → IndexedDB → Outbox → D1 → Acknowledge`) with per-class locking and two-way `BroadcastChannel` sync with Classes, blocking ended classes and linked Library items (`READ_ONLY`). Item titles and `draft` ↔ `published` controls remain exclusively in Classes (and Library titles/options in Library, synced with Studio via `clipresponse:teaching-library:sync`).
   - **Lossless Evaluation ↔ Edit mode switching (`web/unit-discussion.js`, `web/studio-draft-state.js`, `web/app.js`):** Entering edit mode (via **Edit prompt** or Classes's **Edit in Studio** deep link `/studio?view=teaching&tab=...&edit=1&from=classes`) persists any in-progress composer draft locally (`localStorage`) and snapshots the active evaluation context (focused student submission, playback timestamp, `replyTarget` and composer context). Saving prompt changes keeps the teacher in edit mode so timestamped notes/quiz checkpoints can be added immediately; clicking **Return to evaluation** / **Done editing** guards unsaved prompt edits and restores the snapshotted evaluation context, while **Back to Classes** returns to `/classes` when opened from Classes. A `beforeunload` guard protects unsubmitted composer drafts and unsaved prompt edits.
 - **Right panel (`web/unit-discussion.js`, `web/studio-discussion-order.js`, `web/unit-lesson-view.css`):**
