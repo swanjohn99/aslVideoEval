@@ -179,3 +179,17 @@ test('scheduled midnight end label uses inclusive day but manual closure shows a
   assert.equal(studioResponseButtonLabel(item,{now:cutoff}),'Ended on '+label(10));
   assert.equal(studioResponseButtonLabel({...item,close_origin:'manual_close'},{now:cutoff}),'Ended on '+label(11));
 });
+
+
+test('selected Lesson and Assignment tabs use a high-contrast filled state',()=>{
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+  const selected=css.match(/\.studio-content-tabs button\[aria-selected="true"\]\{([^}]+)\}/)?.[1];
+  const hover=css.match(/\.studio-content-tabs button\[aria-selected="true"\]:hover:not\(:disabled\)\{([^}]+)\}/)?.[1];
+  assert.ok(selected);
+  assert.match(selected,/background:var\(--mint\)/);
+  assert.match(selected,/color:var\(--mint-ink\)/);
+  assert.match(selected,/font-weight:700/);
+  assert.ok(hover);
+  assert.match(hover,/background:var\(--ui-primary-hover\)/);
+  assert.match(hover,/color:var\(--mint-ink\)/);
+});
