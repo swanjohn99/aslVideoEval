@@ -429,13 +429,14 @@ export async function loadEnrolledStudentClassRevisions(database,userId,{include
   const db=primary(database);
   // Read owner counters before downloading asset metadata. A concurrent change
   // then leaves an older key, causing a safe retry rather than a false cache hit.
-  const ownRevision=includeAssetRevisions?(await loadTeacherSyncRevisions(db,userId)).assets_revision:null;
+  const ownRevision=includeAssetRevisions?Number((await db.prepare(
+    'SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?'
+  ).bind(userId).first())?.own_assets_revision||0):null;
   const {results}=await db.prepare(`
     SELECT b.class_id,b.active,b.student_revision,b.updated_at
-      ${includeAssetRevisions?',b.teacher_id,COALESCE(r.assets_revision,0) AS assets_revision':''}
+      ${includeAssetRevisions?',b.assets_revision':''}
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
-    ${includeAssetRevisions?'LEFT JOIN teacher_sync_revisions r ON r.teacher_id=b.teacher_id':''}
     WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ORDER BY b.class_id
   `).bind(userId).all();
@@ -443,13 +444,10 @@ export async function loadEnrolledStudentClassRevisions(database,userId,{include
     class_id:row.class_id,
     active:row.active,
     revision:row.student_revision,
-    updated_at:row.updated_at
+    updated_at:row.updated_at,
+    ...(includeAssetRevisions?{assets_revision:Number(row.assets_revision)}:{})
   }));
-  if(includeAssetRevisions){
-    const owners=new Map([[userId,ownRevision]]);
-    for(const row of results||[])owners.set(row.teacher_id,Number(row.assets_revision||0));
-    classes.assets_revision_key=JSON.stringify([...owners.entries()].sort(([a],[b])=>a.localeCompare(b)));
-  }
+  if(includeAssetRevisions)classes.own_assets_revision=ownRevision;
   return classes;
 }
 
@@ -505,11 +503,12 @@ function formatAssetRow(row){
   };
 }
 
-export async function loadEnrolledStudentAssets(database,userId){
+export async function loadEnrolledStudentAssets(database,userId,{includeAssetRevisions=false}={}){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
   const {results}=await db.prepare(`
     SELECT v.id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
+      ${includeAssetRevisions?',NULL AS revision_snapshot':''}
     FROM (
       SELECT v.id
       FROM assets v
@@ -527,9 +526,26 @@ export async function loadEnrolledStudentAssets(database,userId){
         SELECT 1 FROM media_workflows w
         WHERE w.asset_id=v.id AND w.asset_id IS NOT NULL AND w.status<>'committed'
       )
-    ORDER BY v.id
-  `).bind(userId,userId).all();
-  return (results||[]).map(formatAssetRow);
+    ${includeAssetRevisions?`UNION ALL
+      SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+        json_object(
+          'own_assets_revision',COALESCE((SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?),0),
+          'class_asset_revisions',(
+            SELECT json_group_array(json_array(b.class_id,b.assets_revision))
+            FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
+            WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+          )
+        )`:''}
+    ORDER BY id
+  `).bind(userId,userId,...(includeAssetRevisions?[userId,userId]:[])).all();
+  if(!includeAssetRevisions)return (results||[]).map(formatAssetRow);
+  // The revision sentinel and authorized metadata share one SQL snapshot.
+  const snapshot=(results||[]).find(row=>row.revision_snapshot!=null);
+  if(!snapshot)throw Error('Missing student asset revision snapshot');
+  return {
+    ...JSON.parse(snapshot.revision_snapshot),
+    assets:(results||[]).filter(row=>row.revision_snapshot==null).map(formatAssetRow)
+  };
 }
 
 export async function loadTeacherPublishedAssets(database,teacherId){

@@ -139,8 +139,8 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   const e1v2=await encodeClass(c1v2);
 
   let revisions=[
-    {class_id:'c1',active:1,revision:1,updated_at:100},
-    {class_id:'c2',active:1,revision:1,updated_at:100}
+    {class_id:'c1',active:1,revision:1,assets_revision:1,updated_at:100},
+    {class_id:'c2',active:1,revision:1,assets_revision:1,updated_at:100}
   ];
   const blobs=new Map([
     ['c1',{revision:1,active:1,bytes:e1.student_bytes}],
@@ -151,7 +151,7 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   let readAssetsCalls=0;
 
   const transport={
-    async readRevisions(){return revisions;},
+    async readRevisions(){return Object.assign(revisions,{own_assets_revision:0});},
     async readClass(classId){
       downloads.push(classId);
       const entry=blobs.get(classId);
@@ -159,7 +159,7 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
       const course=await decodeStudentClass(entry.bytes);
       return {class_id:classId,active:entry.active,revision:entry.revision,course};
     },
-    async readAssets(){readAssetsCalls++;return assets;}
+    async readAssets(){readAssetsCalls++;return {assets,revisionKey:JSON.stringify(['class-assets-v1',0,revisions.map(c=>[c.class_id,c.assets_revision])])};}
   };
 
   const storage=createMemoryClassStorage();
@@ -186,19 +186,25 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   assert.deepEqual(offline.courses.map(c=>c.id).sort(),['c1','c2']);
   assert.equal(offline.assets[0].id,'a-1');
 
-  // 4. c1 updates to rev 2 and c2 is unenrolled -> downloads only c1, evicts c2, refreshes assets
+  // 4. Content-only edit downloads c1 but not its assets.
   downloads.length=0;
-  revisions=[{class_id:'c1',active:1,revision:2,updated_at:200}];
+  revisions=[{class_id:'c1',active:1,revision:2,assets_revision:1,updated_at:200},revisions[1]];
   blobs.set('c1',{revision:2,active:1,bytes:e1v2.student_bytes});
+  await store.sync();
+  assert.deepEqual(downloads,['c1']);
+  assert.equal(readAssetsCalls,1);
+  // 5. Enrollment removal changes the asset scope without any content download.
+  downloads.length=0;
+  revisions=[revisions[0]];
   blobs.delete('c2');
   assets=[];
   const third=await store.sync();
   assert.equal(third.changed,true);
-  assert.deepEqual(downloads,['c1']);
+  assert.deepEqual(downloads,[]);
   assert.deepEqual(third.courses.map(c=>c.id),['c1']);
   assert.equal(third.courses[0].title,'ASL 101 Revised');
   assert.equal(third.assets.length,0);
-  assert.equal(readAssetsCalls,2,'readAssets should refresh when class revisions change');
+  assert.equal(readAssetsCalls,2,'readAssets should refresh when the authorized class scope changes');
 });
 
 test('student class store coalesces concurrent tab syncs and broadcasts cache changes',async()=>{
@@ -212,9 +218,9 @@ test('student class store coalesces concurrent tab syncs and broadcasts cache ch
   const course=await makePublishedCourse('c1','ASL');
   let reads=0,downloads=0,assetReads=0;
   const transport={
-    async readRevisions(){reads++;return [{class_id:'c1',revision:1,active:1}];},
+    async readRevisions(){reads++;return Object.assign([{class_id:'c1',revision:1,assets_revision:0,active:1}],{own_assets_revision:0});},
     async readClass(){downloads++;return {class_id:'c1',revision:1,active:1,course};},
-    async readAssets(){assetReads++;return [];}
+    async readAssets(){assetReads++;return {assets:[],revisionKey:JSON.stringify(['class-assets-v1',0,[['c1',0]]])};}
   };
   const options={accountId:'concurrent',storage,transport,channelFactory,lockManager:null,now:()=>100};
   const a=createStudentStudioStore(options),b=createStudentStudioStore(options);
@@ -229,4 +235,28 @@ test('student class store coalesces concurrent tab syncs and broadcasts cache ch
     assert.equal(reads,1);
     await b.sync();assert.equal(reads,2);
   }finally{a.close();b.close();}
+});
+
+test('student asset sync stores actual snapshot revisions and clears revoked scope on failure',async()=>{
+  const storage=createMemoryClassStorage();
+  let assetRevision=1,snapshotRevision=2,fail=false,calls=0;
+  const course=await makePublishedCourse('c1','ASL');
+  const key=r=>JSON.stringify(['class-assets-v1',0,[['c1',r]]]);
+  const store=createStudentStudioStore({accountId:'student-snapshot',storage,transport:{
+    async readRevisions(){return Object.assign([{class_id:'c1',revision:1,assets_revision:assetRevision,active:1}],{own_assets_revision:0});},
+    async readClass(){return {class_id:'c1',revision:1,active:1,course};},
+    async readAssets(){calls++;if(fail)throw Error('offline');return {assets:[{id:'video'}],revisionKey:key(snapshotRevision)};}
+  }});
+  await store.sync();
+  assert.equal((await storage.readAll()).meta.assets_revision_key,key(2));
+  assetRevision=2;
+  await store.sync();
+  assert.equal(calls,1);
+  assetRevision=3;fail=true;
+  assert.deepEqual((await store.sync()).assets,[]);
+  assert.equal((await storage.readAll()).meta.assets_revision_key,null);
+  fail=false;snapshotRevision=3;
+  assert.deepEqual((await store.sync()).assets,[{id:'video'}]);
+  assert.equal(calls,3);
+  store.close();
 });
