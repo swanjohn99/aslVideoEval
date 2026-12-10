@@ -66,7 +66,7 @@ class Element {
   checkValidity() {
     if (this.disabled || this.type !== 'number') return true;
     return String(this.value) !== '' && Number.isInteger(Number(this.value)) &&
-      Number(this.value) >= Number(this.min) && Number(this.value) <= Number(this.max);
+      Number(this.value) >= Number(this.min) && (this.max==null||this.max===''||Number(this.value) <= Number(this.max));
   }
   showModal() { this.open = true; }
   close() { this.open = false; this.listeners.close?.(); }
@@ -120,7 +120,7 @@ test('schedule editor preserves wire keys, unchanged/manual cutoff and date clea
       else sliderFields(e.element).clearEnd.onclick();
       assert.deepEqual(e.changedPatch({...item, submission_settings_configured:true}),{end:null});
       startField.value='2027-03-09';startField.listeners.input();
-      assert.match(e.element.children.at(-1).children[0].textContent,/moves 1 calendar days/);
+      assert.match(e.element.children.at(-1).children[0].textContent,/changes by 1 calendar days/);
     }
   } finally { globalThis.document = old; }
 });
@@ -170,7 +170,7 @@ test('date-first sliders, independent clear buttons, and optional ends for every
       f.slider.value='4';f.slider.listeners.input();
       assert.equal(f.end.value,'2027-04-04');assert.deepEqual(e.changedPatch(),{[key]:'2027-04-04'});
       f.end.value='2027-04-05';f.end.listeners.input();assert.deepEqual(e.changedPatch(),{[key]:'2027-04-05'});
-      f.clearStart.onclick();assert.equal(f.start.value,'');assert.equal(f.end.value,'2027-04-05');assert.equal(f.slider.disabled,true);assert.equal(e.validate(),false);
+      f.clearStart.onclick();assert.equal(f.start.value,'');assert.equal(f.end.value,'2027-04-05');assert.equal(f.slider.disabled,true);assert.equal(e.validate(),true);
       f.clearEnd.onclick();assert.equal(f.end.value,'');assert.equal(e.validate(),true);assert.deepEqual(e.changedPatch(),{start:null,[key]:null});
       f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'');assert.equal(e.validate(),true);
       f.slider.value='2';f.slider.listeners.input();assert.equal(f.end.value,'2027-03-23');
@@ -179,15 +179,15 @@ test('date-first sliders, independent clear buttons, and optional ends for every
     }
   }finally{globalThis.document=old;}
 });
-test('slider editor preserves class ends and stored manual ends, and shifts regular unit and assignment previews',()=>{
+test('slider editor preserves all scheduled ends and stored manual ends',()=>{
   const old=globalThis.document;globalThis.document=mockDocument();
   try{
     for(const kind of ['class','unit','assignment']){
       const item={...assignment,kind,ends_at:assignment.ends_at,end_origin:'schedule'};
       const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element);
-      f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,kind==='class'?'2027-03-21':'2027-03-22');
+      f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-21');
       assert.deepEqual(e.changedPatch(),{start:'2027-03-09'});
-      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,kind==='class'?'2027-03-21':'2027-03-23');
+      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'2027-03-21');
     }
     const manual=createScheduleEditor({item:{...assignment,kind:'unit',ends_at:assignment.closes_at},timezone:'UTC'}),f=sliderFields(manual.element);
     f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-18');assert.deepEqual(manual.changedPatch(),{start:'2027-03-09'});

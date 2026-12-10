@@ -1,17 +1,19 @@
 import {createSliderPeriod} from '../../schedule-period-fields.js';
-import {scheduleDate,scheduleTimestamp,shiftCalendarDays} from '../../schedule-dates.js';
+import {effectiveSchedule,scheduledFinalSubmission} from '../../../shared/classes-data/scheduling.js';
+import {scheduleDate,scheduleTimestamp} from '../../schedule-dates.js';
 import {classesScheduleFields,lifecycleDate} from '../../schedule-summary.js';
 import {el,field,section} from './controls.js';
 
 // Use the stored exact timestamp until the teacher explicitly changes the due
 // date. Keep an existing manual cutoff authoritative, as in the save planner.
 export function assignmentDeadlinePreview(item,{due,grace,changed,timezone}){
-  const scheduled=due==null?null:shiftCalendarDays(due,grace,timezone);
+  const scheduled=scheduledFinalSubmission(due,grace,timezone);
   const manual=item.close_origin==='manual_close';
-  return {scheduled,actual:manual||!changed?item.closes_at??null:scheduled,manual};
+  const stored=item.closes_at??null;
+  return {scheduled,actual:manual?(scheduled==null?stored:stored==null?scheduled:Math.min(stored,scheduled)):!changed&&item.close_origin!=='scheduled'&&stored!=null?stored:scheduled,manual};
 }
 
-export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}={}){
+export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,unit}={}){
   const schedule=classesScheduleFields(kind,item,course);
   const zone=schedule.timezone,deadline=schedule.deadlineTime;
   const currentZone=getTimezone||(()=>zone),currentDeadline=getDeadline||(()=>deadline);
@@ -48,9 +50,10 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
     updateDeadline=()=>{
       try{
         const days=daysValue(),end=period.changedEnd();
-        const due='end' in end?scheduleTimestamp(end.end,zone,true,deadline):item.ends_at??null;
-        const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:'end' in end||days!==(item.grace_days??0),timezone:zone});
-        academicVal.textContent=due==null?'No due date':lifecycleDate(due,zone);
+        const explicit='end' in end?scheduleTimestamp(end.end,currentZone(),true,currentDeadline()):item.ends_at??null;
+        const due=explicit??effectiveSchedule(course,unit).end;
+        const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:'end' in end||days!==(item.grace_days??0)||item.ends_at==null,timezone:currentZone()});
+        academicVal.textContent=due==null?'No due date':lifecycleDate(due,zone)+(explicit==null?' (inherited)':'');
         cutoffVal.textContent=preview.actual==null?'No cutoff':lifecycleDate(preview.actual,zone);
         manual.hidden=!preview.manual;
         manual.textContent=preview.manual?'Existing manual cutoff is preserved. Academic due and grace are separate.':'';

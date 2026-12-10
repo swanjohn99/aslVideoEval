@@ -398,7 +398,8 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='detail
   const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)
     ? ()=>run(()=>openInStudio({kind,item,unit,course}))
     : undefined;
-  openNodeEditor({kind,item,course,renameOnly,focus,classOptions,lockedActivity,canEdit,onEditInStudio,onDone:async ({name,patch,removeMemberIds=[]})=>{
+  if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
+  openNodeEditor({kind,item,course,unit,renameOnly,focus,classOptions,lockedActivity,canEdit,onEditInStudio,onDone:async ({name,patch,removeMemberIds=[]})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){

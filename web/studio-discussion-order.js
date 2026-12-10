@@ -52,8 +52,8 @@ export function studioParticipationStart(item,{isTeacher=false,now=Date.now()}={
 // An assignment's own cutoff includes the scheduled grace period or manual close.
 // Do not substitute a parent class end or the academic due date.
 function assignmentCutoff(item,{isTeacher=false}={}){
-  if(isTeacher||!item?.is_assignment)return null;
-  const raw=item.closes_at;
+  if(isTeacher||!item)return null;
+  const raw=item.is_assignment?item.closes_at:item.ends_at;
   const end=Number(raw);
   return raw!=null&&raw!==''&&Number.isFinite(end)?end:null;
 }
@@ -71,7 +71,7 @@ export function studioParticipationMessage(item,options={}){
   const end=studioParticipationEnd(item,options);
   if(start!==null)return 'Class participation starts on '+participationDate(item,start,true)+' ('+(item.schedule_timezone||'UTC')+').'+
     (item.is_assignment?' You can add a response once the assignment opens.':'');
-  if(end!==null)return 'Assignment participation ended on '+participationDate(item,end,true)+' ('+(item.schedule_timezone||'UTC')+'). New responses are no longer accepted.';
+  if(end!==null)return (item.is_assignment?'Assignment':'Lesson')+' participation ended on '+participationDate(item,end,true)+' ('+(item.schedule_timezone||'UTC')+'). '+(item.is_assignment?'New responses':'New comments')+' are no longer accepted.';
   return '';
 }
 export function studioResponseButtonLabel(item,options={}){

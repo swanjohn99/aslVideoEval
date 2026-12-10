@@ -86,7 +86,6 @@ export function createPeriodForm({kind,start=null,end=null,timezone='UTC',deadli
 
 let sliderSequence=0;
 const inclusiveDays=(a,b)=>a&&b?Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000)+1:0;
-const offsetDate=(date,days)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};
 
 // Shared date-first edit presentation; creation callers retain their existing
 // default and inherited-date contract.
@@ -103,11 +102,8 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   const id='schedule-duration-'+(++sliderSequence);duration.id=id;ticks.id=id+'-ticks';durationLabel.setAttribute('for',id);duration.setAttribute('list',ticks.id);
   duration.type='range';duration.min='0';duration.step='1';duration.className='schedule-duration-slider';readout.setAttribute('aria-live','polite');header.append(durationLabel,readout);
   marks.setAttribute('aria-hidden','true');group.append(pair,header,duration,ticks,marks,note);
-  let locked=false,explicitEnd=false,lastStart=initial.startDate,rangeMax=0;
+  let locked=false,explicitEnd=false,rangeMax=0;
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
-  const initialExact=end==null||scheduleTimestamp(initial.endDate,timezone,true,deadlineTime)===end;
-  // Manual closures stay fixed. Assignment academic due dates are independent.
-  const fixedEnd=kind!=='assignment'&&(manual||kind==='class'&&!initialExact);
   function refresh(){
     const a=startInput.value,b=endInput.value,days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
     if(max!==rangeMax){
@@ -120,18 +116,12 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     const w=Math.floor(days/7),d=days%7;
     readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
     duration.setAttribute('aria-valuetext',readout.textContent);
-    endInput.min=a||'';endInput.disabled=locked||!a;duration.disabled=locked||!a;
+    endInput.min=a||'';endInput.disabled=locked;duration.disabled=locked||!a;
     clearStart.disabled=locked||!a;clearEnd.disabled=locked||!b;startInput.disabled=locked;
-    note.textContent=!a?'Select a start date to set the duration.':kind==='class'?'Changing the start date keeps the end date unchanged. Choose an end date or adjust the duration slider to change it.':b&&fixedEnd&&!explicitEnd?'Stored cutoff: '+lifecycleDate(end,timezone)+'. Edit the end date to replace it.':'Drag to set whole weeks, or fine-tune the date above. An empty '+endLabel.toLowerCase()+' has no deadline.';
+    note.textContent='Blank dates inherit the parent boundary when one exists. Changing the start does not change the '+endLabel.toLowerCase()+'. Adjust the duration or date deliberately to change it.';
   }
   function notify(){refresh();onChange();}
-  function changeStart(){
-    const next=startInput.value,days=inclusiveDays(lastStart,endInput.value);
-    if(kind!=='class'&&next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
-    // Remember the last selected start while it is temporarily cleared, so
-    // restoring or replacing it preserves the visible duration.
-    if(next)lastStart=next;notify();
-  }
+  function changeStart(){notify();}
   function editEnd(value){endInput.value=value;explicitEnd=true;notify();}
   clearStart.onclick=()=>{startInput.value='';changeStart();};
   clearEnd.onclick=()=>editEnd('');
@@ -144,11 +134,8 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
       if(locked)return true;
       try{
         const a=startInput.value,b=endInput.value;
-        // Existing inherited-start rows must remain editable without forcing
-        // a new start. A newly cleared start with a populated end is invalid.
-        if(!a&&b)return !initial.startDate&&!explicitEnd&&b===initial.endDate;
-        const begin=scheduleTimestamp(a,getTimezone()),finish=scheduleTimestamp(b,getTimezone(),true,getDeadline());
-        return finish==null||begin!=null&&finish>begin;
+        const begin=a===initial.startDate?start:scheduleTimestamp(a,getTimezone()),finish=!explicitEnd?end:scheduleTimestamp(b,getTimezone(),true,getDeadline());
+        return finish==null||begin==null||finish>=begin;
       }catch{return false;}
     },
     changedEnd(){
